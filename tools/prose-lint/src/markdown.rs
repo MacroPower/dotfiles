@@ -90,9 +90,10 @@ pub fn front_matter_only(text: &str, front_matter: bool) -> Cow<'_, str> {
 }
 
 /// The markdown parser of harper-core, which reads front matter as
-/// [`front_matter_only`] describes. It also reads the text of a
-/// definition in a tight definition list, which the parser of
-/// harper-core skips, as [`definition_tokens`] describes.
+/// [`front_matter_only`] describes. It also reads the text of the term
+/// of a definition list and of a definition in a tight definition
+/// list, which the parser of harper-core skips, as
+/// [`definition_tokens`] describes.
 pub struct HarperMarkdown {
     /// Whether a metadata block that opens the text is front matter, as
     /// [`Region::front_matter`] holds.
@@ -109,9 +110,9 @@ impl harper_core::parsers::Parser for HarperMarkdown {
         if extra.peek().is_none() {
             return tokens;
         }
-        // Each token of a definition goes before the first token of
-        // harper-core that does not start before it. The tokens of
-        // harper-core keep their order.
+        // Each token of a term or a definition goes before the first
+        // token of harper-core that does not start before it. The tokens
+        // of harper-core keep their order.
         let mut merged = Vec::with_capacity(tokens.len() + extra.len());
         for token in tokens {
             while let Some(next) = extra.next_if(|e| e.span.start <= token.span.start) {
@@ -141,11 +142,12 @@ impl harper_core::parsers::Parser for HarperMarkdown {
 ///
 /// The parser of harper-core reads only the text of a paragraph, a
 /// heading, a list item, a table cell, a link, or emphasis.
-/// pulldown-cmark does not wrap a definition of a tight definition list
-/// in a paragraph. So harper-core reads the text of such a definition
-/// only inside a link or emphasis. This function reads the rest of that
-/// text as harper-core reads a paragraph. It ends each such definition
-/// with a paragraph break, as harper-core ends a paragraph.
+/// pulldown-cmark does not wrap the term of a definition list or a
+/// definition of a tight definition list in a paragraph. So harper-core
+/// reads the text of such a term or definition only inside a link or
+/// emphasis. This function reads the rest of that text as harper-core
+/// reads a paragraph. It ends each such term or definition with a
+/// paragraph break, as harper-core ends a paragraph.
 fn definition_tokens(text: &str, chars: &[char]) -> Vec<Token> {
     // The index of the character at each byte of the text.
     let mut char_at = vec![0; text.len() + 1];
@@ -155,19 +157,26 @@ fn definition_tokens(text: &str, chars: &[char]) -> Vec<Token> {
     char_at[text.len()] = chars.len();
 
     let mut tokens = Vec::new();
-    // Whether each open tag is a definition, innermost last.
+    // Whether each open tag is a term or a definition, innermost last.
     let mut open: Vec<bool> = Vec::new();
-    // Whether the innermost open definition holds text that this
-    // function read.
+    // Whether the innermost open term or definition holds text that
+    // this function read.
     let mut read = false;
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         match event {
             Event::Start(tag) => {
-                open.push(matches!(tag, Tag::DefinitionListDefinition));
+                open.push(matches!(
+                    tag,
+                    Tag::DefinitionListTitle | Tag::DefinitionListDefinition
+                ));
             }
             Event::End(end) => {
                 open.pop();
-                if end == TagEnd::DefinitionListDefinition && std::mem::take(&mut read) {
+                if matches!(
+                    end,
+                    TagEnd::DefinitionListTitle | TagEnd::DefinitionListDefinition
+                ) && std::mem::take(&mut read)
+                {
                     let end = char_at[range.start + text[range].trim_end().len()];
                     tokens.push(Token::new(Span::new(end, end), TokenKind::ParagraphBreak));
                 }
@@ -899,17 +908,29 @@ mod tests {
             Case {
                 name: "tight list",
                 text: "Term\n: The pod `x` runs.\n: It *stops* now.\n",
-                want: vec!["The", "pod", "runs", "|", "It", "stops", "now", "|"],
+                want: vec![
+                    "Term", "|", "The", "pod", "runs", "|", "It", "stops", "now", "|",
+                ],
             },
             Case {
                 name: "no line ending at the end",
                 text: "Term\n: The pod runs.",
-                want: vec!["The", "pod", "runs"],
+                want: vec!["Term", "|", "The", "pod", "runs"],
             },
             Case {
                 name: "loose list",
                 text: "Term\n\n: The pod runs.\n",
-                want: vec!["The", "pod", "runs", "|"],
+                want: vec!["Term", "|", "The", "pod", "runs", "|"],
+            },
+            Case {
+                name: "term of two lines with emphasis",
+                text: "The *pod*\nruns.\n: Text.\n",
+                want: vec!["The", "pod", "runs", "|", "Text", "|"],
+            },
+            Case {
+                name: "paragraph above a MyST directive",
+                text: "The pod runs.\n\n:::{note}\n",
+                want: vec!["The", "pod", "runs", "|", "note", "|"],
             },
         ];
         for case in cases {

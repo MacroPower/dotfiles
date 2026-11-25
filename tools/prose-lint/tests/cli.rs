@@ -200,6 +200,22 @@ fn definitions() {
 }
 
 #[test]
+fn definition_terms() {
+    // pulldown-cmark does not wrap the term of a definition list in a
+    // paragraph. A paragraph above a line that opens with `:`, such as
+    // the opening line of a MyST directive, is such a term. The Weir
+    // rules read it.
+    let tmp = TempDir::new("definition-terms");
+    let text = "It runs the the job.\n";
+    let output = lint(&tmp.write("tight.md", format!("{text}: Text.\n")));
+    assert_eq!(lines_of(&output, "RepeatedWords"), [1], "tight list");
+    let output = lint(&tmp.write("loose.md", format!("{text}\n: Text.\n")));
+    assert_eq!(lines_of(&output, "RepeatedWords"), [1], "loose list");
+    let output = lint(&tmp.write("directive.md", format!("{text}\n:::{{note}}\nHi.\n:::\n")));
+    assert_eq!(lines_of(&output, "RepeatedWords"), [1], "MyST directive");
+}
+
+#[test]
 fn commit() {
     let output = lint_commit("We will add a flag.\n\nPass the host and/or the port.\n");
     assert_eq!(output.status.code(), Some(1));
