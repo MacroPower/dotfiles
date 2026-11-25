@@ -539,8 +539,14 @@ in
   # is never exposed to the LAN, so leaving registration open is low-risk.
   # ATUIN_CONFIG_DIR isolates server state from the home-manager-managed
   # client config at ~/.config/atuin.
+  #
+  # The server does not use the graphical session or the login keychain.
+  # So it runs in the per-user launchd domain, which a system daemon of
+  # home-manager loads at boot. The server then answers SSH clients while
+  # the Mac waits at the login window.
   launchd.agents.atuin-server = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     enable = true;
+    domain = "user";
     config = {
       ProgramArguments = [
         (lib.getExe' config.programs.atuin.package "atuin-server")

@@ -240,8 +240,16 @@ in
       };
     };
 
+    # The server does not use the graphical session or the login keychain.
+    # So it runs in the per-user launchd domain, which a system daemon of
+    # home-manager loads at boot. The server then answers SSH clients
+    # while the Mac waits at the login window. The daemon stays in the gui
+    # domain because it keeps its sync keys under a login keychain key.
+    # The link stays there because it drives Lima VMs that start only
+    # after login.
     aven-server = {
       enable = true;
+      domain = "user";
       config = {
         ProgramArguments = [
           (lib.getExe pkgs.aven)
