@@ -35,6 +35,9 @@ let
       interfaceFontFamily = fonts.sansSerif.name;
       textFontFamily = fonts.sansSerif.name;
       monospaceFontFamily = fonts.monospace.name;
+      # Obsidian 1.15.1 and later hide the ribbon in each vault that they
+      # create. The theme styles the ribbon, so show it in every vault.
+      showRibbon = true;
     };
     "app.json" = mkConfig "app.json" {
       showLineNumber = true;
