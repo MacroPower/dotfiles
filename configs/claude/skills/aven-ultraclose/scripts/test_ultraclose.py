@@ -645,6 +645,9 @@ STEP_TIMEOUT = 3600
 # How long a landing waits for the processes of a step to end after each
 # signal that it sends them, in seconds.
 GRACE = 5
+# How long a landing runs a git command again while another git process
+# holds the lock file of an index, in seconds.
+LOCK_WAIT = 10
 
 
 def home_repo(tmp):
@@ -7672,6 +7675,209 @@ class LandTest(LandCase):
                 self.assert_landed(repo, env, (p.returncode, output.splitlines()))
 
 
+class LockTest(LandCase):
+    """A landing runs a git command again while another git process holds
+    the lock file of an index.
+
+    Other processes run git in the main checkout during a run, and each
+    holds the lock file of the index for a moment. A landing whose lock
+    file goes runs on. A landing whose lock file stays ends with LOCKED,
+    and it never reports the lock file as a conflict.
+    """
+
+    # The git wrapper of lock_git. When the arguments of a git command
+    # open with the text of LOCK_AT, the wrapper creates the lock file of
+    # the index of the checkout that the command runs in, and it removes
+    # the file after the command ends. git then fails on the lock file.
+    # The wrapper does so for the first LOCK_TIMES such commands, and it
+    # counts each such command in the file that LOCK_COUNT names.
+    WRAPPER = (
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        '"$LOCK_AT"*)\n'
+        '  n=$(cat "$LOCK_COUNT" 2>/dev/null || echo 0)\n'
+        '  echo $((n + 1)) >"$LOCK_COUNT"\n'
+        '  if [ "$n" -lt "$LOCK_TIMES" ]; then\n'
+        '    lock=$("$REAL_GIT" rev-parse --path-format=absolute \\\n'
+        "      --git-path index.lock)\n"
+        '    touch "$lock"\n'
+        '    "$REAL_GIT" "$@"\n'
+        "    rc=$?\n"
+        '    rm -f "$lock"\n'
+        "    exit $rc\n"
+        "  fi\n"
+        "  ;;\n"
+        "esac\n"
+        'exec "$REAL_GIT" "$@"\n'
+    )
+    # More failed commands than a landing runs in LOCK_WAIT seconds.
+    STAYS = 1000
+
+    def lock_git(self, tmp, env, at, times):
+        """Put the git wrapper of WRAPPER on the PATH of the environment.
+
+        The at argument opens the arguments of each git command that
+        finds the lock file, and the times argument says how many of
+        those commands find it. Return the file that counts them.
+        """
+        wrapper = Path(tmp, "wrapper")
+        wrapper.mkdir()
+        (wrapper / "git").write_text(self.WRAPPER)
+        (wrapper / "git").chmod(0o755)
+        count = Path(tmp, "lock-count")
+        env.update(
+            REAL_GIT=shutil.which("git", path=env["PATH"]),
+            LOCK_AT=at,
+            LOCK_TIMES=str(times),
+            LOCK_COUNT=str(count),
+            PATH=f"{wrapper}{os.pathsep}{env['PATH']}",
+        )
+        return count
+
+    def start_locked(self, tmp, at, times, hook="exit 0", moved=False):
+        """Start a task whose landing finds a lock file, as lock_git says.
+
+        With moved, the base branch holds a commit that the task branch
+        lacks, so the landing merges the base branch into the worktree.
+        Return the repository, the environment, and the count file.
+        """
+        repo, env = self.start_task(tmp, hook=hook)
+        if moved:
+            empty_commit(repo, env, "moved")
+        return repo, env, self.lock_git(tmp, env, at, times)
+
+    def test_lock_file_that_goes_lets_landing_run_on(self):
+        # name: (the git command that finds the lock file, the hook, the
+        # result)
+        cases = {
+            "the merge into the worktree": ("merge --no-verify", "exit 0", "OK"),
+            "the squash": ("merge --squash", "exit 0", "OK"),
+            "the write-tree": ("write-tree", "exit 0", "OK"),
+            "the commit": ("commit -F", "exit 0", "OK"),
+            "the restore after a failed commit": (
+                "reset -q --hard",
+                "exit 1",
+                "COMMITFAIL",
+            ),
+        }
+        for name, (at, hook, result) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env, count = self.start_locked(
+                    tmp, at, 2, hook=hook, moved=at.startswith("merge --no-verify")
+                )
+                status, lines = self.land(repo, env, timeout=60)
+                # The command failed on the lock file two times, and it
+                # passed the third time.
+                self.assertEqual(count.read_text().strip(), "3", lines)
+                self.assertTrue(lines[-1].startswith(f"RESULT {REF} {result}"), lines)
+                self.assertEqual(git("status", "--porcelain", cwd=repo, env=env), "")
+                if result == "OK":
+                    self.assertEqual(status, 0, lines)
+                    self.assertEqual(
+                        git("log", "-1", "--format=%s", cwd=repo, env=env),
+                        self.SUBJECT,
+                    )
+
+    def test_lock_file_that_stays_ends_landing_with_locked(self):
+        repo_lock = ".git/index.lock"
+        wt_lock = f".git/worktrees/t-{REF}/index.lock"
+        # name: (the git command that finds the lock file, the hook, the
+        # lock file relative to the repository, whether the main checkout
+        # keeps the changes of the task)
+        cases = {
+            "the merge into the worktree": (
+                "merge --no-verify",
+                "exit 0",
+                wt_lock,
+                False,
+            ),
+            "the squash": ("merge --squash", "exit 0", repo_lock, False),
+            # The squash staged the task, so the landing restores the main
+            # checkout before it ends.
+            "the write-tree": ("write-tree", "exit 0", repo_lock, False),
+            "the commit": ("commit -F", "exit 0", repo_lock, False),
+            "the restore after a failed commit": (
+                "reset -q --hard",
+                "exit 1",
+                repo_lock,
+                True,
+            ),
+        }
+        for name, (at, hook, path, kept) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                moved = at.startswith("merge --no-verify")
+                repo, env, count = self.start_locked(
+                    tmp, at, self.STAYS, hook=hook, moved=moved
+                )
+                base = git("rev-parse", "main", cwd=repo, env=env)
+                status, lines = self.land(repo, env, timeout=60)
+                self.assertEqual(status, 2, lines)
+                self.assertEqual(lines[-1], f"RESULT {REF} LOCKED")
+                # The landing ran the command more than one time.
+                self.assertGreater(int(count.read_text()), 1, lines)
+                self.assertNotIn("CONFLICT", "\n".join(lines))
+                lock = Path(repo, path)
+                self.assertFalse(lock.exists())
+                action = self.action(lines)
+                self.assertTrue(
+                    action.startswith(
+                        f"Another git process held the lock file {lock} for more"
+                        f" than {LOCK_WAIT}s, so the landing stopped. The lock"
+                        " file does not show that the task must change, so do not"
+                        " sync the task."
+                    ),
+                    action,
+                )
+                self.assertTrue(action.endswith(" Then land again."), action)
+                self.assertEqual(git("rev-parse", "main", cwd=repo, env=env), base)
+                self.assertEqual(self.task_states(tmp), {REF: "approved"})
+                restore = (
+                    f"The landing did not restore the main checkout {repo}, so"
+                    " repair it before the next landing."
+                )
+                porcelain = git("status", "--porcelain", cwd=repo, env=env)
+                if kept:
+                    self.assertIn(restore, action)
+                    self.assertIn(
+                        "the landing did not restore the main checkout, which still"
+                        f" holds the changes of task/{REF}:",
+                        lines,
+                    )
+                    self.assertNotEqual(porcelain, "")
+                    continue
+                self.assertNotIn(restore, action)
+                self.assertEqual(porcelain, "")
+                # The task lands after the lock file goes.
+                env["LOCK_TIMES"] = "0"
+                self.assert_landed(repo, env, self.land(repo, env, timeout=60))
+
+    def test_commit_hook_that_names_lock_file_does_not_run_again(self):
+        # git commit takes the lock file before it runs a hook. So a lock
+        # file that the output of a hook names is not the lock file of the
+        # commit, and the commit does not run again.
+        error = "fatal: Unable to create '/x/.git/index.lock': File exists."
+        hook = f'echo "{error}"; echo ran >>"$RAN"; exit 1'
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp, hook=hook)
+            landing = self.land(repo, env, timeout=60)
+            self.assert_failed(repo, env, landing, "COMMITFAIL")
+            self.assertEqual(Path(env["RAN"]).read_text(), "ran\n")
+
+    def test_held_lock_reads_lock_file_of_git_error(self):
+        script = load_script()
+        self.assertEqual(script.LOCK_WAIT, LOCK_WAIT)
+        error = (
+            "fatal: Unable to create '/r/.git/index.lock': File exists.\n\n"
+            "Another git process seems to be running in this repository"
+        )
+        self.assertEqual(script.held_lock(error), "/r/.git/index.lock")
+        self.assertEqual(script.held_lock(error, first=True), "/r/.git/index.lock")
+        later = f"hook output\n{error}"
+        self.assertEqual(script.held_lock(later), "/r/.git/index.lock")
+        self.assertEqual(script.held_lock(later, first=True), "")
+        self.assertEqual(script.held_lock("error: Merge conflict in a.txt"), "")
+
+
 class LandableTest(LandCase):
     """The land command takes only an inflight task or an approved task.
 
@@ -11779,6 +11985,7 @@ def landing_facts(code):
         "log": "LOG",
         "cause": "",
         "unrestored": False,
+        "lock": "LOCK",
         "state": "approved",
         "commit": "",
         "has_branch": True,

@@ -552,6 +552,17 @@ merged command cannot delete the branch while the worktree has the
 branch checked out, so the caller removes the worktree before it runs
 the merged command.
 
+Other processes run git in the main checkout during a run, such as the
+Claude Code session and the agents of other tasks. Each of them holds
+the lock file of the index for a moment. A git command of a landing that
+finds that file fails at once. The landing then runs the command again,
+for LOCK_WAIT seconds at most. The commands are the merge into
+the worktree, the squash, the commit, and the git commands that stage
+the commit and restore the main checkout. When the lock file stays, the
+landing ends with the result LOCKED, and its output names the lock file.
+The landing restores the main checkout before it fails. When the lock
+file keeps it from that restore, the output and the action say so.
+
 Each landing prints an ACTION line right before its RESULT line. The
 line gives the action that the caller takes for the result, with the
 command that the caller runs. The command quotes each path and each
@@ -785,6 +796,17 @@ STEP_TIMEOUT = 3600
 # How long a landing waits for the processes of a step to end after each
 # signal that it sends them, in seconds.
 GRACE = 5
+# How long a landing runs a git command again while another git process
+# holds the lock file of an index, in seconds, and how long it waits
+# between two runs. Other processes run git in the main checkout during a
+# run, such as the Claude Code session and the agents of other tasks. Each
+# of them holds the lock file of the index for a moment, and git then
+# fails at once.
+LOCK_WAIT = 10
+LOCK_POLL = 0.5
+# What git prints when it cannot take the lock file of an index because
+# the file exists. git names the lock file by its absolute path.
+INDEX_LOCK = re.compile(r"Unable to create '([^'\n]*/index\.lock)': File exists\.")
 # The signals that end the land command. The command stops the step that
 # runs before it ends.
 ENDS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -894,6 +916,48 @@ def sh(*cmd, cwd, check=True):
 
 def out(*cmd, cwd):
     return sh(*cmd, cwd=cwd).stdout.strip()
+
+
+def held_lock(text, first=False):
+    """The lock file of an index that the output of git says it could not take.
+
+    The text is empty when the output names no such lock file. With
+    first, only the first line of the output counts.
+    """
+    if first:
+        text = text.lstrip("\n").split("\n", 1)[0]
+    found = INDEX_LOCK.search(text)
+    return found[1] if found else ""
+
+
+def unlocked(attempt, lock):
+    """Run an attempt again while it fails on the lock file of an index.
+
+    The attempt function runs a git command once and returns its result.
+    The lock function takes that result and returns the lock file that
+    the command could not take, or an empty text, as held_lock() does.
+    While it names a lock file, the attempt runs again LOCK_POLL seconds
+    later, for LOCK_WAIT seconds at most. Return the result of the last
+    attempt.
+    """
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        result = attempt()
+        if not lock(result) or time.monotonic() >= deadline:
+            return result
+        time.sleep(LOCK_POLL)
+
+
+def git_unlocked(*cmd, cwd):
+    """Run a git command as sh() does without check, and return its process.
+
+    The command runs again while another git process holds the lock file
+    of an index, as unlocked() says.
+    """
+    return unlocked(
+        lambda: sh(*cmd, cwd=cwd, check=False),
+        lambda p: p.returncode and held_lock(p.stdout + p.stderr),
+    )
 
 
 def aven_note(repo, ref, text):
@@ -4236,6 +4300,23 @@ def stopped_step_action(c):
     return text
 
 
+def locked_action(c):
+    text = (
+        f"Another git process held the lock file {c['lock']} for more than"
+        f" {span(LOCK_WAIT)}, so the landing stopped. The lock file does not show"
+        " that the task must change, so do not sync the task. Confirm that no"
+        " git process still uses the lock file, and remove the lock file when"
+        " it stays without one."
+    )
+    if c["unrestored"]:
+        text += (
+            f" The landing did not restore the main checkout {c['repo']}, so"
+            " repair it before the next landing. Run the git command that the"
+            " error names again there, and run git clean -fd there."
+        )
+    return f"{text} Then land again."
+
+
 def unhealthy_action(c):
     if not c["step"]:
         return (
@@ -4477,6 +4558,7 @@ ACTIONS = {
     "CHECKTIMEOUT": stopped_step_action,
     "COMMITTIMEOUT": stopped_step_action,
     "HEALTHFAIL": unhealthy_action,
+    "LOCKED": locked_action,
     "NOWORKTREE": no_worktree_action,
     "WTDIRTY": lambda c: (
         f"The worktree {c['wt']} holds changes that the task branch lacks."
@@ -4803,6 +4885,23 @@ def cmd_land(a):
         path = logs / f"{ref}.{name}.log"
         return run_step(cmd, cwd, env, path, limit), path
 
+    def log_lock(rc, log, commit=False):
+        """The lock file of an index that a failed step could not take.
+
+        The function reads the log of the step as held_lock() reads the
+        output of git. The text is empty for a step that passed or that
+        the landing stopped.
+
+        With commit, the step is git commit, which takes the lock file
+        before it runs a commit hook. A commit that fails on the lock file
+        prints that error first, and it exits with the status 128 of a
+        fatal error of git. A commit whose hook fails exits with the
+        status 1, so a lock file that the hook names does not count.
+        """
+        if not rc or (commit and rc != 128):
+            return ""
+        return held_lock(Path(log).read_text(errors="replace"), first=commit)
+
     def timed(name, *cmd, cwd, env=None, log=None):
         """Run a logged step under the step timeout of the run.
 
@@ -5032,32 +5131,102 @@ def cmd_land(a):
         head = out("git", "rev-parse", "HEAD", cwd=repo)
 
         def rollback():
-            sh("git", "reset", "-q", "--hard", head, cwd=repo)
-            sh("git", "clean", "-qfd", cwd=repo)
+            """Restore the main checkout to the commit before the squash.
 
-        rc, log = logged("squash", "git", "merge", "--squash", br, cwd=repo)
+            Each git command runs again while another git process holds
+            the lock file of the index, as unlocked() says. A git command
+            that still fails ends the command, as sh() says.
+            """
+            reset = ("git", "reset", "-q", "--hard", head)
+            for cmd in (reset, ("git", "clean", "-qfd")):
+                p = git_unlocked(*cmd, cwd=repo)
+                if p.returncode:
+                    die(f"{shlex.join(cmd)} failed in {repo}:\n{p.stdout}{p.stderr}")
+
+        def unrestored(e):
+            """The text about a main checkout that rollback() did not restore."""
+            return (
+                "the landing did not restore the main checkout, which still"
+                f" holds the changes of {br}:\n{e}"
+            )
+
+        def restore(why):
+            """Restore the main checkout before the landing fails.
+
+            The why argument says what failed. When another git process
+            holds the lock file of the index for LOCK_WAIT seconds, the
+            landing ends with LOCKED, and its output says that the main
+            checkout still holds the changes of the task branch. Every
+            other failed git command ends the command, as sh() says.
+            """
+            try:
+                rollback()
+            except SystemExit as e:
+                if not (lock := held_lock(str(e))):
+                    raise
+                fail("LOCKED", f"{why}\n{unrestored(e)}", lock=lock, unrestored=True)
+
+        def locked_out(lock, detail):
+            """End a landing whose git command failed on the lock file of the index.
+
+            git takes the lock file before it changes the index, so the
+            failed command changed nothing. The main checkout can still
+            hold the changes of an earlier step, and the landing then
+            restores it first.
+            """
+            if uncommitted(repo):
+                restore(detail)
+            fail("LOCKED", detail, lock=lock, unrestored=False)
+
+        def git_step(*cmd):
+            """Run a git command in the main checkout, and return its process.
+
+            The command runs again while another git process holds the
+            lock file of the index. When the lock file stays, the landing
+            ends with LOCKED. Every other failure ends the command, as
+            sh() says.
+            """
+            p = git_unlocked(*cmd, cwd=repo)
+            if p.returncode:
+                error = f"{shlex.join(cmd)} failed in {repo}:\n{p.stdout}{p.stderr}"
+                if lock := held_lock(p.stdout + p.stderr):
+                    locked_out(lock, error.rstrip())
+                die(error)
+            return p
+
+        rc, log = unlocked(
+            lambda: logged("squash", "git", "merge", "--squash", br, cwd=repo),
+            lambda r: log_lock(*r),
+        )
+        if lock := log_lock(rc, log):
+            locked_out(lock, tail(log))
         if rc:
-            rollback()
+            restore(f"the squash failed, see {log}")
             fail("CONFLICT", tail(log))
         if not sh(
             "git", "diff", "--cached", "--quiet", cwd=repo, check=False
         ).returncode:
             emptied(own, places[0])
-        want = out("git", "write-tree", cwd=repo)
+        want = git_step("git", "write-tree").stdout.strip()
         # A hook once emptied the index of the main checkout during a
         # commit. The commit must record the staged tree, so compare the
         # two and retry one time.
         for attempt in (1, 2):
             # The commit hooks run in the main checkout. Its cache sits in
-            # the run directory, where no worktree writes.
-            rc, log = timed(
-                "commit",
-                "git",
-                "commit",
-                "-F",
-                str(msg),
-                cwd=repo,
-                env=lint_env(run / LINT_CACHE),
+            # the run directory, where no worktree writes. git commit takes
+            # the lock file of the index before it runs a hook, so the
+            # commit runs again while another git process holds that file.
+            rc, log = unlocked(
+                lambda: timed(
+                    "commit",
+                    "git",
+                    "commit",
+                    "-F",
+                    str(msg),
+                    cwd=repo,
+                    env=lint_env(run / LINT_CACHE),
+                ),
+                lambda r: log_lock(*r, commit=True),
             )
             if rc is None:
                 detail = overran("commit", log)
@@ -5067,31 +5236,31 @@ def cmd_land(a):
                 try:
                     rollback()
                 except SystemExit as e:
-                    detail += (
-                        "\nthe landing did not restore the main checkout, which"
-                        f" still holds the changes of {br}:\n{e}"
-                    )
-                    unrestored = True
+                    detail += f"\n{unrestored(e)}"
+                    kept = True
                 else:
-                    unrestored = False
+                    kept = False
                 fail(
                     "COMMITTIMEOUT",
                     detail,
                     step="commit",
                     log=log,
-                    unrestored=unrestored,
+                    unrestored=kept,
                 )
+            if lock := log_lock(rc, log, commit=True):
+                locked_out(lock, tail(log))
             if rc:
-                rollback()
+                restore(f"the commit failed, see {log}")
                 require_health("commit", log)
                 failed_step("COMMITFAIL", "commit", log)
             if out("git", "rev-parse", "HEAD^{tree}", cwd=repo) == want:
                 break
             if out("git", "rev-parse", "HEAD~1", cwd=repo) != head or attempt == 2:
-                rollback()
-                fail("TREEMISMATCH", f"the commit did not record tree {want}")
-            sh("git", "reset", "-q", "--soft", head, cwd=repo)
-            sh("git", "read-tree", want, cwd=repo)
+                mismatch = f"the commit did not record tree {want}"
+                restore(mismatch)
+                fail("TREEMISMATCH", mismatch)
+            git_step("git", "reset", "-q", "--soft", head)
+            git_step("git", "read-tree", want)
         # The base branch holds the commit of the task from here on. The
         # run records the commit, so that a landing that stops before the
         # task lands leaves a record for landed_commit().
@@ -5254,15 +5423,30 @@ def cmd_land(a):
                 # The default message of a merge names the task branch, and
                 # that name holds the task ref. A landing that proposes a
                 # pull request leaves the merge commit for the push.
-                merge = ("git", "merge", "--no-verify", "--no-edit")
-                rc, log = logged(
-                    step_log("merge", p),
-                    *merge,
+                merge = (
+                    "git",
+                    "merge",
+                    "--no-verify",
+                    "--no-edit",
                     "-m",
                     f"Merge branch '{onto}'",
                     onto,
-                    cwd=p["wt"],
                 )
+                # Another git process can hold the lock file of the index
+                # of the worktree for a moment. git then changes nothing,
+                # and the merge runs again.
+                rc, log = unlocked(
+                    lambda: logged(step_log("merge", p), *merge, cwd=p["wt"]),
+                    lambda r: log_lock(*r),
+                )
+                if lock := log_lock(rc, log):
+                    fail(
+                        "LOCKED",
+                        tail(log),
+                        lock=lock,
+                        unrestored=False,
+                        **place_facts(p),
+                    )
                 if rc:
                     files = out(
                         "git", "diff", "--name-only", "--diff-filter=U", cwd=p["wt"]

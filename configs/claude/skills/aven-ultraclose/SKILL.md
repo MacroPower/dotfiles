@@ -1134,6 +1134,14 @@ can remove its message.
 Each landing of a run with a health command runs that command before the
 merge, and again after a failed check or a failed commit.
 
+Other processes run git in the main checkout during a run, such as this
+session and the agents of other tasks. Each of them holds the lock file of
+the index for a moment. A landing runs a git command again for 10 seconds at
+most while the command fails on the lock file of an index. When the lock
+file stays, the landing ends with `LOCKED`, and its `ACTION` line says how
+to free the lock file before you land again. `LOCKED` does not show that
+the task must change, so do not sync the task.
+
 `ultraclose.py land` sets `GOLANGCI_LINT_CACHE` for the check and for the
 commit, so neither step reads the lint cache that all checkouts share. The
 check gets the directory that the lint cache rule of the Setup section
