@@ -4828,6 +4828,28 @@ in
               autoAllowBashIfSandboxed = true;
               failIfUnavailable = true;
               allowUnsandboxedCommands = false;
+              # Claude Code 2.1.323 and later make the .git/worktrees
+              # directory of a repository read-only to sandboxed commands,
+              # apart from the worktrees of the session itself. git
+              # worktree add, move, and remove then fail, and so does each
+              # workmux command that creates, moves, removes, or rebases a
+              # worktree. These entries run those commands outside the
+              # sandbox, where workmuxWrapped reads the sops secrets as it
+              # does in a terminal. Claude Code still keeps a git worktree
+              # add or move inside the sandbox when its path is absolute,
+              # starts with ~, or has a .. segment. It also keeps a Bash
+              # call inside the sandbox when the call holds a cd, a command
+              # substitution, a subshell, a redirection, or a command that
+              # no entry matches.
+              excludedCommands = [
+                "git worktree *"
+                "workmux add *"
+                "workmux merge *"
+                "workmux rebase *"
+                "workmux remove *"
+                "workmux rename *"
+                "workmux rm *"
+              ];
               # Allow access to the system TLS trust service.
               enableWeakerNetworkIsolation = true;
               network = {

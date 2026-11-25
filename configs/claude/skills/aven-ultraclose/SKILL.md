@@ -37,6 +37,13 @@ filter that narrows the queue, such as `--has-metadata review`.
 `${CLAUDE_SKILL_DIR}/scripts` holds both tools. Run `ultraclose.py` from
 inside the repository.
 
+Start the run in a session that Claude Code does not sandbox, such as a
+session in the terrarium VM. Claude Code 2.1.323 and later make the
+`.git/worktrees` directory of the repository read-only to sandboxed
+commands. In a sandboxed session on macOS, `ultraclose.py` then cannot
+create or remove the worktrees of the tasks, and the agents cannot commit
+in them.
+
 | Tool | Purpose |
 | --- | --- |
 | `ultraclose.py` | Keeps the run state, picks tasks, creates worktrees, and lands tasks. `--help` lists its commands. |

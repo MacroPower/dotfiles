@@ -52,21 +52,30 @@ source files, edit code, or implement tasks yourself.
 
 **Spawning workflow: write ALL files first, THEN spawn ALL agents.**
 
+Run `workmux add`, `workmux merge`, and `workmux remove` as the only
+commands of their Bash call, with no `cd`, `$(...)`, subshell, or
+redirection. The sandbox settings then run them outside the Claude Code
+sandbox. Claude Code 2.1.323 and later make the `.git/worktrees` directory
+read-only inside the sandbox. Shell
+variables do not carry from one Bash call to the next, so pass each prompt
+file by its literal path.
+
+Step 1: write each prompt file (in parallel), and print its path:
+
 ```bash
-# Step 1: Write all prompt files (in parallel)
-tmpfile_a=$(mktemp).md
-cat > "$tmpfile_a" << 'EOF'
+tmpfile=$(mktemp).md
+cat > "$tmpfile" << 'EOF'
 Implement auth module...
 EOF
+echo "$tmpfile"
+```
 
-tmpfile_b=$(mktemp).md
-cat > "$tmpfile_b" << 'EOF'
-Write API tests...
-EOF
+Step 2: after ALL files exist, spawn all agents in one Bash call of their
+own, with the paths that step 1 printed:
 
-# Step 2: Spawn all agents (in parallel, after ALL files exist)
-workmux add auth-module -b -P "$tmpfile_a"
-workmux add api-tests -b -P "$tmpfile_b"
+```bash
+workmux add auth-module -b -P /tmp/tmp.abc123.md
+workmux add api-tests -b -P /tmp/tmp.def456.md
 ```
 
 If `workmux add` reports that it cannot determine the tmux session for window
@@ -201,8 +210,10 @@ rebasing and conflict resolution.
 ```bash
 # Tell agent to commit, rebase, and merge
 workmux send agent-a "/merge"
+```
 
-# Remove a worktree without merging
+```bash
+# Remove a worktree without merging, in a Bash call of its own
 workmux remove agent-a
 ```
 
@@ -244,12 +255,14 @@ loop.
 Spawn multiple agents, then review and merge each one as soon as it finishes:
 
 ```bash
-# 1. Write ALL prompt files first (see "Spawn Agents" above)
-# 2. Spawn agents in background
-workmux add auth-module -b -P "$tmpfile_auth"
-workmux add api-tests -b -P "$tmpfile_tests"
-workmux add docs-update -b -P "$tmpfile_docs"
+# 1. Write ALL prompt files first (see "Spawn Agents")
+# 2. Spawn agents in background, in a Bash call of their own
+workmux add auth-module -b -P /tmp/tmp.abc123.md
+workmux add api-tests -b -P /tmp/tmp.def456.md
+workmux add docs-update -b -P /tmp/tmp.ghi789.md
+```
 
+```bash
 # 3. Confirm they started
 workmux wait auth-module api-tests docs-update --status working --timeout 120
 

@@ -257,6 +257,14 @@ fi
 
 `-b` keeps workmux from switching panes: the dispatcher session stays put.
 
+On macOS, start wm-spawn in a session that Claude Code does not sandbox,
+such as a session in the terrarium VM. `workmux add` does not take a flag
+that names the repository, so the dispatch runs it after a `cd` to the
+target project. Claude Code keeps every Bash call that holds a `cd` inside
+the sandbox. Claude Code 2.1.323 and later make the `.git/worktrees`
+directory of a repository read-only to sandboxed commands. In a sandboxed
+session, `workmux add` then cannot create the worktree.
+
 ## 7. Report
 
 A single line back to the user per task:

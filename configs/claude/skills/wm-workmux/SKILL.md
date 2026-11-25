@@ -246,6 +246,18 @@ differs from the worktree-derived default. Run `workmux` commands from the
 target repository so it creates the worktree from the correct Git repository
 and base branch.
 
+On macOS, start a cross-project `workmux add` in a session that Claude Code
+does not sandbox, such as a session in the terrarium VM. `workmux add` does
+not take a flag that names the repository, so the Bash call runs it after a
+`cd` to the target project. Claude Code keeps every Bash call that holds a
+`cd` inside the sandbox. Claude Code 2.1.323 and later make the
+`.git/worktrees` directory of a repository read-only to sandboxed commands.
+In a sandboxed session, `workmux add` then cannot create the worktree.
+
+The sandbox settings run `workmux add`, `merge`, `remove`, `rm`, `rebase`,
+and `rename` outside the sandbox only when they are the only commands of
+their Bash call, with no `cd`, `$(...)`, subshell, or redirection.
+
 Do NOT research before dispatching. Use context you already have, but
 do not explore or read code just to write the prompt. Worktree agents
 can read files from other projects via absolute paths, so reference
