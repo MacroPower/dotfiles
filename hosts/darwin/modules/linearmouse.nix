@@ -13,8 +13,10 @@ in
     type = lib.types.bool;
     default = false;
     description = ''
-      Install LinearMouse and run it at login via a per-user launchd
-      agent that sidesteps TCC restrictions on osascript-driven login items.
+      Install LinearMouse, run it at login via a per-user launchd agent
+      that sidesteps TCC restrictions on osascript-driven login items, and
+      link configs/linearmouse/linearmouse.json into
+      ~/Library/Application Support/linearmouse/linearmouse.json.
     '';
   };
 
@@ -23,6 +25,14 @@ in
 
     # Disable Sparkle auto-updates (managed by nix-darwin via Homebrew).
     system.defaults.CustomUserPreferences."com.lujjjh.LinearMouse".SUAutomaticallyUpdate = false;
+
+    # LinearMouse reads the config from Application Support before the
+    # deprecated ~/.config/linearmouse path, and it ignores the ~/.config file
+    # when both exist. The link points into the read-only Nix store, so
+    # LinearMouse fails to save a change made in its settings window. Edit
+    # the file in this repository instead.
+    home-manager.users.${config.dotfiles.system.username}.home.file."Library/Application Support/linearmouse/linearmouse.json".source =
+      ../../../configs/linearmouse/linearmouse.json;
 
     # LinearMouse has no plist toggle for launch-at-login (uses SMAppService
     # internally, which only its own UI can flip). The shared loginItems
