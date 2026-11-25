@@ -65,16 +65,43 @@ in
   # inside the guest removes any key that lima-init writes there.
   services.openssh.authorizedKeysFiles = [ "/etc/ssh/lima_authorized_keys.d/%u" ];
 
-  # Docker (rootful + rootless). Rootless uses rootlesskit's pasta
-  # network driver by default; pasta's built-in DNS forwarder
-  # (--dns-forward=10.0.2.3) drops queries under rate (upstream:
-  # containers/podman#21947). Pointing the daemon at a non-loopback IP
-  # other than 10.0.2.3 routes container queries through pasta's
-  # general UDP flow tracker instead of the buggy DNS-forwarder.
-  # Terrarium's nat_prerouting DNATs any non-loopback DNS query to
-  # 127.0.0.1:53 regardless, so the specific IP is cosmetic. Both
-  # daemons get the same setting for symmetry even though rootful
-  # (kernel bridge) does not hit the pasta bug.
+  # Docker (rootful + rootless). Both daemons give their containers
+  # 1.1.1.1 as the DNS server. The rootless daemon runs under
+  # RootlessKit with the pasta network driver, which the user unit
+  # below selects. RootlessKit starts pasta with --dns-forward=10.0.2.3,
+  # so the DNS forwarder of pasta answers queries to 10.0.2.3. Without
+  # the setting, rootless containers send their queries to that address.
+  #
+  # The setting works around drops that the forwarder showed in this VM in
+  # April 2026, with passt 2025_09_19.623dbf6. Repeated nslookup runs
+  # timed out about 37% of the time across fresh containers. Inside one
+  # long-lived container, about 24% of the runs timed out. A packet
+  # capture showed each reply reaching the socket of pasta in the VM. So
+  # pasta lost the replies before it delivered them to the container.
+  #
+  # Queries to other non-loopback addresses take the general UDP path of
+  # pasta. In the same tests, queries to 1.1.1.1 timed out in 0 of 50
+  # runs, and queries to 192.168.5.2 timed out in 1 of 50. The tests
+  # predate passt 2026_07_16.090d739.
+  #
+  # A search of the passt and podman trackers did not find a report of
+  # the forwarder fault. Podman issue 21947 reports failures of all UDP
+  # through pasta, and passt 2023_11_07 fixed the bug behind it, so that
+  # issue does not explain the drops.
+  #
+  # Terrarium redirects the DNS queries that pasta sends from the VM to
+  # its DNS proxy on 127.0.0.1:53 whatever their destination. It also
+  # redirects the queries that the VM forwards from the kernel bridge of
+  # the rootful daemon. So the specific IP is cosmetic.
+  #
+  # The rootful daemon needs the setting for user-defined networks, whose
+  # containers query the embedded DNS server of Docker. Without the
+  # setting, that server sends the queries to the nameserver in
+  # /etc/resolv.conf of the VM. It sends them from the network namespace
+  # of the VM and as root (TransformForIntNS and dialExtDNS in
+  # `daemon/libnetwork` of moby). The nat_output chain of terrarium
+  # accepts the packets of root before its DNS redirect, so those queries
+  # skip the DNS proxy.
   #
   # Rootless dockerd and an embedded containerd run under the lima
   # user's systemd --user manager. No root socket, no docker group.
