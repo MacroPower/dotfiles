@@ -240,6 +240,16 @@ let
       --color-blue: #${colors.base0D};
       --color-purple: #${colors.base0E};
 
+      /* Mermaid diagrams (Obsidian 1.15 and later). The other --mermaid-*
+        colors default to the theme variables in this block. Obsidian draws
+        subgraphs at half opacity in --mermaid-surface-alt, which defaults
+        to base01. Nodes take base02, so they stand out from the subgraphs
+        around them. Borders take base03, so they show against base02.
+        The eighth series color takes base0F instead of Obsidian's pink. */
+      --mermaid-surface: #${colors.base02};
+      --mermaid-border-color: #${colors.base03};
+      --mermaid-color-8: #${colors.base0F};
+
       /* Syntax highlighting */
       --code-normal: #${colors.base05};
       --code-comment: #${colors.base03};
