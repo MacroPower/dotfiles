@@ -70,10 +70,22 @@ let
           "/lib64"
         ];
       };
-      # 'D' in the TUI permanently deletes -- gomi's only built-in
-      # equivalent of `trash empty` short of --prune duration ranges.
+      # gomi -b asks before it restores each file, and prints each path
+      # that it restores to.
+      restore = {
+        confirm = true;
+        verbose = true;
+      };
+      # 'D' in the TUI permanently deletes. Short of --prune duration
+      # ranges, 'D' is gomi's only built-in equivalent of `trash empty`.
       permanent_delete.enable = true;
     };
+    # With 0, gomi lists every file in the trash. The upstream default of
+    # 365 hides older files from gomi -b and from --prune too, so
+    # `gomi --prune 1y` finds nothing and the trash keeps them forever.
+    history.include.within_days = 0;
+    # Without syntax_highlight, the preview of a text file is plain text.
+    ui.preview.syntax_highlight = true;
   };
 
   # Moves a file that stands in the way of a home-manager link to a
