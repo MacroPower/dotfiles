@@ -723,7 +723,7 @@ Pass the `ctx` that `Start` returns to each Dagger call of the step, so that Dag
 
 `EndWithCause` ends the span, and it reads the error of the function through the pointer to the named return value `rerr`. When the error is not nil, `EndWithCause` marks the span as failed. The message of the returned error then holds a `[traceparent:<trace-id>-<span-id>]` marker, which names the span where the error began.
 
-Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0-beta.25 and Go SDK v1.6.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
+Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0-beta.28 and Go SDK v1.7.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
 
 ---
 

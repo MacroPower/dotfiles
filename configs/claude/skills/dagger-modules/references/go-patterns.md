@@ -538,7 +538,7 @@ func (m *MyModule) Build(
 ) *dagger.Container {
 ```
 
-Comments above each const value become descriptions in the API. Enum values are case-sensitive — use UPPER_CASE by convention.
+Comments above each const value become descriptions in the API. Dagger names each value in `SCREAMING_SNAKE_CASE` after its constant, without the name of the enum type. So callers pass `LINUX` for `PlatformLinux`, and the function receives the string of the constant, `"linux"`. Before v1.0.0-beta.26, Dagger splits digits and acronyms of the name into more words, as [API names](architecture.md#api-names) in architecture.md describes.
 
 ---
 
@@ -735,7 +735,7 @@ Pass the `ctx` that `Start` returns to each Dagger call of the step, so that Dag
 
 `EndWithCause` ends the span, and it reads the error of the function through the pointer to the named return value `rerr`. When the error is not nil, `EndWithCause` marks the span as failed. The message of the returned error then holds a `[traceparent:<trace-id>-<span-id>]` marker, which names the span where the error began.
 
-Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0-beta.25 and Go SDK v1.6.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
+Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0-beta.28 and Go SDK v1.7.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
 
 ---
 
@@ -756,7 +756,7 @@ func (m *MyModule) Build(
 ) *dagger.Container {
 ```
 
-Write the description of a module in the comment before the `package` clause. Dagger publishes that comment for a module on the Go runtime, and Go SDK v1.6.0 publishes no description for a module with a generated entrypoint. The first comment block becomes the short description, and the blocks after it become the extended documentation:
+Write the description of a module in the comment before the `package` clause. Dagger publishes that comment for a module on the Go runtime, and Dagger v1.0.0-beta.28 publishes no description for a module with a generated entrypoint. The first comment block becomes the short description, and the blocks after it become the extended documentation:
 
 ```go
 // A simple example module to say hello.

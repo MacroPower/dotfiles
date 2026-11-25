@@ -166,7 +166,7 @@ func (m *MyModule) FreshBuild(ctx context.Context, src *dagger.Directory) *dagge
 
 ### Backwards compatibility (pre-v0.19.4)
 
-Modules whose `engineVersion` is lower than v0.19.4 default to `"session"` caching for all functions. To keep that default, add a flag to the module config before a manual edit or a generation raises the `engineVersion` to v0.19.4 or a later version. Neither the Dagger v1.0.0-beta.25 CLI nor Go SDK v1.6.0 adds the flag. [dagger-module.toml](#dagger-moduletoml) covers how to raise the `engineVersion` and when generation raises it. The `dagger-module.toml` of a module on the Go runtime holds the flag in this form, and a 0.x `dagger.json` holds it as `"disableDefaultFunctionCaching": true`:
+Modules whose `engineVersion` is lower than v0.19.4 default to `"session"` caching for all functions. To keep that default, add a flag to the module config before a manual edit or a generation raises the `engineVersion` to v0.19.4 or a later version. Neither the Dagger v1.0.0-beta.28 CLI nor Go SDK v1.7.0 adds the flag. [dagger-module.toml](#dagger-moduletoml) covers how to raise the `engineVersion` and when generation raises it. The `dagger-module.toml` of a module on the Go runtime holds the flag in this form, and a 0.x `dagger.json` holds it as `"disableDefaultFunctionCaching": true`:
 
 ```toml
 disableDefaultFunctionCaching = true
@@ -174,7 +174,7 @@ disableDefaultFunctionCaching = true
 
 The flag preserves the session default. After you review the caching of each function and add the `// +cache` annotations that the functions need, remove the flag to opt in to the 7-day default TTL.
 
-Do not add the flag to the manifest of a module with a generated entrypoint. Such a manifest declares no `engineVersion`, and Go SDK v1.6.0 refuses to generate a module whose entrypoint manifest holds the flag.
+Do not add the flag to the manifest of a module with a generated entrypoint. Such a manifest declares no `engineVersion`, and Go SDK v1.7.0 refuses to generate a module whose entrypoint manifest holds the flag.
 
 ---
 
@@ -708,7 +708,7 @@ dagger lock update                              # refresh the pins in dagger.loc
 
 ## LLM Integration
 
-The `LLM` type holds one conversation with a large language model. To use the model, queue prompts, give the model tools, and run it until it ends its turn. Dagger v1.0.0-beta.25 marks the LLM API as experimental, and it does not declare an `Env` type. [Removed API](#removed-api) gives the replacement of each `Env` call.
+The `LLM` type holds one conversation with a large language model. To use the model, queue prompts, give the model tools, and run it until it ends its turn. Dagger v1.0.0-beta.28 marks the LLM API as experimental, and it does not declare an `Env` type. [Removed API](#removed-api) gives the replacement of each `Env` call.
 
 ### Conversation
 
@@ -729,7 +729,7 @@ Follow these rules in each conversation:
 
 - Call `Loop()` before you read a reply. For a conversation that the model never answered, `LastReply(ctx)` returns the text `(no reply)`.
 - Build the prompt text in Go. Dagger sends the text unchanged and does not replace a `$name` in it.
-- Name the model with `core.NewLLM(dagger.LLMOpts{Model: "claude-sonnet-4-5"})` or with `WithModel`. Without a name, the conversation takes the default model that the user configured.
+- Name the model with `core.NewLLM(dagger.LLMOpts{Model: "claude-sonnet-4-6"})` or with `WithModel`. Without a name, the conversation takes the default model that the user configured.
 - Cap the loop with `Loop(dagger.LLMLoopOpts{MaxSteps: 20})`. The loop fails when the model has not ended its turn after that number of steps.
 - Do not write a retry loop for rate limits. Dagger retries a request that the provider rejects for a rate limit, with exponential backoff.
 
@@ -757,7 +757,7 @@ func (m *MyModule) GoProgram(assignment string, ws *dagger.Workspace) *dagger.Fi
 
 `Except` lists the API names of the functions that do not become tools. Here it holds `goProgram`, the API name of `GoProgram`, so that the model cannot start the loop again. [LLM Agents](cookbook.md#llm-agents) in cookbook.md shows the `Read`, `Write`, and `Build` functions that become the tools of this example.
 
-Only modules on the Go runtime can bind their own functions. Go SDK v1.6.0 runs each function of a module with a generated entrypoint in a process of its own. Dagger v1.0.0-beta.25 does not give that process a current function call, so `core.CurrentNode()` fails there with `no current function call`. [Layout settings](#layout-settings) covers how to create a module on the Go runtime. `WithMCPServer` gives the model tools in each layout.
+Only modules on the Go runtime can bind their own functions. Go SDK v1.7.0 runs each function of a module with a generated entrypoint in a process of its own. Dagger v1.0.0-beta.28 does not give that process a current function call, so `core.CurrentNode()` fails there with `no current function call`. [Layout settings](#layout-settings) covers how to create a module on the Go runtime. `WithMCPServer` gives the model tools in each layout.
 
 A module on the Go runtime that binds its own functions must also declare an `engineVersion` of a 1.0 beta or a later version. Dagger serves `CurrentNode` and `WithTools` only to a module that it loads at such a version, as [LLM API methods](#llm-api-methods) describes. So the generated bindings of a module at a 0.x `engineVersion` do not declare `dag.CurrentNode()` or `WithTools`. In such a module, raise the field as [dagger-module.toml](#dagger-moduletoml) describes before you bind the functions of the module.
 
@@ -796,7 +796,7 @@ This table lists the methods that most functions need. The generated bindings of
 | Method | Description |
 | --- | --- |
 | `core.NewLLM()` | Start a conversation. `dagger.LLMOpts{Model: "..."}` names the model |
-| `.WithModel(model)` | Change the model for the rest of the conversation, such as `"claude-sonnet-4-5"` or `"gpt-5.4"` |
+| `.WithModel(model)` | Change the model for the rest of the conversation, such as `"claude-sonnet-4-6"` or `"gpt-5.4"` |
 | `.WithSystemPrompt(text)` | Add a system prompt |
 | `.WithPrompt(text)` | Queue a user prompt |
 | `.WithPromptFile(file)` | Queue the contents of a `*dagger.File` as a user prompt |
@@ -815,7 +815,7 @@ This table lists the methods that most functions need. The generated bindings of
 
 Dagger serves `WithTools`, `WithWorkspace`, `Workspace`, `Transcript`, `Messages`, `CurrentNode`, `Directory.AsWorkspace`, and the options of `Loop` only to a module that it loads at a 1.0 beta or a later version. Modules with a lower `engineVersion`, such as the `dagger.json` modules of a 0.x project, give the model tools only through `WithMCPServer`.
 
-To make these calls in a module at a 0.x `engineVersion`, raise the field as [dagger-module.toml](#dagger-moduletoml) describes. Before the raise, make each check function of the module return only `error`. A module that Dagger loads at a 1.0 beta or a later version fails to load when one of its check functions returns a value, as [Check functions](#check-functions) describes. The raise also removes the API that Dagger serves only before 1.0, such as `Workspace.Path` and the `MaxAPICalls` option of `LLMOpts`. So fix each call that the bindings of the new version do not declare.
+To make these calls in a module at a 0.x `engineVersion`, raise the field as [dagger-module.toml](#dagger-moduletoml) describes. Before the raise, make each check function of the module return only `error`. A module that Dagger loads at a 1.0 beta or a later version fails to load when one of its check functions returns a value, as [Check functions](#check-functions) describes. The raise also removes the API that Dagger serves only before 1.0, such as `Workspace.Path` and the `MaxAPICalls` option of `LLMOpts`. So fix each call that the bindings of the new version do not declare. A raise to v1.0.0-beta.26 or a later version also renames parts of the API of the module and of the core API, as [API names](#api-names) describes.
 
 ### MCP integration
 
@@ -847,11 +847,11 @@ To expose a module as an MCP server to a tool such as Claude Desktop, Cursor, or
 dagger -m github.com/user/module mcp
 ```
 
-The command skips each module whose constructor requires an argument other than a `*dagger.Workspace`. `dagger --help` does not list the command, and Dagger v1.0.0-beta.25 marks it as experimental.
+The command skips each module whose constructor requires an argument other than a `*dagger.Workspace`. `dagger --help` does not list the command, and Dagger v1.0.0-beta.28 marks it as experimental.
 
 ### Removed API
 
-Examples for Dagger 0.x make the calls of this table. Dagger v1.0.0-beta.25 does not serve them to a module of any `engineVersion`, so a module that makes one of them fails to compile.
+Examples for Dagger 0.x make the calls of this table. Dagger v1.0.0-beta.28 does not serve them to a module of any `engineVersion`, so a module that makes one of them fails to compile.
 
 Dagger serves the replacements `WithTools`, `WithWorkspace`, `Workspace()`, `Transcript`, and `Messages` only to a module that it loads at a 1.0 beta or a later version. In a module at a 0.x `engineVersion`, replace the removed calls with `LastReply`, `WithMCPServer`, and prompt text that you build in Go. To make the other replacements, raise the `engineVersion` of the module first. [LLM API methods](#llm-api-methods) lists the changes that the raise needs.
 
@@ -1043,7 +1043,7 @@ Even if unnecessary CI jobs trigger in a monorepo, Dagger's layer cache means mo
 
 ## Publishing & Versioning
 
-1. **Describe the module** in the comment that opens `main.go`, above the `package` clause. Dagger publishes the comment as the description of a module on the Go runtime, as in this example. Go SDK v1.6.0 publishes no description for a module with a generated entrypoint.
+1. **Describe the module** in the comment that opens `main.go`, above the `package` clause. Dagger publishes the comment as the description of a module on the Go runtime, as in this example. Dagger v1.0.0-beta.28 publishes no description for a module with a generated entrypoint.
    ```go
    // Build and test Go applications
 
@@ -1102,11 +1102,11 @@ Write your pipeline logic in Dagger Functions, not in CI YAML. The CI config sho
 
 ### dagger-module.toml
 
-`dagger-module.toml` is the manifest of one module. `dagger module init` creates it, and Go SDK v1.6.0 writes one of two manifests. The manifest of a module with a generated entrypoint holds an `[entrypoint]` table. The manifest of a module on the Go runtime holds a `[runtime]` table. [Module Layouts](../SKILL.md#module-layouts) in SKILL.md lists what else differs between the two layouts.
+`dagger-module.toml` is the manifest of one module. `dagger module init` creates it, and Go SDK v1.7.0 writes one of two manifests. The manifest of a module with a generated entrypoint holds an `[entrypoint]` table. The manifest of a module on the Go runtime holds a `[runtime]` table. [Module Layouts](../SKILL.md#module-layouts) in SKILL.md lists what else differs between the two layouts.
 
 #### Generated entrypoint
 
-A module that `dagger module init go` creates loads through an entrypoint that the SDK generates in `internal/dagger/entrypoint/`. Go SDK v1.6.0 writes this manifest for such a module:
+A module that `dagger module init go` creates loads through an entrypoint that the SDK generates in `internal/dagger/entrypoint/`. Go SDK v1.7.0 writes this manifest for such a module:
 
 ```toml
 name = "my-module"
@@ -1115,14 +1115,32 @@ include = []
 [entrypoint]
 kind = "dang"
 source = "./internal/dagger/entrypoint"
+
+[[dependencies]]
+name = "go"
+source = "github.com/dagger/go@79a92beb4df0898400ef7f7a632009035290383b"
 ```
 
 At each generation, the SDK writes the whole manifest again from the name of the module and its entrypoint. So do not edit the manifest of a module with a generated entrypoint. These keys do not work there as they do in the manifest of a module on the Go runtime:
 
-- `engineVersion`: the manifest declares none. Dagger v1.0.0-beta.25 ignores the field there and loads the module at the version of the engine. The SDK removes the field when it generates the module again.
-- `disableDefaultFunctionCaching`: Go SDK v1.6.0 refuses to generate a module whose manifest holds the flag, and the error says that `dagger-module.toml has settings a Dang entrypoint cannot carry`. Dagger v1.0.0-beta.25 ignores the flag in that manifest, so each function without a `+cache` annotation takes the 7-day default.
+- `engineVersion`: the manifest declares none. Dagger v1.0.0-beta.28 ignores the field there and reads the version of the module from `dang.toml`, as [Entrypoint version](#entrypoint-version) describes. The SDK removes the field when it generates the module again.
+- `disableDefaultFunctionCaching`: Go SDK v1.7.0 refuses to generate a module whose manifest holds the flag, and the error says that `dagger-module.toml has settings a Dang entrypoint cannot carry`. Dagger v1.0.0-beta.28 ignores the flag in that manifest. The version in `dang.toml` sets the caching default, so at the version that the SDK writes, each function without a `+cache` annotation takes the 7-day default.
 - `include`: the SDK writes the list, and the next `dagger generate` replaces a manual edit. [File/directory filters](#filedirectory-filters) covers the files that such a module loads.
-- `[[dependencies]]`: the manifest lists no dependency that `dagger module client add` records. The SDK generates a client package for each one, and [Module Dependencies](#module-dependencies) covers those packages.
+- `[[dependencies]]`: the SDK lists the `go` module, `github.com/dagger/go`, which builds the module. The manifest lists no dependency that `dagger module client add` records. The SDK generates a client package for each one, and [Module Dependencies](#module-dependencies) covers those packages.
+
+#### Entrypoint version
+
+Dagger loads a module with a generated entrypoint at the version that `internal/dagger/entrypoint/dang.toml` declares. At each generation, Go SDK v1.7.0 writes the release that it targets there:
+
+```toml
+dang = "2.1"
+
+[imports]
+  [imports.Dagger]
+    dagger = "v1.0.0-beta.27"
+```
+
+When the file does not declare a `dagger` version, Dagger v1.0.0-beta.28 loads the module at v1.0.0-beta.25. The module then gets the API and the [API names](#api-names) of that release. Commit the file with the other generated code, and do not list it in `.gitignore`, because Dagger loads a local module without its ignored files.
 
 #### Go runtime
 
@@ -1142,23 +1160,44 @@ source = "github.com/user/golang@v1.0.0"
 
 Each time the SDK generates a module on the Go runtime, it rewrites the `[[dependencies]]` entries, and it keeps the version that `engineVersion` declares. To change the `engineVersion`, edit the field, and then run `dagger generate -y` to generate the bindings for that version.
 
-Modules whose `engineVersion` is lower than v0.19.4 default to `"session"` caching. To keep that default, add `disableDefaultFunctionCaching = true` to the manifest before a manual edit or a generation raises the field to v0.19.4 or a later version. Neither the Dagger v1.0.0-beta.25 CLI nor Go SDK v1.6.0 adds the flag. Without the flag, each function without a `+cache` annotation takes the 7-day default. [Backwards compatibility (pre-v0.19.4)](#backwards-compatibility-pre-v0194) covers the flag.
+Modules whose `engineVersion` is lower than v0.19.4 default to `"session"` caching. To keep that default, add `disableDefaultFunctionCaching = true` to the manifest before a manual edit or a generation raises the field to v0.19.4 or a later version. Neither the Dagger v1.0.0-beta.28 CLI nor Go SDK v1.7.0 adds the flag. Without the flag, each function without a `+cache` annotation takes the 7-day default. [Backwards compatibility (pre-v0.19.4)](#backwards-compatibility-pre-v0194) covers the flag.
 
-In the manifest of a module on the Go runtime, which holds a `[runtime]` table, Go SDK v1.6.0 writes the field in these cases:
+In the manifest of a module on the Go runtime, which holds a `[runtime]` table, Go SDK v1.7.0 writes the field in these cases:
 
-- New manifests get the Dagger release that the SDK targets, which is v1.0.0-beta.25.
+- New manifests get the Dagger release that the SDK targets, which is v1.0.0-beta.27.
 - Existing manifests that declare no `engineVersion` get the version of the running engine.
 - Existing manifests that declare `latest` or `current` get the version of the running engine.
 
 Dagger loads a module whose `engineVersion` is `latest` at the version of the running engine. So after the SDK generates such a module, the module stays at the version that the SDK wrote, and it stops following the engine. The SDK also adds a missing `v` prefix to a version, and it writes v0.11.9 in place of any other value that is not a version. These two rewrites write the version at which Dagger already loads the module.
 
-Dagger loads a module on the Go runtime at v0.9.9 when its manifest declares no `engineVersion`, and at v0.11.9 when the manifest declares `current`. So when the SDK generates such a module, it raises the field to the version of the running engine, such as v1.0.0-beta.25. Before you generate such a module, add `disableDefaultFunctionCaching = true` to keep the session caching default. Also make each check function return only `error`. A module that Dagger loads at a 1.0 beta or a later version fails to load when one of its check functions returns a value. [Check functions](#check-functions) covers the rule.
+Dagger loads a module on the Go runtime at v0.9.9 when its manifest declares no `engineVersion`, and at v0.11.9 when the manifest declares `current`. So when the SDK generates such a module, it raises the field to the version of the running engine, such as v1.0.0-beta.28. Before you generate such a module, add `disableDefaultFunctionCaching = true` to keep the session caching default. Also make each check function return only `error`. A module that Dagger loads at a 1.0 beta or a later version fails to load when one of its check functions returns a value. [Check functions](#check-functions) covers the rule.
+
+A raise of the field to v1.0.0-beta.26 or a later version also changes the API names of the module, as [API names](#api-names) describes.
 
 The `dagger.json` of a 0.x module holds the fields of the Go runtime example as JSON, with the `runtime` table under the name `sdk`. The `dagger.json` of a 0.x project also lists its `toolchains`.
 
+#### API names
+
+The version at which Dagger loads a module sets the rules that name its functions, arguments, types, and enum values. Modules at v1.0.0-beta.26 or a later version get GraphQL-style names, and modules at an earlier version keep the legacy names. Go SDK v1.7.0 writes v1.0.0-beta.27 for each new module of either layout, so each new module gets GraphQL-style names. The `dagger.json` modules of a 0.x project keep the legacy names until their `engineVersion` rises. This table gives the names that `dagger call` takes for two functions:
+
+| Go method | Legacy name | GraphQL-style name |
+| --- | --- | --- |
+| `E2ETest` | `e2-etest` | `e2e-test` |
+| `GetHTTPURL` | `get-httpurl` | `get-http-url` |
+
+At every version, Dagger names each enum value of a module in `SCREAMING_SNAKE_CASE` after its Go constant, without the name of the enum type. So the value of `PlatformLinux Platform = "linux"` is `LINUX`, and the function receives the string `"linux"`. The version sets how Dagger splits the name into words. At v1.0.0-beta.26 or a later version, digits and known terms keep their words, as in `ARM64`, `GITHUB`, and `E2E_TEST`. The legacy rules split them, as in `ARM_64`, `GIT_HUB`, and `E_2_E_TEST`.
+
+When the version of a module rises from a release before v1.0.0-beta.26 to that release or a later one, the API of the module takes the new names. Update each caller of a renamed function or enum value, such as a GraphQL query or a module that depends on the module. `dagger call` still accepts the legacy spelling of an enum value, but update each `dagger call` of a renamed function, such as one in CI. The rise also changes the core API that the module sees:
+
+- A few Go identifiers of the generated bindings change, such as `Sha` to `SHA`, `ShortSha` to `ShortSHA`, `Sdks` to `SDKs`, and `SshfsVolume` to `SSHFSVolume`. Fix each call of an old name.
+- The enum values of the core API take `SCREAMING_SNAKE_CASE`, such as `PER_SESSION` for `FunctionCachePolicyPerSession`. Some enum constants change their Go names, such as `ImageMediaTypesOcimediaTypes` to `ImageMediaTypesOci`.
+- The experimental `Query.identifier`, `Query.formatIdentifiers`, and `Query.namingDictionary` give way to `Query.naming(version:)`.
+
+At each version, Dagger gives a module function whose name is `load<X>FromID` the API name `load<X>FromId`.
+
 #### Layout settings
 
-The settings of the Go SDK select the layout of a module, and they go in a `settings` table of `dagger.toml`. An existing module keeps its layout when these settings are unset. This table gives the effect of each value in Go SDK v1.6.0:
+The settings of the Go SDK select the layout of a module, and they go in a `settings` table of `dagger.toml`. An existing module keeps its layout when these settings are unset. This table gives the effect of each value in Go SDK v1.7.0:
 
 | Setting | Unset | `true` | `false` |
 | --- | --- | --- | --- |
@@ -1177,9 +1216,9 @@ unifiedClients = true
 globalClient = true
 ```
 
-Before you move a module, keep the caching that its functions need. A module with a generated entrypoint declares no `engineVersion`, so each function without a `+cache` annotation takes the 7-day default. Go SDK v1.6.0 also refuses to generate the module while its manifest holds `disableDefaultFunctionCaching`. So when the module keeps the session default through that flag or through an `engineVersion` lower than v0.19.4, review the caching of each function, as [Backwards compatibility (pre-v0.19.4)](#backwards-compatibility-pre-v0194) describes. Add `// +cache="session"` to each function that needs the session default, and remove the flag from `dagger-module.toml`.
+Before you move a module, keep the caching that its functions need. A module with a generated entrypoint loads at the version that its `dang.toml` declares. That version is v0.19.4 or later, so each function without a `+cache` annotation takes the 7-day default. Go SDK v1.7.0 also refuses to generate the module while its manifest holds `disableDefaultFunctionCaching`. So when the module keeps the session default through that flag or through an `engineVersion` lower than v0.19.4, review the caching of each function, as [Backwards compatibility (pre-v0.19.4)](#backwards-compatibility-pre-v0194) describes. Add `// +cache="session"` to each function that needs the session default, and remove the flag from `dagger-module.toml`.
 
-Before you move a module, also make each check function return only `error`. Dagger loads a module with a generated entrypoint at the version of the engine, such as v1.0.0-beta.25. So when one of its check functions returns a value, such as a `*dagger.Container`, Dagger fails to load the moved module with `check <Object>.<function> must return Void`. [Check functions](#check-functions) covers the rule.
+Before you move a module, also make each check function return only `error`. Dagger loads a module with a generated entrypoint at the version that its `dang.toml` declares, and Go SDK v1.7.0 writes v1.0.0-beta.27 there. So when one of its check functions returns a value, such as a `*dagger.Container`, Dagger fails to load the moved module with `check <Object>.<function> must return Void`. [Check functions](#check-functions) covers the rule. When the `engineVersion` of the module is earlier than v1.0.0-beta.26, the move also changes its API names, as [API names](#api-names) describes.
 
 Then run `dagger generate -y`. The SDK does not move a module back to the Go runtime. It marks the `dag` that it generates as deprecated, and that `dag` also reaches each dependency, as in `dag.MyDep()`. In new code, call the core constructors.
 
@@ -1193,7 +1232,7 @@ The command records the setting under `[sdks.go.scopes."<path>".settings]` in `d
 
 To set `dangEntrypoint = false` for every Go module of the workspace, put the key under `[modules.<sdk>.settings]`, where `<sdk>` is the module that the `module` key of `[sdks.go]` names. That module is `go-sdk` after `dagger module install dagger.io/sdk/go`, and `dagger-go-sdk` after `dagger workspace migrate`. The SDK then refuses to generate each module of the workspace that already loads through a generated entrypoint. The settings table of a scope overrides `[modules.<sdk>.settings]`. So to keep such a module, set `dangEntrypoint = true` in the settings table of its scope.
 
-Dagger v1.0.0-beta.25 rejects the key outside a `settings` table, such as directly under `[sdks.go]` or in the scope table itself. Dagger then fails to load the workspace, and the error names the key, such as `unknown field sdks.go.dangEntrypoint`.
+Dagger v1.0.0-beta.28 rejects the key outside a `settings` table, such as directly under `[sdks.go]` or in the scope table itself. Dagger then fails to load the workspace, and the error names the key, such as `unknown field sdks.go.dangEntrypoint`.
 
 ### dagger.toml
 
@@ -1243,8 +1282,8 @@ A module with a generated entrypoint takes no such list, because the SDK writes 
 
 The `go` line in the `go.mod` of a module names the earliest Go version that builds the module. In a new module, the layout sets that line, because the layout sets which program creates the `go.mod`:
 
-- **Generated entrypoint**: Go SDK v1.6.0 creates the file, and it writes `go 1.27`.
-- **Go runtime**: the Go codegen of the engine creates the file, and it writes the version of the Go release that built the engine. For Dagger v1.0.0-beta.25, the line is `go 1.27.3`.
+- **Generated entrypoint**: Go SDK v1.7.0 creates the file, and it writes `go 1.27`.
+- **Go runtime**: the Go codegen of the engine creates the file. It writes the minor version of the Go release that built the engine, at patch 0. For Dagger v1.0.0-beta.28, the line is `go 1.27.0`.
 
 On the host, a `go` command of an earlier release, such as Go 1.26.1, does not build the module with its own toolchain. It downloads a toolchain of the version that the `go` line names, and it runs that toolchain. `GOTOOLCHAIN=auto`, which the Go distribution sets by default, allows the download. With `GOTOOLCHAIN=local`, the command fails with an error such as `go.mod requires go >= 1.27 (running go 1.26.1; GOTOOLCHAIN=local)`.
 
@@ -1252,7 +1291,7 @@ Neither the SDK nor the engine writes those versions to an existing `go.mod`. So
 
 ### Go workspaces
 
-Go SDK v1.6.0 does not add a module of either layout to a `go.work` file above the module directory, such as a `go.work` file at the repository root. So when the repository has a `go.work` file, add each new module to it. Run `go work use` from the directory of the `go.work` file, and pass the directory of the module:
+Go SDK v1.7.0 does not add a module of either layout to a `go.work` file above the module directory, such as a `go.work` file at the repository root. So when the repository has a `go.work` file, add each new module to it. Run `go work use` from the directory of the `go.work` file, and pass the directory of the module:
 
 ```shell
 go work use .dagger/modules/my-module
