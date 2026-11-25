@@ -76,7 +76,7 @@ tasks:
       - cmd: 'nh os switch . -H "{{.NIXOS_HOST}}"'
         platforms: [linux]
         if: "[ -f /etc/NIXOS ]"
-      - cmd: 'nh home switch . -H "{{.USER}}@{{.HOST}}"'
+      - cmd: 'nh home switch . -c "{{.USER}}@{{.HOST}}"'
         platforms: [linux]
         if: "[ ! -f /etc/NIXOS ]"
 
