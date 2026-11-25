@@ -166,10 +166,11 @@ in
 
     fzf = {
       enable = true;
-      # Atuin owns Ctrl-R: its fish integration is sourced after fzf's and
-      # atuin.flags keeps it bound there. Drop fzf's redundant Ctrl-R history
-      # widget so the two stop fighting over the binding (fzf keeps Ctrl-T and
-      # Alt-C). Also silences home-manager's new Ctrl-R conflict warning.
+      # Atuin owns Ctrl-R. Its bind_ctrl_r setting defaults to true, and
+      # home-manager sources its fish init after fzf's. Drop fzf's redundant
+      # Ctrl-R history widget so the two stop fighting over the binding (fzf
+      # keeps Ctrl-T and Alt-C). The empty command also silences
+      # home-manager's Ctrl-R conflict warning.
       historyWidget.command = "";
     };
 
@@ -229,6 +230,9 @@ in
     atuin = {
       enable = true;
       daemon.enable = true;
+      # Keep this flag out of settings. home-manager runs `atuin init fish`
+      # in a build sandbox that does not hold config.toml, so
+      # bind_up_arrow = false in settings has no effect on fish.
       flags = [ "--disable-up-arrow" ];
       settings = {
         update_check = false;
