@@ -34,7 +34,11 @@ let
     )
   );
 
-  # Override-only; unset keys take gomi's upstream defaults
+  # gomi writes its upstream defaults only when no config file exists.
+  # When the file exists, gomi reads it into an empty config. So each key
+  # that this file leaves out takes the zero value of its type, such as
+  # false or an empty list. Set every key whose zero value differs from
+  # the behavior you want
   # (https://github.com/babarot/gomi/blob/main/README.md#configuration).
   gomiConfig = (pkgs.formats.yaml { }).generate "gomi-config.yaml" {
     core = {
@@ -45,6 +49,26 @@ let
         # only to the legacy strategy, so it stays unset.
         strategy = if pkgs.stdenv.hostPlatform.isDarwin then "auto" else "xdg";
         home_fallback = config.dotfiles.gomi.homeFallback;
+        # gomi refuses to trash each of these paths and everything under
+        # it, but / matches only itself. Without this list, gomi refuses
+        # only /, ., .., and //. The list copies the upstream default of
+        # gomi 1.10.1. gomi expands $HOME and $XDG_DATA_HOME when it runs.
+        forbidden_paths = [
+          "$HOME/.local/share/Trash"
+          "$HOME/.trash"
+          "$XDG_DATA_HOME/Trash"
+          "/tmp/Trash"
+          "/var/tmp/Trash"
+          "$HOME/.gomi"
+          "/"
+          "/etc"
+          "/usr"
+          "/var"
+          "/bin"
+          "/sbin"
+          "/lib"
+          "/lib64"
+        ];
       };
       # 'D' in the TUI permanently deletes -- gomi's only built-in
       # equivalent of `trash empty` short of --prune duration ranges.
