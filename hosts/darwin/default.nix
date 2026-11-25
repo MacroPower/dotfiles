@@ -159,6 +159,12 @@
         NewWindowTarget = "Home";
       };
 
+      # Don't create .DS_Store files on network or USB volumes
+      desktopservices = {
+        DSDontWriteNetworkStores = true;
+        DSDontWriteUSBStores = true;
+      };
+
       trackpad = {
         # Two-finger tap/click for right-click
         TrackpadRightClick = true;
@@ -311,11 +317,6 @@
       };
 
       CustomUserPreferences = {
-        # Don't create .DS_Store files on network or USB volumes
-        "com.apple.desktopservices" = {
-          DSDontWriteNetworkStores = true;
-          DSDontWriteUSBStores = true;
-        };
         # System accent and text-selection highlight color: purple
         NSGlobalDomain = {
           AppleAccentColor = 5;
