@@ -73,6 +73,8 @@ in
       navigate = true;
       light = false;
       line-numbers = true;
+      line-numbers-left-style = "line";
+      line-numbers-right-style = "line";
     };
   };
 }
