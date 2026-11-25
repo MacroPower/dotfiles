@@ -290,7 +290,28 @@ in
         # `systemd.user` guards below keep a missing mount from hanging
         # every shell.
         key_path = atuinKeyPath;
-      };
+      }
+      //
+        lib.optionalAttrs
+          (
+            !builtins.elem config.dotfiles.hostname [
+              "terrarium"
+              "linux"
+            ]
+          )
+          {
+            # Search through the daemon's in-memory index, which ranks
+            # results by frequency and recency scores. The fuzzy syntax of
+            # this mode does not support the `|` (OR) operator. When the
+            # client cannot reach the daemon, it falls back to plain fuzzy
+            # search and shows a warning on every search. Terrarium and the
+            # dev container ("linux") keep plain fuzzy search because their
+            # daemon does not always run. The `systemd.user` guards below
+            # keep the terrarium daemon down whenever the host key mount is
+            # missing. The published dev shell image has no systemd and does
+            # not start a daemon.
+            search_mode = "daemon-fuzzy";
+          };
     };
 
     jq.enable = true;
