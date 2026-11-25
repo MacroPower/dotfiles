@@ -32,7 +32,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use harper_core::Token;
+use harper_core::{Span, Token, TokenKind};
 use pulldown_cmark::{Event, LinkType, MetadataBlockKind, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 
@@ -90,7 +90,9 @@ pub fn front_matter_only(text: &str, front_matter: bool) -> Cow<'_, str> {
 }
 
 /// The markdown parser of harper-core, which reads front matter as
-/// [`front_matter_only`] describes.
+/// [`front_matter_only`] describes. It also reads the text of a
+/// definition in a tight definition list, which the parser of
+/// harper-core skips, as [`definition_tokens`] describes.
 pub struct HarperMarkdown {
     /// Whether a metadata block that opens the text is front matter, as
     /// [`Region::front_matter`] holds.
@@ -99,12 +101,93 @@ pub struct HarperMarkdown {
 
 impl harper_core::parsers::Parser for HarperMarkdown {
     fn parse(&self, source: &[char]) -> Vec<Token> {
-        let parser = harper_core::parsers::Markdown::default();
-        match front_matter_only(&source.iter().collect::<String>(), self.front_matter) {
-            Cow::Borrowed(_) => parser.parse(source),
-            Cow::Owned(text) => parser.parse(&text.chars().collect::<Vec<_>>()),
+        let source: String = source.iter().collect();
+        let text = front_matter_only(&source, self.front_matter);
+        let chars: Vec<char> = text.chars().collect();
+        let tokens = harper_core::parsers::Markdown::default().parse(&chars);
+        let mut extra = definition_tokens(&text, &chars).into_iter().peekable();
+        if extra.peek().is_none() {
+            return tokens;
+        }
+        // Each token of a definition goes before the first token of
+        // harper-core that does not start before it. The tokens of
+        // harper-core keep their order.
+        let mut merged = Vec::with_capacity(tokens.len() + extra.len());
+        for token in tokens {
+            while let Some(next) = extra.next_if(|e| e.span.start <= token.span.start) {
+                merged.push(next);
+            }
+            merged.push(token);
+        }
+        let tail = extra.len();
+        merged.extend(extra);
+        // harper-core drops the break after the last token when the text
+        // does not end with a line ending. The parser drops the break of
+        // a definition that ends such a text in the same way.
+        if tail > 0
+            && !text.ends_with('\n')
+            && merged
+                .last()
+                .is_some_and(|t| t.kind == TokenKind::ParagraphBreak)
+        {
+            merged.pop();
+        }
+        merged
+    }
+}
+
+/// Returns the tokens of the text in `text` that the markdown parser of
+/// harper-core skips. `chars` holds the characters of `text`.
+///
+/// The parser of harper-core reads only the text of a paragraph, a
+/// heading, a list item, a table cell, a link, or emphasis.
+/// pulldown-cmark does not wrap a definition of a tight definition list
+/// in a paragraph. So harper-core reads the text of such a definition
+/// only inside a link or emphasis. This function reads the rest of that
+/// text as harper-core reads a paragraph. It ends each such definition
+/// with a paragraph break, as harper-core ends a paragraph.
+fn definition_tokens(text: &str, chars: &[char]) -> Vec<Token> {
+    // The index of the character at each byte of the text.
+    let mut char_at = vec![0; text.len() + 1];
+    for (i, (byte, c)) in text.char_indices().enumerate() {
+        char_at[byte..byte + c.len_utf8()].fill(i);
+    }
+    char_at[text.len()] = chars.len();
+
+    let mut tokens = Vec::new();
+    // Whether each open tag is a definition, innermost last.
+    let mut open: Vec<bool> = Vec::new();
+    // Whether the innermost open definition holds text that this
+    // function read.
+    let mut read = false;
+    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                open.push(matches!(tag, Tag::DefinitionListDefinition));
+            }
+            Event::End(end) => {
+                open.pop();
+                if end == TagEnd::DefinitionListDefinition && std::mem::take(&mut read) {
+                    let end = char_at[range.start + text[range].trim_end().len()];
+                    tokens.push(Token::new(Span::new(end, end), TokenKind::ParagraphBreak));
+                }
+            }
+            Event::Text(_) if open.last() == Some(&true) => {
+                let start = char_at[range.start];
+                let parsed = harper_core::parsers::Parser::parse(
+                    &harper_core::parsers::PlainEnglish,
+                    &chars[start..char_at[range.end]],
+                );
+                tokens.extend(parsed.into_iter().map(|mut token| {
+                    token.span.push_by(start);
+                    token
+                }));
+                read = true;
+            }
+            _ => {}
         }
     }
+    tokens
 }
 
 /// The kind of a block of the model.
@@ -800,5 +883,47 @@ mod tests {
             got,
             [(BlockKind::Paragraph, 0..1), (BlockKind::Paragraph, 2..3)]
         );
+    }
+
+    #[test]
+    fn harper_definitions() {
+        use harper_core::parsers::Parser as _;
+
+        struct Case {
+            name: &'static str,
+            text: &'static str,
+            want: Vec<&'static str>,
+        }
+        // `|` marks a paragraph break.
+        let cases = [
+            Case {
+                name: "tight list",
+                text: "Term\n: The pod `x` runs.\n: It *stops* now.\n",
+                want: vec!["The", "pod", "runs", "|", "It", "stops", "now", "|"],
+            },
+            Case {
+                name: "no line ending at the end",
+                text: "Term\n: The pod runs.",
+                want: vec!["The", "pod", "runs"],
+            },
+            Case {
+                name: "loose list",
+                text: "Term\n\n: The pod runs.\n",
+                want: vec!["The", "pod", "runs", "|"],
+            },
+        ];
+        for case in cases {
+            let chars: Vec<char> = case.text.chars().collect();
+            let got: Vec<String> = HarperMarkdown { front_matter: true }
+                .parse(&chars)
+                .into_iter()
+                .filter_map(|t| match t.kind {
+                    TokenKind::Word(_) => Some(chars[t.span.start..t.span.end].iter().collect()),
+                    TokenKind::ParagraphBreak => Some("|".to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(got, case.want, "{}", case.name);
+        }
     }
 }

@@ -181,6 +181,25 @@ fn front_matter_comments() {
 }
 
 #[test]
+fn definitions() {
+    // pulldown-cmark wraps a definition of a loose definition list in a
+    // paragraph, but not a definition of a tight one. The Weir rules
+    // read both. A comment line that opens with `: ` under a line of
+    // text is a definition too.
+    let tmp = TempDir::new("definitions");
+    let text = ": It runs the the job.\n";
+    let output = lint(&tmp.write("tight.md", format!("Term\n{text}")));
+    assert_eq!(lines_of(&output, "RepeatedWords"), [2], "tight list");
+    let output = lint(&tmp.write("loose.md", format!("Term\n\n{text}")));
+    assert_eq!(lines_of(&output, "RepeatedWords"), [3], "loose list");
+    let output = lint(&tmp.write(
+        "A.java",
+        format!("/**\n * Runs the job.\n * {text} */\nclass A {{}}\n"),
+    ));
+    assert_eq!(lines_of(&output, "RepeatedWords"), [3], "Javadoc comment");
+}
+
+#[test]
 fn commit() {
     let output = lint_commit("We will add a flag.\n\nPass the host and/or the port.\n");
     assert_eq!(output.status.code(), Some(1));
