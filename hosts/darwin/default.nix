@@ -232,6 +232,8 @@
         AppleSpacesSwitchOnActivate = true;
         # Prefer tabs when opening documents to reduce window clutter
         AppleWindowTabbingMode = "always";
+        # Hide the icons in menu items (macOS 26 and later)
+        NSMenuEnableActionImages = false;
       };
 
       # Save screenshots to ~/Documents/Screenshots as lossless PNG
