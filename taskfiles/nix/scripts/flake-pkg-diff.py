@@ -149,4 +149,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # The stderr of a failed `nix eval` holds the cause, such as the text of
+    # a failed assertion. The traceback of a CalledProcessError does not
+    # print the stderr that `run` captured, so print it here.
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as e:
+        print(f"command failed: {' '.join(e.cmd)}\n{e.stderr.strip()}", file=sys.stderr)
+        sys.exit(1)
