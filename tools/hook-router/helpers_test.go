@@ -103,6 +103,7 @@ func ghAskRules() *cmdrules.Engine {
 		group("codespace", "list", "logs", "view"),
 		group("config", "clear-cache", "get", "list"),
 		group("discussion", "list", "view"),
+		group("event", "listen"),
 		group("extension", "list", "search"),
 		group("gist", "list", "view"),
 		group("gpg-key", "list"),
@@ -123,8 +124,8 @@ func ghAskRules() *cmdrules.Engine {
 			Command: "gh",
 			Except: []string{
 				"alias", "attestation", "cache", "codespace", "config",
-				"discussion", "extension", "gist", "gpg-key", "issue",
-				"label", "org",
+				"discussion", "event", "extension", "gist", "gpg-key",
+				"issue", "label", "org",
 				"pr", "project", "release", "repo", "ruleset", "run",
 				"secret", "ssh-key", "variable", "workflow",
 				"browse", "completion", "licenses", "status",

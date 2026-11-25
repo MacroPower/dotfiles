@@ -3757,6 +3757,10 @@ in
           # to completion. `pr diff` stays here although the MCP serves
           # it, because Claude Code's /code-review reads a pull request
           # with `gh pr diff` and stops when hook-router refuses it.
+          # `event listen` stays here although it creates a subscription
+          # on GitHub, because gh points agents at it in place of
+          # polling, and the subscription expires after 24 hours. The
+          # other event commands manage subscriptions and prompt.
           # Single source of truth for the
           # permission allow entries below. Mirrored by ghAskRules in
           # tools/hook-router/{helpers,cmdrules/cmdrules}_test.go.
@@ -3778,6 +3782,7 @@ in
               "get"
               "list"
             ];
+            event = [ "listen" ];
             extension = [
               "list"
               "search"

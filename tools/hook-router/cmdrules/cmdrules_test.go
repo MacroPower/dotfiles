@@ -1178,6 +1178,7 @@ func ghAskRules() *cmdrules.Engine {
 		group("codespace", "list", "logs", "view"),
 		group("config", "clear-cache", "get", "list"),
 		group("discussion", "list", "view"),
+		group("event", "listen"),
 		group("extension", "list", "search"),
 		group("gist", "list", "view"),
 		group("gpg-key", "list"),
@@ -1198,8 +1199,8 @@ func ghAskRules() *cmdrules.Engine {
 			Command: "gh",
 			Except: []string{
 				"alias", "attestation", "cache", "codespace", "config",
-				"discussion", "extension", "gist", "gpg-key", "issue",
-				"label", "org",
+				"discussion", "event", "extension", "gist", "gpg-key",
+				"issue", "label", "org",
 				"pr", "project", "release", "repo", "ruleset", "run",
 				"secret", "ssh-key", "variable", "workflow",
 				"browse", "completion", "licenses", "status",
@@ -1402,6 +1403,17 @@ func TestCommandRulesCheck_Ask(t *testing.T) {
 		"gh run watch is exempt": {
 			input: "gh run watch 123",
 		},
+		"gh event listen is exempt": {
+			input: "gh event listen --resource https://github.com/o/r/pull/1 --event com.github.pull_request.state.changed.v1",
+		},
+		"gh event subscription create asks": {
+			input: "gh event subscription create --resource https://github.com/o/r/pull/1",
+			want:  ghGroupAskReason,
+		},
+		"gh event subscription list asks (only the first word is exempt)": {
+			input: "gh event subscription list",
+			want:  ghGroupAskReason,
+		},
 		"gh workflow run asks (write redirect denies in prod)": {
 			input: "gh workflow run deploy.yml",
 			want:  ghGroupAskReason,
@@ -1526,6 +1538,9 @@ func TestCommandRulesCheck_Redirect(t *testing.T) {
 		},
 		"gh cache list stays on gh": {
 			input: "gh cache list",
+		},
+		"gh event listen stays on gh (waits for a pull request event)": {
+			input: "gh event listen --resource https://github.com/o/r/pull/1 --event com.github.pull_request.review.submitted.v1 --timeout 30m",
 		},
 		"gh repo view redirects (README is a file read)": {
 			input: "gh repo view owner/repo",
