@@ -232,6 +232,7 @@ in
       flags = [ "--disable-up-arrow" ];
       settings = {
         update_check = false;
+        show_whats_new = false;
         style = "auto";
         keymap_mode = "auto";
 
