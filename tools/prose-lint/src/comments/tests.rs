@@ -1102,6 +1102,14 @@ fn doc_markup() {
     // prose after each of these tags draws findings. The tags in a plain
     // `/* */` comment of c.tsx and c.js stay, so the markup that they
     // hide does not draw a finding.
+    //
+    // In Link.java and link.ts, an inline tag that wraps onto the next
+    // line reads as one code span. The word that it repeats then does
+    // not draw RepeatedWords. In Heading.java, a tag does not wrap out of
+    // a heading or a list item. In Row.java, a tag does not wrap out of a
+    // table cell or across an empty line. In Tick.java, a `{@` in a code
+    // span does not open a tag, and a tag after a stray backtick stays
+    // text. The prose around each of these tags still draws its findings.
     struct Case {
         name: &'static str,
         text: &'static str,
@@ -1152,6 +1160,31 @@ fn doc_markup() {
             name: "Code.java",
             text: "class Code {\n  /**\n   * Use {@code <table>} for the rows.\n   * It may help here.\n   */\n  int a;\n\n  /**\n   * Self closing <table/> here.\n   * It may help here.\n   */\n  int b;\n}\n",
             want: vec!["4:9 ProseMayPossibility", "10:9 ProseMayPossibility"],
+        },
+        Case {
+            name: "Link.java",
+            text: "class Link {\n  /**\n   * Wraps it in a {@link Consumer\n   * Consumer} here, and it may help.\n   */\n  int a;\n\n  /**\n   * Sets the size, as {@link #resize(int,\n   *     int) resize} does, and it may help.\n   */\n  int b;\n}\n",
+            want: vec!["4:29 ProseMayPossibility", "10:36 ProseMayPossibility"],
+        },
+        Case {
+            name: "link.ts",
+            text: "// Wraps it in a {@link Consumer\n// Consumer} here, and it may help.\nexport const a = 1;\n\n/**\n * Takes one of these values:\n * - The {@link Consumer |\n *   Consumer} of the items, and it may help.\n */\nexport const b = 2;\n",
+            want: vec!["2:27 ProseMayPossibility", "8:37 ProseMayPossibility"],
+        },
+        Case {
+            name: "Heading.java",
+            text: "class Heading {\n  /**\n   * # Returns {@code a\n   * b} for the sum, and it may help with {@code x}.\n   */\n  int a;\n\n  /**\n   * 1. Use {@code a\n   * 2. b} for the sum, and it may help with {@code x}.\n   */\n  int b;\n}\n",
+            want: vec!["4:29 ProseMayPossibility", "10:32 ProseMayPossibility"],
+        },
+        Case {
+            name: "Row.java",
+            text: "class Row {\n  /**\n   * | Use {@code a | x |\n   * | --- | --- |\n   * | b} and it may help with {@code x} | y |\n   */\n  int a;\n\n  /**\n   * Use {@code a\n   *\n   * b} for the sum, and it may help with {@code x}.\n   */\n  int b;\n}\n",
+            want: vec!["5:18 ProseMayPossibility", "12:29 ProseMayPossibility"],
+        },
+        Case {
+            name: "Tick.java",
+            text: "class Tick {\n  /**\n   * Type `{@link` to open a link, and it may help.\n   * Close it with `}` when done.\n   */\n  int a;\n\n  /**\n   * Use ` here and it may\n   * help {@code a\n   * b}.\n   */\n  int b;\n}\n",
+            want: vec!["3:43 ProseMayPossibility", "9:24 ProseMayPossibility"],
         },
         Case {
             name: "grid.tsx",

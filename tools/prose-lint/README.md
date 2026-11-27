@@ -85,14 +85,22 @@ that the region keeps holds its own column. The module doc of
   `<li>` or `@return` fills its line, the indented text under it reads as prose.
   Each `<pre>` block stays code, and so do the tags of a plain `/* */` comment.
 
+  An inline tag reads as a code span, and it can wrap onto the next lines of its
+  paragraph. Markdown must read the `{` and the `}` of a tag that wraps as prose
+  of one paragraph. So a tag does not wrap out of a heading, a list item, or a
+  table cell. A `{@` in a code span or a code block does not open a tag that
+  wraps. The region keeps the code span of a tag that wraps only when markdown
+  still reads the same blocks and the same prose around the tag. Otherwise the
+  tag stays text, and so does a tag that no `}` closes.
+
   An HTML table of a `/**` comment reads as blanks, so the sample data in its
   cells does not draw findings. Each `<table>` tag opens a table only when a
-  later `</table>` closes it. Table tags in a code block, a `<pre>` block, or a
-  code span, such as `{@code <table>}`, do not open a table. Each `<pre>` tag
-  opens a `<pre>` block only when a later `</pre>` closes it. The tag must also
-  open its line, after any block tag such as `@return` and any block element
-  tags such as `<p>`. So a later table still reads as blanks after a `<pre>` in
-  the middle of a sentence.
+  later `</table>` closes it. Table tags in a code block, a `<pre>` block, a
+  code span, or an inline tag on one line, such as `{@code <table>}`, do not
+  open a table. Each `<pre>` tag opens a `<pre>` block only when a later
+  `</pre>` closes it. The tag must also open its line, after any block tag such
+  as `@return` and any block element tags such as `<p>`. So a later table still
+  reads as blanks after a `<pre>` in the middle of a sentence.
 
 - Haddock: code blocks that open with a line of `@`, examples (`>>>`), properties
   (`prop>`), and bird tracks (`>`). Code between two `@` marks and identifiers

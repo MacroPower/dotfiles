@@ -40,18 +40,30 @@
 //!   comment, and only when a later `</table>` of the comment closes it.
 //!   A tag in an indented code block, a fenced code block, or a `<pre>`
 //!   block does not open a table. Neither does a tag in a code span or
-//!   in an inline tag such as `{@code <table>}`. A self-closing
-//!   `<table/>` and a JSX `<Table>` do not open one either. A `<pre>`
-//!   tag opens a `<pre>` block only when it opens its line, after
-//!   blanks, a block tag such as `@return`, and block element tags such
-//!   as `<p>`. Markdown reads an HTML block at the same place after the
-//!   pass drops the block tag. The `<pre>` tag also needs a later
-//!   `</pre>` of the comment to close it. So a `<pre>` in the prose of
-//!   a line opens nothing, and a table after it still blanks. When a
-//!   table fills its line, the region drops the indent of the next line
-//!   too, as it does for a block tag.
-//! - An inline tag (`{@code x}`, `{@link Map label}`) on one line reads
-//!   as a code span. An inline tag that no `}` on its line closes stays
+//!   in an inline tag on one line, such as `{@code <table>}`. A
+//!   self-closing `<table/>` and a JSX `<Table>` do not open one
+//!   either. A `<pre>` tag opens a `<pre>` block only when it opens its
+//!   line, after blanks, a block tag such as `@return`, and block
+//!   element tags such as `<p>`. Markdown reads an HTML block at the
+//!   same place after the pass drops the block tag. The `<pre>` tag
+//!   also needs a later `</pre>` of the comment to close it. So a
+//!   `<pre>` in the prose of a line opens nothing, and a table after it
+//!   still blanks. When a table fills its line, the region drops the
+//!   indent of the next line too, as it does for a block tag.
+//! - An inline tag (`{@code x}`, `{@link Map label}`) reads as a code
+//!   span. The tag can wrap onto the next lines of its paragraph, and
+//!   its code span then wraps with it. Markdown must read the `{` and
+//!   the `}` of a tag that wraps as prose. It must also read each
+//!   character of the code span as code. A tag therefore does not wrap
+//!   out of a heading, a list item, or a table cell. It does not wrap
+//!   across an empty line, a block tag, or a code block either. The
+//!   `{@` in a markdown code span, such as `` `{@link` ``, does not
+//!   open a tag that wraps. Markdown must also read the same blocks
+//!   and the same prose outside the tag as it did before. So a stray
+//!   backtick before the tag keeps the tag text. Emphasis marks can
+//!   pair in another way. A mark in the tag that paired with a mark
+//!   outside the tag stops pairing. Markdown then reads the outer mark
+//!   as a literal character. An inline tag that no `}` closes stays
 //!   text.
 //! - An HTML entity (`&lt;`) reads as blanks.
 //!
@@ -70,6 +82,11 @@
 //!   in `read @Int`.
 //! - An identifier in quotes (`'Maybe'`, `'Data.Map.lookup'`, `'(<$>)'`)
 //!   reads as a code span.
+
+use std::ops::RangeInclusive;
+
+use crate::markdown::{Block, Markdown};
+use crate::region::Region;
 
 /// One line of the text of a comment.
 pub(super) struct Line {
@@ -107,6 +124,11 @@ impl Markup {
         }
         for (line, source) in lines.iter_mut().zip(&source) {
             drop_opening_blanks(&mut line.chars, source);
+        }
+        // Markdown reads the lines as they are after the pass drops
+        // the blanks, so the tags that wrap come last.
+        if self == Self::Javadoc {
+            wrapped_tags(lines);
         }
     }
 }
@@ -369,8 +391,9 @@ impl Html<'_> {
     /// and the tag starts at index `lead` of `text`. That index follows
     /// the block tag, the blanks, and the block element tags that open
     /// the line. Neither tag opens anything when `unclosed` holds it. A
-    /// tag in a code span or an inline tag, such as `{@code <table>}`,
-    /// does not count. Returns whether the pass blanked any character.
+    /// tag in a code span or in an inline tag on one line, such as
+    /// `{@code <table>}`, does not count. Returns whether the pass
+    /// blanked any character.
     fn blank_tables(&mut self, text: &mut [(usize, char)], open: bool, lead: usize) -> bool {
         let mut blanked = false;
         let mut i = 0;
@@ -480,7 +503,7 @@ fn html_tag(text: &[(usize, char)]) -> Option<(&'static str, bool, usize)> {
 }
 
 /// Returns the index of the `}` that closes the `{` at `open`, or
-/// `None` when no `}` on the line closes it.
+/// `None` when no `}` of `text` closes it.
 fn closing_brace(text: &[(usize, char)], open: usize) -> Option<usize> {
     let mut depth = 0;
     for (i, &(_, c)) in text.iter().enumerate().skip(open) {
@@ -518,8 +541,9 @@ fn blank_entities(text: &mut [(usize, char)]) {
     }
 }
 
-/// Turns each inline tag of `text`, such as `{@code x}`, into a code
-/// span.
+/// Turns each inline tag of the line `text`, such as `{@code x}`, into
+/// a code span. A tag that no `}` of the line closes stays text, and
+/// [`wrapped_tags`] reads it.
 fn inline_tags(text: &mut [(usize, char)]) {
     let mut i = 0;
     while i < text.len() {
@@ -534,12 +558,146 @@ fn inline_tags(text: &mut [(usize, char)]) {
 
 /// Returns the index of the `}` that closes the inline tag that opens
 /// `text`, such as `{@code x}`. Returns `None` when `text` does not open
-/// with an inline tag or when no `}` on the line closes it.
+/// with an inline tag or when no `}` of `text` closes it.
 fn inline_tag(text: &[(usize, char)]) -> Option<usize> {
+    opens_inline_tag(text)
+        .then(|| closing_brace(text, 0))
+        .flatten()
+}
+
+/// Returns whether `text` opens with the `{@` and the letter that open
+/// an inline tag, such as `{@code x}`.
+fn opens_inline_tag(text: &[(usize, char)]) -> bool {
     let c = |i: usize| text.get(i).map(|&(_, c)| c);
-    let opens =
-        c(0) == Some('{') && c(1) == Some('@') && c(2).is_some_and(|c| c.is_ascii_alphabetic());
-    opens.then(|| closing_brace(text, 0)).flatten()
+    c(0) == Some('{') && c(1) == Some('@') && c(2).is_some_and(|c| c.is_ascii_alphabetic())
+}
+
+/// Turns each inline tag that wraps onto a later line into one code
+/// span, such as a `{@link Map label}` whose label opens the next line.
+/// The pass runs after [`inline_tags`], so no `}` on its own line closes
+/// a tag that is still text. The `{@` and the letter that open a tag
+/// sit on one line. The `}` that closes the tag is the first one on a
+/// later line that balances its `{`.
+///
+/// Markdown must read both braces as prose. A `{@` in a markdown code
+/// span or in a code block therefore does not open a tag. The code span
+/// then stays only when [`Reading::keeps`] holds for it, and otherwise
+/// the tag stays text. So markdown reads the same blocks and the same
+/// prose outside the tag with the code span as without it.
+///
+/// The pass does not compare how emphasis marks pair. A mark in the tag
+/// that paired with a mark outside the tag stops pairing in the code
+/// span. Markdown then reads the outer mark as a literal character.
+fn wrapped_tags(lines: &mut [Line]) {
+    let mut text: Vec<(usize, char)> = lines.iter().flat_map(|l| l.chars.iter().copied()).collect();
+    // The index in `text` after the last character of each line.
+    let ends: Vec<usize> = lines
+        .iter()
+        .scan(0, |end, l| {
+            *end += l.chars.len();
+            Some(*end)
+        })
+        .collect();
+    let mut reading: Option<Reading> = None;
+    let mut line = 0;
+    let mut i = 0;
+    while i < text.len() {
+        while ends[line] <= i {
+            line += 1;
+        }
+        let close = opens_inline_tag(&text[i..ends[line]])
+            .then(|| closing_brace(&text, i))
+            .flatten();
+        let Some(close) = close else {
+            i += 1;
+            continue;
+        };
+        let before = reading.get_or_insert_with(|| Reading::new(lines));
+        if before.prose.get(i) == Some(&'{') && before.prose.get(close) == Some(&'}') {
+            let mut edited = text.clone();
+            code_span(&mut edited[i..=close]);
+            store(lines, &edited);
+            let after = Reading::new(lines);
+            if before.keeps(&after, i..=close) {
+                text = edited;
+                reading = Some(after);
+                i = close + 1;
+                continue;
+            }
+            store(lines, &text);
+        }
+        i += 1;
+    }
+}
+
+/// Writes `text`, which holds the characters of each line of `lines` in
+/// order, back to the lines.
+fn store(lines: &mut [Line], text: &[(usize, char)]) {
+    let mut rest = text;
+    for line in lines {
+        let (chars, tail) = rest.split_at(line.chars.len());
+        line.chars.copy_from_slice(chars);
+        rest = tail;
+    }
+}
+
+/// How markdown reads the lines of a comment.
+struct Reading {
+    /// The blocks of the comment.
+    blocks: Vec<Block>,
+    /// The characters of the lines in order, without the line breaks.
+    /// Each character that is not prose is a space, as in the lines of
+    /// [`Markdown`].
+    prose: Vec<char>,
+}
+
+impl Reading {
+    /// Reads `lines` as the region of their comment joins them. One
+    /// line break sits between two lines, and two sit above a line that
+    /// opens a paragraph.
+    fn new(lines: &[Line]) -> Self {
+        let mut text = String::new();
+        for (k, line) in lines.iter().enumerate() {
+            if k > 0 {
+                text.push('\n');
+            }
+            if k > 0 && line.opens_paragraph {
+                text.push('\n');
+            }
+            text.extend(line.chars.iter().map(|&(_, c)| c));
+        }
+        let mut region = Region::markdown(&text);
+        region.front_matter = false;
+        let model = Markdown::new(&region);
+        Self {
+            prose: model.lines.iter().flat_map(|l| l.text.chars()).collect(),
+            blocks: model.blocks,
+        }
+    }
+
+    /// Returns whether `after` reads the comment as this reading does,
+    /// apart from the characters of `tag`. `after` is the reading of the
+    /// same lines with the tag as a code span. Markdown must read each
+    /// character of the tag as code. It must also read the same blocks
+    /// and the same prose outside the tag. A backtick of the code span
+    /// can pair with another backtick of the comment. Prose then reads
+    /// as code, or code reads as prose, so the tag stays text.
+    fn keeps(&self, after: &Self, tag: RangeInclusive<usize>) -> bool {
+        self.blocks == after.blocks
+            && self.prose.len() == after.prose.len()
+            && self
+                .prose
+                .iter()
+                .zip(&after.prose)
+                .enumerate()
+                .all(|(i, (before, now))| {
+                    if tag.contains(&i) {
+                        *now == ' '
+                    } else {
+                        now == before
+                    }
+                })
+    }
 }
 
 fn haddock(lines: &mut [Line]) {
@@ -954,6 +1112,145 @@ mod tests {
                     "Use {@link x here.",
                 ],
                 want: "Use `@code Map<K, {V}>` if a      b, as `@link Foo e.g. here` does.\nUse {@link x here.",
+            },
+            Case {
+                name: "inline tags that wrap",
+                markup: Markup::Javadoc,
+                lines: &[
+                    "Wraps it in a {@link Consumer",
+                    "Consumer&lt;O&gt;} here.",
+                    "",
+                    "Use it as {@code",
+                    "  foo(`x`)",
+                    "} here, or as {@link Foo {@code a}",
+                    "b} and {@link Bar",
+                    "Bar}.",
+                    "",
+                    "See {@link Foo#bar(String,",
+                    "    int) the bar} here.",
+                ],
+                want: "Wraps it in a `@link Consumer\nConsumer    O    ` here.\n\nUse it as `@code\n  foo( x )\n` here, or as `@link Foo  @code a \nb` and `@link Bar\nBar`.\n\nSee `@link Foo#bar(String,\n    int) the bar` here.",
+            },
+            Case {
+                name: "inline tags that wrap in a quote or a list item",
+                markup: Markup::Javadoc,
+                lines: &[
+                    "> Use {@code a",
+                    "> b} here.",
+                    "",
+                    "- Use {@code a",
+                    "  b} here.",
+                    "- Use {@code a",
+                    "b} here.",
+                ],
+                want: "> Use `@code a\n> b` here.\n\n- Use `@code a\n  b` here.\n- Use `@code a\nb` here.",
+            },
+            Case {
+                name: "inline tags that an empty line or a block tag ends",
+                markup: Markup::Javadoc,
+                lines: &["Use {@link x", "", "here}.", "Use {@code a", "@return b}"],
+                want: "Use {@link x\n\nhere}.\nUse {@code a\n\nb}",
+            },
+            Case {
+                name: "inline tags that wrap out of a block",
+                markup: Markup::Javadoc,
+                lines: &[
+                    "# Use {@code a",
+                    "b} and `c`.",
+                    "1. Use {@code a",
+                    "2. b} and `c`.",
+                    "",
+                    "Use {@code a",
+                    "- b} and `c`.",
+                    "",
+                    "Use {@code a",
+                    "> b} and `c`.",
+                    "",
+                    "| Use {@code a | x |",
+                    "| --- | --- |",
+                    "| b} and `c` | y |",
+                ],
+                want: "# Use {@code a\nb} and `c`.\n1. Use {@code a\n2. b} and `c`.\n\nUse {@code a\n- b} and `c`.\n\nUse {@code a\n> b} and `c`.\n\n| Use {@code a | x |\n| --- | --- |\n| b} and `c` | y |",
+            },
+            Case {
+                name: "inline tags that wrap into code",
+                markup: Markup::Javadoc,
+                lines: &[
+                    "Wraps {@link foo",
+                    "```js",
+                    "f({@x: 1,",
+                    "```",
+                    "} here.",
+                    "",
+                    "    g({@y",
+                    "Then } here.",
+                    "Use it as {@code",
+                    "<pre>",
+                    "foo();",
+                    "</pre>",
+                    "} here.",
+                ],
+                want: "Wraps {@link foo\n```js\nf({@x: 1,\n```\n} here.\n\n    g({@y\nThen } here.\nUse it as {@code\n<pre>\nfoo();\n</pre>\n} here.",
+            },
+            Case {
+                name: "inline tags that wrap beside backticks",
+                markup: Markup::Javadoc,
+                lines: &[
+                    "Type `{@link` to open it.",
+                    "Close it with `}` here.",
+                    "",
+                    "Type {@link to open it.",
+                    "Close it with `}` here.",
+                    "",
+                    "Use ` here and {@code a",
+                    "b}.",
+                    "",
+                    "Use ``x``{@code a",
+                    "b} here.",
+                    "",
+                    "Use {@code a",
+                    "`- b` c} here.",
+                    "",
+                    "Use `x`{@code a",
+                    "b}`y` here.",
+                ],
+                want: "Type `{@link` to open it.\nClose it with `}` here.\n\nType {@link to open it.\nClose it with `}` here.\n\nUse ` here and {@code a\nb}.\n\nUse ``x``{@code a\nb} here.\n\nUse {@code a\n`- b` c} here.\n\nUse `x``@code a\nb``y` here.",
+            },
+            Case {
+                name: "inline tag that wraps after a run of backticks",
+                markup: Markup::Javadoc,
+                lines: &["Use ``{@code a", "b} and it may help ``` here."],
+                want: "Use ``{@code a\nb} and it may help ``` here.",
+            },
+            Case {
+                name: "inline tag that wraps before a run of backticks",
+                markup: Markup::Javadoc,
+                lines: &["Use ``` and it may help {@code a", "b}`` here."],
+                want: "Use ``` and it may help {@code a\nb}`` here.",
+            },
+            Case {
+                name: "inline tag that wraps over a fence of a quote",
+                markup: Markup::Javadoc,
+                lines: &["> Use {@code a", "> ```java", "> foo();", "b} here."],
+                want: "> Use {@code a\n> ```java\n> foo();\nb} here.",
+            },
+            Case {
+                name: "inline tag whose name opens the next line",
+                markup: Markup::Javadoc,
+                lines: &["Use {@", "code x} here."],
+                want: "Use {@\ncode x} here.",
+            },
+            Case {
+                name: "inline tag that wraps under a line of plus signs",
+                markup: Markup::Javadoc,
+                lines: &["+++", "Use {@link Foo", "Foo} here.", "+++"],
+                want: "+++\nUse `@link Foo\nFoo` here.\n+++",
+            },
+            Case {
+                name: "inline tag that wraps with an emphasis mark",
+                markup: Markup::Javadoc,
+                lines: &["Use {@code *x", "y} and it may* help."],
+                want: "Use `@code *x\ny` and it may* help.",
             },
             Case {
                 name: "inline tag with a backtick",
