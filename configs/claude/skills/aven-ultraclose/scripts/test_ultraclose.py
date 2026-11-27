@@ -12,6 +12,7 @@ script under Node, and they skip when node is not on PATH.
 """
 
 import ast
+import atexit
 import fcntl
 import importlib.util
 import itertools
@@ -21,6 +22,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -89,6 +91,14 @@ ISOLATION = {
     "XDG_CONFIG_HOME": os.devnull,
     "GIT_ATTR_NOSYSTEM": "1",
 }
+# The variable that names the directory in which ultraclose.py records
+# the run of each repository.
+RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
+# The directory of RUNS_DIR in the environment of each test. Each test
+# repository has a path of its own, so each has a record of its own
+# there. The records of the developer stay out of the tests.
+RUNS = tempfile.mkdtemp(prefix="ultraclose-runs-")
+atexit.register(shutil.rmtree, RUNS, ignore_errors=True)
 
 
 def clean_env():
@@ -100,7 +110,8 @@ def clean_env():
     ignore files, and the attributes files of the repository that it acts
     on. A test can name a global config of its own in the environment, as
     with_identity() does. Every other program of a test that reads
-    XDG_CONFIG_HOME finds no config file either.
+    XDG_CONFIG_HOME does not find a config file either. The environment
+    names RUNS as the directory of the records of the runs.
 
     The environment also names no Claude Code session. So each command of
     a test runs outside a session, unless the test names one with
@@ -109,7 +120,7 @@ def clean_env():
     kept = {
         k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != SESSION
     }
-    return {**kept, **ISOLATION}
+    return {**kept, **ISOLATION, RUNS_DIR: RUNS}
 
 
 def in_session(env, session):
@@ -555,6 +566,35 @@ def unrecorded(run):
 UNRECORDED = "unrecorded"
 
 
+def record_of(repo):
+    """The file in which ultraclose.py records the run of a repository.
+
+    The file holds the path of the main checkout, and git can print that
+    path with its links resolved. So the function compares the resolved
+    paths. It returns None when no file names the repository.
+    """
+    for file in Path(RUNS, "aven-ultraclose").glob("*.json"):
+        if Path(json.loads(file.read_text())["repo"]).resolve() == repo.resolve():
+            return file
+    return None
+
+
+@contextmanager
+def unwritable_dir(directory):
+    """Keep each command from the creation of a file in a directory.
+
+    The test skips under root, because root writes a directory whose
+    mode refuses the write.
+    """
+    if os.geteuid() == 0:
+        raise unittest.SkipTest("root writes a directory that it cannot write")
+    directory.chmod(0o555)
+    try:
+        yield
+    finally:
+        directory.chmod(0o755)
+
+
 def first_run(tmp, task_state=None, session=None, script=SCRIPT):
     """Start a configured run, and return the repo, the env, and the run.
 
@@ -856,6 +896,25 @@ class FailedCommandTest(unittest.TestCase):
 
 
 class InitTest(unittest.TestCase):
+    def test_records_run_outside_git_config(self):
+        # A sandboxed command cannot write the git config of the
+        # repository. Git refuses each write of its config while its lock
+        # file exists, so the lock file stands in for the sandbox.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = new_repo(tmp)
+            (repo / ".git" / "config.lock").touch()
+            config = (repo / ".git" / "config").read_text()
+            run = Path(tmp, "run").resolve()
+            ultraclose("init", "--run", str(run), cwd=repo, env=env)
+            self.assertEqual((repo / ".git" / "config").read_text(), config)
+            record = json.loads(record_of(repo).read_text())
+            self.assertEqual(record["run"], str(run))
+            self.assertEqual(record["host"], socket.gethostname())
+            ultraclose("config", "--limit", "3", cwd=repo, env=env)
+            self.assertEqual(state_of(run)["config"]["limit"], 3)
+            status = ultraclose("status", cwd=repo, env=env)
+            self.assertEqual(status.splitlines()[0], f"run={run}")
+
     def test_shared(self):
         cases = {
             "no flag keeps the defaults": ([], DEFAULT_SHARED),
@@ -1085,10 +1144,10 @@ class InitTest(unittest.TestCase):
             status = ultraclose("status", cwd=repo, env=env)
             self.assertEqual(status.splitlines()[0], f"run={run}")
 
-    def test_retry_after_failed_config_write(self):
-        # Git writes its config through a lock file, and it refuses the
-        # write while that file exists. The second session starts a new
-        # run in place of the run without a task of the first session.
+    def test_retry_after_failed_record_write(self):
+        # Init writes a new file in the directory of the records, and
+        # renames it over the record. The second session starts a new run
+        # in place of the run without a task of the first session.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = new_repo(tmp)
             first = Path(tmp, "first").resolve()
@@ -1096,15 +1155,14 @@ class InitTest(unittest.TestCase):
                 "init", "--run", str(first), cwd=repo, env=in_session(env, "first")
             )
             env = in_session(env, "second")
-            lock = repo / ".git" / "config.lock"
-            lock.touch()
+            record = record_of(repo)
             run = Path(tmp, "run").resolve()
-            message = refused("init", "--run", str(run), cwd=repo, env=env)
-            self.assertIn(f"git config --local ultraclose.run {run} failed", message)
-            self.assertFalse(run.exists())
-            status = ultraclose("status", cwd=repo, env=env)
-            self.assertEqual(status.splitlines()[0], f"run={first}")
-            lock.unlink()
+            with unwritable_dir(record.parent):
+                message = refused("init", "--run", str(run), cwd=repo, env=env)
+                self.assertIn(f"init cannot record the run in {record}", message)
+                self.assertFalse(run.exists())
+                status = ultraclose("status", cwd=repo, env=env)
+                self.assertEqual(status.splitlines()[0], f"run={first}")
             ultraclose("init", "--run", str(run), cwd=repo, env=env)
             self.assertEqual(state_of(run)["session"], "second")
             status = ultraclose("status", cwd=repo, env=env)
@@ -1756,27 +1814,29 @@ class TakeOverTest(unittest.TestCase):
                 self.skipTest("root moves a directory that it cannot write")
             (first / "tasks" / self.APPROVED).chmod(0o555)
 
-        def unwritable_config(repo, first):
-            """Keep init from the git config after it moves each task.
+        def unwritable_record(repo, first):
+            """Keep init from the record of the run after it moves each task.
 
-            Git writes its config through a lock file with this name, and
-            it refuses the write while the file exists.
+            Init writes a new file in the directory of the records, and
+            the user cannot write that directory.
             """
-            (repo / ".git" / "config.lock").touch()
+            if os.geteuid() == 0:
+                self.skipTest("root writes a directory that it cannot write")
+            record_of(repo).parent.chmod(0o555)
 
         def unsaved(repo, first):
             """Keep init from the state file of the earlier run.
 
-            Init saves that state last, after it names the new run in the
-            git config, through a file with this name.
+            Init saves that state last, after it records the new run,
+            through a file with this name.
             """
             (first / "state.json.tmp").mkdir()
 
         cases = {
             "a task directory that init cannot move": (read_only, "Permission denied"),
-            "a git config that init cannot write": (
-                unwritable_config,
-                "git cannot write ultraclose.run",
+            "a record that init cannot write": (
+                unwritable_record,
+                "init cannot record the new run in",
             ),
             "a state file that init cannot save": (unsaved, "state.json.tmp"),
         }
@@ -1791,7 +1851,7 @@ class TakeOverTest(unittest.TestCase):
                     message = refused("init", "--run", str(second), cwd=repo, env=env)
                 finally:
                     (first / "tasks" / self.APPROVED).chmod(0o755)
-                    (repo / ".git" / "config.lock").unlink(missing_ok=True)
+                    record_of(repo).parent.chmod(0o755)
                 self.assertIn(
                     f"init cannot move the unfinished tasks of the run at {first}",
                     message,
@@ -1799,73 +1859,70 @@ class TakeOverTest(unittest.TestCase):
                 self.assertIn(cause, message)
                 self.assertIn("Those tasks stay in that run.", message)
                 self.assertIn("run init again, or pass --force", message)
-                self.assertNotIn("set ultraclose.run back", message)
+                self.assertNotIn("cannot record that run again", message)
                 self.assertFalse(second.exists())
-                # The git config still names the earlier run, as the first
-                # line of status says.
+                # The record still names the earlier run, as the first line
+                # of status says.
                 self.assert_unchanged(repo, env, first, before)
 
-    def test_config_that_init_cannot_set_back(self):
+    def test_record_that_init_cannot_set_back(self):
         with tempfile.TemporaryDirectory() as top:
             # The path of the earlier run holds a space, a quote, and a
-            # command substitution, and the git command of the message
-            # still sets the path in a shell.
+            # command substitution, and the shell command of the message
+            # still records the path.
             tmp = Path(top, "a b'$(c)")
             tmp.mkdir()
             repo, env, first, _ = self.earlier_run(tmp)
             before = state_of(first)
             env = in_session(env, "second")
             second = Path(tmp, "second").resolve()
-            # Init names the new run in the git config, and then it cannot
-            # save the state of the earlier run. The wrapper refuses the git
-            # command that names the earlier run again.
+            # Init records the new run, and then it cannot save the state
+            # of the earlier run. The wrapper loads ultraclose.py and lets
+            # only the first record of a run pass.
             (first / "state.json.tmp").mkdir()
-            wrapper = Path(tmp, "wrapper")
-            wrapper.mkdir()
-            real = shutil.which("git", path=env["PATH"])
-            refused_args = shlex.quote(f"config --local ultraclose.run {first}")
-            (wrapper / "git").write_text(
-                "#!/bin/sh\n"
-                f'if [ "$1 $2 $3 $4" = {refused_args} ]; then\n'
-                '  echo "error: could not lock config file" >&2\n'
-                "  exit 1\n"
-                "fi\n"
-                f'exec "{real}" "$@"\n'
+            wrapper = Path(tmp, "wrapper.py")
+            wrapper.write_text(
+                "import importlib.util, sys\n"
+                f"spec = importlib.util.spec_from_file_location('u', {str(SCRIPT)!r})\n"
+                "script = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(script)\n"
+                "real, calls = script.record_run, []\n"
+                "def record_run(repo, run):\n"
+                "    calls.append(run)\n"
+                "    if len(calls) > 1:\n"
+                "        raise OSError('the disk refuses the write')\n"
+                "    real(repo, run)\n"
+                "script.record_run = record_run\n"
+                "script.main()\n"
             )
-            (wrapper / "git").chmod(0o755)
-            refusing = {**env, "PATH": f"{wrapper}{os.pathsep}{env['PATH']}"}
-            message = refused("init", "--run", str(second), cwd=repo, env=refusing)
+            message = refused(
+                "init", "--run", str(second), cwd=repo, env=env, script=wrapper
+            )
             self.assertIn(
                 f"init cannot move the unfinished tasks of the run at {first}",
                 message,
             )
             self.assertIn("state.json.tmp", message)
             self.assertIn("Those tasks stay in that run.", message)
-            restore = shlex.join(
-                ("git", "config", "--local", "ultraclose.run", str(first))
-            )
-            fix = (
-                "Git also cannot set ultraclose.run back to that run, so run"
-                f" {restore} before init."
-            )
-            self.assertIn(fix, message)
-            # The git config names the new run directory, which init
-            # removed. So no command finds a run until the caller runs the
-            # git command of the message.
-            self.assertFalse(second.exists())
-            self.assertEqual(
-                git("config", "--get", "ultraclose.run", cwd=repo, env=env),
-                str(second),
-            )
+            record = record_of(repo)
             self.assertIn(
-                f"ultraclose.run in the git config names {second}, which holds"
-                " no state.json",
+                f"Init also cannot record that run again in {record} (the disk"
+                " refuses the write), so run ",
+                message,
+            )
+            # The record names the new run directory, which init removed.
+            # So no command finds a run until the caller runs the shell
+            # command of the message.
+            self.assertFalse(second.exists())
+            self.assertEqual(json.loads(record.read_text())["run"], str(second))
+            self.assertIn(
+                f"{record} names the run at {second}, which holds no state.json",
                 refused("status", cwd=repo, env=env),
             )
             self.assertEqual(state_of(first), before)
             for ref in (self.INFLIGHT, self.APPROVED):
                 self.assertTrue((first / "tasks" / ref / "task.md").is_file(), ref)
-            command = re.search(r"so run (git config .+?) before init", message)
+            command = re.search(r"so run (printf .+?) before init\.", message)
             subprocess.run(["sh", "-c", command[1]], cwd=repo, env=env, check=True)
             self.assert_unchanged(repo, env, first, before)
             # After the caller removes the cause, init moves the tasks.
@@ -1875,7 +1932,7 @@ class TakeOverTest(unittest.TestCase):
 
 
 class MissingRunTest(unittest.TestCase):
-    """A git config that names no run that a command can read blocks no new run."""
+    """A record without a run that a command can read leaves init free to start one."""
 
     def test_no_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1884,11 +1941,72 @@ class MissingRunTest(unittest.TestCase):
                 with self.subTest(command=command):
                     message = refused(*command, cwd=repo, env=env)
                     self.assertIn(
-                        "no run found for this repository, because the git config"
-                        " of the repository does not set ultraclose.run. Start a"
-                        " run with init",
+                        "no run found for this repository, because this host"
+                        " records no run of the repository in"
+                        f" {Path(RUNS, 'aven-ultraclose')}/",
                         message,
                     )
+                    self.assertIn("Start a run with init", message)
+
+    def test_no_directory_of_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = new_repo(tmp)
+            del env[RUNS_DIR]
+            for command in (["status"], ["init", "--run", str(Path(tmp, "run"))]):
+                with self.subTest(command=command):
+                    message = refused(*command, cwd=repo, env=env)
+                    unset = f"the variable {RUNS_DIR} names no directory"
+                    self.assertIn(unset, message)
+            self.assertFalse(Path(tmp, "run").exists())
+
+    def test_record_that_the_command_cannot_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, first = first_run(tmp, "inflight", "first")
+            record = record_of(repo)
+            record.write_text('{"run": ')
+            env = in_session(env, "second")
+            message = refused("status", cwd=repo, env=env)
+            self.assertIn(
+                "no run found for this repository, because the command cannot"
+                f" read the record {record} (",
+                message,
+            )
+            self.assertNotIn("Traceback", message)
+            second = Path(tmp, "second").resolve()
+            ultraclose("init", "--run", str(second), cwd=repo, env=env)
+            self.assertEqual(json.loads(record.read_text())["run"], str(second))
+
+    def test_run_of_another_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, first = first_run(tmp, "inflight", "first")
+            record = record_of(repo)
+            held = json.loads(record.read_text())
+            record.write_text(json.dumps({**held, "host": "another-host"}))
+            # The directory still exists on this host, so the commands
+            # take the run.
+            status = ultraclose("status", cwd=repo, env=env)
+            self.assertEqual(status.splitlines()[0], f"run={first}")
+            shutil.rmtree(first)
+            env = in_session(env, "second")
+            cause = (
+                f"the host another-host recorded the run at {first} in {record},"
+                " and that directory does not exist on this host"
+            )
+            for command in (["status"], ["next"], ["config", "--limit", "3"]):
+                with self.subTest(command=command):
+                    message = refused(*command, cwd=repo, env=env)
+                    self.assertIn(
+                        f"{cause}, so the run belongs to another host. This host"
+                        " has no run of this repository. Start a run with init",
+                        message,
+                    )
+                    self.assertNotIn("no run found", message)
+            second = Path(tmp, "second").resolve()
+            out = ultraclose("init", "--run", str(second), cwd=repo, env=env)
+            self.assertIn(f"replaced a run that init cannot read, because {cause}", out)
+            held = json.loads(record.read_text())
+            self.assertEqual(held["run"], str(second))
+            self.assertEqual(held["host"], socket.gethostname())
 
     def test_run_directory_that_holds_no_run(self):
         def remove(run):
@@ -1918,7 +2036,7 @@ class MissingRunTest(unittest.TestCase):
                 repo, env, first = first_run(tmp, "inflight", "first")
                 lose(first)
                 env = in_session(env, "second")
-                named = f"ultraclose.run in the git config names {first}, "
+                named = f"{record_of(repo)} names the run at {first}, "
                 for command in (["status"], ["next"], ["config", "--limit", "3"]):
                     message = refused(*command, cwd=repo, env=env)
                     self.assertIn("no run found for this repository", message)

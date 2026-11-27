@@ -2,9 +2,14 @@
 """Scheduler and landing queue for the aven-ultraclose skill.
 
 Run every command from inside the repository. The run directory holds
-state.json, rules.md, notes.md, logs/, and one directory per task. The
-repository's git config records its path as ultraclose.run, so a later
-session finds the run without arguments.
+state.json, rules.md, notes.md, logs/, and one directory per task. Each
+host records the path of the run directory of each repository in a file
+of its own, in the directory that the DOTFILES_SKILL_RUNS_DIR variable
+names. So a later session of the host finds the run without arguments.
+Sandboxed commands can write that directory, and they cannot write the
+git config of a repository. Each host keeps its own records, because
+the run directory of one host does not exist on another host that
+mounts the same repository.
 
 The state of a run records the version of the skill that created the
 run, and the session of the run. The version is a hash of SKILL.md, of
@@ -713,6 +718,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -850,8 +856,16 @@ SLUG = 50
 # What a landing tells its caller to do about a git command that failed
 # after the landing committed or named the branch of its task.
 AGAIN = "Repair the cause of the error, and run the git command again."
-# The key of the git config of the repository that names the run directory.
-KEY = "ultraclose.run"
+# The environment variable that names the directory in which this host
+# records the run directory of each repository. home/claude.nix sets it
+# to a directory of the state home that sandboxed commands can write.
+# configs/claude/skills/aven-ultrareview/scripts/ultrareview.py reads
+# the same variable, and its record_file(), record_text(),
+# recorded_run(), and record_run() match the functions of this
+# script, so update both scripts together.
+RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
+# The directory in RUNS_DIR that holds the records of this skill.
+RECORDS = "aven-ultraclose"
 # The environment variable in which Claude Code names the session of each
 # command that it runs.
 SESSION = "CLAUDE_CODE_SESSION_ID"
@@ -997,39 +1011,123 @@ def main_checkout():
     return p.stdout.splitlines()[0].split(" ", 1)[1]
 
 
-def named_run(repo):
-    """The run that the git config of the repository names.
+def record_file(repo):
+    """The file in which this host records the run of a repository.
 
-    Return the path of the run directory, the state of the run, and what
-    keeps a command from the run. The path is empty when the config
-    names no directory. The state is None when the config names no
-    directory, or a directory whose state file the command cannot read,
-    such as a directory that is gone. The last value then names the
-    cause.
+    The name of the file holds the name of the main checkout and a hash
+    of its path, so each repository has a file of its own. The command
+    ends when RUNS_DIR does not name a directory.
     """
-    path = sh("git", "config", "--get", KEY, cwd=repo, check=False).stdout.strip()
+    top = os.environ.get(RUNS_DIR, "")
+    if not top:
+        die(
+            f"the variable {RUNS_DIR} names no directory, so the command cannot"
+            f" find the run of this repository. Set {RUNS_DIR} to the directory"
+            " in which this host records its runs"
+        )
+    digest = hashlib.sha256(repo.encode()).hexdigest()[:16]
+    return Path(top, RECORDS, f"{Path(repo).name}-{digest}.json")
+
+
+def record_text(repo, run):
+    """The text of the record that names a run directory of a repository.
+
+    The record names the host as well. So a command can tell the run of
+    another host when several hosts share the directory of RUNS_DIR.
+    """
+    record = {"repo": repo, "run": str(run), "host": socket.gethostname()}
+    return json.dumps(record) + "\n"
+
+
+def recorded_run(repo):
+    """The run directory that this host records for a repository.
+
+    Return the path of the run directory, the host that recorded it, and
+    what keeps a command from the record. The path and the host are
+    empty when this host does not record a run of the repository, or
+    when the command cannot read the record. The last value then names
+    the cause.
+    """
+    file = record_file(repo)
+    try:
+        record = json.loads(file.read_text())
+        path, host = record["run"], record["host"]
+        if not (isinstance(path, str) and path and isinstance(host, str)):
+            raise ValueError("the record names no run directory or no host")
+    except FileNotFoundError:
+        return "", "", f"this host records no run of the repository in {file}"
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return "", "", f"the command cannot read the record {file} ({e!r})"
+    return path, host, ""
+
+
+def record_run(repo, run):
+    """Record the run directory of a repository on this host.
+
+    The function writes a new file and renames it over the record, so a
+    reader never sees a part of a record. It raises OSError when it
+    cannot write the record.
+    """
+    file = record_file(repo)
+    tmp = file.with_name(f"{file.name}.{os.getpid()}.tmp")
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(record_text(repo, run))
+        os.replace(tmp, file)
+    finally:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
+def named_run(repo):
+    """The run that this host records for the repository.
+
+    Return the path of the run directory, the state of the run, what
+    keeps a command from the run, and whether the run belongs to another
+    host. The path is empty when the host does not record a directory.
+    The state is None when the host does not record a directory, or when
+    the command cannot read the state file of the recorded directory,
+    such as a directory that is gone.
+    The third value then names the cause. A run belongs to another host
+    when another host recorded it and its directory does not exist on
+    this host.
+    """
+    path, host, cause = recorded_run(repo)
     if not path:
-        return "", None, f"the git config of the repository does not set {KEY}"
+        return "", None, cause, False
+    named = f"{record_file(repo)} names the run at {path}"
     file = Path(path, "state.json")
     try:
         st = json.loads(file.read_text())
         if not isinstance(st, dict) or not {"config", "tasks"} <= st.keys():
             raise ValueError("the file holds no config or no tasks")
     except (FileNotFoundError, NotADirectoryError):
-        cause = f"{KEY} in the git config names {path}, which holds no state.json"
-        return path, None, cause
+        if host != socket.gethostname() and not Path(path).exists():
+            cause = (
+                f"the host {host} recorded the run at {path} in"
+                f" {record_file(repo)}, and that directory does not exist on"
+                " this host"
+            )
+            return path, None, cause, True
+        return path, None, f"{named}, which holds no state.json", False
     except (OSError, ValueError) as e:
-        cause = f"{KEY} in the git config names {path}, and the command cannot"
-        return path, None, f"{cause} read {file} ({e})"
-    return path, st, ""
+        return path, None, f"{named}, and the command cannot read {file} ({e})", False
+    return path, st, "", False
 
 
 def current(repo):
-    """The directory and the state of the run that the repository names.
+    """The directory and the state of the run that this host records.
 
-    The command ends when the repository names no run that it can read.
+    The command ends when the host does not record a run of the
+    repository that the command can read. Its message says when the run
+    belongs to another host.
     """
-    path, st, cause = named_run(repo)
+    path, st, cause, elsewhere = named_run(repo)
+    if elsewhere:
+        die(
+            f"{cause}, so the run belongs to another host. This host has no run"
+            " of this repository. Start a run with init"
+        )
     if st is None:
         die(f"no run found for this repository, because {cause}. Start a run with init")
     return Path(path), st
@@ -2064,17 +2162,17 @@ def take_over(repo, old, run, new, rejected, fresh):
 
     The new state names the earlier run first under replaces, and then
     each run that the state of the earlier run names there. The batch of
-    the new run goes on from each of those runs. Then the function names
-    the new run in the git config of the repository, and it saves the
+    the new run goes on from each of those runs. Then the function records
+    the new run for the repository, as record_run() does, and it saves the
     state of the earlier run last.
 
     The function holds the landing lock of the earlier run, and it ends
     the command when a landing of that run holds the lock. A landing
     reads the commit message of its task from the directory of the task,
     so a move during the landing breaks it. When a step fails, the
-    function moves each directory back, names the earlier run in the git
-    config again, and ends the command. When git cannot set the key back,
-    the error names the git config command that does.
+    function moves each directory back, records the earlier run again, and
+    ends the command. When the function cannot record the earlier run
+    again, the error gives the shell command that does.
 
     Return the two sets of staying() and the refs that the record of
     left_branches() adds.
@@ -2109,21 +2207,27 @@ def take_over(repo, old, run, new, rejected, fresh):
                 (run / "state.json").write_text(json.dumps(new))
                 # An error here ends the block before edited() saves the
                 # state of the earlier run, so that state keeps each task.
-                p = sh("git", "config", "--local", KEY, str(run), cwd=repo, check=False)
-                if p.returncode:
-                    raise OSError(f"git cannot write {KEY}: {p.stderr.strip()}")
+                try:
+                    record_run(repo, run)
+                except OSError as e:
+                    cause = f"init cannot record the new run in {record_file(repo)}"
+                    raise OSError(f"{cause} ({e})") from e
                 named = True
     except OSError as e:
         for ref in moved:
             (run / "tasks" / ref).rename(old / "tasks" / ref)
         lost = ""
         if named:
-            p = sh("git", "config", "--local", KEY, str(old), cwd=repo, check=False)
-            if p.returncode:
-                restore = shlex.join(("git", "config", "--local", KEY, str(old)))
+            try:
+                record_run(repo, old)
+            except OSError as again:
+                file = record_file(repo)
+                text = record_text(repo, old).rstrip("\n")
+                target = shlex.quote(str(file))
+                restore = f"printf '%s\\n' {shlex.quote(text)} > {target}"
                 lost = (
-                    f" Git also cannot set {KEY} back to that run, so run"
-                    f" {restore} before init."
+                    f" Init also cannot record that run again in {file}"
+                    f" ({again}), so run {restore} before init."
                 )
         die(
             f"init cannot move the unfinished tasks of the run at {old} to a"
@@ -2347,7 +2451,7 @@ def add_repos(cfg, tasks, a, command):
 
 def cmd_init(a):
     repo = main_checkout()
-    old, old_st, cause = named_run(repo)
+    old, old_st, cause, _ = named_run(repo)
     # The script decides whether the session continues the run that the
     # repository names, as new_run_reason() says. Only --force replaces a
     # run that the session continues.
@@ -2515,10 +2619,10 @@ def cmd_init(a):
     # Init creates the run directory after each step that can fail, and a
     # failed init removes each directory that it created. So a failed
     # init leaves no tasks directory, which a retry counts as the
-    # directory of an earlier run. Init names the new run in the git
-    # config inside the same guard. A failed init leaves the git config as
-    # it was, unless take_over() cannot set it back. Its error then gives
-    # the git config command that does.
+    # directory of an earlier run. Init records the new run inside the
+    # same guard. A failed init leaves the record of the repository as it
+    # was, unless take_over() cannot record the earlier run again. Its
+    # error then gives the shell command that does.
     made = [d for d in (run, run / "tasks", run / "logs") if not d.exists()]
     for d in made:
         d.mkdir(parents=True)
@@ -2527,7 +2631,10 @@ def cmd_init(a):
             stay, waited, added = take_over(repo, Path(old), run, new, rejected, fresh)
         else:
             (run / "state.json").write_text(json.dumps(new))
-            sh("git", "config", "--local", KEY, str(run), cwd=repo)
+            try:
+                record_run(repo, run)
+            except OSError as e:
+                die(f"init cannot record the run in {record_file(repo)}: {e}")
     except BaseException:
         (run / "state.json").unlink(missing_ok=True)
         for d in reversed(made):

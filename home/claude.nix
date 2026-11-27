@@ -1503,6 +1503,16 @@ let
     map (b: b.proseLint.toolFields) bundleValues ++ [ cfg.proseLint.toolFields ]
   );
 
+  # The scripts of the aven-ultraclose and aven-ultrareview skills record
+  # the run directory of each repository in this directory. The
+  # DOTFILES_SKILL_RUNS_DIR variable names it. A sandboxed command
+  # cannot write the git config of a repository, and every host that
+  # mounts a repository reads the same git config. Each host has a
+  # state home of its own, so each record names a run of its own host.
+  # The state home outlives the session, and the sandbox write paths
+  # hold this directory.
+  skillRunsDir = "${config.xdg.stateHome}/claude-skill-runs";
+
   researchDir =
     if cfg.research.useVault then
       "${config.dotfiles.obsidian.vaultsDir}/${cfg.research.vault}/research"
@@ -1760,6 +1770,7 @@ let
     "~/.local/share/claude"
     "~/.local/share/gh"
     "~/.tflint.d"
+    skillRunsDir
 
     # macOS per-user temp. Apple tooling (codesign, security, simctl,
     # Xcode CLT) resolves $TMPDIR via confstr(_CS_DARWIN_USER_TEMP_DIR)
@@ -4914,6 +4925,10 @@ in
               # instead. The aven-ultraclose script finds each other
               # repository of a run there.
               DOTFILES_REPOS_DIR = config.dotfiles.reposDir;
+              # The directory in which the scripts of the aven-ultraclose
+              # and aven-ultrareview skills record their runs. The
+              # comment on skillRunsDir describes it.
+              DOTFILES_SKILL_RUNS_DIR = skillRunsDir;
             };
             # Prompt cache TTL. The main conversation holds a 1-hour
             # cache so long thinking pauses and slow tool runs still hit
@@ -5692,6 +5707,13 @@ in
           run mkdir -p "${atuinDataDir}"
         ''
       );
+
+      # The sandbox write paths hold this directory, and the activation
+      # creates it. So the first sandboxed command that records a run
+      # writes into a directory that exists.
+      activation.ensureSkillRunsDir = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run mkdir -p ${lib.escapeShellArg skillRunsDir}
+      '';
 
       # Each `serve` binds its UDS in this dir on its own machine, and
       # no extra_mounts entry mounts the dir into a Lima guest. Nobody

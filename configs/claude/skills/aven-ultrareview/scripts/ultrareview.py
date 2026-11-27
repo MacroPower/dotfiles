@@ -2,10 +2,14 @@
 """Run state and aven writes for the aven-ultrareview skill.
 
 Run every command from inside the repository. The run directory holds
-state.json, rules.md, notes.md, and one directory per task. The git
-config of the repository records its path as ultrareview.run, so a later
-session finds the run without arguments. Every session continues that
-run.
+state.json, rules.md, notes.md, and one directory per task. Each host
+records the path of the run directory of each repository in a file of
+its own, in the directory that the DOTFILES_SKILL_RUNS_DIR variable
+names. So a later session of the host finds the run without arguments.
+Every session continues that run. Sandboxed commands can write that
+directory, and they cannot write the git config of a repository. Each
+host keeps its own records, because the run directory of one host does
+not exist on another host that mounts the same repository.
 
 A run reviews aven tasks and changes only those tasks. The agents of
 review-task.js edit the description, the title, the labels, and the
@@ -37,15 +41,17 @@ what the caller does next.
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 STATES = ("pending", "inflight", "waiting", "reviewed", "closed", "noted")
@@ -63,8 +69,16 @@ ROLES = ("reviewer", "reviser")
 # The role whose model the agents of every other role run on, when
 # their role has no model of its own.
 DEFAULT_ROLE = "default"
-# The git config key that names the run directory of a repository.
-KEY = "ultrareview.run"
+# The environment variable that names the directory in which this host
+# records the run directory of each repository. home/claude.nix sets it
+# to a directory of the state home that sandboxed commands can write.
+# configs/claude/skills/aven-ultraclose/scripts/ultraclose.py reads
+# the same variable, and its record_file(), record_text(),
+# recorded_run(), and record_run() match the functions of this
+# script, so update both scripts together.
+RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
+# The directory in RUNS_DIR that holds the records of this skill.
+RECORDS = "aven-ultrareview"
 # The environment variable in which Claude Code names the session of
 # each command that it runs.
 SESSION = "CLAUDE_CODE_SESSION_ID"
@@ -166,23 +180,109 @@ def main_checkout():
     return p.stdout.splitlines()[0].split(" ", 1)[1]
 
 
-def named_run(repo):
-    """The run directory that the git config of a repository names.
+def record_file(repo):
+    """The file in which this host records the run of a repository.
 
-    The result is None when the config does not name a run, or when the
-    directory does not hold a state file.
+    The name of the file holds the name of the main checkout and a hash
+    of its path, so each repository has a file of its own. The command
+    ends when RUNS_DIR does not name a directory.
     """
-    p = sh("git", "config", "--get", KEY, cwd=repo, check=False)
-    path = p.stdout.strip()
-    if p.returncode or not path or not Path(path, "state.json").is_file():
-        return None
-    return Path(path)
+    top = os.environ.get(RUNS_DIR, "")
+    if not top:
+        die(
+            f"the variable {RUNS_DIR} names no directory, so the command cannot"
+            f" find the run of this repository. Set {RUNS_DIR} to the directory"
+            " in which this host records its runs"
+        )
+    digest = hashlib.sha256(repo.encode()).hexdigest()[:16]
+    return Path(top, RECORDS, f"{Path(repo).name}-{digest}.json")
+
+
+def record_text(repo, run):
+    """The text of the record that names a run directory of a repository.
+
+    The record names the host as well. So a command can tell the run of
+    another host when several hosts share the directory of RUNS_DIR.
+    """
+    record = {"repo": repo, "run": str(run), "host": socket.gethostname()}
+    return json.dumps(record) + "\n"
+
+
+def recorded_run(repo):
+    """The run directory that this host records for a repository.
+
+    Return the path of the run directory, the host that recorded it, and
+    what keeps a command from the record. The path and the host are
+    empty when this host does not record a run of the repository, or
+    when the command cannot read the record. The last value then names
+    the cause.
+    """
+    file = record_file(repo)
+    try:
+        record = json.loads(file.read_text())
+        path, host = record["run"], record["host"]
+        if not (isinstance(path, str) and path and isinstance(host, str)):
+            raise ValueError("the record names no run directory or no host")
+    except FileNotFoundError:
+        return "", "", f"this host records no run of the repository in {file}"
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return "", "", f"the command cannot read the record {file} ({e!r})"
+    return path, host, ""
+
+
+def record_run(repo, run):
+    """Record the run directory of a repository on this host.
+
+    The function writes a new file and renames it over the record, so a
+    reader never sees a part of a record. It raises OSError when it
+    cannot write the record.
+    """
+    file = record_file(repo)
+    tmp = file.with_name(f"{file.name}.{os.getpid()}.tmp")
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(record_text(repo, run))
+        os.replace(tmp, file)
+    finally:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
+def named_run(repo):
+    """The run directory that this host records for a repository.
+
+    Return the directory, what keeps a command from the run, and whether
+    the run belongs to another host. The directory is None when the host
+    does not record a run, or when the directory does not hold a state
+    file.
+    The second value then names the cause. A run belongs to another host
+    when another host recorded it and its directory does not exist on
+    this host.
+    """
+    path, host, cause = recorded_run(repo)
+    if not path:
+        return None, cause, False
+    if Path(path, "state.json").is_file():
+        return Path(path), "", False
+    if host != socket.gethostname() and not Path(path).exists():
+        cause = (
+            f"the host {host} recorded the run at {path} in {record_file(repo)},"
+            " and that directory does not exist on this host"
+        )
+        return None, cause, True
+    cause = f"{record_file(repo)} names the run at {path}, which holds no state.json"
+    return None, cause, False
 
 
 def run_dir(repo):
-    run = named_run(repo)
+    run, cause, elsewhere = named_run(repo)
+    if elsewhere:
+        die(
+            f"{cause}, so the run belongs to another host. This host has no run"
+            " of this repository. Start one with init"
+        )
     if run is None:
-        die("no run found. Start one with init")
+        die(f"no run found, because {cause}. Start one with init")
     return run
 
 
@@ -794,7 +894,7 @@ def free_dir(want):
 
 def cmd_init(a):
     repo = main_checkout()
-    if (old := named_run(repo)) is not None:
+    if (old := named_run(repo)[0]) is not None:
         st = read(old)
         busy = in_state(st, "pending", "inflight", "waiting")
         waiting = asks_of(st, states=("open", "accepted"))
@@ -837,7 +937,10 @@ def cmd_init(a):
     save(run, st)
     for name in ("rules.md", "notes.md"):
         (run / name).touch()
-    sh("git", "config", "--local", KEY, str(run), cwd=repo)
+    try:
+        record_run(repo, run)
+    except OSError as e:
+        die(f"init cannot record the run in {record_file(repo)}: {e}")
     print_status(run, st)
 
 

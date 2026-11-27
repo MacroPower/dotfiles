@@ -52,9 +52,9 @@ The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, and `tasks/<ref>/`. The directory of
 a task holds the task as it was before the review (`before.md`), the
 history of its findings (`history.md`), and each issue that its agents
-reported (`issues/<n>.md`). The git config of the repository records the
-path of the run directory, so every command and every later session finds
-the run.
+reported (`issues/<n>.md`). Each host records the path of the run
+directory of each repository in the directory that `DOTFILES_SKILL_RUNS_DIR`
+names, so every command and every later session of that host finds the run.
 
 The directory of a task also holds its own copy of `review-task.js`,
 whose `meta` names the task. Each input object that `next` and `args`
@@ -122,8 +122,8 @@ of them reaches the user as a question, as the Questions section says.
      its rounds, and its models to the arguments with `ultrareview.py
      config`. When the `session` line names another session, also follow
      the Interrupted run entry of the Hazards section.
-   - **An `ended` line, or the error `no run found`:** do the rest of the
-     setup.
+   - **An `ended` line, the error `no run found`, or an error that the run
+     belongs to another host:** do the rest of the setup.
 2. Find how the project builds and tests itself. Read CLAUDE.md and the
    task runner config. Read the `Local Conventions` of the session-start
    aven context, and run `aven label list`.

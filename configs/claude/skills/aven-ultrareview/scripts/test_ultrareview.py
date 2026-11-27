@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -40,6 +41,9 @@ ISOLATION = {
     "GIT_ATTR_NOSYSTEM": "1",
     "PYTHONDONTWRITEBYTECODE": "1",
 }
+# The variable that names the directory in which ultrareview.py records
+# the run of each repository.
+RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
 
 # The stub for aven. It keeps its tasks in the JSON file that AVEN_DB
 # names, and it answers the commands that ultrareview.py runs. The file
@@ -185,7 +189,10 @@ class Case(unittest.TestCase):
             for k, v in os.environ.items()
             if not k.startswith("GIT_") and k != SESSION
         }
-        self.env = {**kept, **ISOLATION}
+        # Each test records its runs in a directory of its own, so the
+        # records of the developer stay out of the tests.
+        self.runs = self.tmp / "runs"
+        self.env = {**kept, **ISOLATION, RUNS_DIR: str(self.runs)}
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         stub = bin_dir / "aven"
@@ -287,6 +294,12 @@ class Case(unittest.TestCase):
     def state(self):
         return json.loads((self.run / "state.json").read_text())
 
+    def record(self):
+        """The file in which ultrareview.py records the run of the repository."""
+        files = list((self.runs / "aven-ultrareview").glob("*.json"))
+        self.assertEqual(len(files), 1, files)
+        return files[0]
+
     def states(self):
         return {ref: t["state"] for ref, t in self.state()["tasks"].items()}
 
@@ -337,18 +350,96 @@ FINDING = {
 
 
 class InitTest(Case):
-    def test_init_records_the_run_in_the_git_config(self):
+    def test_init_records_the_run_outside_the_git_config(self):
+        # A sandboxed command cannot write the git config of the
+        # repository. Git refuses each write of its config while its lock
+        # file exists, so the lock file stands in for the sandbox.
+        (self.repo / ".git" / "config.lock").touch()
+        config = (self.repo / ".git" / "config").read_text()
         self.init()
-        p = subprocess.run(
-            ["git", "config", "--get", "ultrareview.run"],
-            cwd=self.repo,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertEqual(p.stdout.strip(), str(self.run))
+        self.assertEqual((self.repo / ".git" / "config").read_text(), config)
+        record = json.loads(self.record().read_text())
+        self.assertEqual(record["run"], str(self.run))
+        self.assertEqual(record["host"], socket.gethostname())
         self.assertEqual(self.state()["config"]["base"], "main")
+        self.cmd("config", "--limit", "3")
+        self.assertEqual(self.state()["config"]["limit"], 3)
+        self.assertIn(f"run={self.run}", self.cmd("status"))
+
+    def test_init_refuses_without_the_directory_of_records(self):
+        del self.env[RUNS_DIR]
+        err = self.refused("init", "--run", str(self.run), "--project", "app")
+        self.assertIn(f"the variable {RUNS_DIR} names no directory", err)
+        self.assertFalse(self.run.exists())
+
+    def test_status_of_a_run_of_another_host(self):
+        self.init()
+        record = self.record()
+        held = json.loads(record.read_text())
+        record.write_text(json.dumps({**held, "host": "another-host"}))
+        # The directory still exists on this host, so the commands take
+        # the run.
+        self.assertIn(f"run={self.run}", self.cmd("status"))
+        shutil.rmtree(self.run)
+        for command in (["status"], ["next"], ["config", "--limit", "3"]):
+            with self.subTest(command=command):
+                err = self.refused(*command)
+                self.assertIn(
+                    f"the host another-host recorded the run at {self.run} in"
+                    f" {record}, and that directory does not exist on this host,"
+                    " so the run belongs to another host. This host has no run"
+                    " of this repository. Start one with init",
+                    err,
+                )
+                self.assertNotIn("no run found", err)
+        self.init()
+        self.assertEqual(json.loads(record.read_text())["host"], socket.gethostname())
+
+    def test_status_of_a_run_directory_that_is_gone(self):
+        self.init()
+        record = self.record()
+        shutil.rmtree(self.run)
+        err = self.refused("status")
+        self.assertIn(
+            f"no run found, because {record} names the run at {self.run}, which"
+            " holds no state.json. Start one with init",
+            err,
+        )
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes to a read-only directory")
+    def test_init_that_cannot_write_the_record_keeps_the_earlier_run(self):
+        self.init()
+        record = self.record()
+        second = self.tmp / "second"
+        record.parent.chmod(0o555)
+        try:
+            err = self.refused(
+                "init", "--run", str(second), "--project", "app"
+            )
+            self.assertIn(f"init cannot record the run in {record}", err)
+            self.assertNotIn("Traceback", err)
+            self.assertEqual(json.loads(record.read_text())["run"], str(self.run))
+            self.assertIn(f"run={self.run}", self.cmd("status"))
+        finally:
+            record.parent.chmod(0o755)
+
+    def test_status_of_a_record_that_the_command_cannot_read(self):
+        self.init()
+        record = self.record()
+        record.write_text('{"run": ')
+        for command in (["status"], ["next"], ["config", "--limit", "3"]):
+            with self.subTest(command=command):
+                err = self.refused(*command)
+                self.assertIn(
+                    "no run found, because the command cannot read the record"
+                    f" {record} (",
+                    err,
+                )
+                self.assertNotIn("Traceback", err)
+        second = self.tmp / "second"
+        self.cmd("init", "--run", str(second), "--project", "app")
+        self.assertEqual(json.loads(record.read_text())["run"], str(second))
+        self.assertIn(f"run={second}", self.cmd("status"))
 
     def test_init_refuses_the_prefix_of_a_project(self):
         err = self.refused("init", "--run", str(self.run), "--project", "APP")
@@ -378,7 +469,13 @@ class InitTest(Case):
         self.assertIn(f"run={self.run}-2", out)
 
     def test_status_without_a_run_names_init(self):
-        self.assertIn("Start one with init", self.refused("status"))
+        err = self.refused("status")
+        self.assertIn(
+            "no run found, because this host records no run of the repository in"
+            f" {self.runs / 'aven-ultrareview'}/",
+            err,
+        )
+        self.assertIn("Start one with init", err)
 
 
 class QueueTest(Case):

@@ -64,8 +64,9 @@ The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `logs/`, and `tasks/<ref>/`. The
 directory of a task holds its task file, its commit message (`msg.txt`),
 and its review history. It also holds the summary and the notes of its
-change (`summary.txt` and `notes.txt`). The repository's git config records
-the path of the run directory, so every command finds it.
+change (`summary.txt` and `notes.txt`). Each host records the path of the
+run directory of each repository in the directory that
+`DOTFILES_SKILL_RUNS_DIR` names, so every command of that host finds it.
 
 `state.json` also records where the run comes from, and `ultraclose.py
 status` prints each record:
@@ -372,7 +373,8 @@ holds the merge, as the Pull requests section says.
      that comes from another session and another version of the skill.
      A run without a task gets this line as well, unless it records this
      session and this version of the skill. Also do the rest of the setup
-     when `status` fails with `no run found`.
+     when `status` fails with `no run found`, or when it fails because the
+     run belongs to another host.
 
    New runs do not take the config, the `rules.md`, or the `notes.md` of
    an earlier run. Set each flag of `init`, such as the target, the limit,
