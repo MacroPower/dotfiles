@@ -82,6 +82,7 @@
           fetchAllowlist = false;
           clauth.enable = true;
           toolBundles.destiny.enable = true;
+          toolBundles.monarch.enable = true;
           agents.go-doc-improver.source = ../../configs/claude/agents/go-doc-improver.md;
           kubeApiDomains = [
             "kmain.cin.macro.network"

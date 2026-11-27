@@ -4414,6 +4414,87 @@ in
         ];
       };
 
+      # The official Monarch Money connector. Claude Code signs in to the
+      # remote server with OAuth, so each host signs in once with `/mcp`
+      # or `claude mcp login monarch`. Claude Code keeps the token in the
+      # macOS keychain or in ~/.claude/.credentials.json on Linux. The
+      # entry lives here and not in claude.ai, so each host that enables
+      # the bundle gets the scope and the tool rules from this file.
+      monarch = {
+        # A personal tool, so each host that wants it sets
+        # `toolBundles.monarch.enable = true`.
+        enable = lib.mkDefault false;
+        servers.monarch = {
+          type = "http";
+          url = "https://api.monarch.com/mcp";
+          # The server offers the scopes mcp:read and mcp:write. Claude
+          # Code requests only mcp:read, so the Monarch consent screen
+          # grants read access, and a write call fails at the server.
+          oauth.scopes = "mcp:read";
+        };
+        permissions.allow = [
+          "mcp__monarch__GetAccounts"
+          "mcp__monarch__GetBudget"
+          "mcp__monarch__GetBusinesses"
+          "mcp__monarch__GetCashFlow"
+          "mcp__monarch__GetCategories"
+          "mcp__monarch__GetCreditScoreHistory"
+          "mcp__monarch__GetDebtPaydownBudget"
+          "mcp__monarch__GetDebtPaydownPlan"
+          "mcp__monarch__GetGoals"
+          "mcp__monarch__GetHouseholdMembers"
+          "mcp__monarch__GetInvestments"
+          "mcp__monarch__GetMerchants"
+          "mcp__monarch__GetNetWorthHistory"
+          "mcp__monarch__GetRealEstate"
+          "mcp__monarch__GetRecurring"
+          "mcp__monarch__GetSpendingByCategory"
+          "mcp__monarch__GetTags"
+          "mcp__monarch__GetTransactions"
+          "mcp__monarch__ListRules"
+        ];
+        # Each of these tools changes Monarch data or sends a report to
+        # Monarch, and the read token cannot call any of them. The deny
+        # also keeps their schemas out of the context. Monarch cannot
+        # undo a change that a tool makes. To allow writes, set
+        # `oauth.scopes = "mcp:read mcp:write"`, move these tools to
+        # permissions.ask, and sign in again with `/mcp`.
+        permissions.deny = [
+          "mcp__monarch__AllocateToGoal"
+          "mcp__monarch__BulkRecategorizeTransactions"
+          "mcp__monarch__BulkUpdateTransactions"
+          "mcp__monarch__CreateCategory"
+          "mcp__monarch__CreateGoal"
+          "mcp__monarch__CreateMerchant"
+          "mcp__monarch__CreateRule"
+          "mcp__monarch__CreateTag"
+          "mcp__monarch__CreateTransaction"
+          "mcp__monarch__DeleteCategory"
+          "mcp__monarch__DeleteGoal"
+          "mcp__monarch__DeleteRule"
+          "mcp__monarch__DeleteTag"
+          "mcp__monarch__DeleteTransaction"
+          "mcp__monarch__MergeMerchants"
+          "mcp__monarch__MoveBudgetAmount"
+          "mcp__monarch__ReduceGoalAllocation"
+          "mcp__monarch__ReportIssue"
+          "mcp__monarch__SetBudgetAmount"
+          "mcp__monarch__UpdateAccount"
+          "mcp__monarch__UpdateAccountBalanceHistory"
+          "mcp__monarch__UpdateAccountDebtDetails"
+          "mcp__monarch__UpdateCategory"
+          "mcp__monarch__UpdateGoal"
+          "mcp__monarch__UpdateMerchant"
+          "mcp__monarch__UpdateRule"
+          "mcp__monarch__UpdateTag"
+          "mcp__monarch__UpdateTransaction"
+          "mcp__monarch__UpdateTransactionSplits"
+        ];
+        instructions.items = [
+          "Use `mcp__monarch__*` tools for Monarch Money data, such as accounts, transactions, budgets, investments, and net worth history. The connection can read data and cannot change it."
+        ];
+      };
+
       spacelift = {
         servers.spacelift = {
           type = "stdio";
