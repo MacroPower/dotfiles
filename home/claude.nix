@@ -1637,6 +1637,15 @@ let
     "/bin"
     "/sbin"
 
+    # The FHS locations of the ELF loader on Linux. nix-ld links its
+    # loader there, and prebuilt binaries, such as the interpreters
+    # that uv downloads, name that loader. Without these entries, the
+    # Linux sandbox shows an empty /lib, so each such binary fails to
+    # start with "required file not found". x86_64 keeps the 64-bit
+    # loader in /lib64 and the 32-bit loader in /lib.
+    "/lib"
+    "/lib64"
+
     # macOS frameworks and developer tools (CLT, Xcode toolchain).
     "/Library/Frameworks"
     "/Library/Apple"
@@ -3224,6 +3233,27 @@ in
           session scratchpad. hosts/nixos/claude-tmp.nix sets the rule,
           and hosts/nixos/default.nix imports that module. Import one of
           the two files in the host module.
+        '';
+      }
+      {
+        # A NixOS host that sets environment.ldso, as nix-ld does, links
+        # an ELF loader into /lib or /lib64. The Linux sandbox shows a
+        # directory outside the sandbox read paths as empty, so each
+        # binary that names that loader fails to start in a sandboxed
+        # command. This assertion fails the evaluation of such a host
+        # when the read paths leave out the loader directory. osConfig
+        # holds environment.ldso only on a NixOS host.
+        assertion =
+          !(osConfig ? environment.ldso && osConfig.environment.ldso != null)
+          || lib.elem "/${pkgs.stdenv.hostPlatform.libDir}" sandboxFilesystem.allowRead;
+        message = ''
+          dotfiles.claude: this NixOS host links an ELF loader into
+          /${pkgs.stdenv.hostPlatform.libDir}.
+          dotfiles.claude.sandbox.filesystem.allowRead does not hold
+          that directory. Sandboxed commands then see it empty, and
+          each binary that names the loader, such as the Python of uv,
+          fails to start. Add "/${pkgs.stdenv.hostPlatform.libDir}" to
+          the read paths.
         '';
       }
       {
