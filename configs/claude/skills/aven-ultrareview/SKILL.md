@@ -1,0 +1,349 @@
+---
+name: aven-ultrareview
+description: >-
+  Review every open aven task in the current project with parallel agents
+  and adversarial verification, before anyone implements the tasks.
+argument-hint: "[concurrency] [refs] [filters] [models] [pass]"
+disable-model-invocation: true
+---
+
+# Aven Ultrareview
+
+**Arguments:** $ARGUMENTS
+
+Review every open task in the project's aven queue, and change only the
+aven tasks. Each task gets a loop of adversarial review and revision. The
+loop verifies the observations of the task, finds or checks its root cause
+and its proposed solution, repairs its form, and answers its open
+questions. An implementer can then act on the task without a design
+decision of its own.
+
+You are the orchestrator. You schedule tasks, record each result, and ask
+the user. Workflow agents read the code, run the tests, and edit the
+tasks. Runs can last for days, so keep task text and findings out of your
+context.
+
+The arguments set these values:
+
+| Argument | Example | Effect |
+| --- | --- | --- |
+| A number | `3` | How many tasks run at the same time. The default is 5. |
+| Task refs | `APP-7KQ9 APP-7KQ0` | The run reviews only these tasks, as the Scope section says. |
+| A status, a priority, or a label | `only bugs` | One filter per dimension narrows the queue. |
+| A model for a role | `opus-5-5 for the reviewers` | The Models section says how to set it. |
+| A pass | `a second round` | The run reviews each task again, as the Scope section says. |
+
+## Tools
+
+`${CLAUDE_SKILL_DIR}/scripts` holds both tools. Run `ultrareview.py` from
+inside the repository.
+
+| Tool | Purpose |
+| --- | --- |
+| `ultrareview.py` | Keeps the run state, starts tasks, writes the review marker and the notes, and stores each question for the user. `--help` lists its commands. |
+| `review-task.js` | A Workflow script that takes one task through review and revision. |
+
+Each command of `ultrareview.py` that changes the run ends with an
+`ACTION` line. Take the action that the line gives. The script reads the
+state of the run for each line, so the line stays right after your
+context drops the text of this skill.
+
+The run directory holds everything that must outlive your context:
+`state.json`, `rules.md`, `notes.md`, and `tasks/<ref>/`. The directory of
+a task holds the task as it was before the review (`before.md`), the
+history of its findings (`history.md`), and each issue that its agents
+reported (`issues/<n>.md`). The git config of the repository records the
+path of the run directory, so every command and every later session finds
+the run.
+
+The directory of a task also holds its own copy of `review-task.js`,
+whose `meta` names the task. Each input object that `next` and `args`
+print names that copy in its `script` field. Launch every Workflow from
+that path. Never pass the `review-task.js` of the skill directory to
+Workflow. Workflow refuses a script file that has more than one hard
+link, and store optimisation can add a hard link to a file of the skill
+directory.
+
+Each launch gets a throwaway worktree at the tip of the base branch, where
+its agents build, test, and prototype. `ultrareview.py` removes the
+worktree when the result arrives. A sandboxed session cannot create a
+worktree. The `worktrees` line of `ultrareview.py status` then prints the
+error, and the agents verify by reading the code. Tell the user when that
+line prints an error, because a session without the sandbox verifies more.
+
+## Scope
+
+The queue is each open task of the project that meets all of these
+conditions:
+
+- It is not an epic. The review of each child covers its epic membership.
+- Its status is `inbox`, `backlog`, or `todo`. An `active` task has an
+  implementer, so the queue leaves it out.
+- It passes the filters of the run.
+- It has passed fewer reviews than the pass of the run.
+
+The queue includes each such task that anyone files during the run, and
+`next` adds those tasks by itself.
+
+The review marker is the metadata key `review`. Its value counts the
+reviews that the task has passed, such as `review=1`. `--pass <N>` sets
+the pass of a run, and the default is 1. Each run adds one review per
+task. So after a first run, `--pass 2` reviews every task a second time.
+
+Tasks whose latest review did not end in an approval lose the marker. So
+`aven-ultraclose` can take only reviewed tasks with `--has-metadata
+review`.
+
+When the arguments name task refs, pass `--manual` to `init`. Such a run
+holds only the tasks that you add with `ultrareview.py add <ref>...`,
+whatever their count, their status, and the filters. `add` also sets a
+settled task of the run back to pending, for a review that the user asks
+for again.
+
+The filter flags are `--status`, `--priority`, and `--label`. Each takes
+one value, because `aven list` takes one value per filter. `--status
+active` reviews the `active` tasks in place of the other statuses.
+
+`--project` takes the key of the aven project of the repository, not the
+prefix of its refs. The `Project:` line of the session-start aven context
+gives the key. `aven project list` prints one line per project, with the
+key first and the prefix after it.
+
+The agents change the description, the title, the labels, and the links
+of a task. Only the user closes a task or changes its status, its
+priority, or its project. Never make one of those changes yourself. Each
+of them reaches the user as a question, as the Questions section says.
+
+## Setup
+
+1. Run `ultrareview.py status`. Act on what it prints:
+   - **An `ACTION` line:** the repository has a run that has not ended.
+     Continue that run, and skip the rest of the setup. Change its limit,
+     its rounds, and its models to the arguments with `ultrareview.py
+     config`. When the `session` line names another session, also follow
+     the Interrupted run entry of the Hazards section.
+   - **An `ended` line, or the error `no run found`:** do the rest of the
+     setup.
+2. Find how the project builds and tests itself. Read CLAUDE.md and the
+   task runner config. Read the `Local Conventions` of the session-start
+   aven context, and run `aven label list`.
+3. Run `ultrareview.py init --run <scratchpad>/ultrareview --project <key>`.
+   Pass `--limit <N>` for a number in the arguments, and `--pass <N>` for
+   a later round. Pass `--manual` when the arguments name refs. Pass one
+   filter flag for each status, priority, and label that the arguments
+   name. Pass `--model <role>=<model>` as the Models section says. Pass
+   `--base <branch>` when the tasks describe another branch than the one
+   that the main checkout has checked out.
+
+   `init` refuses while the earlier run holds an unfinished task or an
+   open question. Continue that run, or end it first as the error says.
+4. Write `rules.md` in the run directory. Every agent reads it, so state
+   each rule as an instruction:
+   - The commands that build and test the project.
+   - Commands that agents must not run, such as a command that changes
+     the main checkout from a linked worktree.
+   - Whether breaking changes are free. The reviewers judge each proposed
+     solution against that policy.
+   - The conventions of the tasks: the form of a title, what each label
+     means, and which project holds which kind of task.
+   - A limit of one build or test command per agent, when the memory of
+     the machine cannot hold two of them for each task that the limit
+     allows. Lower the limit with `ultrareview.py config --limit <N>`
+     when one command per agent is still too many, and tell the user.
+
+   Do not state the round cap in `rules.md`, as the Caps section says.
+5. For a run with `--manual`, run `ultrareview.py add <ref>...` with the
+   refs of the arguments.
+
+## Loop
+
+Repeat until `ultrareview.py status` prints an `ended` line:
+
+1. Run `ultrareview.py next`. It starts one task per free slot, and it
+   prints a JSON list with one input object per started task.
+2. Launch one Workflow per object:
+   `Workflow({scriptPath: <script>, args: <object>})`. For `<script>`,
+   pass the `script` field of the object. Do not set a model in the call.
+3. End the turn. Each Workflow completion wakes you with a result.
+4. For each result, write the result verbatim, as JSON, to the
+   `result.json` file that its `action` field names. Then run
+   `ultrareview.py result <ref>`, and take the action that it prints.
+
+`result` maps the status of each result to a state of the task:
+
+| Status | State | What `result` writes to the aven task |
+| --- | --- | --- |
+| `approved` | `reviewed` | The marker with the next count, and a note with the summary |
+| `needs-user` | `waiting` | Nothing. It stores each question for the user. |
+| `close` | `waiting` | Nothing. It stores the proposal to close the task. |
+| `unconverged` | `noted` | A note with the open findings |
+| `error` | `pending`, and `noted` after a second error | A note after the second error |
+
+Each status other than `approved` also removes the marker of the task.
+`result` takes each task one time per launch, and a second call changes
+nothing. Do not copy a result into a note yourself, and do not act on the
+status in another way. A waiting task does not hold a slot, so the run
+goes on with the other tasks.
+
+`ultrareview.py set <ref> noted --note '<reason>'` ends the review of one
+task by hand, such as when the user tells you to drop it.
+
+## Questions
+
+Ask the user only when an `ACTION` line says `ask`, or when the user asks
+for the open questions. The script gives that action when a question is
+open, no Workflow runs, and no task can start. So the run reviews every
+task that it can before it stops for the user.
+
+1. Run `ultrareview.py asks`. It prints the ids of at most 4 open
+   questions and a `questions` value.
+2. Call `AskUserQuestion` with that `questions` value verbatim. Each
+   question names its task and its evidence, because the dialog can hide
+   your earlier output.
+3. For each question, in the order of the ids, run
+   `ultrareview.py answer <id> '<answer>'`. Pass the label of the option
+   that the user chose, or the text that the user typed in its place.
+4. Take the action of the last `answer` in the same turn, because a
+   notification does not follow an answer. That action sends you back to
+   `asks` while questions are open, and to `next` after the last one.
+
+When the user dismisses the dialog or asks to stop, run
+`ultrareview.py defer`. It ends every open question without an answer and
+writes each one into its task as a note, so a later run or a later reader
+finds it. `defer <id>...` ends only the named questions.
+
+The script asks four kinds of question:
+
+| Kind | Options | Effect of the answer |
+| --- | --- | --- |
+| A question of the agents | The options that the agents wrote | The next launch of the task writes the decision into the task. |
+| Close | `Close`, `Keep open` | `Close` sets the task to `done` or `canceled`. `Keep open` sends the task through the review again as a valid task. |
+| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. |
+| New issue | `Create and review`, `Skip` | The Issues section gives your steps after `Create and review`. |
+
+`answer` records each decision in a note on the task, and the agents of a
+later launch treat that note as settled. When an `ACTION` line says that
+the user answered in their own words, the script changed nothing. Read
+the answer, and do what it asks.
+
+## Issues
+
+The agents report each fault that they find outside their task, and each
+second change that a task holds. They do not file a task. Each issue
+reaches the user as a question, and the user decides whether it becomes a
+task.
+
+After the answer `Create and review`, the `ACTION` line gives the title
+of the issue and the file that holds its description. Take these steps:
+
+1. Search the skills that your session lists for each skill that covers
+   filing a task, and load each one that you find. Search the open tasks
+   for a duplicate before you file.
+2. File the task in the project of the run, with the title and with the
+   description file of the `ACTION` line, such as with
+   `aven add --project <key> "<title>" --description-file <file>`. Leave
+   its status and its priority at their defaults.
+3. Link the new task to the reviewed task with
+   `aven related add <new-ref> <ref>`.
+4. Run `ultrareview.py add <new-ref> --issue <id>`. The run then reviews
+   the new task. When an open task already covers the issue, pass the ref
+   of that task in place of a new one.
+
+For a second change that a task holds, `add --issue` also sends the first
+task through the review again, and its agents remove the moved content.
+
+The run does not end while an issue waits for its task, and `status`
+lists each such issue as `accepted`.
+
+## Caps
+
+The Workflow caps each launch at 3 review rounds, and the `--rounds` flag
+of `init` or `config` changes the cap. At the cap, a reviser applies only
+the exact fixes of the open findings, and a reviewer checks only those
+fixes. A task with open findings then ends `unconverged`. Its findings go
+into a note, and the task waits for a later run.
+
+Agents must not learn the cap, because an agent that knows it rushes or
+softens its work near it. Keep the cap out of everything that agents
+read: `rules.md` and each note on a task.
+
+## Models
+
+Every agent follows the session model unless the run names a model for
+the role of that agent. `init` and `config` take one
+`--model <role>=<model>` flag per role:
+
+| Role | Agents |
+| --- | --- |
+| `reviewer` | Each reviewer, and each agent that challenges a proposed close |
+| `reviser` | Each reviser |
+| `default` | Each agent whose role has no model of its own |
+
+For `<model>`, pass the id of the model, such as `claude-opus-5-5` for
+`opus-5-5`. `--model <role>=` removes the model of a role. The `models`
+line of `ultrareview.py status` prints the models of the run. Do not edit
+the copy of `review-task.js` to set a model.
+
+`ultrareview.py` does not check that Workflow can run a model. Agents
+that Workflow cannot start on their model return nothing, and the result
+then has the status `error`. Its `action` field names the model of the
+role. Correct a wrong model with `ultrareview.py config --model`.
+
+## User messages
+
+Handle each message that the user sends during the run yourself, and keep
+a message about other work away from the agents.
+
+Workflow relays the latest message that the user typed in a turn to every
+agent of a Workflow that you launch in that turn. It presents the message
+as the user request behind the run. So when the user sends a message
+about other work, do not launch a `review-task.js` Workflow in the turn
+that receives it. Run `ultrareview.py next` and launch its objects in the
+turn that the next notification starts. Launch in the turn of the message
+only when no Workflow is running, because no notification comes then.
+
+When a result gives a user message about other work as the reason for its
+status, the status says nothing about the task. Do not run `result` for
+it. Relaunch the task with `ultrareview.py args <ref>`.
+
+## Hazards
+
+- **Messages to agents:** never send a message to a Workflow agent by id.
+  The message resumes a second copy of the agent. Relaunch the task with
+  `ultrareview.py args <ref>` instead.
+- **Edits by hand:** do not edit a task while its Workflow runs, because
+  the agents edit its description under a hash guard. Tell the user the
+  same when they ask about an inflight task.
+- **Interrupted run:** after a usage limit, a model switch, or a new
+  session, run `ultrareview.py status`. The Workflows of an earlier
+  session do not run any more. Relaunch each inflight task with
+  `ultrareview.py args <ref>`, and launch the object that it prints. The
+  agents find the earlier rounds in `history.md`.
+- **A result without a task:** `result` refuses a task that is not
+  inflight. When a result arrives for such a task, an earlier command
+  already applied the result of that launch, so do not act on it.
+
+## Notes
+
+Append to `notes.md` in the run directory when something happens that the
+final report requires, because compaction drops whatever exists only in
+your context. Record:
+
+- Each task that you file for an issue, with the task that reported it.
+- Each answer in the user's own words, and what you did for it.
+- Each task that you noted by hand, with the reason.
+- Each limit that you lowered to fit the memory, with the reason.
+- A `worktrees` line that printed an error.
+
+## Report
+
+End with a report that lists:
+
+- The reviewed tasks, each with its review count.
+- The closed tasks, each with the kind of the close.
+- The noted tasks, each with its reason. They wait for a later run.
+- The decisions of the user: each answer, each applied proposal, and each
+  deferred question.
+- The tasks that the run filed for issues, each with the task that
+  reported it, and the issues that the user skipped.
+- Each limit that you lowered, and whether the agents had worktrees.

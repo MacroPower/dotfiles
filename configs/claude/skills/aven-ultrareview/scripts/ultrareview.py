@@ -1,0 +1,1618 @@
+#!/usr/bin/env python3
+"""Run state and aven writes for the aven-ultrareview skill.
+
+Run every command from inside the repository. The run directory holds
+state.json, rules.md, notes.md, and one directory per task. The git
+config of the repository records its path as ultrareview.run, so a later
+session finds the run without arguments. Every session continues that
+run.
+
+A run reviews aven tasks and changes only those tasks. The agents of
+review-task.js edit the description, the title, the labels, and the
+links of a task. This script writes the rest: the review marker, the
+notes, and each field that the user decides.
+
+The marker is the metadata key review. Its value counts the reviews that
+the task has passed. A run with --pass N reviews each open task whose
+count is less than N, and each run adds one review per task. A task
+whose latest review did not end in an approval loses the marker.
+
+The next and args commands write a copy of review-task.js into the
+directory of each task that they start. The meta of the copy names its
+task, so the Workflow list shows which task each Workflow reviews. Pass
+the path in the script field of each input object to the Workflow tool
+as scriptPath. The tool refuses the script in the skill directory after
+Nix store optimisation hard-links it.
+
+The orchestrator writes the result of each Workflow to result.json in
+the directory of its task, and the result command applies it. Each
+decision that belongs to the user becomes an ask. The asks command
+prints the open asks as the questions of one AskUserQuestion call, and
+the answer command applies each answer. The defer command ends asks
+without an answer and writes each one into its task as a note.
+
+Each command that changes the run ends with an ACTION line, which names
+what the caller does next.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+STATES = ("pending", "inflight", "waiting", "reviewed", "closed", "noted")
+# The states of a task that the run has finished with.
+SETTLED = ("reviewed", "closed", "noted")
+PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
+AVEN_OPEN = ("inbox", "backlog", "todo", "active")
+# The statuses of the queue of a run without a --status filter. An
+# active task has an implementer, so the queue leaves it out.
+QUEUED = ("inbox", "backlog", "todo")
+WORKFLOW = "review-task.js"
+# The roles of review-task.js that take a model of their own. The
+# challenger runs on the model of the reviewer role.
+ROLES = ("reviewer", "reviser")
+# The role whose model the agents of every other role run on, when
+# their role has no model of its own.
+DEFAULT_ROLE = "default"
+# The git config key that names the run directory of a repository.
+KEY = "ultrareview.run"
+# The environment variable in which Claude Code names the session of
+# each command that it runs.
+SESSION = "CLAUDE_CODE_SESSION_ID"
+# The metadata key that counts the reviews that a task has passed.
+MARKER = "review"
+RESULTS = ("approved", "needs-user", "close", "unconverged", "error")
+# The aven status that a close of each kind sets.
+CLOSE_STATUS = {"fixed": "done", "duplicate": "canceled", "invalid": "canceled"}
+KINDS = ("question", "close", "proposal", "issue")
+# The asks of a task that end when the task leaves the review.
+OWN = ("question", "close")
+# The limits of one AskUserQuestion call.
+BATCH = 4
+HEADER = 12
+OPTIONS = (2, 4)
+# The opening of each note that records a decision of the user. The
+# reviewer prompt of review-task.js names it, so update both together.
+DECISION = "Review decision:"
+CREATE = "Create and review"
+SKIP = "Skip"
+CLOSE = "Close"
+KEEP_OPEN = "Keep open"
+APPLY = "Apply"
+KEEP = "Keep"
+
+
+def die(msg):
+    sys.exit(f"ultrareview: {msg}")
+
+
+def warn(msg):
+    print(f"ultrareview: warning: {msg}", file=sys.stderr)
+
+
+def sh(*cmd, cwd, check=True):
+    """Run a command, and return its process.
+
+    With check, a failed command ends the script. The message gives the
+    command quoted for a shell, so a caller can paste it to run it again.
+    """
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    if check and p.returncode:
+        die(f"{shlex.join(cmd)} failed in {cwd}:\n{p.stdout}{p.stderr}")
+    return p
+
+
+def out(*cmd, cwd):
+    return sh(*cmd, cwd=cwd).stdout.strip()
+
+
+def aven_note(repo, ref, text):
+    """Add a note to the aven task of a ref.
+
+    The text goes to aven on standard input, so aven does not read a
+    part of it as an option.
+    """
+    cmd = ["aven", "note", ref, "--stdin"]
+    p = subprocess.run(
+        cmd, cwd=repo, input=text, capture_output=True, text=True, check=False
+    )
+    if p.returncode:
+        die(f"{shlex.join(cmd)} failed in {repo}:\n{p.stdout}{p.stderr}")
+
+
+def shown(repo, ref):
+    """The task of a ref as `aven show --full --json` prints it.
+
+    The result is None when aven does not know the ref.
+    """
+    p = sh("aven", "show", ref, "--full", "--json", cwd=repo, check=False)
+    if p.returncode:
+        return None
+    return json.loads(p.stdout)
+
+
+def count_of(task):
+    """The count of reviews that the marker of a shown task records.
+
+    A task without the marker has the count 0, and so does a marker
+    whose value is not an integer.
+    """
+    value = str((task.get("metadata") or {}).get(MARKER, ""))
+    return int(value) if re.fullmatch(r"\d+", value) else 0
+
+
+def is_open(task):
+    return task["task"]["status"] in AVEN_OPEN and not task["task"]["deleted"]
+
+
+def main_checkout():
+    p = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if p.returncode:
+        die("run this from inside a git repository")
+    return p.stdout.splitlines()[0].split(" ", 1)[1]
+
+
+def named_run(repo):
+    """The run directory that the git config of a repository names.
+
+    The result is None when the config does not name a run, or when the
+    directory does not hold a state file.
+    """
+    p = sh("git", "config", "--get", KEY, cwd=repo, check=False)
+    path = p.stdout.strip()
+    if p.returncode or not path or not Path(path, "state.json").is_file():
+        return None
+    return Path(path)
+
+
+def run_dir(repo):
+    run = named_run(repo)
+    if run is None:
+        die("no run found. Start one with init")
+    return run
+
+
+def session():
+    """The ID of the Claude Code session that runs this command.
+
+    The ID is empty for a command that runs outside a session.
+    """
+    return os.environ.get(SESSION, "")
+
+
+@contextmanager
+def locked(path):
+    with open(path, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def save(run, st):
+    tmp = run / "state.json.tmp"
+    tmp.write_text(json.dumps(st, indent=1, sort_keys=True) + "\n")
+    tmp.replace(run / "state.json")
+
+
+@contextmanager
+def edited(run):
+    """Load state.json under a lock, and save it when the block ends.
+
+    The function also saves the state when the block ends the command
+    with an error. A command records each aven write that it finishes,
+    and the record must outlive a later write that fails. So each
+    command changes the state of a task only after its last write.
+    """
+    with locked(run / "state.lock"):
+        st = json.loads((run / "state.json").read_text())
+        if mine := session():
+            st["session"] = mine
+        try:
+            yield st
+        finally:
+            save(run, st)
+
+
+def read(run):
+    """Load state.json under a lock, for a command that changes nothing."""
+    with locked(run / "state.lock"):
+        return json.loads((run / "state.json").read_text())
+
+
+def held(st, ref):
+    """The ref of a task of the run, as the state spells it."""
+    for known in st["tasks"]:
+        if known.lower() == ref.lower():
+            return known
+    die(f"the run does not hold {ref}. Add it with add {ref}")
+
+
+def in_state(st, *states):
+    return sorted(r for r, t in st["tasks"].items() if t["state"] in states)
+
+
+def order(st, refs):
+    """Sort refs by the priority of their tasks, highest first."""
+    return sorted(refs, key=lambda r: (PRIORITY.get(st["tasks"][r]["priority"], 4), r))
+
+
+# Queue
+
+
+def listed(cfg):
+    """The tasks that pass the filters of a run, as `aven list --json` prints them.
+
+    aven refuses --open beside --status, so a run with a status filter
+    lists the tasks of that status alone.
+    """
+    f = cfg["filters"]
+    cmd = ["aven", "list", "--json", "--project", cfg["project"]]
+    cmd += ["--status", f["status"]] if f.get("status") else ["--open"]
+    for dim in ("priority", "label"):
+        if f.get(dim):
+            cmd += [f"--{dim}", f[dim]]
+    return json.loads(out(*cmd, cwd=cfg["repo"]))
+
+
+def unheld(st):
+    """The tasks of the queue that the run does not hold.
+
+    The queue of a run with --manual is empty. `aven list --json` does
+    not print metadata, so the function reads the count of each task
+    from `aven show`.
+    """
+    cfg = st["config"]
+    if cfg["manual"]:
+        return []
+    statuses = (cfg["filters"]["status"],) if cfg["filters"].get("status") else QUEUED
+    rows = []
+    for t in listed(cfg):
+        if t["deleted"] or t["is_epic"] or t["status"] not in statuses:
+            continue
+        if t["ref"] in st["tasks"]:
+            continue
+        full = shown(cfg["repo"], t["ref"])
+        if full is None or count_of(full) >= cfg["pass"]:
+            continue
+        rows.append({"ref": t["ref"], "title": t["title"], "priority": t["priority"]})
+    return rows
+
+
+def new_task(title, priority):
+    return {
+        "title": title,
+        "priority": priority,
+        "state": "pending",
+        # The count of reviews that the task had passed at its last launch.
+        "count": 0,
+        # Whether the task carried the marker at its last launch.
+        "marked": False,
+        # The number of the next review round. The rounds of history.md
+        # continue from one launch to the next.
+        "round": 1,
+        "launches": 0,
+        "errors": 0,
+        # The answers of the user that a launch has not yet applied.
+        "answers": [],
+        # The questions and the issues of the earlier launches. The
+        # agents of a later launch do not raise them again.
+        "asked": [],
+        "reported": [],
+        # The aven writes of the result that the result command has
+        # finished, so a second call does not repeat one.
+        "applied": [],
+        "snapshot": False,
+    }
+
+
+def sync_closed(st):
+    """Close each waiting or pending task that someone closed outside the run."""
+    cfg = st["config"]
+    for ref in in_state(st, "pending", "waiting"):
+        full = shown(cfg["repo"], ref)
+        if full is None or not is_open(full):
+            st["tasks"][ref]["state"] = "closed"
+            for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
+                settle(ask, "the task closed outside the run")
+
+
+# Asks
+
+
+def asks_of(st, ref=None, kinds=KINDS, states=("open",)):
+    return [
+        a
+        for a in st["asks"]
+        if a["state"] in states
+        and a["kind"] in kinds
+        and (ref is None or a["ref"] == ref)
+    ]
+
+
+def new_ask(st, kind, ref, data):
+    n = st["nextAsk"]
+    st["nextAsk"] = n + 1
+    ask = {"id": f"A{n}", "kind": kind, "ref": ref, "state": "open", "data": data}
+    st["asks"].append(ask)
+    return ask
+
+
+def settle(ask, how):
+    ask["state"] = "settled"
+    ask["outcome"] = how
+
+
+def find_ask(st, ask_id, states=("open",)):
+    for a in st["asks"]:
+        if a["id"].lower() == ask_id.lower():
+            if a["state"] not in states:
+                die(f"the ask {a['id']} is {a['state']}, not {' or '.join(states)}")
+            return a
+    die(f"the run does not hold the ask {ask_id}. status lists each ask")
+
+
+def clip(text, limit):
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def proposal_text(data):
+    parts = [f"{k} {data[k]}" for k in ("status", "priority", "project") if data.get(k)]
+    return ", ".join(parts)
+
+
+def question_of(st, ask):
+    """One ask as a question of an AskUserQuestion call.
+
+    The question names the ref, the title, and the evidence, because the
+    dialog can hide the earlier output of the session.
+    """
+    ref, d = ask["ref"], ask["data"]
+    title = st["tasks"][ref]["title"]
+    task = f'{ref} "{title}"'
+    if ask["kind"] == "question":
+        return {
+            "question": f"{task}: {d['question']}",
+            "header": clip(d.get("header") or "Question", HEADER),
+            "multiSelect": False,
+            "options": d["options"],
+        }
+    if ask["kind"] == "close":
+        status = CLOSE_STATUS[d["kind"]]
+        why = {
+            "fixed": "the fault is already fixed",
+            "duplicate": f"the task duplicates {d.get('duplicate_of')}",
+            "invalid": "the task does not describe a fault",
+        }[d["kind"]]
+        return {
+            "question": f"{task}: the review found that {why}. {d['evidence']} "
+            "Close the task?",
+            "header": "Close",
+            "multiSelect": False,
+            "options": [
+                {
+                    "label": CLOSE,
+                    "description": f"Set the task to {status}, and record the"
+                    " evidence in a note.",
+                },
+                {
+                    "label": KEEP_OPEN,
+                    "description": "Keep the task open. The review continues, and"
+                    " it treats the task as valid.",
+                },
+            ],
+        }
+    if ask["kind"] == "proposal":
+        return {
+            "question": f"{task}: the review proposes {proposal_text(d)}. "
+            f"{d.get('reason', '')} Apply the proposal?",
+            "header": "Triage",
+            "multiSelect": False,
+            "options": [
+                {"label": APPLY, "description": f"Set {proposal_text(d)}."},
+                {"label": KEEP, "description": "Leave the task as it is."},
+            ],
+        }
+    what = (
+        "a second change inside the task"
+        if d.get("split")
+        else "an issue outside the task"
+    )
+    return {
+        "question": f'The review of {task} found {what}: "{d["title"]}". '
+        f"{clip(d['description'], 400)} Create a task for it?",
+        "header": "New issue",
+        "multiSelect": False,
+        "options": [
+            {
+                "label": CREATE,
+                "description": "File the issue as a new task, and send that task"
+                " through the review.",
+            },
+            {
+                "label": SKIP,
+                "description": "Do not file the issue. A note on the reviewed task"
+                " records it.",
+            },
+        ],
+    }
+
+
+def release(st, ref):
+    """Return a waiting task to pending after the last of its own asks."""
+    t = st["tasks"][ref]
+    if t["state"] == "waiting" and not asks_of(st, ref, kinds=OWN):
+        t["state"] = "pending"
+
+
+def leave(st, ref, how):
+    """End the asks of a task that leaves the review."""
+    for ask in asks_of(st, ref, kinds=OWN):
+        settle(ask, how)
+
+
+def decision(text):
+    return f"{DECISION} {text}"
+
+
+# Worktrees
+
+
+def worktree(run, ref):
+    """The throwaway checkout in which the agents of a task build and test.
+
+    The directory lies outside the repository, so git does not list it
+    as an untracked file of the main checkout. Its name holds the ref,
+    because git names the record of a worktree after its directory.
+    """
+    return run / "tasks" / ref / f"review-{ref}"
+
+
+def drop_worktree(repo, wt):
+    """Remove the worktree of a task, and return whether it is gone.
+
+    A failure prints a warning and does not end the command, because
+    the caller has already written the result of the task.
+    """
+    if not wt.exists():
+        sh("git", "worktree", "prune", cwd=repo, check=False)
+        return True
+    p = sh("git", "worktree", "remove", "--force", str(wt), cwd=repo, check=False)
+    if p.returncode and wt.exists():
+        # git has no record of a directory that an earlier removal left
+        # in part, so the script deletes that directory itself.
+        shutil.rmtree(wt, ignore_errors=True)
+        sh("git", "worktree", "prune", cwd=repo, check=False)
+    if wt.exists():
+        warn(
+            f"cannot remove the worktree {wt}: {p.stderr.strip()}. Remove it with"
+            f" `git worktree remove --force {shlex.quote(str(wt))}` in {repo}"
+        )
+        return False
+    return True
+
+
+def add_worktree(st, run, ref):
+    """Create the worktree of a launch at the tip of the base branch.
+
+    The function returns the path, or None when git cannot create the
+    worktree. A sandboxed session cannot write the worktree records of
+    the repository. The launch then runs without a worktree, and the
+    status command prints the error.
+    """
+    cfg = st["config"]
+    wt = worktree(run, ref)
+    if not drop_worktree(cfg["repo"], wt):
+        st["worktrees"] = f"cannot remove the earlier worktree {wt}"
+        return None
+    p = sh(
+        "git",
+        "worktree",
+        "add",
+        "--detach",
+        str(wt),
+        cfg["base"],
+        cwd=cfg["repo"],
+        check=False,
+    )
+    if p.returncode:
+        st["worktrees"] = " ".join((p.stdout + p.stderr).split())
+        shutil.rmtree(wt, ignore_errors=True)
+        return None
+    st["worktrees"] = ""
+    return wt
+
+
+# Workflow input
+
+
+def models(cfg):
+    """The model of each role of review-task.js that has one.
+
+    A role without a model of its own takes the default model of the
+    run. The result leaves out each role that then has no model, so the
+    agents of that role follow the session model.
+    """
+    held_models = cfg.get("models", {})
+    default = held_models.get(DEFAULT_ROLE)
+    found = {role: held_models.get(role) or default for role in ROLES}
+    return {role: model for role, model in found.items() if model}
+
+
+def role_models(held_models, flags):
+    """The models of a run after the --model flags of a command.
+
+    A flag with an empty model removes the model of its role.
+    """
+    merged = dict(held_models)
+    for role, model in flags or []:
+        if model:
+            merged[role] = model
+        else:
+            merged.pop(role, None)
+    return merged
+
+
+def script_path(run, ref):
+    """The copy of review-task.js that the Workflow of a task loads."""
+    return run / "tasks" / ref / WORKFLOW
+
+
+def task_script(ref, title):
+    """The text of review-task.js with the meta of one task.
+
+    The Workflow list shows the name and the description of the meta.
+    The Workflow tool reads the meta as a literal, so the script cannot
+    build either value from its input. The name line of the result holds
+    the ref, and the description line holds the title. Each value is a
+    JSON string, which JavaScript reads as a string literal with the
+    same value. The tool refuses an empty description, so a task without
+    a title keeps the description of review-task.js.
+    """
+    source = Path(__file__).with_name(WORKFLOW).read_text(encoding="utf-8")
+    # The meta is the first statement of the script, and its last line
+    # is the first line that holds only a closing brace.
+    meta, end, body = source.partition("\n}\n")
+    lines = meta.split("\n")
+    index = {}
+    for key in ("name", "description"):
+        found = [
+            n
+            for n, line in enumerate(lines)
+            if line.startswith(f"  {key}: ") and line.endswith(",")
+        ]
+        if len(found) != 1:
+            die(f"the meta of {WORKFLOW} must hold its {key} on one line")
+        index[key] = found[0]
+    lines[index["name"]] = f"  name: {json.dumps(f'review {ref}')},"
+    if title.strip():
+        lines[index["description"]] = f"  description: {json.dumps(title)},"
+    return "\n".join(lines) + end + body
+
+
+def install_workflow(st, run, ref):
+    """Write the copy of review-task.js that the Workflow of a task loads.
+
+    The Workflow tool refuses a script file that has more than one hard
+    link. The skill directory holds symlinks into the Nix store, where
+    store optimisation can add a hard link to a file in the middle of a
+    run. The copy in the task directory is a regular file with one link.
+    """
+    script = task_script(ref, st["tasks"][ref]["title"]).encode()
+    copy = script_path(run, ref)
+    loadable = (
+        copy.is_file()
+        and not copy.is_symlink()
+        and copy.stat().st_nlink == 1
+        and copy.read_bytes() == script
+    )
+    if not loadable:
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        # A rename gives the copy a new inode, so the links of the old
+        # file do not carry to it.
+        tmp = copy.with_name(f"{WORKFLOW}.tmp")
+        tmp.unlink(missing_ok=True)
+        tmp.write_bytes(script)
+        tmp.replace(copy)
+
+
+def workflow_args(st, run, ref, wt):
+    cfg, t = st["config"], st["tasks"][ref]
+    task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref)}
+    if wt:
+        task["wt"] = str(wt)
+    if t["round"] > 1 or t["answers"] or t["asked"] or t["reported"]:
+        task["resume"] = {
+            "round": t["round"],
+            "answers": [
+                {"question": x["question"], "answer": x["answer"]} for x in t["answers"]
+            ],
+            "asked": t["asked"],
+            "reported": t["reported"],
+        }
+    return {
+        "run": str(run),
+        "repo": cfg["repo"],
+        "base": cfg["base"],
+        "rounds": cfg["rounds"],
+        "models": models(cfg),
+        "script": str(script_path(run, ref)),
+        "task": task,
+    }
+
+
+def start(st, run, ref):
+    """Start one launch of a task, and return its Workflow input.
+
+    The launch does not write an aven field. It reads the count of the task, so
+    the result command can set the marker to that count plus 1.
+    """
+    cfg, t = st["config"], st["tasks"][ref]
+    repo = cfg["repo"]
+    full = shown(repo, ref)
+    if full is None or not is_open(full):
+        die(f"{ref} is not an open task of aven")
+    d = run / "tasks" / ref
+    (d / "scratch").mkdir(parents=True, exist_ok=True)
+    before = d / "before.md"
+    if not before.exists():
+        # The agents rewrite the description. This file keeps the task
+        # as it was before the first launch of the run.
+        before.write_text(out("aven", "context", ref, "--full", cwd=repo) + "\n")
+        (d / "before-description.md").write_text(full.get("description") or "")
+    t["title"] = full["task"]["title"]
+    t["priority"] = full["task"]["priority"]
+    t["count"] = count_of(full)
+    t["marked"] = MARKER in (full.get("metadata") or {})
+    install_workflow(st, run, ref)
+    wt = add_worktree(st, run, ref)
+    for answer in t["answers"]:
+        answer["sent"] = True
+    t["applied"] = []
+    t["launches"] += 1
+    t["state"] = "inflight"
+    t["startedAt"] = time.time()
+    return workflow_args(st, run, ref, wt)
+
+
+# Actions
+
+
+def ended(st):
+    return (
+        not in_state(st, "pending", "inflight", "waiting")
+        and not asks_of(st, states=("open", "accepted"))
+        and not unheld(st)
+    )
+
+
+def action(st):
+    """What the caller does next, from the state of the run.
+
+    The caller asks the user only when no task is inflight and no task
+    can start. So a run reviews every task that it can while the user is
+    away.
+    """
+    cfg = st["config"]
+    inflight = in_state(st, "inflight")
+    free = cfg["limit"] - len(inflight)
+    if free > 0 and (in_state(st, "pending") or unheld(st)):
+        return (
+            "Run `ultrareview.py next`, and launch one Workflow per object that"
+            " it prints."
+        )
+    if inflight:
+        return (
+            f"End the turn. {len(inflight)} Workflow"
+            f"{'s run' if len(inflight) > 1 else ' runs'}, and each result wakes you."
+        )
+    if asks_of(st):
+        return (
+            "ask: run `ultrareview.py asks`, and pass its questions to"
+            " AskUserQuestion."
+        )
+    if accepted := asks_of(st, states=("accepted",)):
+        ids = ", ".join(a["id"] for a in accepted)
+        return (
+            f"File the task of each accepted issue ask ({ids}), and record it with"
+            " `ultrareview.py add <new-ref> --issue <id>`. `ultrareview.py status`"
+            " prints the title and the description file of each."
+        )
+    return "The run has ended. Write the report."
+
+
+def print_action(st):
+    print(f"ACTION {action(st)}")
+
+
+# Commands
+
+
+def projects(repo):
+    """The key and the ref prefix of each aven project.
+
+    `aven project list` prints one line per project, with the key first
+    and the prefix after it.
+    """
+    found = {}
+    for line in out("aven", "project", "list", cwd=repo).splitlines():
+        key = line.split(" ", 1)[0]
+        prefix = re.search(r"\bprefix=(\S+)", line)
+        if key:
+            found[key] = prefix.group(1) if prefix else ""
+    return found
+
+
+def check_project(repo, key):
+    known = projects(repo)
+    if key in known:
+        return
+    for name, prefix in known.items():
+        if prefix.lower() == key.lower():
+            die(
+                f"--project takes the key of a project, and {key} is the prefix of"
+                f" the refs of {name}. Pass --project {name}"
+            )
+    die(f"aven does not know the project {key}. `aven project list` prints each key")
+
+
+def check_label(repo, label):
+    known = {
+        line.split(" ", 1)[0]
+        for line in out("aven", "label", "list", cwd=repo).splitlines()
+        if line.strip()
+    }
+    if label not in known:
+        die(f"aven does not know the label {label}. `aven label list` prints each label")
+
+
+def free_dir(want):
+    """The directory of a new run.
+
+    A directory that holds an earlier run keeps the task directories of
+    that run. So the new run takes the next free directory beside it.
+    """
+    path, n = want, 1
+    while (path / "state.json").exists() or (path / "tasks").exists():
+        n += 1
+        path = want.with_name(f"{want.name}-{n}")
+    return path
+
+
+def cmd_init(a):
+    repo = main_checkout()
+    if (old := named_run(repo)) is not None:
+        st = read(old)
+        busy = in_state(st, "pending", "inflight", "waiting")
+        waiting = asks_of(st, states=("open", "accepted"))
+        if busy or waiting:
+            die(
+                f"the run at {old} holds {len(busy)} unfinished task"
+                f"{'' if len(busy) == 1 else 's'} and {len(waiting)} unsettled ask"
+                f"{'' if len(waiting) == 1 else 's'}. Continue that run. To end it"
+                " first, run defer for its asks and `set <ref> noted --note"
+                " '<reason>'` for each unfinished task"
+            )
+    check_project(repo, a.project)
+    if a.label:
+        check_label(repo, a.label)
+    base = a.base or out("git", "symbolic-ref", "--short", "-q", "HEAD", cwd=repo)
+    if not base:
+        die("the main checkout has no branch checked out. Pass --base <branch>")
+    sh("git", "rev-parse", "--verify", "-q", f"{base}^{{commit}}", cwd=repo)
+    sh("git", "worktree", "prune", cwd=repo, check=False)
+    run = free_dir(Path(a.run).resolve())
+    (run / "tasks").mkdir(parents=True, exist_ok=True)
+    st = {
+        "config": {
+            "repo": repo,
+            "project": a.project,
+            "base": base,
+            "limit": a.limit,
+            "pass": a.passes,
+            "rounds": a.rounds,
+            "manual": a.manual,
+            "filters": {"status": a.status, "priority": a.priority, "label": a.label},
+            "models": role_models({}, a.model),
+        },
+        "session": session(),
+        "worktrees": "",
+        "tasks": {},
+        "asks": [],
+        "nextAsk": 1,
+    }
+    save(run, st)
+    for name in ("rules.md", "notes.md"):
+        (run / name).touch()
+    sh("git", "config", "--local", KEY, str(run), cwd=repo)
+    print_status(run, st)
+
+
+def cmd_config(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        cfg = st["config"]
+        if a.limit is not None:
+            cfg["limit"] = a.limit
+        if a.rounds is not None:
+            cfg["rounds"] = a.rounds
+        cfg["models"] = role_models(cfg["models"], a.model)
+        print_status(run, st)
+
+
+def span(seconds):
+    minutes = int(seconds // 60)
+    return f"{minutes // 60}h{minutes % 60:02d}m" if minutes >= 60 else f"{minutes}m"
+
+
+def filters_text(cfg):
+    flags = [f"--{k} {v}" for k, v in cfg["filters"].items() if v]
+    return " ".join(flags) or "none"
+
+
+def print_status(run, st):
+    cfg = st["config"]
+    print(f"run={run}")
+    print(
+        f"project: {cfg['project']}  base: {cfg['base']}  pass: {cfg['pass']}"
+        f"  limit: {cfg['limit']}  rounds: {cfg['rounds']}"
+        f"  queue: {'manual' if cfg['manual'] else 'every open task'}"
+    )
+    print(f"filters: {filters_text(cfg)}")
+    held_models = cfg["models"]
+    print(
+        "models: "
+        + (" ".join(f"{r}={m}" for r, m in sorted(held_models.items())) or "none")
+    )
+    print(f"worktrees: {'unavailable: ' + st['worktrees'] if st['worktrees'] else 'ok'}")
+    mine = session()
+    other = " (another session)" if mine and st["session"] not in ("", mine) else ""
+    print(f"session: {st['session'] or 'not recorded'}{other}")
+    print("tasks: " + " ".join(f"{s}={len(in_state(st, s))}" for s in STATES))
+    now = time.time()
+    for state in STATES:
+        for ref in order(st, in_state(st, state)):
+            t = st["tasks"][ref]
+            ran = f" {span(now - t['startedAt'])}" if state == "inflight" else ""
+            print(f"{state} {ref}{ran} {json.dumps(t['title'])}")
+    for ask in asks_of(st, states=("open", "accepted")):
+        d = ask["data"]
+        if ask["kind"] == "issue":
+            text = f"{json.dumps(d['title'])} description={d['file']}"
+        elif ask["kind"] == "proposal":
+            text = proposal_text(d)
+        elif ask["kind"] == "close":
+            text = f"close as {d['kind']}"
+        else:
+            text = json.dumps(clip(d["question"], 80))
+        print(f"ask {ask['id']} {ask['state']} {ask['kind']} {ask['ref']}: {text}")
+    if ended(st):
+        print("ended: every task is settled, every ask is settled, and the queue is empty")
+    else:
+        print_action(st)
+
+
+def cmd_status(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    print_status(run, read(run))
+
+
+def cmd_add(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        cfg = st["config"]
+        if a.issue and len(a.refs) != 1:
+            die("--issue takes the one new task of an accepted issue ask")
+        ask = find_ask(st, a.issue, states=("accepted",)) if a.issue else None
+        if ask and ask["kind"] != "issue":
+            die(f"the ask {ask['id']} is not an issue ask")
+        found = {}
+        for ref in a.refs:
+            full = shown(repo, ref)
+            if full is None:
+                die(f"aven does not know the task {ref}")
+            task = full["task"]
+            if task["project"] != cfg["project"]:
+                die(
+                    f"{task['ref']} belongs to the project {task['project']}, and"
+                    f" this run reviews the project {cfg['project']}"
+                )
+            if task["is_epic"]:
+                die(f"{task['ref']} is an epic. The review of each child covers it")
+            if not is_open(full):
+                die(f"{task['ref']} is {task['status']}, so the run does not review it")
+            found[task["ref"]] = task
+        for ref, task in found.items():
+            t = st["tasks"].get(ref)
+            if t is None:
+                st["tasks"][ref] = new_task(task["title"], task["priority"])
+                print(f"added {ref}")
+            elif t["state"] in SETTLED:
+                t["state"] = "pending"
+                t["errors"] = 0
+                print(f"added {ref} again, for another review")
+            else:
+                print(f"kept {ref}, which is {t['state']}")
+        if ask:
+            new_ref = next(iter(found))
+            settle(ask, f"created {new_ref}")
+            ask["created"] = new_ref
+            origin = st["tasks"][ask["ref"]]
+            if ask["data"].get("split"):
+                # The first task still holds the content of the new
+                # task. Its next reviser removes that content.
+                origin["answers"].append(
+                    {
+                        "question": f"The review found a second change in this"
+                        f' task: "{ask["data"]["title"]}".',
+                        "answer": f"The user moved that change to the new task"
+                        f" {new_ref}. Remove its content from this task, and link"
+                        " the two tasks.",
+                    }
+                )
+                if origin["state"] in SETTLED:
+                    origin["state"] = "pending"
+        print_action(st)
+
+
+def cmd_next(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        cfg = st["config"]
+        sync_closed(st)
+        for row in unheld(st):
+            st["tasks"][row["ref"]] = new_task(row["title"], row["priority"])
+        free = cfg["limit"] - len(in_state(st, "inflight"))
+        launched = []
+        for ref in order(st, in_state(st, "pending"))[: max(free, 0)]:
+            launched.append(start(st, run, ref))
+        print(json.dumps(launched, indent=1))
+        if launched:
+            print(
+                "ACTION Launch one Workflow per object, with the script field as"
+                " scriptPath and the object as args. Then end the turn."
+            )
+        else:
+            print_action(st)
+
+
+def cmd_args(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        ref = held(st, a.ref)
+        if st["tasks"][ref]["state"] not in ("pending", "inflight"):
+            die(
+                f"{ref} is {st['tasks'][ref]['state']}. args relaunches a pending or"
+                f" an inflight task. Run add {ref} to review a settled task again"
+            )
+        print(json.dumps([start(st, run, ref)], indent=1))
+        print(
+            "ACTION Launch one Workflow for the object, with the script field as"
+            " scriptPath and the object as args."
+        )
+
+
+def load_result(path, ref):
+    """Read and check the Workflow result that the orchestrator wrote."""
+    if not path.is_file():
+        die(
+            f"{path} does not exist. Write the result of the Workflow to that file"
+            " verbatim, and run the command again"
+        )
+    try:
+        res = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        die(f"{path} does not hold JSON: {e}")
+    if not isinstance(res, dict) or res.get("status") not in RESULTS:
+        die(f"{path} must hold an object whose status is one of {', '.join(RESULTS)}")
+    if str(res.get("ref", "")).lower() != ref.lower():
+        die(f"{path} holds the result of {res.get('ref')}, not of {ref}")
+    status = res["status"]
+    questions = res.get("questions") or []
+    for q in questions:
+        options = q.get("options") or []
+        if not q.get("question") or not (OPTIONS[0] <= len(options) <= OPTIONS[1]):
+            die(
+                f"each question of {path} must hold its text and"
+                f" {OPTIONS[0]} to {OPTIONS[1]} options"
+            )
+        if any(not o.get("label") for o in options):
+            die(f"each option of {path} must hold a label")
+    if status == "needs-user" and not questions:
+        die(f"{path} has the status needs-user and no question")
+    if status == "close":
+        close = res.get("close") or {}
+        if close.get("kind") not in CLOSE_STATUS or not close.get("evidence"):
+            die(
+                f"the close of {path} must hold a kind out of"
+                f" {', '.join(CLOSE_STATUS)} and its evidence"
+            )
+        if close["kind"] == "duplicate" and not close.get("duplicate_of"):
+            die(f"the duplicate close of {path} must name the task that survives")
+    for issue in res.get("issues") or []:
+        if not issue.get("title") or not issue.get("description"):
+            die(f"each issue of {path} must hold a title and a description")
+    return res
+
+
+def proposal_of(res, full):
+    """The fields of a proposal that differ from the task, or None."""
+    p = res.get("proposal") or {}
+    task = full["task"]
+    data = {}
+    if p.get("status") in AVEN_OPEN and p["status"] != task["status"]:
+        data["status"] = p["status"]
+    if p.get("priority") in PRIORITY and p["priority"] != task["priority"]:
+        data["priority"] = p["priority"]
+    if p.get("project") and p["project"] != task["project"]:
+        data["project"] = p["project"]
+    if not data:
+        return None
+    data["reason"] = p.get("reason", "")
+    return data
+
+
+def findings_text(res):
+    lines = []
+    for n, f in enumerate(res.get("findings") or [], 1):
+        lines.append(
+            f"{n}. [{f.get('severity', 'major')}] {f.get('location', '')}:"
+            f" {f.get('problem', '')}\n   Evidence: {f.get('evidence', '')}"
+            f"\n   Fix: {f.get('fix', '')}"
+        )
+    return "\n".join(lines)
+
+
+def cmd_result(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        ref = held(st, a.ref)
+        t = st["tasks"][ref]
+        d = run / "tasks" / ref
+        if t["state"] != "inflight":
+            die(
+                f"{ref} is {t['state']}, and result takes only an inflight task."
+                " An earlier result command already applied the result of its"
+                " last launch"
+            )
+        path = Path(a.file) if a.file else d / "result.json"
+        res = load_result(path, ref)
+        status = res["status"]
+        summary = (res.get("summary") or "").strip()
+        notes = (res.get("notes") or "").strip()
+
+        def step(name, write):
+            """Run one aven write of the result, one time per launch."""
+            if name not in t["applied"]:
+                write()
+                t["applied"].append(name)
+
+        def unmark():
+            if t["marked"]:
+                sh("aven", "edit", ref, "--remove-metadata", MARKER, cwd=repo)
+
+        if status == "error":
+            again = t["errors"] + 1 < 2
+            if not again:
+                step(
+                    "note",
+                    lambda: aven_note(
+                        repo,
+                        ref,
+                        "The review stopped, because two launches in a row ended"
+                        f" without a result. {notes}".strip(),
+                    ),
+                )
+            t["errors"] += 1
+            # The launch did not apply an answer, so the next launch passes
+            # each answer again.
+            for answer in t["answers"]:
+                answer.pop("sent", None)
+            t["state"] = "pending" if again else "noted"
+            if not again:
+                leave(st, ref, "the review stopped after two errors")
+            outcome = "pending, for one relaunch" if again else "noted"
+        else:
+            full = shown(repo, ref)
+            if full is None:
+                die(f"aven does not know the task {ref}")
+            unsent = [x for x in t["answers"] if not x.get("sent")]
+            # An answer that arrived during the launch needs a launch
+            # of its own, so the task does not settle before it.
+            again = bool(unsent) and status in ("approved", "unconverged")
+            original = d / "before-description.md"
+            if (
+                not t["snapshot"]
+                and original.is_file()
+                and original.read_text().strip()
+                and original.read_text().strip()
+                != (full.get("description") or "").strip()
+            ):
+                step(
+                    "snapshot",
+                    lambda: aven_note(
+                        repo,
+                        ref,
+                        "The review rewrote the description of this task. The"
+                        f" description before the review:\n\n{original.read_text()}",
+                    ),
+                )
+                t["snapshot"] = True
+            if status == "approved" and not again:
+                count = t["count"] + 1
+                step(
+                    "marker",
+                    lambda: sh(
+                        "aven", "edit", ref, "--metadata", f"{MARKER}={count}", cwd=repo
+                    ),
+                )
+                step(
+                    "note",
+                    lambda: aven_note(
+                        repo, ref, f"Review {count} passed. {summary}".strip()
+                    ),
+                )
+            else:
+                step("unmark", unmark)
+            if status == "unconverged" and not again:
+                open_questions = "\n".join(
+                    f"- {q['question']}" for q in res.get("questions") or []
+                )
+                body = (
+                    "The review did not converge, so the task has open findings."
+                    f" {notes}".rstrip() + f"\n\n{findings_text(res)}"
+                ).strip()
+                if open_questions:
+                    body += f"\n\nOpen questions for the user:\n{open_questions}"
+                step("note", lambda: aven_note(repo, ref, body))
+            # The asks of an earlier launch of this task give way to the
+            # asks of this result.
+            for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
+                settle(ask, "a later launch replaced the ask")
+            if status == "needs-user":
+                for q in res["questions"]:
+                    new_ask(
+                        st,
+                        "question",
+                        ref,
+                        {
+                            "question": q["question"],
+                            "header": q.get("header", ""),
+                            "options": [
+                                {
+                                    "label": o["label"],
+                                    "description": o.get("description", ""),
+                                }
+                                for o in q["options"]
+                            ],
+                        },
+                    )
+                    t["asked"].append(q["question"])
+            if status == "close":
+                new_ask(st, "close", ref, dict(res["close"]))
+            if (data := proposal_of(res, full)) is not None:
+                new_ask(st, "proposal", ref, data)
+            known = {a["data"]["title"].lower() for a in st["asks"] if a["kind"] == "issue"}
+            (d / "issues").mkdir(exist_ok=True)
+            for issue in res.get("issues") or []:
+                if issue["title"].lower() in known:
+                    continue
+                known.add(issue["title"].lower())
+                n = len(list((d / "issues").glob("*.md"))) + 1
+                file = d / "issues" / f"{n}.md"
+                file.write_text(issue["description"].rstrip() + "\n")
+                new_ask(
+                    st,
+                    "issue",
+                    ref,
+                    {
+                        "title": issue["title"],
+                        "description": issue["description"],
+                        "split": bool(issue.get("split")),
+                        "file": str(file),
+                    },
+                )
+                t["reported"].append(issue["title"])
+            t["answers"] = unsent
+            t["errors"] = 0
+            t["round"] = max(int(res.get("rounds") or 0) + 1, t["round"])
+            if again:
+                t["state"], outcome = "pending", "pending, for the new answers"
+            elif status == "approved":
+                t["state"], outcome = "reviewed", f"reviewed {MARKER}={t['count'] + 1}"
+            elif status == "unconverged":
+                t["state"], outcome = "noted", "noted, with its open findings"
+            else:
+                t["state"], outcome = "waiting", "waiting for the user"
+        t["applied"] = []
+        if path == d / "result.json":
+            path.replace(d / f"result-{t['launches']}.json")
+        drop_worktree(repo, worktree(run, ref))
+        print(f"RESULT {ref} {outcome}")
+        print_action(st)
+
+
+def cmd_asks(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        sync_closed(st)
+        batch = asks_of(st)[:BATCH]
+        if not batch:
+            print("no ask is open")
+            print_action(st)
+            return
+        print(
+            json.dumps(
+                {
+                    "ids": [x["id"] for x in batch],
+                    "questions": [question_of(st, x) for x in batch],
+                },
+                indent=1,
+            )
+        )
+        left = len(asks_of(st)) - len(batch)
+        print(
+            "ACTION Call AskUserQuestion with the questions value verbatim. For"
+            " each question, in the order of ids, run `ultrareview.py answer <id>"
+            " '<answer>'` with the label of the chosen option, or with the text"
+            " that the user typed. If the user dismisses the dialog or asks to"
+            " stop, run `ultrareview.py defer`."
+            + (f" {left} more ask{'s wait' if left > 1 else ' waits'}." if left else "")
+        )
+
+
+def chosen(text, *labels):
+    """The label that an answer names, or None for the user's own text."""
+    for label in labels:
+        if text.strip().lower() == label.lower():
+            return label
+    return None
+
+
+def cmd_answer(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        ask = find_ask(st, a.id)
+        ref, d, text = ask["ref"], ask["data"], a.text.strip()
+        t = st["tasks"][ref]
+        if not text:
+            die("the answer is empty. To end an ask without an answer, run defer")
+        extra = ""
+        if ask["kind"] == "question":
+            aven_note(
+                repo,
+                ref,
+                decision(f"the review asked: {d['question']} The user answered: {text}"),
+            )
+            t["answers"].append({"question": d["question"], "answer": text})
+            settle(ask, text)
+            release(st, ref)
+        elif ask["kind"] == "close":
+            if chosen(text, CLOSE):
+                other = d.get("duplicate_of")
+                if d["kind"] == "duplicate":
+                    survivor = shown(repo, other)
+                    if survivor is None or not is_open(survivor):
+                        die(
+                            f"{ref} is a duplicate of {other}, and {other} is not"
+                            " an open task. Closing both loses the issue. Answer"
+                            f" `{KEEP_OPEN}` instead, or run defer {ask['id']}"
+                        )
+                    sh("aven", "related", "add", ref, other, cwd=repo, check=False)
+                aven_note(
+                    repo,
+                    ref,
+                    decision(
+                        f"the user closed this task as {d['kind']}. {d['evidence']}"
+                    ),
+                )
+                sh(
+                    "aven", "edit", ref, "--status", CLOSE_STATUS[d["kind"]], cwd=repo
+                )
+                settle(ask, text)
+                t["state"] = "closed"
+                for other_ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
+                    settle(other_ask, "the user closed the task")
+            else:
+                aven_note(
+                    repo,
+                    ref,
+                    decision(
+                        f"the review proposed to close this task as {d['kind']}."
+                        f" {d['evidence']} The user answered: {text}"
+                    ),
+                )
+                t["answers"].append(
+                    {
+                        "question": f"The review proposed to close this task as"
+                        f" {d['kind']}. {d['evidence']}",
+                        "answer": text,
+                    }
+                )
+                settle(ask, text)
+                release(st, ref)
+        elif ask["kind"] == "proposal":
+            what = proposal_text(d)
+            if chosen(text, APPLY):
+                aven_note(repo, ref, decision(f"the user set {what}. {d['reason']}"))
+                flags = []
+                for field in ("status", "priority", "project"):
+                    if d.get(field):
+                        flags += [f"--{field}", d[field]]
+                sh("aven", "edit", ref, *flags, cwd=repo)
+                if d.get("project") and t["state"] not in SETTLED:
+                    # The task left the project of the run, and its ref
+                    # changed with the project.
+                    t["state"] = "noted"
+                    leave(st, ref, "the task moved to another project")
+                    extra = (
+                        f" {ref} moved to the project {d['project']}, so this run"
+                        " stops its review. A run in that project reviews it."
+                    )
+            else:
+                aven_note(
+                    repo,
+                    ref,
+                    decision(
+                        f"the review proposed {what}. {d['reason']} The user kept"
+                        f" the task as it is, with the answer: {text}"
+                    ),
+                )
+                if not chosen(text, KEEP):
+                    extra = (
+                        " The user answered in their own words, and the script"
+                        " changed no field. Act on that answer yourself."
+                    )
+            settle(ask, text)
+        else:
+            if chosen(text, CREATE):
+                ask["state"] = "accepted"
+                extra = (
+                    f' File the issue "{d["title"]}" as a new task of the project'
+                    f" {st['config']['project']}, with the description in"
+                    f" {d['file']}. Search for a duplicate first. Link the new"
+                    f" task with `aven related add <new-ref> {ref}`, and record it"
+                    f" with `ultrareview.py add <new-ref> --issue {ask['id']}`."
+                )
+            else:
+                aven_note(
+                    repo,
+                    ref,
+                    decision(
+                        f'the review reported "{d["title"]}" and the user chose not'
+                        f" to file it, with the answer: {text}\n\n{d['description']}"
+                    ),
+                )
+                settle(ask, text)
+                if not chosen(text, SKIP):
+                    extra = (
+                        " The user answered in their own words, and the script"
+                        " filed no task. Act on that answer yourself."
+                    )
+        print(f"ANSWER {ask['id']} {ask['state']}")
+        if asks_of(st):
+            then = "Answer the rest of the batch, then run `ultrareview.py asks`."
+        else:
+            then = action(st)
+        print(f"ACTION{extra} Then: {then}" if extra else f"ACTION {then}")
+
+
+def cmd_defer(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        if a.ids:
+            picked = [find_ask(st, i, states=("open", "accepted")) for i in a.ids]
+        else:
+            picked = asks_of(st, states=("open", "accepted"))
+        for ask in picked:
+            ref, d = ask["ref"], ask["data"]
+            if ask["kind"] == "question":
+                options = "; ".join(o["label"] for o in d["options"])
+                body = (
+                    f"the review asked a question that the user has not answered."
+                    f" {d['question']} Options: {options}"
+                )
+            elif ask["kind"] == "close":
+                body = (
+                    f"the review proposed to close this task as {d['kind']}, and"
+                    f" the user has not decided. {d['evidence']}"
+                )
+            elif ask["kind"] == "proposal":
+                body = (
+                    f"the review proposed {proposal_text(d)}, and the user has not"
+                    f" decided. {d['reason']}"
+                )
+            else:
+                body = (
+                    f'the review reported "{d["title"]}", and the user has not'
+                    f" decided whether to file it.\n\n{d['description']}"
+                )
+            aven_note(repo, ref, decision(body))
+            settle(ask, "deferred")
+            print(f"deferred {ask['id']}")
+        for ref in in_state(st, "waiting"):
+            if not asks_of(st, ref, kinds=OWN):
+                st["tasks"][ref]["state"] = "noted"
+                print(f"noted {ref}")
+        print_action(st)
+
+
+def cmd_set(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        ref = held(st, a.ref)
+        t = st["tasks"][ref]
+        if t["state"] in SETTLED:
+            die(f"{ref} is already {t['state']}")
+        aven_note(repo, ref, a.note)
+        leave(st, ref, "the caller noted the task")
+        t["state"] = "noted"
+        drop_worktree(repo, worktree(run, ref))
+        print(f"noted {ref}")
+        print_action(st)
+
+
+# Arguments
+
+
+def positive(text):
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of 1 or more")
+    return n
+
+
+def role_model(text):
+    role, sep, model = text.partition("=")
+    if not sep or role not in (*ROLES, DEFAULT_ROLE):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not ROLE=MODEL with a role out of"
+            f" {', '.join((*ROLES, DEFAULT_ROLE))}"
+        )
+    return role, model.strip()
+
+
+MODEL_HELP = (
+    "the model of the agents of one role, out of reviewer, reviser, and default."
+    " An empty MODEL removes the model of the role"
+)
+
+
+def main():
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("init", help="start a run")
+    s.add_argument(
+        "--run",
+        required=True,
+        metavar="DIR",
+        help="the directory of the new run. When DIR holds an earlier run, the"
+        " run takes the next free directory beside it, such as DIR-2",
+    )
+    s.add_argument(
+        "--project",
+        required=True,
+        metavar="KEY",
+        help="the key of the aven project of the repository, not the prefix of its refs",
+    )
+    s.add_argument("--limit", type=positive, default=5, help="tasks at the same time")
+    s.add_argument(
+        "--pass",
+        dest="passes",
+        type=positive,
+        default=1,
+        metavar="N",
+        help="review each open task that has passed fewer than N reviews",
+    )
+    s.add_argument("--rounds", type=positive, default=3, help="review rounds per launch")
+    s.add_argument(
+        "--base",
+        metavar="BRANCH",
+        help="the branch that the agents verify against. The default is the"
+        " branch of the main checkout",
+    )
+    s.add_argument(
+        "--manual",
+        action="store_true",
+        help="review only the tasks of the add command",
+    )
+    s.add_argument("--status", choices=AVEN_OPEN, help="review only tasks of this status")
+    s.add_argument(
+        "--priority", choices=tuple(PRIORITY), help="review only tasks of this priority"
+    )
+    s.add_argument("--label", help="review only tasks that carry this label")
+    s.add_argument(
+        "--model", type=role_model, action="append", metavar="ROLE=MODEL", help=MODEL_HELP
+    )
+    s.set_defaults(fn=cmd_init)
+
+    s = sub.add_parser("config", help="change the limit, the rounds, and the models")
+    s.add_argument("--limit", type=positive)
+    s.add_argument("--rounds", type=positive)
+    s.add_argument(
+        "--model", type=role_model, action="append", metavar="ROLE=MODEL", help=MODEL_HELP
+    )
+    s.set_defaults(fn=cmd_config)
+
+    s = sub.add_parser("status", help="print the run")
+    s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("add", help="hold the named tasks, whatever their count")
+    s.add_argument("refs", nargs="+", metavar="REF")
+    s.add_argument(
+        "--issue",
+        metavar="ID",
+        help="the accepted issue ask whose new task the one REF names",
+    )
+    s.set_defaults(fn=cmd_add)
+
+    s = sub.add_parser("next", help="start one task per free slot")
+    s.set_defaults(fn=cmd_next)
+
+    s = sub.add_parser("args", help="print the Workflow input of one relaunch")
+    s.add_argument("ref")
+    s.set_defaults(fn=cmd_args)
+
+    s = sub.add_parser("result", help="apply the Workflow result of one task")
+    s.add_argument("ref")
+    s.add_argument(
+        "--file",
+        metavar="PATH",
+        help="the file of the result. The default is result.json in the"
+        " directory of the task",
+    )
+    s.set_defaults(fn=cmd_result)
+
+    s = sub.add_parser("asks", help="print the next open asks for AskUserQuestion")
+    s.set_defaults(fn=cmd_asks)
+
+    s = sub.add_parser("answer", help="apply one answer of the user")
+    s.add_argument("id")
+    s.add_argument("text", help="the label of the chosen option, or the user's own text")
+    s.set_defaults(fn=cmd_answer)
+
+    s = sub.add_parser("defer", help="end asks without an answer")
+    s.add_argument("ids", nargs="*", metavar="ID", help="the default is every ask")
+    s.set_defaults(fn=cmd_defer)
+
+    s = sub.add_parser("set", help="note a task by hand")
+    s.add_argument("ref")
+    s.add_argument("state", choices=("noted",))
+    s.add_argument("--note", required=True, help="the reason, which the task gets as a note")
+    s.set_defaults(fn=cmd_set)
+
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

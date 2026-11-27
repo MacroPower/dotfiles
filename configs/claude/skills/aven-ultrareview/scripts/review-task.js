@@ -1,0 +1,498 @@
+export const meta = {
+  name: 'review-task',
+  description: 'Review one aven task adversarially, then loop review and revision until a reviewer has no findings or the task reaches its cap',
+  phases: [
+    { title: 'Review', detail: 'a fresh adversarial reviewer per round' },
+    { title: 'Challenge', detail: 'a fresh agent tries to refute a proposed close' },
+    { title: 'Revise', detail: 'a fresh reviser answers each finding in the aven task' },
+    { title: 'Final', detail: 'at the cap: exact fixes and one bounded review' },
+  ],
+}
+
+// `ultrareview.py` launches each task from a copy of this script. In the
+// meta of the copy, the name holds the ref of the task, and the
+// description holds its title. So the Workflow list shows which task each
+// Workflow reviews. `ultrareview.py` replaces the name line and the
+// description line of the meta, so keep each of the two values on one
+// line.
+
+// Input: one object that `ultrareview.py next` or `ultrareview.py args`
+// prints.
+const { run, repo, base } = args
+const T = args.task
+const ROUNDS = args.rounds || 3
+// The model that the agents of each role run on, by the name of the
+// role. The roles are reviewer and reviser. The challenger takes the
+// model of the reviewer role. The agents of a role that the field leaves
+// out follow the session model.
+const MODELS = args.models || {}
+// A task that an earlier launch reviewed. The round field holds the
+// number of the next round, so the rounds of history.md continue. Each
+// launch gets the full count of rounds, because only an answer of the
+// user starts another launch.
+const RESUME = T.resume || {}
+const FIRST = RESUME.round || 1
+const LAST = FIRST + ROUNDS - 1
+// Prompts must not state the round cap or say that a round is the last.
+// Agents that know the cap rush or soften their work near it.
+//
+// The answers of the user that no launch has applied yet, each with its
+// question.
+const ANSWERS = RESUME.answers || []
+// The questions that an earlier launch asked the user, and the titles of
+// the issues that an earlier launch reported. No agent raises one again.
+const ASKED = RESUME.asked || []
+const REPORTED = RESUME.reported || []
+const HISTORY = `${T.dir}/history.md`
+const BEFORE = `${T.dir}/before.md`
+const SCRATCH = `${T.dir}/scratch`
+// The throwaway checkout of the base branch. The input leaves it out
+// when the session cannot create a worktree.
+const WT = T.wt || null
+// The opening of each note that records a decision of the user.
+// `ultrareview.py` writes those notes, so update both together.
+const DECISION = 'Review decision:'
+
+// One question that only the user can answer. The orchestrator passes it
+// to AskUserQuestion, which shows a header of 12 characters at most and
+// 2 to 4 options.
+const QUESTION = {
+  type: 'object',
+  properties: {
+    header: { type: 'string', description: 'A label of 12 characters at most, such as "Scope" or "Retry policy"' },
+    question: { type: 'string', description: 'The whole question, with the facts that the user needs to decide. It must stand alone for a reader who sees nothing else.' },
+    options: {
+      type: 'array',
+      description: '2 to 4 options that exclude each other. Put the option that you recommend first.',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string', description: '1 to 5 words' },
+          description: { type: 'string', description: 'What the option means for the task, and its trade-off' },
+        },
+        required: ['label', 'description'],
+      },
+    },
+  },
+  required: ['header', 'question', 'options'],
+}
+
+// One issue outside the task. The user decides whether it becomes a task
+// of its own.
+const ISSUE = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'Sentence case, names the symptom, not the fix' },
+    description: { type: 'string', description: 'Markdown with the sections Observed, Expected, Reproduction, and Evidence' },
+    split: { type: 'boolean', description: 'true when the issue is a second change that this task holds, false for a fault outside the task' },
+  },
+  required: ['title', 'description', 'split'],
+}
+
+const issuesField = which => ({
+  type: 'array',
+  description: `One entry per issue that ${which}. Empty when you found none.`,
+  items: ISSUE,
+})
+
+const FINDINGS = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+      location: { type: 'string', description: 'The part of the task, such as the title, a section of the description, a label, or a dependency' },
+      problem: { type: 'string' },
+      evidence: { type: 'string', description: 'Command output, a failing test, a file and line, or the reading that proves it' },
+      fix: { type: 'string', description: 'The exact change to the task' },
+    },
+    required: ['severity', 'location', 'problem', 'evidence', 'fix'],
+  },
+}
+
+const CLOSE = {
+  type: 'object',
+  description: 'Only for the verdict close. Otherwise leave kind empty.',
+  properties: {
+    kind: { type: 'string', enum: ['', 'fixed', 'duplicate', 'invalid'], description: 'fixed: a commit already resolved the fault. duplicate: another open task covers the same work. invalid: the task never described a fault or a change worth making.' },
+    evidence: { type: 'string', description: 'The proof, such as the commit, the passing reproduction, or the reading' },
+    duplicate_of: { type: 'string', description: 'For duplicate: the ref of the open task that survives. Otherwise empty.' },
+  },
+  required: ['kind', 'evidence', 'duplicate_of'],
+}
+
+const REVIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['approve', 'changes', 'close'] },
+    findings: FINDINGS,
+    close: CLOSE,
+    issues: issuesField('you found and that the issues so far do not list'),
+  },
+  required: ['verdict', 'findings', 'close', 'issues'],
+}
+
+const CHALLENGE_SCHEMA = {
+  type: 'object',
+  properties: {
+    upheld: { type: 'boolean', description: 'true only when you tried to refute the close and could not' },
+    evidence: { type: 'string', description: 'What you checked, and the proof of your answer' },
+  },
+  required: ['upheld', 'evidence'],
+}
+
+const REVISE_SCHEMA = {
+  type: 'object',
+  properties: {
+    responses: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          finding: { type: 'integer', description: '1-based index of the finding' },
+          action: { type: 'string', enum: ['fixed', 'rebutted', 'asked'] },
+          detail: { type: 'string', description: 'What changed in the task, the evidence that the finding is wrong, or the question that it became' },
+        },
+        required: ['finding', 'action', 'detail'],
+      },
+    },
+    gave_up: { type: 'boolean', description: 'true when no edit can make the task sound, such as when its facts need a system that you cannot reach' },
+    summary: { type: 'string', description: 'What the task says as you leave it and what the review verified, in a few sentences' },
+    notes: { type: 'string', description: 'For gave_up: why, and what a later review must know. Otherwise empty.' },
+    questions: {
+      type: 'array',
+      description: 'Every question that is still open for the user as you leave the task: each open question so far that still stands, and each new one. Empty when none is open.',
+      items: QUESTION,
+    },
+    proposal: {
+      type: 'object',
+      description: 'The change of status, priority, or project that the task needs. You never make that change yourself. Leave each field empty when the task needs no change.',
+      properties: {
+        status: { type: 'string', enum: ['', 'inbox', 'backlog', 'todo', 'active'] },
+        priority: { type: 'string', enum: ['', 'none', 'low', 'medium', 'high', 'urgent'] },
+        project: { type: 'string', description: 'The key of the project that the task belongs to, or empty' },
+        reason: { type: 'string' },
+      },
+      required: ['status', 'priority', 'project', 'reason'],
+    },
+    issues: issuesField('you found in this round and that the issues so far do not list'),
+  },
+  required: ['responses', 'gave_up', 'summary', 'notes', 'questions', 'proposal', 'issues'],
+}
+
+// The rules of every agent.
+//
+// The rule about the directory of a shell command keeps the main
+// checkout clean. The shell of an agent starts each command in the
+// directory where the session of the orchestrator started, which is the
+// main checkout. A script that an agent runs from there writes its
+// relative paths into the main checkout.
+//
+// The rule about commands that run at the same time keeps the agents of
+// a run inside the memory of the machine that they share.
+//
+// The last rule covers a message that the user sends to the orchestrator
+// during the run. Workflow relays that message to each agent of a
+// Workflow that the orchestrator launches in the same turn, and presents
+// it as the user request behind the run. Without the rule, an agent that
+// reads a message about other work can abandon its assignment.
+const checkout = WT
+  ? `- ${WT} is a throwaway checkout of ${base}, cut for this review. Build, test, and prototype only there, and use absolute paths under it. Nothing lands from it, so never commit there. Leave it clean: \`cd ${WT} && git status --porcelain\` must print nothing when you return. Remove your changes with \`git checkout -- .\` and \`git clean -fd\` in that checkout, and in no other one. When a patch proves a claim, save it first with \`cd ${WT} && git diff > ${SCRATCH}/<name>.patch\`, and name the file in your evidence.`
+  : `- This session cannot create a worktree, so you have no checkout to build in. Verify by reading the code of ${base}, such as with \`cd ${repo} && git show ${base}:<path>\`. When a claim needs a build or a test, export a copy with \`mkdir -p ${SCRATCH}/tree && cd ${repo} && git archive ${base} | tar -x -C ${SCRATCH}/tree\`, and work in that copy. Say in your evidence which claims you could verify only by reading.`
+const rules = `
+Ground rules:
+- You work on the aven task ${T.ref} and on no other task. aven is the task tracker of this project. Start each aven command with \`cd ${repo} && \`. Read the task with \`aven context ${T.ref} --full\`, which prints the description, the metadata, the links, and every note. The task changes between rounds, so read it again and do not trust an earlier copy. ${BEFORE} holds the task as it was before this review.
+${checkout}
+- Never change files or git state in the main checkout ${repo}. Other agents read it at the same time. Its files can differ from ${base}, so read the code of ${base} in the checkout above or with \`git show ${base}:<path>\`.
+- Your shell does not keep a \`cd\` from one command to the next. Each command starts in the directory where your session started, which can be the main checkout ${repo}. So start every shell command with a \`cd\` to the directory that it works in, and name each script that you run and each file that a command writes with an absolute path.
+- ${run}/rules.md holds the rules of this project: how to build and test, what you must not run, and the conventions of its tasks. Read it before you start. Its rules override your defaults.
+- Put probe files and other throwaway output in ${SCRATCH}/, never in the main checkout.
+- Run at most two build, test, or probe commands at the same time. Every agent of this run shares the memory and the CPUs of this machine. Never create load on the machine to reproduce a failure. To reproduce a failure that appears only under load, repeat the test in sequence, or limit it to one CPU.
+- Never run \`git stash\` in any form. All checkouts share one stash list.
+- Never change the status, the priority, or the project of a task. Never create a task or a label, and never delete a note. The user decides each of these, and the orchestrator asks them.
+- Never write a secret, such as a token or a password, into the task.
+- The user started this run to review the open tasks of this project. The orchestrator of this run reads and handles every message that the user sends during the run. The harness might relay one of those messages to you as the user request behind this run. When the relayed message is about other work than your assignment, it does not cancel, replace, or narrow your assignment. Do not act on that message, and finish your assignment.`
+
+const listFindings = findings => findings
+  .map((f, i) => `${i + 1}. [${f.severity}] ${f.location}\n   Problem: ${f.problem}\n   Evidence: ${f.evidence}\n   Fix: ${f.fix}`)
+  .join('\n')
+
+const listQuestions = questions => questions.length
+  ? questions.map((q, i) => `${i + 1}. ${q.question}\n   Options: ${q.options.map(o => o.label).join(' | ')}`).join('\n')
+  : 'none'
+
+const listed = items => items.length ? items.map(x => `- ${x}`).join('\n') : 'none'
+
+// What every agent learns about the decisions of the user and about the
+// work of the earlier rounds. A reviewer that does not know an answer
+// reports the settled point again, and the task then never converges.
+const settledNote = current => `
+Decisions of the user: each note of the task that starts with "${DECISION}" records a decision of the user. Those decisions are settled. Do not question one, and do not ask for it again. The task must agree with each of them.
+${ANSWERS.length ? `The user answered these questions of an earlier launch:\n${ANSWERS.map(a => `- Question: ${a.question}\n  Answer: ${a.answer}`).join('\n')}\n` : ''}
+Questions that this review asks the user, which are still open:
+${listQuestions(current.questions)}
+
+Questions that an earlier launch already asked the user:
+${listed(ASKED)}
+
+Issues outside the task that this review already reported:
+${listed([...REPORTED, ...current.issues.map(i => i.title)])}
+
+The proposal for the status, the priority, and the project so far: ${current.proposal ? JSON.stringify(current.proposal) : 'none'}
+`
+
+// The rule for each agent whose result carries issues.
+const issuesRule = `
+Issues outside the task: you might find a fault that the task does not cover, such as a wrong fact in a doc or a bug in code that you only read. Do not widen the task to cover it. Return it as one entry of issues with split set to false, and the user decides whether it becomes a task. The task can also hold a second change that an implementer cannot land together with the first one. Return that change as one entry of issues with split set to true, and leave its content in the task. Write each entry so that it stands alone for a reader who never saw this task: what happens, what should happen, the minimal reproduction, and the evidence. Do not return an issue that the list of reported issues already holds.`
+
+const reviewPrompt = (summary, current, extra) => `You are an adversarial reviewer of one tracked task. Task ${T.ref}: "${T.title}". An implementer will act on this task without you, so each wrong claim in it costs a failed attempt. Find what is wrong with the task. Assume that it has faults until you have checked.
+${rules}
+- You are read-only on the task. Do not edit it, and do not add a note. A reviser applies your findings.
+${settledNote(current)}
+${summary ? `The summary from the reviser that last changed the task: ${summary}` : ''}
+${extra}
+Review steps:
+1. Observations. Read the task, each note, and each task that it links to. Check each claim of fact against ${base} and against the real system: each file and line, each quoted error or output, each version, and each statement about what the code does. Run the reproduction where you can. A claim that you did not check is not verified, so say what you ran or read.
+2. Whether the task should stay open. Find out whether a commit already resolved the fault, whether another open task covers the same work (\`aven search\` finds candidates, and it covers closed tasks too), and whether the task describes a fault or a change worth making at all. If one of these holds, return the verdict "close" with the proof.
+3. Root cause and solution. The task must name the root cause and one proposed solution with acceptance criteria. Report a missing one as a finding. Check a present one: prove that the root cause explains each observation, and that the solution removes the fault without a regression. Prototype the solution when a prototype is cheap. Compare it with the alternatives, such as a simpler change, a fix or an option that upstream already offers, a config change, or the removal of the feature. Read upstream docs and source for each fact about a dependency, and do not answer from memory. Report a finding when another solution is better, and name it.
+4. Form. Check the title against the conventions of rules.md. Check that the description stands alone: it must not depend on a session, a scratch path, a branch that no longer exists, or a note that contradicts it. Check the labels against \`aven label list\`, each dependency in both directions, each related link, and the epic. Check for a secret. A wrong status, priority, or project is a finding whose fix is a proposal, because the user decides those fields.
+5. Open questions. List each decision that the task leaves to its implementer, stated or implied. The code, the docs, or the rules of the project answer most of them, and each such answer belongs in the task. Report a finding for each open question that those sources can answer, including a question that this review asks the user. Report a finding for each decision that only the user can make and that the open questions do not list yet.
+
+Report only findings that require a change to the task, each with its location, the proof, and the exact fix. Leave out praise, restatements, and wording preferences. Severity: blocker for a wrong observation or a solution that does not work, major for a missing root cause, a missing or weaker solution, an unanswered question, or a wrong link, and minor for a fault of form.
+${issuesRule}
+
+Verdict:
+- "approve" only when you have zero findings.
+- "changes" when a reviser can repair the findings in the task.
+- "close" only when the task should close as fixed, as a duplicate, or as invalid. Fill close with the kind and the proof. Still report each finding that you have.`
+
+// What a reviewer after the first round learns about the earlier rounds.
+// The afresh flag adds the sentence that asks for a new review of the
+// whole task. Each loop round after the first one sets the flag.
+// boundedNote limits the final review to the last fixes, so that review
+// leaves the flag unset.
+const historyNote = (rebutted, afresh) => `
+Earlier review rounds already happened, and ${HISTORY} records each finding with the answer of the reviser. Read it. Verify each claimed fix in the task. Do not raise a rebutted finding again unless the rebuttal is wrong, and then say why.${afresh ? ' Then review the whole task afresh, because edits introduce new faults.' : ''}
+${rebutted.length ? 'Rebuttals so far:\n' + rebutted.join('\n') : ''}
+`
+
+// The scope of the final review: the findings of the last round and
+// their exact fixes.
+const boundedNote = open => `
+This review is narrow. A reviser applied only the exact fixes of the findings below. Do not review the whole task again. In the review steps, check only these findings and what their fixes changed. Report a finding only when it is one of these findings and it is still open, or when one of these fixes introduced it.
+${listFindings(open)}
+`
+
+const challengePrompt = close => `You defend one tracked task against a proposal to close it. Task ${T.ref}: "${T.title}". A reviewer wants to close the task as "${close.kind}"${close.duplicate_of ? `, as a duplicate of ${close.duplicate_of}` : ''}. A wrong close loses the task, so try to refute the proposal. Assume that it is wrong until you have checked.
+${rules}
+- You are read-only on the task. Do not edit it, and do not add a note.
+
+The proof of the reviewer:
+${close.evidence}
+
+Steps:
+1. Read the task and each note.
+2. Check the proof yourself. For "fixed", run the reproduction against ${base}, and read the commit that the proof names. A fix of one case does not close a task that describes several. For "duplicate", read the other task, and check that it is open and that it covers every part of this task. For "invalid", try to reproduce the fault, and check whether the proof misreads the task.
+3. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Close proposal\`. Give the kind and the proof of the reviewer, then your answer and its proof.
+
+Set upheld to true only when you tried to refute the proposal and could not. When any part of the task still stands, set it to false, and say which part.`
+
+// The rule for the text that a reviser writes. The rule does not name a
+// skill, so a skill that changes, appears, or goes away does not need a
+// change to this script.
+const writingRule = `
+Writing: before you first edit the task, search the skills that your session lists for each skill that covers writing prose or filing a task. Load each skill that you find, and follow it for the text of the task. Where a skill and rules.md disagree, follow rules.md.`
+
+const editRule = `
+How to change the task:
+- Edit the description through a file. Run \`cd ${repo} && aven text get ${T.ref} description --output ${SCRATCH}/description.md\`, which prints the hash of the text. Edit that file. Then run \`cd ${repo} && aven text set ${T.ref} description --file ${SCRATCH}/description.md --if-sha256 <hash>\`. When aven refuses the hash, another edit changed the text, so read it again and repeat.
+- Set the title with \`aven edit ${T.ref} --title\`. Add a label with \`--label\` and remove one with \`--remove-label\`. Use only labels that \`aven label list\` prints.
+- Change links with \`aven dep add|remove\`, \`aven related add|remove\`, and \`aven epic add|remove\`. These commands are the only ones with which you touch another task.
+- The description is the source of truth. Give it these sections where they apply: Observed, Expected, Reproduction, Evidence, Root cause, Proposed solution, Alternatives, and Acceptance criteria. Under Alternatives, name each solution that you rejected and why it loses. Keep verbatim evidence, such as an error, an output, or the words of the user, unless you prove it wrong.
+- You cannot edit a note. When a note states something that is false or out of date, say so in the description, and name the fact that replaces it.
+- Never write a path of ${T.dir} or of ${WT || 'a scratch directory'} into the task, because those directories do not outlive this review. Put the evidence itself into the task.`
+
+const askRule = `
+Questions for the user: turn a finding into a question only when the code, the docs, and the rules of the project cannot settle it, such as a preference, a priority between two goals, a behavior of the product, or a risk to accept. Find the answer yourself first. Write the task for the option that you recommend, put that option first, and say in the task which part depends on the answer. Do not ask a question that the user already answered or that an earlier launch already asked.`
+
+const proposalRule = `
+Status, priority, and project: you never change these fields. When a finding shows that one of them is wrong, return the right value in proposal with the reason, and answer that finding as "fixed". Keep the proposal so far when it still holds. Propose a status only out of inbox, backlog, todo, and active, because a close goes through the reviewer.`
+
+const revisePrompt = (round, findings, exact, current) => `You repair one tracked task after an adversarial review. Task ${T.ref}: "${T.title}". A reviewer reported the findings below. An implementer will act on this task without you, so it must be true, complete, and able to stand alone.
+${rules}
+${settledNote(current)}
+The summary of the task so far:
+${current.summary || 'none'}
+
+Findings:
+${listFindings(findings)}
+
+Steps:
+1. Read the task, each note, and ${HISTORY} when it exists, so that you know the task and the earlier rounds.
+2. Check each finding against the code and the real system. Do not take the word of the reviewer. Answer each finding in one of three ways. Fix each finding that is right, in the task. Rebut a finding only when you can prove it wrong, and give that proof in the response detail. Ask the user only as the rule for questions says.${exact ? `
+   Keep this pass minimal. Apply only the exact fix of each finding. Do not rewrite other parts of the task.` : ''}
+3. When a finding asks for a root cause or a solution, do the investigation. Find the root cause in the code, prove it, compare the solutions, and write the best one with its acceptance criteria. Each acceptance criterion must be a check that an implementer can run.
+4. Read the whole task again as its implementer. Check that it agrees with itself, with each decision of the user, and with the summary so far.
+5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Round ${round}\`. List each finding with its location and problem, followed by your answer: fixed, rebutted, or asked, and the detail.
+6. Return one response per finding.
+7. Return the summary of the whole task as you leave it, not of this round alone: what the task now says, and what the review verified.
+8. Return in questions every question that is still open for the user. Drop a question that a fix settled.
+${writingRule}
+${editRule}
+${askRule}
+${proposalRule}
+${issuesRule}
+
+If no edit can make the task sound, set gave_up to true and explain in notes instead of forcing the review through.`
+
+const answersPrompt = current => `You apply the decisions of the user to one tracked task. Task ${T.ref}: "${T.title}". An earlier launch of this review asked the user questions, and the user answered. An implementer will act on this task without you, so the task must state each decision.
+${rules}
+${settledNote(current)}
+Steps:
+1. Read the task, each note, and ${HISTORY} when it exists.
+2. An earlier agent with your assignment might have stopped in the middle of its work. So check first which decisions the task already states, and do not write one twice.
+3. Write each decision into the task where it applies, such as in the proposed solution and in the acceptance criteria. Remove each sentence that says a part depends on an answer that the user has now given. When an answer names a new task that took over a part of this task, remove that part, and link the two tasks with \`aven related add\`.
+4. Follow each consequence of the decisions through the task: the root cause, the solution, the alternatives, and the links.
+5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Answers before round ${FIRST}\`. List each question with the answer and with what you changed.
+6. Return an empty list of responses. Return the summary of the whole task as you leave it. Return in questions only the questions that the answers left open or raised.
+${writingRule}
+${editRule}
+${askRule}
+${proposalRule}
+${issuesRule}`
+
+// An agent that dies, or that ends without its structured result, returns
+// null here, and each caller retries it one time.
+//
+// The role option names the role of the agent. The agent and its retry
+// run on the model that MODELS holds for that role. An agent call
+// without a model option follows the session model, so the call of a
+// role without a model does not carry that option.
+const attempt = async (prompt, { role, ...opts }) => {
+  const model = MODELS[role] ? { model: MODELS[role] } : {}
+  for (const suffix of ['', ' retry']) {
+    try {
+      const result = await agent(prompt, { ...opts, ...model, label: opts.label + suffix })
+      if (result) return result
+    } catch (err) {
+      log(`${opts.label}${suffix} failed: ${err && err.message ? err.message : err}`)
+    }
+  }
+  return null
+}
+
+// The result. It stays small, because the orchestrator writes it to
+// result.json verbatim. So it holds the findings only of a task that
+// did not converge. history.md holds every other finding.
+const out = { ref: T.ref, title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], findings: [] }
+
+// The action of every result. `ultrareview.py result` maps the status to
+// the state of the task and to the aven writes, and it prints what the
+// orchestrator does next. So the orchestrator does not map a status to
+// its commands from the text of the skill. A long run can drop that text
+// from its context.
+const ACTION = `Write this result verbatim, as JSON, to ${T.dir}/result.json. Then run \`ultrareview.py result ${T.ref}\`, and take the action that it prints.`
+const modelCheck = role => MODELS[role]
+  ? ` The run names the model ${MODELS[role]} for the ${role} role. When the next launch ends in error as well, check that Workflow can run that model, and correct it with the --model flag of \`ultrareview.py config\`.`
+  : ''
+const done = (status, extra) => ({ ...out, status, action: ACTION, ...extra })
+const failed = (who, role) => done('error', { notes: `${who} returned nothing`, action: ACTION + modelCheck(role) })
+
+// Add the issues of one agent to the result. The prompts ask for new
+// issues only, and this check drops an entry that an agent repeats.
+const addIssues = issues => {
+  for (const issue of issues || []) {
+    const known = [...REPORTED, ...out.issues.map(i => i.title)].map(t => t.toLowerCase())
+    if (!known.includes(issue.title.toLowerCase())) out.issues.push(issue)
+  }
+}
+
+// Take what a reviser returns. Its questions replace the open questions,
+// because a fix can settle one.
+const revised = r => {
+  out.summary = r.summary
+  // AskUserQuestion takes 2 to 4 options, and `ultrareview.py result`
+  // refuses a question outside those limits.
+  const askable = r.questions.filter(q => q.options.length >= 2)
+  if (askable.length < r.questions.length) log(`${T.ref}: dropped ${r.questions.length - askable.length} questions that have fewer than 2 options`)
+  out.questions = askable.map(q => ({ ...q, options: q.options.slice(0, 4) }))
+  const p = r.proposal
+  if (p.status || p.priority || p.project) out.proposal = p
+  addIssues(r.issues)
+}
+
+// Whether a review proposes a close with its whole proof. A reviewer can
+// return the verdict close and leave the proof out. `ultrareview.py
+// result` refuses such a close, so the script treats it as refuted.
+const closes = r => r.verdict === 'close' && Boolean(r.close && r.close.kind && r.close.evidence && (r.close.kind !== 'duplicate' || r.close.duplicate_of))
+const UNPROVEN = 'A reviewer proposed to close the task and gave no complete proof.'
+
+// The end of a review without findings.
+const settled = () => done(out.questions.length ? 'needs-user' : 'approved')
+
+// Ask a challenger to refute the close that a reviewer proposes. The
+// result is null when the challenger returned nothing.
+const challenge = (close, label) => attempt(challengePrompt(close), { role: 'reviewer', label, phase: 'Challenge', schema: CHALLENGE_SCHEMA })
+
+if (ANSWERS.length) {
+  const applied = await attempt(answersPrompt(out), { role: 'reviser', label: `answers ${T.ref}`, phase: 'Revise', schema: REVISE_SCHEMA })
+  if (!applied) return failed('the reviser that applies the answers', 'reviser')
+  revised(applied)
+  if (applied.gave_up) return done('unconverged', { notes: applied.notes })
+}
+
+const rebutted = []
+for (let round = FIRST; ; round++) {
+  out.rounds = round
+  const history = round > 1 ? historyNote(rebutted, true) : ''
+  const rev = await attempt(reviewPrompt(out.summary, out, history), { role: 'reviewer', label: `review ${T.ref} r${round}`, phase: 'Review', schema: REVIEW_SCHEMA })
+  if (!rev) return failed(`the reviewer of round ${round}`, 'reviewer')
+  addIssues(rev.issues)
+  const capped = round >= LAST
+  let refuted = false
+  if (rev.verdict === 'close' && !closes(rev)) {
+    refuted = true
+    rebutted.push(`- ${UNPROVEN}`)
+  } else if (rev.verdict === 'close') {
+    const ch = await challenge(rev.close, `challenge ${T.ref} r${round}`)
+    if (!ch) return failed(`the challenger of round ${round}`, 'reviewer')
+    if (ch.upheld) return done('close', { close: rev.close })
+    refuted = true
+    rebutted.push(`- A reviewer proposed to close the task as ${rev.close.kind}: ${rev.close.evidence}\n  Refutation: ${ch.evidence}`)
+    log(`${T.ref}: a challenger refuted the close of round ${round}`)
+  }
+  if (rev.findings.length === 0) {
+    if (!refuted) return settled()
+    // The reviewer wanted a close and did not report a finding. So the
+    // task still lacks a review as a task that stays open, and another
+    // round gives it one.
+    if (capped) return done('unconverged', { notes: 'A reviewer proposed to close the task, and the proposal did not hold. No reviewer has then reviewed the task as one that stays open.' })
+    continue
+  }
+  log(`${T.ref}: round ${round} has ${rev.findings.length} findings`)
+
+  const rvs = await attempt(revisePrompt(round, rev.findings, capped, out), { role: 'reviser', label: `revise ${T.ref} r${round}`, phase: capped ? 'Final' : 'Revise', schema: REVISE_SCHEMA })
+  if (!rvs) return failed(`the reviser of round ${round}`, 'reviser')
+  revised(rvs)
+  if (rvs.gave_up) return done('unconverged', { notes: rvs.notes, findings: rev.findings })
+  rev.findings.forEach((f, i) => {
+    const r = rvs.responses.find(x => x.finding === i + 1)
+    if (r && r.action === 'rebutted') rebutted.push(`- ${f.location}: ${f.problem}\n  Rebuttal: ${r.detail}`)
+  })
+  if (!capped) continue
+
+  // The cap: one bounded review of the exact fixes, then settle or note.
+  log(`${T.ref}: reached the cap at round ${round}`)
+  out.rounds = round + 1
+  const fin = await attempt(reviewPrompt(out.summary, out, boundedNote(rev.findings) + historyNote(rebutted, false)), { role: 'reviewer', label: `review ${T.ref} final`, phase: 'Final', schema: REVIEW_SCHEMA })
+  if (!fin) return done('unconverged', { notes: 'The final reviewer returned nothing, so the findings of the last round stand unverified.', findings: rev.findings })
+  addIssues(fin.issues)
+  if (fin.verdict === 'close' && !closes(fin)) return done('unconverged', { notes: UNPROVEN, findings: fin.findings })
+  if (fin.verdict === 'close') {
+    const ch = await challenge(fin.close, `challenge ${T.ref} final`)
+    if (ch && ch.upheld) return done('close', { close: fin.close })
+    return done('unconverged', { notes: `The final reviewer proposed to close the task as ${fin.close.kind}: ${fin.close.evidence} ${ch ? `A challenger refuted the proposal: ${ch.evidence}` : 'The challenger returned nothing.'}`, findings: fin.findings })
+  }
+  if (fin.findings.length === 0) return settled()
+  return done('unconverged', { findings: fin.findings })
+}

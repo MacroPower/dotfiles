@@ -1,0 +1,1358 @@
+#!/usr/bin/env python3
+"""Tests for ultrareview.py and review-task.js.
+
+The tests also check SKILL.md against the scripts. SKILL.md tells the
+orchestrator to take the action that each command prints, and it names
+each command of ultrareview.py.
+
+Run with: python3 test_ultrareview.py. The review-task.js tests run the
+script under Node, and they skip when node is not on PATH.
+"""
+
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("ultrareview.py")
+WORKFLOW = Path(__file__).with_name("review-task.js")
+SKILL = Path(__file__).parent.with_name("SKILL.md")
+NODE = shutil.which("node")
+# The tests run ultrareview.py as a command, and Python must not leave a
+# compiled module beside the script.
+sys.dont_write_bytecode = True
+
+# The environment variable in which Claude Code names the session of each
+# command that it runs.
+SESSION = "CLAUDE_CODE_SESSION_ID"
+# The variables that keep the git files of the developer and of the
+# machine from the git commands of a test.
+ISOLATION = {
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "XDG_CONFIG_HOME": os.devnull,
+    "GIT_ATTR_NOSYSTEM": "1",
+    "PYTHONDONTWRITEBYTECODE": "1",
+}
+
+# The stub for aven. It keeps its tasks in the JSON file that AVEN_DB
+# names, and it answers the commands that ultrareview.py runs. The file
+# that AVEN_FAIL names holds the name of one command, and the stub fails
+# that command one time.
+AVEN_STUB = r'''
+import json, os, sys
+from pathlib import Path
+
+db_path = Path(os.environ["AVEN_DB"])
+db = json.loads(db_path.read_text())
+argv = sys.argv[1:]
+db["log"].append(argv)
+
+
+def save():
+    db_path.write_text(json.dumps(db))
+
+
+def fail(msg):
+    save()
+    sys.exit(f"Error: {msg}")
+
+
+fail_file = Path(os.environ["AVEN_FAIL"])
+if fail_file.exists() and argv and fail_file.read_text().strip() == argv[0]:
+    fail_file.unlink()
+    fail(f"the stub fails {argv[0]} one time")
+
+
+def flag(name, default=None):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
+def flags(name):
+    return [argv[i + 1] for i, x in enumerate(argv) if x == name]
+
+
+def find(ref):
+    for known in db["tasks"]:
+        if known.lower() == ref.lower():
+            return known
+    fail(f"error unknown-ref input={ref}")
+
+
+def row(ref):
+    t = db["tasks"][ref]
+    keys = ("title", "project", "status", "priority", "labels", "deleted", "is_epic")
+    return {"ref": ref, **{k: t[k] for k in keys}}
+
+
+OPEN = ("inbox", "backlog", "todo", "active")
+cmd = argv[0]
+if cmd == "project":
+    for key, prefix in db["projects"].items():
+        print(f'{key} prefix={prefix} name="{key}"')
+elif cmd == "label":
+    print("\n".join(db["labels"]))
+elif cmd == "list":
+    if "--open" in argv and "--status" in argv:
+        fail("the argument '--open' cannot be used with '--status <STATUS>'")
+    rows = []
+    for ref, t in db["tasks"].items():
+        if t["deleted"] or t["project"] != flag("--project"):
+            continue
+        if "--open" in argv and t["status"] not in OPEN:
+            continue
+        if flag("--status") and t["status"] != flag("--status"):
+            continue
+        if flag("--priority") and t["priority"] != flag("--priority"):
+            continue
+        if flag("--label") and flag("--label") not in t["labels"]:
+            continue
+        rows.append(row(ref))
+    print(json.dumps(rows))
+elif cmd == "show":
+    ref = find(argv[1])
+    t = db["tasks"][ref]
+    print(json.dumps({
+        "task": row(ref),
+        "description": t["description"],
+        "metadata": t["metadata"],
+        "notes": [{"body": n} for n in t["notes"]],
+        "related": t["related"],
+    }))
+elif cmd == "context":
+    ref = find(argv[1])
+    print(f"context {ref}\n{db['tasks'][ref]['description']}")
+elif cmd == "note":
+    db["tasks"][find(argv[1])]["notes"].append(sys.stdin.read())
+elif cmd == "related":
+    a, b = find(argv[2]), find(argv[3])
+    db["tasks"][a]["related"].append(b)
+    db["tasks"][b]["related"].append(a)
+elif cmd == "edit":
+    ref = find(argv[1])
+    t = db["tasks"][ref]
+    for pair in flags("--metadata"):
+        key, _, value = pair.partition("=")
+        t["metadata"][key] = value
+    for key in flags("--remove-metadata"):
+        if key not in t["metadata"]:
+            fail(f"error unknown-metadata key={key}")
+        del t["metadata"][key]
+    for field in ("status", "priority"):
+        if flag(f"--{field}"):
+            t[field] = flag(f"--{field}")
+    if flag("--project"):
+        # A task that changes its project also changes the prefix of
+        # its ref.
+        t["project"] = flag("--project")
+        prefix = db["projects"][t["project"]]
+        del db["tasks"][ref]
+        db["tasks"][f"{prefix}-{ref.split('-', 1)[1]}"] = t
+else:
+    fail(f"the stub does not know the command {cmd}")
+save()
+'''
+
+
+def git(*args, cwd, env):
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+
+
+class Case(unittest.TestCase):
+    """The base of each test that runs ultrareview.py.
+
+    Each test gets a repository with one commit on main, a stub for
+    aven, and the project app whose refs start with APP.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(self.clean)
+        kept = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("GIT_") and k != SESSION
+        }
+        self.env = {**kept, **ISOLATION}
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "aven"
+        stub.write_text(f"#!{sys.executable}\n{AVEN_STUB}")
+        stub.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+        self.db_path = self.tmp / "aven.json"
+        self.env["AVEN_DB"] = str(self.db_path)
+        self.fail_file = self.tmp / "aven.fail"
+        self.env["AVEN_FAIL"] = str(self.fail_file)
+        self.db_path.write_text(
+            json.dumps(
+                {
+                    "projects": {"app": "APP", "other": "OTH"},
+                    "labels": ["bug", "docs"],
+                    "tasks": {},
+                    "log": [],
+                }
+            )
+        )
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        git("init", "-q", "-b", "main", ".", cwd=self.repo, env=self.env)
+        (self.repo / "f").write_text("x\n")
+        git("add", "f", cwd=self.repo, env=self.env)
+        git("commit", "-q", "-m", "first", cwd=self.repo, env=self.env)
+        self.run = self.tmp / "run"
+
+    def clean(self):
+        # A test can take the write permission from a directory.
+        for root, dirs, _ in os.walk(self.tmp):
+            for name in dirs:
+                os.chmod(Path(root, name), stat.S_IRWXU)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # aven
+
+    def db(self):
+        return json.loads(self.db_path.read_text())
+
+    def task(self, ref, **fields):
+        """Record one task of the stub, open and plain unless a field says otherwise."""
+        db = self.db()
+        db["tasks"][ref] = {
+            "title": f"title of {ref}",
+            "project": "app",
+            "status": "todo",
+            "priority": "none",
+            "labels": [],
+            "deleted": False,
+            "is_epic": False,
+            "description": f"description of {ref}",
+            "metadata": {},
+            "notes": [],
+            "related": [],
+            **fields,
+        }
+        self.db_path.write_text(json.dumps(db))
+
+    def change(self, ref, **fields):
+        db = self.db()
+        db["tasks"][ref].update(fields)
+        self.db_path.write_text(json.dumps(db))
+
+    def aven(self, ref):
+        return self.db()["tasks"][ref]
+
+    def ran(self, command):
+        """The arguments of each aven command of one name that the stub ran."""
+        return [argv for argv in self.db()["log"] if argv and argv[0] == command]
+
+    # ultrareview.py
+
+    def call(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def cmd(self, *args):
+        """Run one command that must pass, and return its standard output."""
+        p = self.call(*args)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def refused(self, *args):
+        """Run one command that must fail, and return its error."""
+        p = self.call(*args)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        return p.stderr
+
+    def init(self, *flags):
+        return self.cmd("init", "--run", str(self.run), "--project", "app", *flags)
+
+    def state(self):
+        return json.loads((self.run / "state.json").read_text())
+
+    def states(self):
+        return {ref: t["state"] for ref, t in self.state()["tasks"].items()}
+
+    def asks(self, *states):
+        return [a for a in self.state()["asks"] if a["state"] in (states or ("open",))]
+
+    def objects(self, text):
+        """The input objects and the action that next or args printed."""
+        body, _, action = text.rpartition("\nACTION ")
+        return json.loads(body), action.strip()
+
+    def launch(self):
+        return self.objects(self.cmd("next"))[0]
+
+    def result(self, ref, status, **fields):
+        """Write the result of one Workflow, and apply it."""
+        self.write_result(ref, status, **fields)
+        return self.cmd("result", ref)
+
+    def write_result(self, ref, status, **fields):
+        res = {"ref": ref, "status": status, "rounds": 1, "summary": "s", **fields}
+        (self.run / "tasks" / ref / "result.json").write_text(json.dumps(res))
+
+    def started(self, *refs, flags=()):
+        """A run that holds the given tasks as inflight."""
+        for ref in refs:
+            self.task(ref)
+        self.init(*flags)
+        self.launch()
+
+
+QUESTION = {
+    "header": "Retry",
+    "question": "Should the client retry?",
+    "options": [
+        {"label": "Retry", "description": "Retry three times."},
+        {"label": "Fail", "description": "Fail at once."},
+    ],
+}
+ISSUE = {"title": "Docs name a removed flag", "description": "## Observed\nx", "split": False}
+FINDING = {
+    "severity": "major",
+    "location": "Proposed solution",
+    "problem": "p",
+    "evidence": "e",
+    "fix": "f",
+}
+
+
+class InitTest(Case):
+    def test_init_records_the_run_in_the_git_config(self):
+        self.init()
+        p = subprocess.run(
+            ["git", "config", "--get", "ultrareview.run"],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(p.stdout.strip(), str(self.run))
+        self.assertEqual(self.state()["config"]["base"], "main")
+
+    def test_init_refuses_the_prefix_of_a_project(self):
+        err = self.refused("init", "--run", str(self.run), "--project", "APP")
+        self.assertIn("Pass --project app", err)
+
+    def test_init_refuses_an_unknown_label(self):
+        self.assertIn("does not know the label", self.refused(
+            "init", "--run", str(self.run), "--project", "app", "--label", "nope"
+        ))
+
+    def test_init_refuses_while_the_run_holds_an_unfinished_task(self):
+        self.started("APP-0001")
+        err = self.refused("init", "--run", str(self.run), "--project", "app")
+        self.assertIn("1 unfinished task", err)
+        self.assertIn("defer", err)
+
+    def test_init_refuses_while_the_run_holds_an_open_ask(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        err = self.refused("init", "--run", str(self.run), "--project", "app")
+        self.assertIn("1 unsettled ask", err)
+
+    def test_a_new_run_takes_a_directory_beside_an_ended_run(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved")
+        out = self.init("--pass", "2")
+        self.assertIn(f"run={self.run}-2", out)
+
+    def test_status_without_a_run_names_init(self):
+        self.assertIn("Start one with init", self.refused("status"))
+
+
+class QueueTest(Case):
+    def test_next_takes_the_open_tasks_without_the_marker(self):
+        self.task("APP-0001")
+        self.task("APP-0002", is_epic=True)
+        self.task("APP-0003", status="active")
+        self.task("APP-0004", status="done")
+        self.task("APP-0005", metadata={"review": "1"})
+        self.task("APP-0006", deleted=True)
+        self.task("OTH-0007", project="other")
+        self.task("APP-0008", status="inbox")
+        self.init()
+        refs = [o["task"]["ref"] for o in self.launch()]
+        self.assertEqual(sorted(refs), ["APP-0001", "APP-0008"])
+
+    def test_a_status_filter_takes_active_tasks(self):
+        self.task("APP-0001")
+        self.task("APP-0003", status="active")
+        self.init("--status", "active")
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0003"])
+
+    def test_the_priority_and_label_filters_narrow_the_queue(self):
+        self.task("APP-0001", priority="high", labels=["bug"])
+        self.task("APP-0002", priority="high")
+        self.task("APP-0003", labels=["bug"])
+        self.init("--priority", "high", "--label", "bug")
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0001"])
+
+    def test_pass_2_takes_a_task_that_passed_one_review(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.task("APP-0002", metadata={"review": "2"})
+        self.init("--pass", "2")
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0001"])
+
+    def test_a_marker_that_is_not_an_integer_counts_as_zero(self):
+        self.task("APP-0001", metadata={"review": "pending"})
+        self.init()
+        self.launch()
+        self.result("APP-0001", "approved")
+        self.assertEqual(self.aven("APP-0001")["metadata"]["review"], "1")
+
+    def test_next_starts_the_limit_by_priority(self):
+        self.task("APP-0001", priority="low")
+        self.task("APP-0002", priority="urgent")
+        self.task("APP-0003", priority="high")
+        self.init("--limit", "2")
+        self.assertEqual(
+            [o["task"]["ref"] for o in self.launch()], ["APP-0002", "APP-0003"]
+        )
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        objects, action = self.objects(self.cmd("next"))
+        self.assertEqual(objects, [])
+        self.assertIn("End the turn", action)
+
+    def test_a_manual_run_holds_only_the_added_tasks(self):
+        self.task("APP-0001")
+        self.task("APP-0002", metadata={"review": "3"})
+        self.init("--manual")
+        self.assertEqual(self.launch(), [])
+        self.cmd("add", "app-0002")
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0002"])
+
+    def test_next_closes_a_task_that_someone_closed_outside_the_run(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.change("APP-0001", status="done")
+        self.cmd("next")
+        self.assertEqual(self.states()["APP-0001"], "closed")
+        self.assertEqual(self.asks(), [])
+        self.assertIn("ended:", self.cmd("status"))
+
+
+class AddTest(Case):
+    def test_add_refuses_what_the_run_cannot_review(self):
+        self.task("APP-0001", is_epic=True)
+        self.task("APP-0002", status="canceled")
+        self.task("OTH-0003", project="other")
+        self.init("--manual")
+        self.assertIn("is an epic", self.refused("add", "APP-0001"))
+        self.assertIn("is canceled", self.refused("add", "APP-0002"))
+        self.assertIn("belongs to the project other", self.refused("add", "OTH-0003"))
+        self.assertIn("does not know the task", self.refused("add", "APP-9999"))
+        self.assertEqual(self.states(), {})
+
+    def test_add_sets_a_settled_task_back_to_pending(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved")
+        self.assertIn("another review", self.cmd("add", "APP-0001"))
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.launch()
+        self.result("APP-0001", "approved")
+        self.assertEqual(self.aven("APP-0001")["metadata"]["review"], "2")
+
+
+class LaunchTest(Case):
+    def test_the_input_names_the_copy_of_the_script_and_the_worktree(self):
+        self.task("APP-0001", title='A "quoted" title')
+        self.init("--rounds", "4", "--model", "reviewer=m1", "--model", "default=m2")
+        (o,) = self.launch()
+        self.assertEqual(o["rounds"], 4)
+        self.assertEqual(o["base"], "main")
+        self.assertEqual(o["models"], {"reviewer": "m1", "reviser": "m2"})
+        self.assertNotIn("resume", o["task"])
+        copy = Path(o["script"])
+        self.assertEqual(copy.stat().st_nlink, 1)
+        self.assertFalse(copy.is_symlink())
+        text = copy.read_text()
+        self.assertIn('  name: "review APP-0001",', text)
+        self.assertIn('  description: "A \\"quoted\\" title",', text)
+        self.assertEqual(text.split("\n}\n", 1)[1], WORKFLOW.read_text().split("\n}\n", 1)[1])
+        wt = Path(o["task"]["wt"])
+        self.assertEqual(wt.name, "review-APP-0001")
+        self.assertEqual((wt / "f").read_text(), "x\n")
+        head = subprocess.run(
+            ["git", "symbolic-ref", "-q", "HEAD"], cwd=wt, env=self.env, check=False
+        )
+        self.assertNotEqual(head.returncode, 0, "the worktree must have a detached HEAD")
+        self.assertTrue((Path(o["task"]["dir"]) / "before.md").is_file())
+
+    def test_a_launch_writes_no_status(self):
+        self.started("APP-0001")
+        self.assertEqual(self.ran("edit"), [])
+        self.assertEqual(self.aven("APP-0001")["status"], "todo")
+
+    def test_a_launch_without_a_worktree_leaves_wt_out(self):
+        self.task("APP-0001")
+        self.init()
+        st = self.state()
+        st["config"]["base"] = "no-such-branch"
+        (self.run / "state.json").write_text(json.dumps(st))
+        (o,) = self.launch()
+        self.assertNotIn("wt", o["task"])
+        self.assertIn("worktrees: unavailable:", self.cmd("status"))
+
+    def test_each_launch_cuts_a_new_worktree_from_the_base(self):
+        self.started("APP-0001")
+        wt = self.run / "tasks" / "APP-0001" / "review-APP-0001"
+        (wt / "left").write_text("an agent left this file\n")
+        (self.repo / "g").write_text("y\n")
+        git("add", "g", cwd=self.repo, env=self.env)
+        git("commit", "-q", "-m", "second", cwd=self.repo, env=self.env)
+        self.objects(self.cmd("args", "APP-0001"))
+        self.assertFalse((wt / "left").exists())
+        self.assertTrue((wt / "g").exists())
+
+    def test_args_refuses_a_settled_task(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved")
+        self.assertIn("is reviewed", self.refused("args", "APP-0001"))
+
+
+class ResultTest(Case):
+    def test_an_approval_sets_the_marker_and_adds_a_note(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        out = self.result("APP-0001", "approved", summary="The fix holds.")
+        self.assertIn("RESULT APP-0001 reviewed review=2", out)
+        task = self.aven("APP-0001")
+        self.assertEqual(task["metadata"]["review"], "2")
+        self.assertEqual(task["notes"], ["Review 2 passed. The fix holds."])
+        self.assertEqual(task["status"], "todo")
+        d = self.run / "tasks" / "APP-0001"
+        self.assertFalse((d / "result.json").exists())
+        self.assertTrue((d / "result-1.json").is_file())
+        self.assertFalse((d / "review-APP-0001").exists())
+        self.assertIn("ended:", self.cmd("status"))
+
+    def test_result_takes_a_task_one_time(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved")
+        self.write_result("APP-0001", "approved")
+        self.assertIn("takes only an inflight task", self.refused("result", "APP-0001"))
+        self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
+
+    def test_result_refuses_the_file_of_another_task(self):
+        self.started("APP-0001", "APP-0002")
+        self.write_result("APP-0001", "approved")
+        shutil.copy(
+            self.run / "tasks" / "APP-0001" / "result.json",
+            self.run / "tasks" / "APP-0002" / "result.json",
+        )
+        self.assertIn("not of APP-0002", self.refused("result", "APP-0002"))
+        self.assertEqual(self.states()["APP-0002"], "inflight")
+
+    def test_result_refuses_a_missing_file_and_a_bad_status(self):
+        self.started("APP-0001")
+        self.assertIn("does not exist", self.refused("result", "APP-0001"))
+        self.write_result("APP-0001", "landed")
+        self.assertIn("status is one of", self.refused("result", "APP-0001"))
+        self.write_result("APP-0001", "needs-user")
+        self.assertIn("no question", self.refused("result", "APP-0001"))
+
+    def test_a_second_call_after_a_failed_write_repeats_no_write(self):
+        self.started("APP-0001")
+        self.write_result("APP-0001", "approved")
+        self.fail_file.write_text("note")
+        self.assertIn("aven note", self.refused("result", "APP-0001"))
+        self.assertEqual(self.states()["APP-0001"], "inflight")
+        self.cmd("result", "APP-0001")
+        marker = [argv for argv in self.ran("edit") if "--metadata" in argv]
+        self.assertEqual(len(marker), 1)
+        self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+
+    def test_questions_make_the_task_wait_and_remove_the_marker(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        out = self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.assertIn("waiting for the user", out)
+        self.assertIn("ACTION ask:", out)
+        self.assertNotIn("review", self.aven("APP-0001")["metadata"])
+        (ask,) = self.asks()
+        self.assertEqual((ask["kind"], ask["ref"]), ("question", "APP-0001"))
+        self.assertNotIn("ended:", self.cmd("status"))
+
+    def test_a_task_without_the_marker_needs_no_removal(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.assertEqual(self.ran("edit"), [])
+
+    def test_an_unconverged_task_gets_its_findings_as_a_note(self):
+        self.started("APP-0001")
+        out = self.result(
+            "APP-0001", "unconverged", findings=[FINDING], questions=[QUESTION]
+        )
+        self.assertIn("noted", out)
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertIn("1. [major] Proposed solution: p", note)
+        self.assertIn("Should the client retry?", note)
+        self.assertNotIn("review", self.aven("APP-0001")["metadata"])
+        self.assertEqual(self.asks(), [])
+        self.assertIn("ended:", self.cmd("status"))
+
+    def test_one_error_relaunches_and_two_errors_note_the_task(self):
+        self.started("APP-0001")
+        out = self.result("APP-0001", "error", notes="the reviewer returned nothing")
+        self.assertIn("pending, for one relaunch", out)
+        self.assertEqual(self.aven("APP-0001")["notes"], [])
+        self.launch()
+        self.result("APP-0001", "error", notes="the reviewer returned nothing")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertIn("two launches in a row", self.aven("APP-0001")["notes"][0])
+
+    def test_an_error_after_a_result_counts_from_zero(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "error")
+        self.launch()
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.cmd("answer", "A1", "Retry")
+        self.launch()
+        self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+
+    def test_a_rewritten_description_keeps_the_original_in_one_note(self):
+        self.started("APP-0001")
+        self.change("APP-0001", description="rewritten")
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertIn("description of APP-0001", note)
+        self.cmd("answer", "A1", "Retry")
+        self.launch()
+        self.change("APP-0001", description="rewritten again")
+        self.result("APP-0001", "approved")
+        originals = [n for n in self.aven("APP-0001")["notes"] if "before the review" in n]
+        self.assertEqual(len(originals), 1)
+
+    def test_a_result_stores_its_proposal_and_its_issues(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "approved",
+            proposal={"status": "todo", "priority": "high", "project": "", "reason": "r"},
+            issues=[ISSUE, {**ISSUE, "title": "docs name a removed flag"}],
+        )
+        proposal, issue = self.asks()
+        # The task already has the status todo, so the proposal leaves it out.
+        self.assertEqual(proposal["data"], {"priority": "high", "reason": "r"})
+        self.assertEqual(Path(issue["data"]["file"]).read_text(), "## Observed\nx\n")
+        self.assertEqual(self.aven("APP-0001")["priority"], "none")
+        self.assertNotIn("ended:", self.cmd("status"))
+
+    def test_a_relaunch_replaces_the_asks_of_the_earlier_launch(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "needs-user",
+            questions=[QUESTION],
+            proposal={"status": "", "priority": "high", "project": "", "reason": "r"},
+            issues=[ISSUE],
+        )
+        self.cmd("answer", "A1", "Retry")
+        self.launch()
+        self.result(
+            "APP-0001",
+            "approved",
+            proposal={"status": "", "priority": "low", "project": "", "reason": "r"},
+            issues=[ISSUE],
+        )
+        kinds = [(a["kind"], a["data"].get("priority")) for a in self.asks()]
+        self.assertEqual(sorted(kinds, key=str), [("issue", None), ("proposal", "low")])
+
+    def test_a_failed_worktree_removal_does_not_fail_the_result(self):
+        self.started("APP-0001")
+        d = self.run / "tasks" / "APP-0001"
+        (d / "issues").mkdir()
+        outside = self.tmp / "result.json"
+        outside.write_text(json.dumps({"ref": "APP-0001", "status": "approved"}))
+        os.chmod(d, stat.S_IRUSR | stat.S_IXUSR)
+        p = self.call("result", "APP-0001", "--file", str(outside))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("cannot remove the worktree", p.stderr)
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+        self.assertEqual(self.aven("APP-0001")["metadata"]["review"], "1")
+
+
+class AskTest(Case):
+    def waiting(self, **fields):
+        self.started("APP-0001")
+        return self.result("APP-0001", "needs-user", questions=[QUESTION], **fields)
+
+    def test_asks_prints_the_questions_of_one_call(self):
+        self.started("APP-0001")
+        long = {**QUESTION, "header": "A header that is far too long"}
+        self.result("APP-0001", "needs-user", questions=[QUESTION, long], issues=[
+            {**ISSUE, "title": f"issue {n}"} for n in range(3)
+        ])
+        body, _, action = self.cmd("asks").rpartition("\nACTION ")
+        batch = json.loads(body)
+        self.assertEqual(batch["ids"], ["A1", "A2", "A3", "A4"])
+        self.assertIn("1 more ask waits", action)
+        for q in batch["questions"]:
+            self.assertEqual(sorted(q), ["header", "multiSelect", "options", "question"])
+            self.assertLessEqual(len(q["header"]), 12)
+            self.assertIs(q["multiSelect"], False)
+            self.assertTrue(2 <= len(q["options"]) <= 4)
+            self.assertIn('APP-0001 "title of APP-0001"', q["question"])
+
+    def test_the_last_answer_returns_the_task_to_pending(self):
+        self.started("APP-0001")
+        other = {**QUESTION, "question": "Which timeout?"}
+        self.result("APP-0001", "needs-user", questions=[QUESTION, other])
+        out = self.cmd("answer", "A1", "retry")
+        self.assertIn("Answer the rest of the batch", out)
+        self.assertEqual(self.states()["APP-0001"], "waiting")
+        out = self.cmd("answer", "A2", "thirty seconds")
+        self.assertIn("ultrareview.py next", out)
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        notes = self.aven("APP-0001")["notes"]
+        self.assertTrue(all(n.startswith("Review decision:") for n in notes))
+        self.assertIn("thirty seconds", notes[1])
+        (o,) = self.launch()
+        self.assertEqual(
+            o["task"]["resume"],
+            {
+                "round": 2,
+                "answers": [
+                    {"question": "Should the client retry?", "answer": "retry"},
+                    {"question": "Which timeout?", "answer": "thirty seconds"},
+                ],
+                "asked": ["Should the client retry?", "Which timeout?"],
+                "reported": [],
+            },
+        )
+
+    def test_a_relaunch_after_an_error_passes_the_answers_again(self):
+        self.waiting()
+        self.cmd("answer", "A1", "Retry")
+        self.launch()
+        self.result("APP-0001", "error")
+        (o,) = self.launch()
+        self.assertEqual(len(o["task"]["resume"]["answers"]), 1)
+        (o,), _ = self.objects(self.cmd("args", "APP-0001"))
+        self.assertEqual(len(o["task"]["resume"]["answers"]), 1)
+        self.result("APP-0001", "approved", rounds=3)
+        self.assertEqual(self.state()["tasks"]["APP-0001"]["answers"], [])
+
+    def test_an_answer_during_a_launch_gets_a_launch_of_its_own(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[{**ISSUE, "split": True}])
+        self.cmd("add", "APP-0001")
+        self.launch()
+        self.cmd("answer", "A1", "Create and review")
+        self.task("APP-0002")
+        self.cmd("add", "APP-0002", "--issue", "A1")
+        out = self.result("APP-0001", "approved")
+        self.assertIn("pending, for the new answers", out)
+        self.assertNotIn("review", self.aven("APP-0001")["metadata"])
+
+    def test_close_closes_the_task_and_settles_its_asks(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "fixed", "evidence": "Commit abc fixed it.", "duplicate_of": ""},
+            proposal={"status": "", "priority": "high", "project": "", "reason": "r"},
+            issues=[ISSUE],
+        )
+        self.assertEqual(self.states()["APP-0001"], "waiting")
+        self.cmd("answer", "A1", "Close")
+        task = self.aven("APP-0001")
+        self.assertEqual(task["status"], "done")
+        self.assertIn("Commit abc fixed it.", task["notes"][0])
+        self.assertEqual(self.states()["APP-0001"], "closed")
+        # The issue ask outlives the task, and the proposal ask does not.
+        self.assertEqual([a["kind"] for a in self.asks()], ["issue"])
+
+    def test_a_duplicate_close_needs_an_open_surviving_task(self):
+        self.task("APP-0002", status="canceled")
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "duplicate", "evidence": "e", "duplicate_of": "APP-0002"},
+        )
+        self.assertIn("is not an open task", self.refused("answer", "A1", "Close"))
+        self.assertEqual(self.aven("APP-0001")["status"], "todo")
+        self.change("APP-0002", status="todo")
+        self.cmd("answer", "A1", "Close")
+        self.assertEqual(self.aven("APP-0001")["status"], "canceled")
+        self.assertEqual(self.aven("APP-0001")["related"], ["APP-0002"])
+
+    def test_keep_open_relaunches_the_task_with_the_decision(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "invalid", "evidence": "No fault.", "duplicate_of": ""},
+        )
+        self.cmd("answer", "A1", "Keep open")
+        self.assertEqual(self.aven("APP-0001")["status"], "todo")
+        self.assertIn("Review decision:", self.aven("APP-0001")["notes"][0])
+        (o,) = self.launch()
+        (answer,) = o["task"]["resume"]["answers"]
+        self.assertIn("close this task as invalid", answer["question"])
+        self.assertEqual(answer["answer"], "Keep open")
+
+    def test_apply_sets_the_proposed_fields(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "approved",
+            proposal={"status": "backlog", "priority": "low", "project": "", "reason": "r"},
+        )
+        self.cmd("answer", "A1", "apply")
+        task = self.aven("APP-0001")
+        self.assertEqual((task["status"], task["priority"]), ("backlog", "low"))
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+        self.assertIn("ended:", self.cmd("status"))
+
+    def test_keep_leaves_the_fields_and_records_the_decision(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "approved",
+            proposal={"status": "", "priority": "low", "project": "", "reason": "r"},
+        )
+        out = self.cmd("answer", "A1", "ask me next week")
+        self.assertIn("Act on that answer yourself", out)
+        self.assertEqual(self.aven("APP-0001")["priority"], "none")
+        self.assertIn("ask me next week", self.aven("APP-0001")["notes"][-1])
+
+    def test_a_project_move_ends_the_review_of_the_task(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "needs-user",
+            questions=[QUESTION],
+            proposal={"status": "", "priority": "", "project": "other", "reason": "r"},
+        )
+        out = self.cmd("answer", "A2", "Apply")
+        self.assertIn("moved to the project other", out)
+        self.assertEqual(self.aven("OTH-0001")["project"], "other")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertEqual(self.asks(), [])
+
+    def test_an_accepted_issue_waits_for_its_task(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        out = self.cmd("answer", "A1", "Create and review")
+        self.assertIn("add <new-ref> --issue A1", out)
+        self.assertIn("Then: File the task of each accepted issue ask", out)
+        self.assertEqual([a["id"] for a in self.asks("accepted")], ["A1"])
+        status = self.cmd("status")
+        self.assertNotIn("ended:", status)
+        self.assertIn("File the task of each accepted issue ask (A1)", status)
+        self.task("APP-0002")
+        self.cmd("add", "APP-0002", "--issue", "A1")
+        self.assertEqual(self.asks("open", "accepted"), [])
+        self.assertEqual(self.states()["APP-0002"], "pending")
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+
+    def test_a_split_returns_the_first_task_to_pending(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[{**ISSUE, "split": True}])
+        self.cmd("answer", "A1", "Create and review")
+        self.task("APP-0002")
+        self.cmd("add", "APP-0002", "--issue", "A1")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        answers = self.state()["tasks"]["APP-0001"]["answers"]
+        self.assertIn("APP-0002", answers[0]["answer"])
+
+    def test_skip_records_the_issue_in_a_note(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("answer", "A1", "Skip")
+        self.assertIn("## Observed", self.aven("APP-0001")["notes"][-1])
+        self.assertIn("ended:", self.cmd("status"))
+
+    def test_defer_writes_each_ask_into_its_task(self):
+        self.waiting(issues=[ISSUE])
+        self.cmd("answer", "A2", "Create and review")
+        out = self.cmd("defer")
+        self.assertIn("deferred A1", out)
+        self.assertIn("deferred A2", out)
+        self.assertIn("The run has ended", out)
+        notes = self.aven("APP-0001")["notes"]
+        self.assertIn("Should the client retry? Options: Retry; Fail", notes[0])
+        self.assertIn("Docs name a removed flag", notes[1])
+        self.assertEqual(self.states()["APP-0001"], "noted")
+
+    def test_defer_takes_one_ask(self):
+        self.waiting(issues=[ISSUE])
+        self.cmd("defer", "a2")
+        self.assertEqual([a["id"] for a in self.asks()], ["A1"])
+        self.assertEqual(self.states()["APP-0001"], "waiting")
+
+    def test_answer_refuses_a_settled_ask_and_an_empty_answer(self):
+        self.waiting()
+        self.assertIn("the answer is empty", self.refused("answer", "A1", " "))
+        self.cmd("answer", "A1", "Retry")
+        self.assertIn("is settled", self.refused("answer", "A1", "Retry"))
+        self.assertIn("does not hold the ask", self.refused("answer", "A9", "x"))
+
+    def test_set_noted_ends_the_asks_of_the_task(self):
+        self.waiting()
+        self.cmd("set", "APP-0001", "noted", "--note", "the user dropped the review")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertEqual(self.asks(), [])
+        self.assertEqual(self.aven("APP-0001")["notes"], ["the user dropped the review"])
+
+
+class EndTest(Case):
+    def test_a_run_ends_with_a_noted_task_and_under_pass_2(self):
+        self.task("APP-0001")
+        self.task("APP-0002", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        # Neither task then has a count of 2, and the run holds both.
+        self.result("APP-0001", "approved")
+        self.result("APP-0002", "unconverged", findings=[FINDING])
+        status = self.cmd("status")
+        self.assertIn("ended:", status)
+        objects, action = self.objects(self.cmd("next"))
+        self.assertEqual(objects, [])
+        self.assertIn("The run has ended", action)
+
+    def test_a_task_that_someone_files_during_the_run_joins_it(self):
+        self.started("APP-0001")
+        self.task("APP-0002")
+        out = self.result("APP-0001", "approved")
+        self.assertIn("ultrareview.py next", out)
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0002"])
+
+
+# The Workflow tool runs the body of review-task.js inside an async
+# function, and passes it the input and an agent function. The driver
+# does the same under Node with scripted agents. It reads the input and
+# one result per agent label from standard input. It prints the result of
+# the script and each agent call.
+DRIVER_HEAD = """\
+const scenario = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+const calls = []
+const scripted = async (prompt, opts) => {
+  const { label, schema, model, phase } = opts
+  calls.push({ label, prompt, schema, model, phase })
+  if (!(label in scenario.agents)) throw new Error(`no result for ${label}`)
+  return scenario.agents[label]
+}
+const workflow = async (args, agent, log) => {
+"""
+DRIVER_TAIL = """
+}
+workflow(scenario.args, scripted, () => {}).then(result => {
+  process.stdout.write(JSON.stringify({ result, calls }))
+})
+"""
+
+REF = "APP-0001"
+NO_CLOSE = {"kind": "", "evidence": "", "duplicate_of": ""}
+APPROVE = {"verdict": "approve", "findings": [], "close": NO_CLOSE, "issues": []}
+CHANGES = {**APPROVE, "verdict": "changes", "findings": [FINDING]}
+CLOSE = {
+    **APPROVE,
+    "verdict": "close",
+    "close": {"kind": "fixed", "evidence": "Commit abc.", "duplicate_of": ""},
+}
+NO_PROPOSAL = {"status": "", "priority": "", "project": "", "reason": ""}
+
+
+def revised(n, **fields):
+    """The result of reviser n."""
+    return {
+        "responses": [{"finding": 1, "action": "fixed", "detail": "d"}],
+        "gave_up": False,
+        "summary": f"summary by reviser {n}",
+        "notes": "",
+        "questions": [],
+        "proposal": NO_PROPOSAL,
+        "issues": [],
+        **fields,
+    }
+
+
+@unittest.skipUnless(NODE, "node is not on PATH")
+class WorkflowTest(unittest.TestCase):
+    def run_workflow(self, agents, rounds=3, resume=None, models=None, wt="/run/wt"):
+        """Run review-task.js with scripted agents.
+
+        The agents argument maps each short agent label to the result of
+        that agent, in the order that the script must call them. Return
+        the result of the script and each agent call by short label.
+        """
+        task = {"ref": REF, "title": "t", "dir": f"/run/tasks/{REF}"}
+        if wt:
+            task["wt"] = wt
+        if resume:
+            task["resume"] = resume
+        args = {
+            "run": "/run",
+            "repo": "/repo",
+            "base": "main",
+            "rounds": rounds,
+            "task": task,
+        }
+        if models is not None:
+            args["models"] = models
+
+        def label(short):
+            kind, _, rest = short.partition(" ")
+            return f"{kind} {REF} {rest}".strip()
+
+        scenario = {"args": args, "agents": {label(s): r for s, r in agents.items()}}
+        body = WORKFLOW.read_text().replace("export const meta", "const meta", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = Path(tmp, "driver.js")
+            driver.write_text(DRIVER_HEAD + body + DRIVER_TAIL)
+            p = subprocess.run(
+                [NODE, str(driver)],
+                input=json.dumps(scenario),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(p.returncode, 0, p.stderr)
+        ran = json.loads(p.stdout)
+        self.assertEqual([c["label"] for c in ran["calls"]], list(scenario["agents"]))
+        return ran["result"], dict(zip(agents, ran["calls"]))
+
+    def test_a_review_without_findings_approves(self):
+        result, calls = self.run_workflow({"review r1": APPROVE})
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["rounds"], 1)
+        self.assertEqual(result["findings"], [])
+        self.assertIn(f"/run/tasks/{REF}/result.json", result["action"])
+        self.assertIn(f"ultrareview.py result {REF}", result["action"])
+        self.assertEqual(calls["review r1"]["phase"], "Review")
+
+    def test_findings_go_to_a_reviser_and_then_to_a_new_reviewer(self):
+        result, calls = self.run_workflow(
+            {"review r1": CHANGES, "revise r1": revised(1), "review r2": APPROVE}
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["summary"], "summary by reviser 1")
+        self.assertEqual(result["rounds"], 2)
+        self.assertEqual(result["findings"], [])
+        self.assertIn("1. [major] Proposed solution", calls["revise r1"]["prompt"])
+        self.assertIn("## Round 1", calls["revise r1"]["prompt"])
+        self.assertIn("review the whole task afresh", calls["review r2"]["prompt"])
+        self.assertIn("summary by reviser 1", calls["review r2"]["prompt"])
+
+    def test_open_questions_end_the_review_as_needs_user(self):
+        result, calls = self.run_workflow(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1, questions=[QUESTION]),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual(result["status"], "needs-user")
+        self.assertEqual(result["questions"], [QUESTION])
+        self.assertIn("1. Should the client retry?", calls["review r2"]["prompt"])
+
+    def test_a_later_reviser_can_settle_a_question(self):
+        result, _ = self.run_workflow(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1, questions=[QUESTION]),
+                "review r2": CHANGES,
+                "revise r2": revised(2),
+                "review r3": APPROVE,
+            }
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["questions"], [])
+
+    def test_an_upheld_close_ends_the_review(self):
+        result, calls = self.run_workflow(
+            {"review r1": CLOSE, "challenge r1": {"upheld": True, "evidence": "e"}}
+        )
+        self.assertEqual(result["status"], "close")
+        self.assertEqual(result["close"]["kind"], "fixed")
+        self.assertEqual(calls["challenge r1"]["phase"], "Challenge")
+        self.assertIn("Commit abc.", calls["challenge r1"]["prompt"])
+
+    def test_a_refuted_close_without_findings_gets_another_round(self):
+        result, calls = self.run_workflow(
+            {
+                "review r1": CLOSE,
+                "challenge r1": {"upheld": False, "evidence": "the bug still shows"},
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertIn("the bug still shows", calls["review r2"]["prompt"])
+
+    def test_a_refuted_close_with_findings_goes_to_the_reviser(self):
+        result, _ = self.run_workflow(
+            {
+                "review r1": {**CLOSE, "findings": [FINDING]},
+                "challenge r1": {"upheld": False, "evidence": "e"},
+                "revise r1": revised(1),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual(result["status"], "approved")
+
+    def test_the_cap_runs_one_bounded_review(self):
+        result, calls = self.run_workflow(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1),
+                "review r2": CHANGES,
+                "revise r2": revised(2),
+                "review final": APPROVE,
+            },
+            rounds=2,
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["rounds"], 3)
+        self.assertIn("Keep this pass minimal", calls["revise r2"]["prompt"])
+        self.assertNotIn("Keep this pass minimal", calls["revise r1"]["prompt"])
+        self.assertIn("This review is narrow", calls["review final"]["prompt"])
+        self.assertEqual(calls["revise r2"]["phase"], "Final")
+
+    def test_open_findings_at_the_cap_do_not_converge(self):
+        result, _ = self.run_workflow(
+            {"review r1": CHANGES, "revise r1": revised(1), "review final": CHANGES},
+            rounds=1,
+        )
+        self.assertEqual(result["status"], "unconverged")
+        self.assertEqual(result["findings"], [FINDING])
+
+    def test_a_close_at_the_cap_needs_a_challenger(self):
+        agents = {"review r1": CHANGES, "revise r1": revised(1), "review final": CLOSE}
+        result, _ = self.run_workflow(
+            {**agents, "challenge final": {"upheld": True, "evidence": "e"}}, rounds=1
+        )
+        self.assertEqual(result["status"], "close")
+        result, _ = self.run_workflow(
+            {**agents, "challenge final": {"upheld": False, "evidence": "still open"}},
+            rounds=1,
+        )
+        self.assertEqual(result["status"], "unconverged")
+        self.assertIn("still open", result["notes"])
+
+    def test_a_close_without_its_proof_does_not_close_or_approve(self):
+        unproven = {**APPROVE, "verdict": "close"}
+        result, calls = self.run_workflow({"review r1": unproven, "review r2": APPROVE})
+        self.assertEqual(result["status"], "approved")
+        self.assertIn("gave no complete proof", calls["review r2"]["prompt"])
+        unnamed = {
+            **APPROVE,
+            "verdict": "close",
+            "close": {"kind": "duplicate", "evidence": "e", "duplicate_of": ""},
+        }
+        result, _ = self.run_workflow({"review r1": unnamed}, rounds=1)
+        self.assertEqual(result["status"], "unconverged")
+        result, _ = self.run_workflow(
+            {"review r1": CHANGES, "revise r1": revised(1), "review final": unnamed},
+            rounds=1,
+        )
+        self.assertEqual(result["status"], "unconverged")
+
+    def test_a_question_keeps_2_to_4_options(self):
+        option = {"label": "x", "description": "d"}
+        many = {**QUESTION, "options": [option] * 6}
+        one = {**QUESTION, "options": [option]}
+        result, _ = self.run_workflow(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1, questions=[many, one]),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual([len(q["options"]) for q in result["questions"]], [4])
+
+    def test_a_reviser_that_gives_up_ends_the_review(self):
+        result, _ = self.run_workflow(
+            {"review r1": CHANGES, "revise r1": revised(1, gave_up=True, notes="why")}
+        )
+        self.assertEqual(result["status"], "unconverged")
+        self.assertEqual(result["notes"], "why")
+        self.assertEqual(result["findings"], [FINDING])
+
+    def test_an_agent_that_returns_nothing_gets_one_retry(self):
+        result, _ = self.run_workflow({"review r1": None, "review r1 retry": APPROVE})
+        self.assertEqual(result["status"], "approved")
+        result, _ = self.run_workflow(
+            {"review r1": None, "review r1 retry": None}, models={"reviewer": "m1"}
+        )
+        self.assertEqual(result["status"], "error")
+        self.assertIn("the reviewer of round 1 returned nothing", result["notes"])
+        self.assertIn("names the model m1", result["action"])
+
+    def test_a_resume_applies_the_answers_first(self):
+        resume = {
+            "round": 4,
+            "answers": [{"question": "Should the client retry?", "answer": "Twice"}],
+            "asked": ["Should the client retry?"],
+            "reported": ["Docs name a removed flag"],
+        }
+        result, calls = self.run_workflow(
+            {
+                "answers": revised(0, responses=[], issues=[ISSUE]),
+                "review r4": CHANGES,
+                "revise r4": revised(4),
+                "review r5": APPROVE,
+            },
+            resume=resume,
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["rounds"], 5)
+        # An earlier launch reported the issue, so the result drops it.
+        self.assertEqual(result["issues"], [])
+        for short in calls:
+            self.assertIn("Answer: Twice", calls[short]["prompt"])
+        self.assertIn("## Answers before round 4", calls["answers"]["prompt"])
+        self.assertIn("- Docs name a removed flag", calls["review r4"]["prompt"])
+
+    def test_each_launch_gets_the_full_count_of_rounds(self):
+        _, calls = self.run_workflow(
+            {
+                "review r4": CHANGES,
+                "revise r4": revised(4),
+                "review r5": CHANGES,
+                "revise r5": revised(5),
+                "review final": APPROVE,
+            },
+            rounds=2,
+            resume={"round": 4, "answers": [], "asked": [], "reported": []},
+        )
+        self.assertNotIn("Keep this pass minimal", calls["revise r4"]["prompt"])
+        self.assertIn("Keep this pass minimal", calls["revise r5"]["prompt"])
+
+    def test_the_issues_of_every_agent_reach_the_result_one_time(self):
+        other = {**ISSUE, "title": "Second issue", "split": True}
+        result, _ = self.run_workflow(
+            {
+                "review r1": {**CHANGES, "issues": [ISSUE]},
+                "revise r1": revised(1, issues=[other, {**ISSUE, "title": ISSUE["title"].upper()}]),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual(result["issues"], [ISSUE, other])
+
+    def test_a_proposal_reaches_the_result_and_the_next_reviewer(self):
+        proposal = {"status": "", "priority": "high", "project": "", "reason": "r"}
+        result, calls = self.run_workflow(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1, proposal=proposal),
+                "review r2": CHANGES,
+                "revise r2": revised(2),
+                "review r3": APPROVE,
+            }
+        )
+        self.assertEqual(result["proposal"], proposal)
+        self.assertIn('"priority":"high"', calls["review r2"]["prompt"])
+
+    def test_each_role_runs_on_its_model(self):
+        _, calls = self.run_workflow(
+            {
+                "review r1": CLOSE,
+                "challenge r1": {"upheld": False, "evidence": "e"},
+                "review r2": CHANGES,
+                "revise r2": revised(2),
+                "review r3": APPROVE,
+            },
+            models={"reviewer": "m1"},
+        )
+        self.assertEqual(calls["review r1"]["model"], "m1")
+        self.assertEqual(calls["challenge r1"]["model"], "m1")
+        self.assertNotIn("model", calls["revise r2"])
+
+    def test_no_prompt_states_the_cap(self):
+        _, calls = self.run_workflow(
+            {"review r1": CHANGES, "revise r1": revised(1), "review r2": APPROVE},
+            rounds=37,
+        )
+        for call in calls.values():
+            self.assertNotIn("37", call["prompt"])
+            self.assertNotIn("last round", call["prompt"])
+
+    def test_the_prompts_name_the_worktree_or_its_absence(self):
+        _, calls = self.run_workflow({"review r1": APPROVE})
+        self.assertIn("/run/wt is a throwaway checkout of main", calls["review r1"]["prompt"])
+        _, calls = self.run_workflow({"review r1": APPROVE}, wt=None)
+        self.assertIn("cannot create a worktree", calls["review r1"]["prompt"])
+        self.assertNotIn("null", calls["review r1"]["prompt"])
+
+    def test_every_schema_requires_each_of_its_properties(self):
+        _, calls = self.run_workflow(
+            {
+                "review r1": CLOSE,
+                "challenge r1": {"upheld": False, "evidence": "e"},
+                "review r2": CHANGES,
+                "revise r2": revised(2),
+                "review r3": APPROVE,
+            }
+        )
+        for call in calls.values():
+            schema = call["schema"]
+            self.assertEqual(schema["type"], "object")
+            self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
+
+
+class SkillTest(unittest.TestCase):
+    """SKILL.md and the two scripts agree."""
+
+    def commands(self):
+        p = subprocess.run(
+            [sys.executable, str(SCRIPT), "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return re.search(r"\{([a-z,]+)\}", p.stdout).group(1).split(",")
+
+    def test_the_skill_names_each_command(self):
+        skill = SKILL.read_text()
+        for command in self.commands():
+            with self.subTest(command):
+                self.assertRegex(skill, rf"`(ultrareview\.py )?{command}\b")
+
+    def test_each_command_that_an_action_names_exists(self):
+        named = set(re.findall(r"ultrareview\.py ([a-z]+)", SCRIPT.read_text()))
+        named |= set(re.findall(r"ultrareview\.py ([a-z]+)", WORKFLOW.read_text()))
+        named |= set(re.findall(r"ultrareview\.py ([a-z]+)", SKILL.read_text()))
+        self.assertLessEqual(named, set(self.commands()))
+
+    def test_both_scripts_open_a_decision_note_the_same_way(self):
+        python = re.search(r'^DECISION = "(.*)"$', SCRIPT.read_text(), re.M).group(1)
+        js = re.search(r"^const DECISION = '(.*)'$", WORKFLOW.read_text(), re.M).group(1)
+        self.assertEqual(python, js)
+
+    def test_the_skill_tells_the_orchestrator_to_take_each_action(self):
+        skill = SKILL.read_text()
+        self.assertIn("`ACTION`", skill)
+        self.assertIn("AskUserQuestion", skill)
+        self.assertIn("disable-model-invocation: true", skill)
+
+
+if __name__ == "__main__":
+    unittest.main()

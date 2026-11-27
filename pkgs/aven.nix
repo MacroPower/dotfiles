@@ -99,11 +99,14 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # `add`, `list`, and `search`. When a release changes one of the rules,
   # the test fails. Update those skills together with the test.
   #
-  # The aven-ultraclose skill also says that `--project` takes the key of
-  # a project, not the prefix of its refs. So `project list` must print
-  # the prefix of each project after its key, and `list --project` must
-  # fail with `unknown-project` for that prefix. A release that accepts
-  # the prefix fails the test until you drop the rule from that skill.
+  # The aven-ultraclose and aven-ultrareview skills also say that
+  # `--project` takes the key of a project, not the prefix of its refs.
+  # So `project list` must print the prefix of each project after its
+  # key, and `list --project` must fail with `unknown-project` for that
+  # prefix. A release that accepts the prefix fails the test until you
+  # drop the rule from those skills. The `ultrareview.py` script of the
+  # aven-ultrareview skill reads the key and the prefix of each project
+  # from the lines of `project list`.
   #
   # When `bulk-update` matches the task of the other project, the skill
   # must carry the claim of the bulk-update patch, and `--project` must
