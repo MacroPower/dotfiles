@@ -144,15 +144,23 @@ of them reaches the user as a question, as the Questions section says.
      the main checkout from a linked worktree.
    - Whether breaking changes are free. The reviewers judge each proposed
      solution against that policy.
-   - The conventions of the tasks: the form of a title, what each label
-     means, and which project holds which kind of task.
+   - The conventions of the tasks: the form of a title, the scope of a
+     task, and the epic that each task belongs to. Also state what each
+     label means and which project holds which kind of task. The
+     `Local Conventions` of the session-start aven context and the
+     `track-issue` skill state the form of a title, the scope, and the
+     epic.
    - A limit of one build or test command per agent, when the memory of
      the machine cannot hold two of them for each task that the limit
      allows. Lower the limit with `ultrareview.py config --limit <N>`
      when one command per agent is still too many, and tell the user.
 
    Do not state the round cap in `rules.md`, as the Caps section says.
-5. For a run with `--manual`, run `ultrareview.py add <ref>...` with the
+5. Run `aven list --epics --project <key>`. When the project has no
+   `Miscellaneous` epic, file it as the `track-issue` skill says. A
+   reviser can add a task to an epic but cannot file one, so the epic
+   must exist before the first launch.
+6. For a run with `--manual`, run `ultrareview.py add <ref>...` with the
    refs of the arguments.
 
 ## Loop

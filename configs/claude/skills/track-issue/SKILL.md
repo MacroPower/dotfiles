@@ -34,6 +34,14 @@ already selects the task, and both commands reject the flag. `aven edit`
 reads the flag as a request to move the task to that project, so leave it
 off there too.
 
+## Scope
+
+File one task for each commit or pull request that the fix takes. When
+the issue holds several changes that land apart, such as two unrelated
+defects, file an epic with one child task for each change. When you cannot
+tell how many commits the fix takes, file one task, and name the possible
+split in its description.
+
 ## Duplicates
 
 Search first with `aven search --project <key> "<terms>"`. If an open task
@@ -60,11 +68,40 @@ aven add --project <key> "<title>" --description-stdin <<'EOF'
 EOF
 ```
 
-Title the task in sentence case after the symptom, not the fix, as in
-`Retry loop ignores the context deadline`. Leave the status and priority at
-their defaults for the user to triage.
+Title the task as a Conventional Commits subject in lowercase,
+`<type>(<scope>): <summary>`, as in
+`fix(mcp-git): retry loop ignores the context deadline`. Pick the type
+from `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, and
+`chore`: `fix` for a defect, and `feat` for a missing capability. The
+scope names the tool or the domain that the change touches. The summary
+names the symptom or the goal, not the fix. The commit or the pull request
+that closes the task takes a title of its own.
+
+Leave the status and priority at their defaults for the user to triage.
+
+## Epic
+
+Every task belongs to one epic. Pick the epic in this order:
+
+1. An open epic of the work that the issue belongs to, such as the epic
+   of the feature in which you found it.
+   `aven list --epics --open --project <key>` lists the open epics.
+2. A new epic, when the issue holds several changes, as the Scope section
+   says. File the epic with
+   `aven add --project <key> "<title>" --epic`, then file each child.
+3. The `Miscellaneous` epic of the project, for a standalone task.
+   `aven list --epics --project <key>` lists every epic, whatever its
+   status. When the project has no `Miscellaneous` epic, file it with
+   `aven add --project <key> "Miscellaneous" --epic`. When it is done or
+   canceled, reopen it with `aven edit <ref> --status inbox`.
+
+Title a new epic as you title a task. The `Miscellaneous` epic keeps that
+exact title, so that every agent finds the same epic.
+
+After you file the task, add it to the epic with
+`aven epic add <ref> <epic-ref>`.
 
 ## Report
 
-Give each ref and title on one line in your final message. In a fork, that
-line is the whole final report.
+Give each ref and title on one line in your final message, with the ref
+of its epic. In a fork, that line is the whole final report.

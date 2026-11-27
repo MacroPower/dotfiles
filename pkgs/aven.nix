@@ -283,6 +283,47 @@ stdenvNoCC.mkDerivation (finalAttrs: {
         touch $out
       '';
 
+  # Checks the aven commands that the conventions of this config rely on.
+  # The claude-aven-prime hook of home/claude.nix replaces the rule for
+  # task titles that `prime` prints under Local Conventions. So `prime`
+  # must print that rule on a line that starts with the text that the
+  # hook matches. A release that rewords the rule fails the test until you
+  # update the match of the hook.
+  #
+  # The track-issue skill finds the epic of a task with `list --epics`.
+  # `list --epics --open` must leave out a done epic, and `list --epics`
+  # must print it. After `epic add`, `epic list` must print the child.
+  passthru.tests.task-conventions =
+    runCommand "aven-task-conventions-test" { nativeBuildInputs = [ finalAttrs.finalPackage ]; }
+      ''
+        export HOME=$TMPDIR AVEN_NO_UPDATE_CHECK=1
+        mkdir alpha
+        aven project create alpha
+        aven project path add alpha $PWD/alpha
+        cd alpha
+
+        fail() {
+          echo "$1" >&2
+          exit 1
+        }
+        read -r _ task _ <<<"$(aven add 'plain task')"
+        grep -q '^Use sentence case for task titles: ' <<<"$(aven prime)" ||
+          fail '`prime` does not print the rule for task titles that the claude-aven-prime hook replaces'
+
+        read -r _ open _ <<<"$(aven add 'open epic' --epic)"
+        read -r _ done _ <<<"$(aven add 'done epic' --epic)"
+        aven edit "$done" --status done
+        listed=$(aven list --epics --open)
+        [[ $listed == *'open epic'* && $listed != *'done epic'* ]] ||
+          fail '`list --epics --open` does not keep to the open epics'
+        [[ $(aven list --epics) == *'done epic'* ]] ||
+          fail '`list --epics` does not print a done epic'
+        aven epic add "$task" "$open"
+        [[ $(aven epic list "$open") == *'plain task'* ]] ||
+          fail '`epic list` does not print the child that `epic add` added'
+        touch $out
+      '';
+
   meta = {
     description = "Local-first task manager CLI and sync server";
     homepage = "https://aventasks.dev";

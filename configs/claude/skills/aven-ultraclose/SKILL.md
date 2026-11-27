@@ -136,7 +136,8 @@ When the arguments name the project by its prefix, such as `TRR`, pass
 the key from the line that holds that prefix.
 
 Every epic stays open while one of its children is open. Set an epic to
-`done` when its last child lands.
+`done` when its last child lands. The `Miscellaneous` epic of the project
+stays open, because it collects each later standalone task.
 
 The run ends when `ultraclose.py status` counts no pending, inflight,
 approved, or proposed task. `status` then prints an `ended` line. Its
@@ -942,7 +943,7 @@ that you run:
 | Status | Action |
 | --- | --- |
 | `approved` | Land the task. |
-| `landable` | File each entry of `followups` as a task, and land the task. |
+| `landable` | File each entry of `followups` as a task in the epic of the task, or in the `Miscellaneous` epic when the task has no epic, and land the task. |
 | `obsolete` | Close the task. |
 | `abandoned`, `rejected`, `unconverged` | Note the task. Do not force the task through. |
 | `error` | Relaunch the task one time, and note the task after a second error. |
@@ -1000,9 +1001,11 @@ until an agent revises it. When the `summary` of a result is empty, read
 File each defect that a result reports as a task of its own. A defect is a
 fault that an agent found outside its task and left unfixed, such as a
 wrong fact in a doc or a bug in nearby code. Every result lists its
-defects in `defects`, whatever its status. Each entry holds a `title` in
-sentence case that names the symptom, and a `description` in Markdown with
-the sections Observed, Expected, Reproduction, and Evidence.
+defects in `defects`, whatever its status. Each entry holds a `title` and
+a `description`. The title is a Conventional Commits subject in lowercase,
+`<type>(<scope>): <summary>`, whose summary names the symptom. The
+description is Markdown with the sections Observed, Expected,
+Reproduction, and Evidence.
 
 When a result arrives, file its defects in the same turn. Act on its status
 first, so that its landing or its relaunch runs in the background while you

@@ -87,7 +87,7 @@ const othersRule = SEVERAL ? `
 const NEW_TASK = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'Sentence case, names the symptom, not the fix' },
+    title: { type: 'string', description: 'Conventional Commits subject `<type>(<scope>): <summary>` in lowercase, whose summary names the symptom, not the fix' },
     description: { type: 'string', description: 'Markdown with the sections Observed, Expected, Reproduction, and Evidence' },
   },
   required: ['title', 'description'],
@@ -536,7 +536,7 @@ const BOUNDED = ' The last review covered only the final fixes, so record the ta
 const sentence = text => text[0].toUpperCase() + text.slice(1)
 const ACTIONS = {
   approved: sentence(LAND),
-  landable: `File each entry of followups as an aven task with \`aven add\`, and link each new task with \`aven related add <new-ref> ${T.ref}\`. Then ${LAND}`,
+  landable: `File each entry of followups as an aven task with \`aven add\`. Add each new task to an epic with \`aven epic add <new-ref> <epic-ref>\`: the epic that the \`epic_parent\` line of \`aven context ${T.ref}\` names, or the \`Miscellaneous\` epic of the project when that line is missing. When the project has no \`Miscellaneous\` epic, file it with \`aven add --project <key> "Miscellaneous" --epic\`. Link each new task with \`aven related add <new-ref> ${T.ref}\`. Then ${LAND}`,
   obsolete: PRS.length ? `Close the ${PR_TEXT} with mcp__github__update_pull_request when ${PRS.length > 1 ? 'each is' : 'it is'} open, and record ${PR_IT} in notes.md. Then ${CLOSE}` : sentence(CLOSE),
   abandoned: NOTE,
   rejected: NOTE,

@@ -1141,6 +1141,12 @@ let
   # track-issue skill. A project with no open work still collects them.
   # It prints nothing outside a tracked project, and a failing `aven` never
   # blocks startup.
+  #
+  # aven prints one fixed rule for task titles under Local Conventions:
+  # sentence case. The hook replaces that line with the conventions of
+  # this config, which the track-issue skill states in full. The
+  # task-conventions test of pkgs/aven.nix fails when a release rewords
+  # that line.
   avenPrime = pkgs.writeShellApplication {
     name = "claude-aven-prime";
     runtimeInputs = [
@@ -1159,7 +1165,12 @@ let
       *"Summary: total=0 "*) exit 0 ;;
       esac
       echo
-      sed -n '/^## Local Conventions/,$p' <<<"$out"
+      # The backticks of the conventions are Markdown, not commands.
+      # shellcheck disable=SC2016
+      sed -n '/^## Local Conventions/,$p' <<<"$out" | sed '/^Use sentence case for task titles: /c\
+      Scope each task to one commit or one pull request. For a change that takes several commits or pull requests, file an epic with one child task for each of them.\
+      Put every task in an epic: an open epic of the work that it belongs to, a new epic for a change that takes several commits or pull requests, or the `Miscellaneous` epic of the project for a standalone task. The `track-issue` skill says how to find and file each epic.\
+      Title each task as a Conventional Commits subject in lowercase, `<type>(<scope>): <summary>`, such as `fix(mcp-git): retry loop ignores the context deadline`. The summary names the symptom or the goal, not the fix.'
     '';
   };
 

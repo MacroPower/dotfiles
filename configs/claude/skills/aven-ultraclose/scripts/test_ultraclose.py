@@ -12791,8 +12791,13 @@ class WorkflowActionTest(WorkflowCase):
         " Bash call."
     )
     FILE = (
-        "File each entry of followups as an aven task with `aven add`, and link"
-        f" each new task with `aven related add <new-ref> {REF}`. Then land the"
+        "File each entry of followups as an aven task with `aven add`. Add each"
+        " new task to an epic with `aven epic add <new-ref> <epic-ref>`: the"
+        f" epic that the `epic_parent` line of `aven context {REF}` names, or the"
+        " `Miscellaneous` epic of the project when that line is missing. When the"
+        " project has no `Miscellaneous` epic, file it with `aven add --project"
+        ' <key> "Miscellaneous" --epic`. Link each new task with `aven related'
+        f" add <new-ref> {REF}`. Then land the"
         f" task: run `ultraclose.py land {REF} --next` in a background Bash call."
     )
     BOUNDED = (

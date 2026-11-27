@@ -82,7 +82,7 @@ const QUESTION = {
 const ISSUE = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'Sentence case, names the symptom, not the fix' },
+    title: { type: 'string', description: 'Conventional Commits subject `<type>(<scope>): <summary>` in lowercase, whose summary names the symptom, not the fix' },
     description: { type: 'string', description: 'Markdown with the sections Observed, Expected, Reproduction, and Evidence' },
     split: { type: 'boolean', description: 'true when the issue is a second change that this task holds, false for a fault outside the task' },
   },

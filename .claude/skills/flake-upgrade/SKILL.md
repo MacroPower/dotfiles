@@ -257,7 +257,7 @@ status of that task decides what you do:
 File an item with this command:
 
 ```bash
-aven add --project dotfiles "Adopt <option or feature> from <input or package>" --description-stdin <<'EOF'
+aven add --project dotfiles "feat(<scope>): adopt <option or feature> from <input or package>" --description-stdin <<'EOF'
 ## Upstream change
 <what upstream added and why it fits this repo, with a link to the commit,
 pull request, or release note>
@@ -275,11 +275,20 @@ of the package>
 EOF
 ```
 
-Fill every section, so the task stands alone after the session ends. Spell
-the option or feature name in the title as upstream spells it, so the search
-of a later upgrade finds the task. Leave the status and the priority at their
+Fill every section, so the task stands alone after the session ends. The
+title is a Conventional Commits subject that starts in lowercase. It keeps
+the upstream spelling of the option or feature name, so the search of a later
+upgrade finds the task. Its scope names the module or the tool that the change
+touches, such as `fish` or `claude`. Leave the status and the priority at their
 defaults for the user to triage. Keep the ref that `aven add` prints for the
 Step 8 report.
+
+File each item as one task, which one commit closes. Every task belongs to
+one epic. Add the task to an open epic of the work that the item belongs to, or
+to the `Miscellaneous` epic of the `dotfiles` project, with
+`aven epic add <ref> <epic-ref>`. The Epic section of the `track-issue` skill
+says how to find each epic, and how to file the `Miscellaneous` epic when the
+project has none.
 
 ## Step 7: Verify
 
