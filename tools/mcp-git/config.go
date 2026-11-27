@@ -60,6 +60,14 @@ var (
 			`|lfs\.(?i:extension)\..*\.(?:clean|smudge)` +
 			`|lfs\.(?i:customtransfer)\..*\.(?:path|args)|lfs\.storage)$`,
 	)
+
+	// includePattern matches the config keys of a conditional include.
+	// git reads the file of such a key only when its condition holds,
+	// such as a condition on the git directory or on the branch of a
+	// worktree. A listing of the config therefore shows the keys of
+	// that file only for a git directory and a branch where the
+	// condition holds.
+	includePattern = regexp.MustCompile(`^includeif\..*\.path$`)
 )
 
 // repoConfig holds what the git config of a repository asks git to
@@ -80,6 +88,10 @@ type repoConfig struct {
 	// worktreeKeys holds each key that matches worktreePattern
 	// and that a config file of the repository sets.
 	worktreeKeys []string
+
+	// includeKeys holds each key that matches includePattern and that
+	// a config file of the repository sets.
+	includeKeys []string
 }
 
 // readRepoConfig lists the git config that applies in the repository
@@ -116,13 +128,14 @@ func readUserHooks(ctx context.Context) ([]string, error) {
 // -z. Each entry holds a scope, a NUL, a key, a newline, a value, and
 // a NUL. An entry for a key without a value holds no newline.
 //
-// A key of remoteCommandPattern or worktreePattern counts only when
-// its value is not empty. An empty command key names no command, and
-// git-lfs uses its default directory for an empty lfs.storage. A key
-// of connectionPattern counts whatever its value is, because an empty
-// value still changes the connection. An empty http.sslVerify turns
-// off the certificate check, and an empty http.proxy turns off the
-// proxy of the global config.
+// A key of remoteCommandPattern, worktreePattern, or includePattern
+// counts only when its value is not empty. An empty command key does
+// not name a command, and git-lfs uses its default directory for an
+// empty lfs.storage. git does not include a file for an empty include
+// path. A key of connectionPattern counts whatever its value is,
+// because an empty value still changes the connection. An empty
+// http.sslVerify turns off the certificate check, and an empty
+// http.proxy turns off the proxy of the global config.
 func parseConfigList(list string) (repoConfig, error) {
 	var cfg repoConfig
 
@@ -164,6 +177,8 @@ func parseConfigList(list string) (repoConfig, error) {
 			cfg.remoteKeys = appendUnique(cfg.remoteKeys, key)
 		case worktreePattern.MatchString(key):
 			cfg.worktreeKeys = appendUnique(cfg.worktreeKeys, key)
+		case includePattern.MatchString(key):
+			cfg.includeKeys = appendUnique(cfg.includeKeys, key)
 		}
 	}
 
@@ -186,6 +201,10 @@ func appendUnique(list []string, value string) []string {
 	return append(list, value)
 }
 
+// removeKeyAdvice is the advice of [deniedConfigError] for a caller
+// that can still edit the config of the repository.
+const removeKeyAdvice = "Remove each key, or move it to the global git config"
+
 // check returns an error that wraps [ErrDeniedConfig] when the config
 // files of the repository set a key that the server refuses. git
 // options cannot override most of these keys. The name of such a key
@@ -204,16 +223,51 @@ func (c repoConfig) check(worktree bool) error {
 		keys = slices.Concat(keys, c.worktreeKeys)
 	}
 
-	if len(keys) == 0 {
-		return nil
-	}
-
-	advice := "Remove each key, or move it to the global git config"
+	advice := removeKeyAdvice
 
 	// A fetch reads no key of worktreePattern, and git in Bash
 	// applies these keys inside the sandbox.
 	if len(c.remoteKeys) == 0 {
 		advice += ". To update the working tree with these keys, run git_fetch, and then merge or rebase in Bash"
+	}
+
+	return deniedConfigError(keys, advice)
+}
+
+// checkWorktree returns an error that wraps [ErrDeniedConfig] when the
+// config files of the repository set a key of remoteCommandPattern,
+// connectionPattern, worktreePattern, or includePattern.
+// git_worktree_add and git_worktree_remove refuse each of these keys.
+//
+// A git worktree add checks out the files of the new worktree, and git
+// then runs each filter of the git config. git-lfs is such a filter,
+// and it downloads each object that the checkout lacks. git also
+// fetches each blob that a partial clone lacks from the promisor
+// remote. Both downloads read the credential helpers and the http keys
+// of the git config. A git worktree remove reads the status of the
+// worktree before it deletes the files, and the status runs the clean
+// command of a filter.
+//
+// The git commands of a worktree tool read the config with the git
+// directory and the branch of the worktree. A conditional include can
+// hold for that git directory and that branch, but not for the
+// listing that [readRepoConfig] reads. The listing then lacks the keys
+// of the included file, so checkWorktree refuses each conditional
+// include of the repository.
+//
+// The advice of the error does not send the caller to git in Bash. The
+// sandbox of the caller keeps git from writing the worktrees of a
+// repository.
+func (c repoConfig) checkWorktree() error {
+	return deniedConfigError(slices.Concat(c.remoteKeys, c.worktreeKeys, c.includeKeys), removeKeyAdvice)
+}
+
+// deniedConfigError returns an error that wraps [ErrDeniedConfig] and
+// names each key of keys, followed by advice. It returns nil when keys
+// is empty.
+func deniedConfigError(keys []string, advice string) error {
+	if len(keys) == 0 {
+		return nil
 	}
 
 	return fmt.Errorf(

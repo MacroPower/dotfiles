@@ -3428,9 +3428,10 @@ in
           args = [
             "--allow-dir"
             cloneRoot
-            # git_fetch, git_pull, and git_push work on the checkouts
-            # in the repos directory of this host. A Lima guest sets
-            # that directory to the macOS path that its mount uses.
+            # git_fetch, git_pull, git_push, git_worktree_add, and
+            # git_worktree_remove work on the checkouts in the repos
+            # directory of this host. A Lima guest sets that directory
+            # to the macOS path that its mount uses.
             # git_clone checks its dest against the same list, so it
             # also accepts a dest in this tree. The instruction of this
             # bundle still sends each clone to cloneRoot.
@@ -3452,6 +3453,8 @@ in
           "mcp__git__git_clone"
           "mcp__git__git_fetch"
           "mcp__git__git_pull"
+          "mcp__git__git_worktree_add"
+          "mcp__git__git_worktree_remove"
           "Bash(git)"
           "Bash(git *)"
         ];
@@ -3606,6 +3609,7 @@ in
           items = [
             "Use `mcp__git__git_clone` to clone repositories into `${cloneRoot}/<owner>/<repo>` and read from there."
             "Use `mcp__git__git_fetch`, `mcp__git__git_pull`, and `mcp__git__git_push` for git operations that contact a remote; plain `git` in Bash handles local work (add, commit, branch, rebase)."
+            "Use `mcp__git__git_worktree_add` and `mcp__git__git_worktree_remove` to add and remove a linked worktree in `.worktrees/` or `.claude/worktrees/` of a main checkout. Both tools skip the hooks of the repository, so run in Bash the steps of each hook that a result names. `mcp__git__git_worktree_remove` keeps the branch of the worktree."
             "`mcp__git__git_push` runs without a prompt when the pushed branch is named `<type>/<name>` and the call does not set `tags`. `<type>` is one of ${conventionalBranchTypeList}. Every other push prompts, so give each branch that you create for a push a name of that form, such as `fix/retry-timeout`."
           ];
         };

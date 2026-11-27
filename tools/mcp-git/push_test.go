@@ -506,7 +506,7 @@ func TestHandlePushSkipsHooks(t *testing.T) {
 
 	// configHookLine is the line of the note that names the hook check
 	// from git config.
-	const configHookLine = "- the hook check in git config (hook.check.command)"
+	const configHookLine = "- the pre-push hook check in git config (hook.check.command)"
 
 	tests := map[string]struct {
 		// install adds hooks to the clone at work. Each hook runs
@@ -520,7 +520,7 @@ func TestHandlePushSkipsHooks(t *testing.T) {
 			install: func(t *testing.T, work, script string) []string {
 				t.Helper()
 
-				return []string{"- the hook file " + writeHook(t, work, "pre-push", script)}
+				return []string{"- the pre-push hook file " + writeHook(t, work, "pre-push", script)}
 			},
 		},
 		// husky keeps its hooks in the working tree, where every
@@ -532,7 +532,7 @@ func TestHandlePushSkipsHooks(t *testing.T) {
 				setConfig(t, work, "core.hooksPath", ".husky")
 
 				return []string{
-					"- the hook file " + writeHookIn(t, filepath.Join(work, ".husky"), "pre-push", script),
+					"- the pre-push hook file " + writeHookIn(t, filepath.Join(work, ".husky"), "pre-push", script),
 				}
 			},
 		},
@@ -564,7 +564,7 @@ func TestHandlePushSkipsHooks(t *testing.T) {
 				writeConfigHook(t, work, script)
 
 				return []string{
-					"- the hook file " + writeHook(t, work, "pre-push", script),
+					"- the pre-push hook file " + writeHook(t, work, "pre-push", script),
 					configHookLine,
 				}
 			},
@@ -627,12 +627,12 @@ func TestHandlePushSkipsHooks(t *testing.T) {
 			// push skipped, so that it can run the hook itself.
 			text := resultText(t, result)
 			if want == nil {
-				assert.NotContains(t, text, "so it skipped these")
+				assert.NotContains(t, text, "so it skips these hooks")
 
 				return
 			}
 
-			assert.Contains(t, text, "so it skipped these pre-push hooks:")
+			assert.Contains(t, text, "so it skips these hooks:")
 
 			for _, line := range want {
 				assert.Contains(t, text, "\n"+line+"\n")

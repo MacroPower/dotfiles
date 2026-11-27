@@ -90,10 +90,11 @@
 #
 # The tool leaves a clone alone while mcp-git, the git MCP server, holds
 # a lock on it. A git_clone call holds a flock on the file <clone>.lock
-# beside the clone. A fetch, pull, or push holds a flock on mcp-git.lock
-# in the git directory of the clone. A git_clone call that pulls an
-# existing clone takes that lock too. mcp-git creates each lock file
-# when it takes the lock and removes the file when it releases the lock.
+# beside the clone. A fetch, pull, push, worktree add, or worktree
+# remove holds a flock on mcp-git.lock in the git directory of the
+# clone. A git_clone call that pulls an existing clone takes that lock
+# too. mcp-git creates each lock file when it takes the lock and
+# removes the file when it releases the lock.
 # The tool also keeps a clone when a call that takes mcp-git.lock starts
 # and ends while the tool reads the clone. A lock file that a stopped
 # mcp-git left behind carries no flock, so it keeps no clone. A

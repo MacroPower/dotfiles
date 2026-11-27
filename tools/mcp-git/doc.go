@@ -1,10 +1,11 @@
 // Mcp-git is an MCP server (stdio transport) that exposes git
-// operations that contact a remote.
+// operations that contact a remote, and tools that add and remove
+// linked worktrees.
 //
 // git_clone clones a repository if the destination does not already
 // exist, or pulls (fast-forward only) if it does, holding a flock on
 // <dest>.lock beside the destination. It makes the dest input absolute
-// first, as filepath.Abs does. Every spelling of one path, such as a
+// first, as [filepath.Abs] does. Every spelling of one path, such as a
 // relative path or a path with a trailing slash, therefore names the
 // same destination and the same lock file.
 //
@@ -119,6 +120,13 @@
 // Refs, and Submodules sections describe. The Limits section names
 // what the tools do not cover.
 //
+// git_worktree_add and git_worktree_remove add and remove a linked
+// worktree of an existing local repository. A checkout can download
+// objects through git-lfs or from the promisor remote of a partial
+// clone, so they guard against the git config of the repository as
+// git_pull does. The Worktrees section describes the paths that they
+// accept.
+//
 // # Hooks
 //
 // The tools never run a hook, because the caller can edit the code
@@ -141,6 +149,19 @@
 // the executable pre-push hook file and each enabled pre-push hook
 // that git config defines. The result also tells the caller to run
 // the checks of each hook itself, inside its sandbox.
+//
+// A post-checkout hook often prepares a new worktree, so
+// git_worktree_add and git_worktree_remove report the hooks that they
+// skip in the same way. The result of git_worktree_add names each
+// post-checkout, post-index-change, and reference-transaction hook,
+// and it tells the caller to run the steps of each hook in the new
+// worktree. git reads the status of a worktree before it removes the
+// worktree, and the status can write the index. The result of
+// git_worktree_remove therefore names each post-index-change hook. A
+// removal with force does not read the status, and its result does not
+// name a hook. git does not read the status of a worktree whose
+// directory is missing either, so the result of its removal does not
+// name a hook.
 //
 // git_push fails before it contacts the remote when git cannot name
 // the hook file, or when git hook list ends without an exit status.
@@ -194,12 +215,30 @@
 //     and that directory can lie outside every --allow-dir. When the
 //     global config defines git-lfs as a filter, git-lfs reads these
 //     keys from the config of the repository during a pull.
+//   - git_worktree_add and git_worktree_remove refuse each key that
+//     git_pull refuses. The checkout of a new worktree runs the
+//     filters of the git config. git-lfs and a partial clone download
+//     each object that the checkout lacks, and each download reads the
+//     credential helpers and the http keys of the config. A removal
+//     reads the status of the worktree, and the status runs the clean
+//     command of a filter. git_worktree_remove reads the config in the
+//     worktree that it removes, which adds the worktree config of that
+//     worktree.
+//   - git_worktree_add and git_worktree_remove also refuse each
+//     includeIf.<condition>.path key. git reads the file of such a key
+//     only where its condition holds, such as in the git directory or
+//     on the branch of a new worktree. The server reads the config
+//     before that worktree exists, so it cannot see the keys of the
+//     file.
 //
 // The error names each key. The caller cannot write the system
 // config, the global config, or the environment of the server, so
 // these three can set the same keys. For a repository that git_pull
 // alone refuses, the caller runs git_fetch, and then it merges or
-// rebases inside its sandbox.
+// rebases inside its sandbox. The sandbox keeps git in Bash from
+// writing the worktrees of a repository. The error of a worktree tool
+// therefore tells the caller only to remove each key or to move it to
+// the global config.
 //
 // # Remotes
 //
@@ -343,6 +382,44 @@
 // new submodule commit with a git_push call of its own, before it
 // pushes the commit that references it.
 //
+// # Worktrees
+//
+// git_worktree_add and git_worktree_remove work on the linked
+// worktrees of a main checkout. The main checkout is the directory
+// that holds the common git directory of the repository, and that git
+// directory must have the name .git. The tools therefore refuse a bare
+// repository, a submodule, and a repository of git init
+// --separate-git-dir. The repo input names the main checkout or one of
+// its linked worktrees.
+//
+// The path input must name a directory directly inside .worktrees or
+// .claude/worktrees of the main checkout. A relative path starts at
+// the main checkout. The tools refuse a path with a .. segment, a
+// worktree with the name .git in any case, and a path that passes
+// through a symbolic link below the main checkout. git follows a link
+// in a path, so such a link can lead git to write a worktree outside
+// the main checkout, or to delete another directory. An absolute path
+// can reach the main checkout through a link above it, such as /tmp on
+// macOS.
+//
+// The tools also refuse a main checkout inside a git directory, as the
+// Working Tree section describes for a working tree. The path of the
+// call, the common git directory, and the worktree must lie under an
+// --allow-dir.
+//
+// git_worktree_add checks out an existing branch, creates a branch at
+// a start commit, or checks out a start commit on a detached HEAD. It
+// never moves a branch that exists. The tool refuses a branch to check
+// out that is not a local branch. git checks out a tag or a commit of
+// that name on a detached HEAD, and it creates a new branch for a name
+// that only a remote has. git_worktree_remove deletes the
+// files and the git directory of the worktree, and it keeps the branch
+// of the worktree. Without force, git refuses to remove a worktree
+// that holds changes or untracked files.
+//
+// Both tools take the flock on mcp-git.lock in the common git
+// directory, as git_fetch does.
+//
 // # Limits
 //
 // The tools read the git config before git reads it. A caller that
@@ -356,7 +433,10 @@
 // a symbolic link in a path. A caller can replace a directory on the
 // path of the working tree with a symbolic link between the check and
 // the git command. Git then writes the working tree where the link
-// points, which can lie outside every --allow-dir.
+// points, which can lie outside every --allow-dir. A link on the path
+// of a worktree leads git_worktree_add to write the worktree where the
+// link points, and it leads git_worktree_remove to delete the files
+// there.
 //
 // The tools recognize a git directory with a name other than .git
 // only by its HEAD, objects, refs, and commondir entries. The command
@@ -411,7 +491,7 @@
 // The server reads a relative --allow-dir, such as repos or a single
 // dot, against its working directory when it starts. It reads the
 // value as the tools read a relative path, with the rules of
-// filepath.Abs in the Go standard library. The value therefore starts
+// [filepath.Abs] in the Go standard library. The value therefore starts
 // from $PWD when $PWD names the working directory. Each .. in the
 // value drops the element before it as text, also when that element
 // is a symbolic link.

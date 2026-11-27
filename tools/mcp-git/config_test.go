@@ -128,6 +128,24 @@ func TestParseConfigList(t *testing.T) {
 				"lfs.storage",
 			}},
 		},
+		// git reads the file of a conditional include only where its
+		// condition holds, so the listing can lack the keys of the
+		// file. The caller cannot write the global config, and the
+		// listing holds the keys of the file of an unconditional
+		// include.
+		"conditional includes": {
+			list: listEntry("local", "includeif.gitdir:**/worktrees/**.path", "/x/a.cfg") +
+				listEntry("worktree", "includeif.onbranch:Feature.path", "b.cfg") +
+				listEntry("local", "includeif.hasconfig:remote.*.url:https://x/**.path", "c.cfg") +
+				listEntry("local", "includeif.onbranch:empty.path", "") +
+				listEntry("local", "include.path", "d.cfg") +
+				listEntry("global", "includeif.gitdir:~/work/.path", "e.cfg"),
+			want: repoConfig{includeKeys: []string{
+				"includeif.gitdir:**/worktrees/**.path",
+				"includeif.onbranch:Feature.path",
+				"includeif.hasconfig:remote.*.url:https://x/**.path",
+			}},
+		},
 		"keys that change the connection": {
 			list: listEntry("local", "http.proxy", "http://proxy.invalid:8080") +
 				listEntry("local", "http.https://github.com/.proxy", "socks5://proxy.invalid") +
@@ -303,6 +321,13 @@ func TestRepoConfigCheck(t *testing.T) {
 				worktreeKeys: []string{"gpg.program"},
 			},
 			want: []string{"remote.origin.uploadpack"},
+		},
+		// A pull runs in the git directory and on the branch of the
+		// listing, so the listing holds the keys of each include that
+		// the pull reads.
+		"conditional include and a working tree update": {
+			cfg:      repoConfig{includeKeys: []string{"includeif.onbranch:a.path"}},
+			worktree: true,
 		},
 		"key that changes the connection": {
 			cfg:  repoConfig{remoteKeys: []string{"http.proxy"}},

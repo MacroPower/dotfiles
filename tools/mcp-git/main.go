@@ -142,6 +142,16 @@ func main() {
 		Description: "Push a branch or tag to a remote of an existing local repo. Updates only the ref of the same name on the remote, whatever the push config of the repo says, such as remote.<name>.push or push.default. Never sends a push option, whatever push.pushOption says. Supports set_upstream, force_with_lease, and tags. It has no bare --force and no remote-ref deletes. Skips every hook of the repository, so run the checks of a pre-push hook in Bash first. Never signs a push. Never pushes or checks a submodule, so push each new submodule commit with its own call first. Refuses a remote on the local file system. Refuses a repo whose own git config sets a credential helper, an http key, or the uploadpack, receivepack, or proxy key of a remote.",
 	}, h.handlePush)
 
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "git_worktree_add",
+		Description: "Add a linked worktree to an existing local repo. The path must name a directory directly inside .worktrees/ or .claude/worktrees/ of the main checkout, and a relative path starts at the main checkout. Refuses a path with a .. segment or a symbolic link below the main checkout. Checks out an existing local branch, creates branch at start with create_branch, or checks out start on a detached HEAD. Never moves a branch that exists. Skips every hook of the repository, and the result names each post-checkout, post-index-change, and reference-transaction hook that it skipped, so run the steps of those hooks in Bash. Refuses a repo whose own git config sets a credential helper, an http key, the uploadpack, receivepack, or proxy key of a remote, a filter, a merge driver, a signing program, a git-lfs command, lfs.storage, or a conditional include (includeIf).",
+	}, h.handleWorktreeAdd)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "git_worktree_remove",
+		Description: "Remove a linked worktree of an existing local repo. The path must name a directory directly inside .worktrees/ or .claude/worktrees/ of the main checkout, and a relative path starts at the main checkout. Refuses a path with a .. segment or a symbolic link below the main checkout. Fails when the worktree holds changes or untracked files, unless force is set. Never deletes a branch. Skips every hook of the repository, and the result names each post-index-change hook that it skipped. Refuses a repo whose own git config sets a credential helper, an http key, the uploadpack, receivepack, or proxy key of a remote, a filter, a merge driver, a signing program, a git-lfs command, lfs.storage, or a conditional include (includeIf). Also reads the config of the worktree that it removes.",
+	}, h.handleWorktreeRemove)
+
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 
 	err = srv.Run(ctx, &mcp.StdioTransport{})

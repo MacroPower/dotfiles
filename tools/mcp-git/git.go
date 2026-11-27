@@ -384,7 +384,7 @@ func (h *handler) runRemote(ctx context.Context, op remoteOp) (string, error) {
 	var note string
 
 	if op.skippedHook != "" {
-		note, err = skippedHookNote(ctx, abs, op.skippedHook)
+		note, err = skippedHookNote(ctx, abs, []string{op.skippedHook}, "Run the checks of each hook in Bash.")
 		if err != nil {
 			return "", err
 		}
@@ -523,39 +523,43 @@ func guardOptions() []string {
 }
 
 // skippedHookNote returns the note that tells the caller about the
-// hooks for event that a command skips. The note names the hook file
+// hooks for events that a command skips. The note names the hook file
 // of the repository and each enabled hook that git config defines for
-// event. It returns "" when repo has neither.
-func skippedHookNote(ctx context.Context, repo, event string) (string, error) {
-	path, err := hookFile(ctx, repo, event)
-	if err != nil {
-		return "", err
-	}
-
-	names, err := configHooks(ctx, repo, event)
-	if err != nil {
-		return "", err
-	}
-
+// each event, and it ends with advice when advice is not "". It
+// returns "" when repo has no such hook.
+func skippedHookNote(ctx context.Context, repo string, events []string, advice string) (string, error) {
 	var hooks []string
 
-	if path != "" {
-		hooks = append(hooks, "- the hook file "+path)
-	}
+	for _, event := range events {
+		path, err := hookFile(ctx, repo, event)
+		if err != nil {
+			return "", err
+		}
 
-	for _, name := range names {
-		hooks = append(hooks, fmt.Sprintf("- the hook %s in git config (hook.%s.command)", name, name))
+		names, err := configHooks(ctx, repo, event)
+		if err != nil {
+			return "", err
+		}
+
+		if path != "" {
+			hooks = append(hooks, fmt.Sprintf("- the %s hook file %s", event, path))
+		}
+
+		for _, name := range names {
+			hooks = append(hooks, fmt.Sprintf("- the %s hook %s in git config (hook.%s.command)", event, name, name))
+		}
 	}
 
 	if len(hooks) == 0 {
 		return "", nil
 	}
 
-	return fmt.Sprintf(
-		"This server runs outside the sandbox, so it skipped these %s hooks:\n%s\n"+
-			"Run the checks of each hook in Bash.",
-		event, strings.Join(hooks, "\n"),
-	), nil
+	note := "This server runs outside the sandbox, so it skips these hooks:\n" + strings.Join(hooks, "\n")
+	if advice != "" {
+		note += "\n" + advice
+	}
+
+	return note, nil
 }
 
 // configHooks returns the names of the enabled hooks that git config
@@ -1292,21 +1296,32 @@ func noRemoteURLError(remote string, push bool) error {
 // operation tools: the repository path, the remote name, and an
 // optional branch or tag name.
 func checkRemoteInputs(repo, remote, ref string) error {
-	if repo == "" {
-		return ErrMissingRepo
+	err := checkRepoInput(repo)
+	if err != nil {
+		return err
 	}
 
-	if strings.HasPrefix(repo, "-") {
-		return ErrDeniedRepoPrefix
-	}
-
-	err := checkRemoteName(remote)
+	err = checkRemoteName(remote)
 	if err != nil {
 		return err
 	}
 
 	if ref != "" {
 		return checkRefName(ref)
+	}
+
+	return nil
+}
+
+// checkRepoInput validates the repo field of a tool that works on an
+// existing local repository.
+func checkRepoInput(repo string) error {
+	if repo == "" {
+		return ErrMissingRepo
+	}
+
+	if strings.HasPrefix(repo, "-") {
+		return ErrDeniedRepoPrefix
 	}
 
 	return nil
