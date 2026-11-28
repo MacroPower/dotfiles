@@ -79,6 +79,9 @@ DEFAULT_ROLE = "default"
 RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
 # The directory in RUNS_DIR that holds the records of this skill.
 RECORDS = "aven-ultrareview"
+# The directory in RECORDS that holds the work clone of each repository,
+# as clone() names it.
+WORK = "work"
 # The environment variable in which Claude Code names the session of
 # each command that it runs.
 SESSION = "CLAUDE_CODE_SESSION_ID"
@@ -180,12 +183,10 @@ def main_checkout():
     return p.stdout.splitlines()[0].split(" ", 1)[1]
 
 
-def record_file(repo):
-    """The file in which this host records the run of a repository.
+def runs_top():
+    """The directory that RUNS_DIR names.
 
-    The name of the file holds the name of the main checkout and a hash
-    of its path, so each repository has a file of its own. The command
-    ends when RUNS_DIR does not name a directory.
+    The command ends when RUNS_DIR does not name a directory.
     """
     top = os.environ.get(RUNS_DIR, "")
     if not top:
@@ -194,8 +195,25 @@ def record_file(repo):
             f" find the run of this repository. Set {RUNS_DIR} to the directory"
             " in which this host records its runs"
         )
+    return top
+
+
+def repo_key(repo):
+    """The name of a main checkout and a hash of its path.
+
+    Each repository of the host has a key of its own.
+    """
     digest = hashlib.sha256(repo.encode()).hexdigest()[:16]
-    return Path(top, RECORDS, f"{Path(repo).name}-{digest}.json")
+    return f"{Path(repo).name}-{digest}"
+
+
+def record_file(repo):
+    """The file in which this host records the run of a repository.
+
+    The name of the file is the key of the repository, as repo_key()
+    gives it. The command ends when RUNS_DIR does not name a directory.
+    """
+    return Path(runs_top(), RECORDS, f"{repo_key(repo)}.json")
 
 
 def record_text(repo, run):
@@ -571,6 +589,47 @@ def decision(text):
 # Worktrees
 
 
+def clone_path(repo):
+    """The path of the work clone of a repository, whose main checkout is repo."""
+    return Path(runs_top(), RECORDS, WORK, repo_key(repo), "repo.git")
+
+
+def clone(repo, base):
+    """The work clone of a repository, created and synced with its main checkout.
+
+    The agents build and test in a worktree of a bare clone of the
+    repository. A sandboxed command cannot write the worktree records of
+    the main checkout of the session. It can write the directory of
+    RUNS_DIR, where the clone lies. The function creates the clone when
+    it does not exist, and it sets the branch BASE of the clone to the
+    branch BASE of the main checkout. Return the path of the clone.
+    """
+    path = clone_path(repo)
+    if not (path / "HEAD").exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # git clones into a directory of its own, and a rename then puts
+        # the clone at its path. So a command that stops during the clone
+        # does not leave a part of a clone at the path.
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        sh(
+            "git", "clone", "-q", "--bare", "--no-tags", "--single-branch",
+            "--branch", base, repo, str(tmp), cwd=path.parent,
+        )
+        try:
+            tmp.rename(path)
+        except OSError:
+            # Another command created the clone during this one.
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not (path / "HEAD").exists():
+                raise
+    sh(
+        "git", "fetch", "-q", "--no-tags", "--no-write-fetch-head", repo,
+        f"+refs/heads/{base}:refs/heads/{base}", cwd=path,
+    )
+    return path
+
+
 def worktree(run, ref):
     """The throwaway checkout in which the agents of a task build and test.
 
@@ -584,9 +643,15 @@ def worktree(run, ref):
 def drop_worktree(repo, wt):
     """Remove the worktree of a task, and return whether it is gone.
 
-    A failure prints a warning and does not end the command, because
-    the caller has already written the result of the task.
+    The repo argument names the main checkout, and the worktree belongs
+    to its work clone. A failure prints a warning and does not end the
+    command, because the caller has already written the result of the
+    task.
     """
+    repo = clone_path(repo)
+    if not repo.exists():
+        shutil.rmtree(wt, ignore_errors=True)
+        return not wt.exists()
     if not wt.exists():
         sh("git", "worktree", "prune", cwd=repo, check=False)
         return True
@@ -608,31 +673,16 @@ def drop_worktree(repo, wt):
 def add_worktree(st, run, ref):
     """Create the worktree of a launch at the tip of the base branch.
 
-    The function returns the path, or None when git cannot create the
-    worktree. A sandboxed session cannot write the worktree records of
-    the repository. The launch then runs without a worktree, and the
-    status command prints the error.
+    The worktree belongs to the work clone of the repository, as clone()
+    says. The command ends when git cannot create the worktree. Return
+    the path of the worktree.
     """
     cfg = st["config"]
     wt = worktree(run, ref)
     if not drop_worktree(cfg["repo"], wt):
-        st["worktrees"] = f"cannot remove the earlier worktree {wt}"
-        return None
-    p = sh(
-        "git",
-        "worktree",
-        "add",
-        "--detach",
-        str(wt),
-        cfg["base"],
-        cwd=cfg["repo"],
-        check=False,
-    )
-    if p.returncode:
-        st["worktrees"] = " ".join((p.stdout + p.stderr).split())
-        shutil.rmtree(wt, ignore_errors=True)
-        return None
-    st["worktrees"] = ""
+        die(f"cannot remove the earlier worktree {wt}, so the command started no launch")
+    work = clone(cfg["repo"], cfg["base"])
+    sh("git", "worktree", "add", "-q", "--detach", str(wt), cfg["base"], cwd=work)
     return wt
 
 
@@ -731,9 +781,7 @@ def install_workflow(st, run, ref):
 
 def workflow_args(st, run, ref, wt):
     cfg, t = st["config"], st["tasks"][ref]
-    task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref)}
-    if wt:
-        task["wt"] = str(wt)
+    task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref), "wt": str(wt)}
     if t["round"] > 1 or t["answers"] or t["asked"] or t["reported"]:
         task["resume"] = {
             "round": t["round"],
@@ -913,7 +961,6 @@ def cmd_init(a):
     if not base:
         die("the main checkout has no branch checked out. Pass --base <branch>")
     sh("git", "rev-parse", "--verify", "-q", f"{base}^{{commit}}", cwd=repo)
-    sh("git", "worktree", "prune", cwd=repo, check=False)
     run = free_dir(Path(a.run).resolve())
     (run / "tasks").mkdir(parents=True, exist_ok=True)
     st = {
@@ -929,7 +976,6 @@ def cmd_init(a):
             "models": role_models({}, a.model),
         },
         "session": session(),
-        "worktrees": "",
         "tasks": {},
         "asks": [],
         "nextAsk": 1,
@@ -981,7 +1027,6 @@ def print_status(run, st):
         "models: "
         + (" ".join(f"{r}={m}" for r, m in sorted(held_models.items())) or "none")
     )
-    print(f"worktrees: {'unavailable: ' + st['worktrees'] if st['worktrees'] else 'ok'}")
     mine = session()
     other = " (another session)" if mine and st["session"] not in ("", mine) else ""
     print(f"session: {st['session'] or 'not recorded'}{other}")

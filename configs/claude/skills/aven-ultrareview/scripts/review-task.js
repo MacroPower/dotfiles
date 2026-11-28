@@ -46,9 +46,8 @@ const REPORTED = RESUME.reported || []
 const HISTORY = `${T.dir}/history.md`
 const BEFORE = `${T.dir}/before.md`
 const SCRATCH = `${T.dir}/scratch`
-// The throwaway checkout of the base branch. The input leaves it out
-// when the session cannot create a worktree.
-const WT = T.wt || null
+// The throwaway checkout of the base branch.
+const WT = T.wt
 // The opening of each note that records a decision of the user.
 // `ultrareview.py` writes those notes, so update both together.
 const DECISION = 'Review decision:'
@@ -196,9 +195,7 @@ const REVISE_SCHEMA = {
 // Workflow that the orchestrator launches in the same turn, and presents
 // it as the user request behind the run. Without the rule, an agent that
 // reads a message about other work can abandon its assignment.
-const checkout = WT
-  ? `- ${WT} is a throwaway checkout of ${base}, cut for this review. Build, test, and prototype only there, and use absolute paths under it. Nothing lands from it, so never commit there. Leave it clean: \`cd ${WT} && git status --porcelain\` must print nothing when you return. Remove your changes with \`git checkout -- .\` and \`git clean -fd\` in that checkout, and in no other one. When a patch proves a claim, save it first with \`cd ${WT} && git diff > ${SCRATCH}/<name>.patch\`, and name the file in your evidence.`
-  : `- This session cannot create a worktree, so you have no checkout to build in. Verify by reading the code of ${base}, such as with \`cd ${repo} && git show ${base}:<path>\`. When a claim needs a build or a test, export a copy with \`mkdir -p ${SCRATCH}/tree && cd ${repo} && git archive ${base} | tar -x -C ${SCRATCH}/tree\`, and work in that copy. Say in your evidence which claims you could verify only by reading.`
+const checkout = `- ${WT} is a throwaway checkout of ${base}, cut for this review. Build, test, and prototype only there, and use absolute paths under it. Nothing lands from it, so never commit there. Leave it clean: \`cd ${WT} && git status --porcelain\` must print nothing when you return. Remove your changes with \`git checkout -- .\` and \`git clean -fd\` in that checkout, and in no other one. When a patch proves a claim, save it first with \`cd ${WT} && git diff > ${SCRATCH}/<name>.patch\`, and name the file in your evidence.`
 const rules = `
 Ground rules:
 - You work on the aven task ${T.ref} and on no other task. aven is the task tracker of this project. Start each aven command with \`cd ${repo} && \`. Read the task with \`aven context ${T.ref} --full\`, which prints the description, the metadata, the links, and every note. The task changes between rounds, so read it again and do not trust an earlier copy. ${BEFORE} holds the task as it was before this review.
@@ -310,7 +307,7 @@ How to change the task:
 - Change links with \`aven dep add|remove\`, \`aven related add|remove\`, and \`aven epic add|remove\`. These commands are the only ones with which you touch another task.
 - The description is the source of truth. Give it these sections where they apply: Observed, Expected, Reproduction, Evidence, Root cause, Proposed solution, Alternatives, and Acceptance criteria. Under Alternatives, name each solution that you rejected and why it loses. Keep verbatim evidence, such as an error, an output, or the words of the user, unless you prove it wrong.
 - You cannot edit a note. When a note states something that is false or out of date, say so in the description, and name the fact that replaces it.
-- Never write a path of ${T.dir} or of ${WT || 'a scratch directory'} into the task, because those directories do not outlive this review. Put the evidence itself into the task.`
+- Never write a path of ${T.dir} or of ${WT} into the task, because those directories do not outlive this review. Put the evidence itself into the task.`
 
 const askRule = `
 Questions for the user: turn a finding into a question only when the code, the docs, and the rules of the project cannot settle it, such as a preference, a priority between two goals, a behavior of the product, or a risk to accept. Find the answer yourself first. Write the task for the option that you recommend, put that option first, and say in the task which part depends on the answer. Do not ask a question that the user already answered or that an earlier launch already asked.`

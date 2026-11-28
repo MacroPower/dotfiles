@@ -601,15 +601,20 @@ class LaunchTest(Case):
         self.assertEqual(self.ran("edit"), [])
         self.assertEqual(self.aven("APP-0001")["status"], "todo")
 
-    def test_a_launch_without_a_worktree_leaves_wt_out(self):
-        self.task("APP-0001")
-        self.init()
-        st = self.state()
-        st["config"]["base"] = "no-such-branch"
-        (self.run / "state.json").write_text(json.dumps(st))
-        (o,) = self.launch()
-        self.assertNotIn("wt", o["task"])
-        self.assertIn("worktrees: unavailable:", self.cmd("status"))
+    def test_the_worktree_belongs_to_the_work_clone(self):
+        # A sandboxed command cannot write the worktree records of the
+        # main checkout, so the worktree belongs to a clone of its own.
+        self.started("APP-0001")
+        listed = subprocess.run(
+            ["git", "worktree", "list", "--porcelain"],
+            cwd=self.repo,
+            env=self.env,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        self.assertEqual(listed.count("worktree "), 1, listed)
+        self.assertFalse((self.repo / ".git" / "worktrees").exists())
 
     def test_each_launch_cuts_a_new_worktree_from_the_base(self):
         self.started("APP-0001")
@@ -1392,12 +1397,9 @@ class WorkflowTest(unittest.TestCase):
             self.assertNotIn("37", call["prompt"])
             self.assertNotIn("last round", call["prompt"])
 
-    def test_the_prompts_name_the_worktree_or_its_absence(self):
+    def test_the_prompts_name_the_worktree(self):
         _, calls = self.run_workflow({"review r1": APPROVE})
         self.assertIn("/run/wt is a throwaway checkout of main", calls["review r1"]["prompt"])
-        _, calls = self.run_workflow({"review r1": APPROVE}, wt=None)
-        self.assertIn("cannot create a worktree", calls["review r1"]["prompt"])
-        self.assertNotIn("null", calls["review r1"]["prompt"])
 
     def test_every_schema_requires_each_of_its_properties(self):
         _, calls = self.run_workflow(

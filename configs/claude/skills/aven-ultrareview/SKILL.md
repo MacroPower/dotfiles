@@ -66,10 +66,12 @@ directory.
 
 Each launch gets a throwaway worktree at the tip of the base branch, where
 its agents build, test, and prototype. `ultrareview.py` removes the
-worktree when the result arrives. A sandboxed session cannot create a
-worktree. The `worktrees` line of `ultrareview.py status` then prints the
-error, and the agents verify by reading the code. Tell the user when that
-line prints an error, because a session without the sandbox verifies more.
+worktree when the result arrives. The worktree belongs to a bare clone of
+the repository in the directory that `DOTFILES_SKILL_RUNS_DIR` names. Each
+launch first sets the base branch of that clone to the base branch of the
+main checkout. A sandboxed command cannot write the worktree records of
+the main checkout, and it can write that directory. So a run works the
+same in a sandboxed session.
 
 ## Scope
 
@@ -341,7 +343,6 @@ your context. Record:
 - Each answer in the user's own words, and what you did for it.
 - Each task that you noted by hand, with the reason.
 - Each limit that you lowered to fit the memory, with the reason.
-- A `worktrees` line that printed an error.
 
 ## Report
 
@@ -354,4 +355,4 @@ End with a report that lists:
   deferred question.
 - The tasks that the run filed for issues, each with the task that
   reported it, and the issues that the user skipped.
-- Each limit that you lowered, and whether the agents had worktrees.
+- Each limit that you lowered.
