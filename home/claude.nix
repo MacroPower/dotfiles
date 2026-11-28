@@ -4466,6 +4466,7 @@ in
           "mcp__monarch__GetBusinesses"
           "mcp__monarch__GetCashFlow"
           "mcp__monarch__GetCategories"
+          "mcp__monarch__GetConnectionHealth"
           "mcp__monarch__GetCreditScoreHistory"
           "mcp__monarch__GetDebtPaydownBudget"
           "mcp__monarch__GetDebtPaydownPlan"
@@ -4478,8 +4479,10 @@ in
           "mcp__monarch__GetRecurring"
           "mcp__monarch__GetSpendingByCategory"
           "mcp__monarch__GetTags"
+          "mcp__monarch__GetTransactionChangeHistory"
           "mcp__monarch__GetTransactions"
           "mcp__monarch__ListRules"
+          "mcp__monarch__ListSavedTransactionFilters"
         ];
         # Each of these tools changes Monarch data or sends a report to
         # Monarch, and the read token cannot call any of them. The deny
