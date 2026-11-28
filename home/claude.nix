@@ -4455,10 +4455,10 @@ in
         servers.monarch = {
           type = "http";
           url = "https://api.monarch.com/mcp";
-          # The server offers the scopes mcp:read and mcp:write. Claude
-          # Code requests only mcp:read, so the Monarch consent screen
-          # grants read access, and a write call fails at the server.
-          oauth.scopes = "mcp:read";
+          # The server offers the scopes mcp:read and mcp:write. A change
+          # to this value takes effect after each host signs in again
+          # with `/mcp`.
+          oauth.scopes = "mcp:read mcp:write";
         };
         permissions.allow = [
           "mcp__monarch__GetAccounts"
@@ -4485,15 +4485,13 @@ in
           "mcp__monarch__ListSavedTransactionFilters"
         ];
         # Each of these tools changes Monarch data or sends a report to
-        # Monarch, and the read token cannot call any of them. The deny
-        # also keeps their schemas out of the context. Monarch cannot
-        # undo a change that a tool makes. To allow writes, set
-        # `oauth.scopes = "mcp:read mcp:write"`, move these tools to
-        # permissions.ask, and sign in again with `/mcp`.
-        permissions.deny = [
+        # Monarch. Monarch cannot undo a change that a tool makes, so
+        # Claude Code prompts before each call.
+        permissions.ask = [
           "mcp__monarch__AllocateToGoal"
           "mcp__monarch__BulkRecategorizeTransactions"
           "mcp__monarch__BulkUpdateTransactions"
+          "mcp__monarch__CloseAccount"
           "mcp__monarch__CreateCategory"
           "mcp__monarch__CreateGoal"
           "mcp__monarch__CreateMerchant"
@@ -4509,6 +4507,7 @@ in
           "mcp__monarch__MoveBudgetAmount"
           "mcp__monarch__ReduceGoalAllocation"
           "mcp__monarch__ReportIssue"
+          "mcp__monarch__SaveReport"
           "mcp__monarch__SetBudgetAmount"
           "mcp__monarch__UpdateAccount"
           "mcp__monarch__UpdateAccountBalanceHistory"
@@ -4522,7 +4521,7 @@ in
           "mcp__monarch__UpdateTransactionSplits"
         ];
         instructions.items = [
-          "Use `mcp__monarch__*` tools for Monarch Money data, such as accounts, transactions, budgets, investments, and net worth history. The connection can read data and cannot change it."
+          "Use `mcp__monarch__*` tools for Monarch Money data, such as accounts, transactions, budgets, investments, and net worth history."
         ];
       };
 
