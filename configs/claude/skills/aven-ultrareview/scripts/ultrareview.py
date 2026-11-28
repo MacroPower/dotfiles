@@ -576,6 +576,34 @@ def release(st, ref):
         t["state"] = "pending"
 
 
+def hand_fix(st, repo, ref, fix):
+    """Hand a fault that the review of ref found in another task to that task.
+
+    A fault in the text of a task, such as a wrong claim or a stale title,
+    takes an edit of that task, not a task of its own. So the user does
+    not get a question about it. A task of the run gets the fix as an
+    answer, and the reviser of its next launch applies that answer. A
+    settled task goes back to pending for that launch. A closed task, or a task
+    outside the run, gets the fix as a note.
+    """
+    target_ref = fix["ref"].strip().upper()
+    question = f"The review of {ref} found a fault in the text of this task: {fix['problem']}"
+    answer = f"Apply this fix: {fix['fix']}"
+    target = st["tasks"].get(target_ref)
+    if target is not None and target["state"] != "closed":
+        target["answers"].append({"question": question, "answer": answer})
+        if target["state"] in SETTLED:
+            target["state"] = "pending"
+            target["errors"] = 0
+        print(f"FIX {target_ref} gets the fix from {ref} in its next launch")
+        return
+    if shown(repo, target_ref) is None:
+        warn(f"the review of {ref} names {target_ref}, which aven does not know: {fix['problem']}")
+        return
+    aven_note(repo, target_ref, f"{question}\n\n{answer}")
+    print(f"FIX {target_ref} got the fix from {ref} as a note")
+
+
 def leave(st, ref, how):
     """End the asks of a task that leaves the review."""
     for ask in asks_of(st, ref, kinds=OWN):
@@ -1212,6 +1240,9 @@ def load_result(path, ref):
     for issue in res.get("issues") or []:
         if not issue.get("title") or not issue.get("description"):
             die(f"each issue of {path} must hold a title and a description")
+    for fix in res.get("fixes") or []:
+        if not fix.get("ref") or not fix.get("problem") or not fix.get("fix"):
+            die(f"each fix of {path} must hold a ref, a problem, and a fix")
     return res
 
 
@@ -1394,6 +1425,8 @@ def cmd_result(a):
                     },
                 )
                 t["reported"].append(issue["title"])
+            for fix in res.get("fixes") or []:
+                step(f"fix {fix['ref']} {fix['problem']}", lambda fix=fix: hand_fix(st, repo, ref, fix))
             t["answers"] = unsent
             t["errors"] = 0
             t["round"] = max(int(res.get("rounds") or 0) + 1, t["round"])

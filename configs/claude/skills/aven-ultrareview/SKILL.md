@@ -243,6 +243,23 @@ second change that a task holds. They do not file a task. Each issue
 reaches the user as a question, and the user decides whether it becomes a
 task.
 
+Issues are faults that take a change to code, config, or documentation in
+a repository. Faults in the text of another aven task are not issues.
+Such faults include a wrong claim in its description, a stale title, and
+an epic description that misses a child. A task whose only work is to edit
+another task is never worth filing. So the agents report such a fault as a
+fix, and the user never gets a question about it. `result` hands each fix
+to the task that it names and prints a `FIX` line:
+
+- Tasks of the run get the fix as an answer, and the reviser of the next
+  launch applies it. Settled tasks go back to pending for that launch.
+- Closed tasks and tasks outside the run get the fix as a note.
+
+When a question about an issue still names a fault in the text of another
+task, do not file a task for it. Apply the fix to that task yourself when
+no Workflow runs for it, or pass that task to `add --issue` so that its
+next reviser applies the fix.
+
 After the answer `Create and review`, the `ACTION` line gives the title
 of the issue and the file that holds its description. Take these steps:
 

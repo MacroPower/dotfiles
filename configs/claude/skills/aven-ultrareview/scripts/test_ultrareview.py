@@ -996,6 +996,39 @@ class AskTest(Case):
         self.assertIn(ISSUE["title"], answer["question"])
         self.assertIn("## Observed", answer["question"])
 
+    def test_a_fix_to_a_task_of_the_run_reaches_its_next_reviser(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0002", "approved")
+        out = self.result(
+            "APP-0001",
+            "approved",
+            fixes=[{"ref": "app-0002", "problem": "The title names the fix.", "fix": "Retitle it."}],
+        )
+        self.assertIn("FIX APP-0002", out)
+        self.assertEqual(self.asks(), [])
+        self.assertEqual(self.states()["APP-0002"], "pending")
+        (answer,) = self.state()["tasks"]["APP-0002"]["answers"]
+        self.assertIn("APP-0001", answer["question"])
+        self.assertIn("The title names the fix.", answer["question"])
+        self.assertEqual(answer["answer"], "Apply this fix: Retitle it.")
+
+    def test_a_fix_to_a_task_outside_the_run_becomes_a_note(self):
+        self.started("APP-0001")
+        self.task("APP-0009", status="done")
+        self.result(
+            "APP-0001",
+            "approved",
+            fixes=[{"ref": "APP-0009", "problem": "The epic misses a child.", "fix": "Name it."}],
+        )
+        self.assertEqual(self.asks(), [])
+        self.assertNotIn("APP-0009", self.states())
+        self.assertIn("Apply this fix: Name it.", self.aven("APP-0009")["notes"][-1])
+
+    def test_a_fix_without_its_change_is_refused(self):
+        self.started("APP-0001")
+        self.write_result("APP-0001", "approved", fixes=[{"ref": "APP-0002", "problem": "p"}])
+        self.assertIn("must hold a ref, a problem, and a fix", self.refused("result", "APP-0001"))
+
     def test_skip_records_the_issue_in_a_note(self):
         self.started("APP-0001")
         self.result("APP-0001", "approved", issues=[ISSUE])
@@ -1369,6 +1402,19 @@ class WorkflowTest(unittest.TestCase):
             }
         )
         self.assertEqual(result["issues"], [ISSUE, other])
+
+    def test_the_fixes_to_other_tasks_reach_the_result_one_time(self):
+        fix = {"ref": "APP-0002", "problem": "The title names the fix.", "fix": "Retitle it."}
+        own = {"ref": "app-0001", "problem": "p", "fix": "f"}
+        result, calls = self.run_workflow(
+            {
+                "review r1": {**CHANGES, "fixes": [fix, own]},
+                "revise r1": revised(1, fixes=[fix]),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual(result["fixes"], [fix])
+        self.assertIn("Faults in other tasks", calls["review r1"]["prompt"])
 
     def test_a_proposal_reaches_the_result_and_the_next_reviewer(self):
         proposal = {"status": "", "priority": "high", "project": "", "reason": "r"}

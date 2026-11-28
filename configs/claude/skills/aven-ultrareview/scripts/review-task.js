@@ -94,6 +94,25 @@ const issuesField = which => ({
   items: ISSUE,
 })
 
+// One fault in the text of another aven task, such as a wrong claim in
+// its description, a stale title, or an epic description that misses a
+// child. A fix to the text of a task is not a task of its own. So
+// `ultrareview.py result` hands each fix to the review of that task, and
+// it does not ask the user whether to file the fix.
+const FIXES = {
+  type: 'array',
+  description: 'One entry per fault in the text of another aven task. Empty when you found none.',
+  items: {
+    type: 'object',
+    properties: {
+      ref: { type: 'string', description: 'The ref of the task whose text holds the fault, such as DTF-1234' },
+      problem: { type: 'string', description: 'The fault and its proof, so that a reader of that task alone can check it' },
+      fix: { type: 'string', description: 'The exact change to that task: the text to replace and its replacement, or the title, link, or epic to set' },
+    },
+    required: ['ref', 'problem', 'fix'],
+  },
+}
+
 const FINDINGS = {
   type: 'array',
   items: {
@@ -127,8 +146,9 @@ const REVIEW_SCHEMA = {
     findings: FINDINGS,
     close: CLOSE,
     issues: issuesField('you found and that the issues so far do not list'),
+    fixes: FIXES,
   },
-  required: ['verdict', 'findings', 'close', 'issues'],
+  required: ['verdict', 'findings', 'close', 'issues', 'fixes'],
 }
 
 const CHALLENGE_SCHEMA = {
@@ -175,8 +195,9 @@ const REVISE_SCHEMA = {
       required: ['status', 'priority', 'project', 'reason'],
     },
     issues: issuesField('you found in this round and that the issues so far do not list'),
+    fixes: FIXES,
   },
-  required: ['responses', 'gave_up', 'summary', 'notes', 'questions', 'proposal', 'issues'],
+  required: ['responses', 'gave_up', 'summary', 'notes', 'questions', 'proposal', 'issues', 'fixes'],
 }
 
 // The rules of every agent.
@@ -240,7 +261,9 @@ The proposal for the status, the priority, and the project so far: ${current.pro
 
 // The rule for each agent whose result carries issues.
 const issuesRule = `
-Issues outside the task: you might find a fault that the task does not cover, such as a wrong fact in a doc or a bug in code that you only read. Do not widen the task to cover it. Return it as one entry of issues with split set to false, and the user decides whether it becomes a task. The task can also hold a second change that an implementer cannot land together with the first one. Return that change as one entry of issues with split set to true, and leave its content in the task. Write each entry so that it stands alone for a reader who never saw this task: what happens, what should happen, the minimal reproduction, and the evidence. Do not return an issue that the list of reported issues already holds.`
+Issues outside the task: you might find a fault that the task does not cover, such as a wrong fact in a doc or a bug in code that you only read. Do not widen the task to cover it. Return it as one entry of issues with split set to false, and the user decides whether it becomes a task. The task can also hold a second change that an implementer cannot land together with the first one. Return that change as one entry of issues with split set to true, and leave its content in the task. Write each entry so that it stands alone for a reader who never saw this task: what happens, what should happen, the minimal reproduction, and the evidence. Do not return an issue that the list of reported issues already holds.
+
+Faults in other tasks: an issue is a fault that takes a change to code, config, or documentation in a repository. A fault in the text of another aven task is not an issue, because a task whose only work is to edit another task is never worth filing. Such faults include a wrong claim in its description, a stale title or scope, an epic description that misses a child, and a wrong link. Do not edit that task yourself. Return the fault as one entry of fixes, with the ref of that task, the fault and its proof, and the exact change.`
 
 const reviewPrompt = (summary, current, extra) => `You are an adversarial reviewer of one tracked task. Task ${T.ref}: "${T.title}". An implementer will act on this task without you, so each wrong claim in it costs a failed attempt. Find what is wrong with the task. Assume that it has faults until you have checked.
 ${rules}
@@ -381,7 +404,7 @@ const attempt = async (prompt, { role, ...opts }) => {
 // The result. It stays small, because the orchestrator writes it to
 // result.json verbatim. So it holds the findings only of a task that
 // did not converge. history.md holds every other finding.
-const out = { ref: T.ref, title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], findings: [] }
+const out = { ref: T.ref, title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], fixes: [], findings: [] }
 
 // The action of every result. `ultrareview.py result` maps the status to
 // the state of the task and to the aven writes, and it prints what the
@@ -404,6 +427,21 @@ const addIssues = issues => {
   }
 }
 
+// Add the fixes of one agent to other tasks. A later agent can report the
+// same fault again, and this check drops the repeat. A fix to this task
+// itself belongs in the findings, so the check drops that too.
+const addFixes = fixes => {
+  for (const fix of fixes || []) {
+    const ref = fix.ref.toUpperCase()
+    if (ref === T.ref.toUpperCase()) continue
+    if (!out.fixes.some(f => f.ref.toUpperCase() === ref && f.problem === fix.problem)) out.fixes.push(fix)
+  }
+}
+const addReported = r => {
+  addIssues(r.issues)
+  addFixes(r.fixes)
+}
+
 // Take what a reviser returns. Its questions replace the open questions,
 // because a fix can settle one.
 const revised = r => {
@@ -415,7 +453,7 @@ const revised = r => {
   out.questions = askable.map(q => ({ ...q, options: q.options.slice(0, 4) }))
   const p = r.proposal
   if (p.status || p.priority || p.project) out.proposal = p
-  addIssues(r.issues)
+  addReported(r)
 }
 
 // Whether a review proposes a close with its whole proof. A reviewer can
@@ -444,7 +482,7 @@ for (let round = FIRST; ; round++) {
   const history = round > 1 ? historyNote(rebutted, true) : ''
   const rev = await attempt(reviewPrompt(out.summary, out, history), { role: 'reviewer', label: `review ${T.ref} r${round}`, phase: 'Review', schema: REVIEW_SCHEMA })
   if (!rev) return failed(`the reviewer of round ${round}`, 'reviewer')
-  addIssues(rev.issues)
+  addReported(rev)
   const capped = round >= LAST
   let refuted = false
   if (rev.verdict === 'close' && !closes(rev)) {
@@ -483,7 +521,7 @@ for (let round = FIRST; ; round++) {
   out.rounds = round + 1
   const fin = await attempt(reviewPrompt(out.summary, out, boundedNote(rev.findings) + historyNote(rebutted, false)), { role: 'reviewer', label: `review ${T.ref} final`, phase: 'Final', schema: REVIEW_SCHEMA })
   if (!fin) return done('unconverged', { notes: 'The final reviewer returned nothing, so the findings of the last round stand unverified.', findings: rev.findings })
-  addIssues(fin.issues)
+  addReported(fin)
   if (fin.verdict === 'close' && !closes(fin)) return done('unconverged', { notes: UNPROVEN, findings: fin.findings })
   if (fin.verdict === 'close') {
     const ch = await challenge(fin.close, `challenge ${T.ref} final`)
