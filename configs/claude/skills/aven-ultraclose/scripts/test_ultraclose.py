@@ -8013,6 +8013,28 @@ class LockTest(LandCase):
             self.assert_failed(repo, env, landing, "COMMITFAIL")
             self.assertEqual(Path(env["RAN"]).read_text(), "ran\n")
 
+    def test_failed_commit_keeps_empty_directory_that_git_clean_cannot_remove(self):
+        # The sandbox of a Claude Code session protects an empty directory
+        # of the main checkout, such as .claude/.cc-writes. git clean then
+        # fails on it, and git status does not list it. The restore after
+        # a failed commit still counts as done, and the landing ends with
+        # its ACTION line and its RESULT line.
+        if os.geteuid() == 0:
+            self.skipTest("root removes a directory that it cannot write")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp, hook="exit 1")
+            stuck = Path(repo, "kept", "empty")
+            stuck.mkdir(parents=True)
+            stuck.parent.chmod(0o555)
+            try:
+                landing = self.land(repo, env, timeout=60)
+            finally:
+                stuck.parent.chmod(0o755)
+            self.assert_failed(repo, env, landing, "COMMITFAIL")
+            self.assertTrue(stuck.is_dir())
+            refs = git("for-each-ref", "refs/ultraclose", cwd=repo, env=env)
+            self.assertEqual(refs, "")
+
     def test_held_lock_reads_lock_file_of_git_error(self):
         script = load_script()
         self.assertEqual(script.LOCK_WAIT, LOCK_WAIT)

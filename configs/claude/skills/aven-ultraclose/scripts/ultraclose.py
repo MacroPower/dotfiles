@@ -5326,11 +5326,18 @@ def cmd_land(a):
             Each git command runs again while another git process holds
             the lock file of the index, as unlocked() says. A git command
             that still fails ends the command, as sh() says.
+
+            git clean also fails on a directory that it cannot remove,
+            such as an empty directory that the sandbox of a Claude Code
+            session protects in the main checkout. git status does not
+            list an empty directory. So a failed git clean ends the command only
+            when git status still lists a change.
             """
+            sh("git", "update-ref", "-d", landing_ref, cwd=repo, check=False)
             reset = ("git", "reset", "-q", "--hard", head)
             for cmd in (reset, ("git", "clean", "-qfd")):
                 p = git_unlocked(*cmd, cwd=repo)
-                if p.returncode:
+                if p.returncode and not (cmd[1] == "clean" and not uncommitted(repo)):
                     die(f"{shlex.join(cmd)} failed in {repo}:\n{p.stdout}{p.stderr}")
 
         def unrestored(e):
