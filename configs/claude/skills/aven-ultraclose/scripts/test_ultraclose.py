@@ -14,6 +14,7 @@ script under Node, and they skip when node is not on PATH.
 import ast
 import atexit
 import fcntl
+import hashlib
 import importlib.util
 import itertools
 import json
@@ -96,8 +97,12 @@ ISOLATION = {
 RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
 # The directory of RUNS_DIR in the environment of each test. Each test
 # repository has a path of its own, so each has a record of its own
-# there. The records of the developer stay out of the tests.
-RUNS = tempfile.mkdtemp(prefix="ultraclose-runs-")
+# there. The records of the developer stay out of the tests. The work
+# clones and the task worktrees lie in RUNS, and git prints the real path
+# of a worktree. A temporary directory can sit behind a symbolic link, so
+# RUNS is a real path, and the output of a command names each worktree as
+# git does.
+RUNS = os.path.realpath(tempfile.mkdtemp(prefix="ultraclose-runs-"))
 atexit.register(shutil.rmtree, RUNS, ignore_errors=True)
 
 
@@ -577,6 +582,78 @@ def record_of(repo):
         if Path(json.loads(file.read_text())["repo"]).resolve() == repo.resolve():
             return file
     return None
+
+
+def work_of(repo):
+    """The work directory in which ultraclose.py keeps the work clone of a repository.
+
+    The script names the directory after the path of the main checkout
+    as git prints it, in the directory of RUNS.
+    """
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=repo,
+        env=clean_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    main = listed.splitlines()[0].split(" ", 1)[1]
+    digest = hashlib.sha256(main.encode()).hexdigest()[:16]
+    return Path(RUNS, "aven-ultraclose", "work", f"{Path(main).name}-{digest}")
+
+
+def task_worktree(repo, ref=None):
+    """The worktree of a task in the work clone of a repository."""
+    return work_of(repo) / f"t-{ref or REF}"
+
+
+def work_clone(repo):
+    """The work clone of a repository, which holds the task branches."""
+    return work_of(repo) / "repo.git"
+
+
+def cloned(repo, env, base="main"):
+    """Create the work clone of a repository before a command of the script does.
+
+    The clone is bare and holds the base branch, as the clone of the
+    script does. A command of the script then syncs it. Return the path
+    of the clone.
+    """
+    clone = work_clone(repo)
+    clone.parent.mkdir(parents=True, exist_ok=True)
+    flags = ("--bare", "--no-tags", "--single-branch", "--branch", base)
+    git("clone", "-q", *flags, str(repo), str(clone), cwd=clone.parent, env=env)
+    return clone
+
+
+@contextmanager
+def runs_in(directory):
+    """Name another directory as RUNS for the commands of a test.
+
+    The work clones and the task worktrees lie in RUNS. So a test whose
+    worktree path must hold certain characters, such as a space or a
+    quote, names a directory whose path holds them. The directory is a
+    real path, as RUNS is.
+    """
+    global RUNS
+    old, RUNS = RUNS, os.path.realpath(directory)
+    try:
+        yield
+    finally:
+        RUNS = old
+
+
+def fetched(repo, env, name):
+    """Fetch a branch of the work clone into the main checkout, and return its commit.
+
+    The task branches live in the work clone of a repository. A test that
+    brings such a branch into the base branch of the main checkout, as
+    the remote does with a pull request, first fetches the commits of the
+    branch. The fetch does not create a branch in the main checkout.
+    """
+    git("fetch", "-q", str(work_clone(repo)), f"refs/heads/{name}", cwd=repo, env=env)
+    return git("rev-parse", "FETCH_HEAD", cwd=repo, env=env)
 
 
 @contextmanager
@@ -1070,79 +1147,6 @@ class InitTest(unittest.TestCase):
             self.assertEqual(os.listdir(run / "tasks"), [])
             self.assertFalse((beside / "state.json").exists())
             self.assertEqual(os.listdir(beside / "tasks"), ["APP-0009"])
-
-    def test_creates_info_directory_for_exclude_file(self):
-        # git init copies the info directory from its template directory,
-        # so a repository whose template directory holds no info directory
-        # has none. git reads no global ignore file in the environment of
-        # the test, so it ignores no worktree, and init writes the exclude
-        # file.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, env = new_repo(tmp)
-            info = Path(repo, ".git", "info")
-            shutil.rmtree(info, ignore_errors=True)
-            run = Path(tmp, "run").resolve()
-            ultraclose("init", "--run", str(run), cwd=repo, env=env)
-            self.assertEqual((info / "exclude").read_text(), ".claude/worktrees/\n")
-            # git check-ignore exits 0 only when a pattern ignores the path.
-            git("check-ignore", "-q", ".claude/worktrees/x", cwd=repo, env=env)
-            status = ultraclose("status", cwd=repo, env=env)
-            self.assertEqual(status.splitlines()[0], f"run={run}")
-
-    def test_adds_exclude_entry_as_line_of_its_own(self):
-        # When the last line of the exclude file does not end with a
-        # newline, git reads an entry right after it as the end of the
-        # pattern of that line. The joined pattern matches neither the
-        # worktrees nor the paths that the line covers. Init writes a
-        # newline before the entry only after such a line.
-        cases = [
-            (b"*.log", b"*.log\n.claude/worktrees/\n"),
-            (b"*.log\n", b"*.log\n.claude/worktrees/\n"),
-            (b"", b".claude/worktrees/\n"),
-            # The byte 0xe9 alone is not valid UTF-8.
-            (b"*.log\n\xe9", b"*.log\n\xe9\n.claude/worktrees/\n"),
-        ]
-        for old, new in cases:
-            with self.subTest(old=old), tempfile.TemporaryDirectory() as tmp:
-                repo, env = new_repo(tmp)
-                exclude = Path(repo, ".git", "info", "exclude")
-                exclude.parent.mkdir(exist_ok=True)
-                exclude.write_bytes(old)
-                run = Path(tmp, "run").resolve()
-                ultraclose("init", "--run", str(run), cwd=repo, env=env)
-                self.assertEqual(exclude.read_bytes(), new)
-                # git check-ignore exits 0 only when a pattern ignores the
-                # path.
-                git("check-ignore", "-q", ".claude/worktrees/x", cwd=repo, env=env)
-                if old:
-                    git("check-ignore", "-q", "a.log", cwd=repo, env=env)
-
-    def test_retry_after_failed_init(self):
-        # Init fails when it cannot add the worktrees to the exclude file
-        # of the repository. git reads no global ignore file in the
-        # environment of the test, so it ignores no worktree, and init
-        # writes the exclude file. A file with the name of the info
-        # directory keeps init from the exclude file.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, env = new_repo(tmp)
-            info = Path(repo, ".git", "info")
-            shutil.rmtree(info, ignore_errors=True)
-            info.touch()
-            run = Path(tmp, "run").resolve()
-            message = refused("init", "--run", str(run), cwd=repo, env=env)
-            # git prints real paths, and init names the exclude file by
-            # the path that git prints.
-            exclude = Path(repo).resolve() / ".git" / "info" / "exclude"
-            cannot = "ultraclose: init cannot add the line .claude/worktrees/ to"
-            self.assertTrue(message.startswith(f"{cannot} {exclude}: "), message)
-            self.assertTrue(message.endswith("run init again\n"), message)
-            self.assertFalse(run.exists())
-            info.unlink()
-            ultraclose("init", "--run", str(run), cwd=repo, env=env)
-            self.assertEqual(state_of(run)["tasks"], {})
-            self.assertIn(".claude/worktrees/\n", (info / "exclude").read_text())
-            status = ultraclose("status", cwd=repo, env=env)
-            self.assertEqual(status.splitlines()[0], f"run={run}")
 
     def test_retry_after_failed_record_write(self):
         # Init writes a new file in the directory of the records, and
@@ -2969,8 +2973,10 @@ class DiskTest(unittest.TestCase):
                 [text] = disk_texts(repo, env)
                 self.assertEqual(DISK_TEXT.fullmatch(text)["path"], paths[first])
                 ultraclose("config", "--no-disk-path", paths[first], cwd=repo, env=env)
-            # A run without a disk path watches no file system.
-            self.assertEqual(disk_texts(repo, env), [])
+            # A run without a disk path still watches the file system of
+            # the work clones, which lie in RUNS.
+            [text] = disk_texts(repo, env)
+            self.assertEqual(DISK_TEXT.fullmatch(text)["path"], RUNS)
             self.assertEqual(watched(repo, env), [WATCH_ENDED])
 
     def test_one_line_per_file_system_on_each_device(self):
@@ -4441,7 +4447,7 @@ class QueueFilterTest(unittest.TestCase):
             ultraclose(
                 *set_args(REF, "pending"), cwd=repo, env=in_session(env, "first")
             )
-            wt = Path(state_of(first)["config"]["worktrees"], f"t-{REF}")
+            wt = task_worktree(repo)
             (wt / "work.txt").write_text("work\n")
             aven_shown_task(env, REF, status="active")
             second = Path(tmp, "second").resolve()
@@ -4805,7 +4811,9 @@ class QueueFilterTest(unittest.TestCase):
             st = state_of(first)
             st["tasks"][REF].update(branch="fix/docs", pr="https://example.com/pr/1")
             (first / "state.json").write_text(json.dumps(st))
-            git("branch", "fix/docs", cwd=repo, env=env)
+            # The earlier run did not start a task, so no command has created
+            # the work clone, which holds the branch.
+            git("branch", "fix/docs", cwd=cloned(repo, env), env=env)
             aven_shown_task(env, REF, labels=["docs"])
             second = Path(tmp, "second").resolve()
             out = ultraclose(
@@ -5122,7 +5130,7 @@ class WorkflowCopyTest(unittest.TestCase):
                     {ref: t["state"] for ref, t in tasks.items()},
                     {REF: "pending", later: "pending"},
                 )
-                self.assertEqual(list(Path(repo, ".claude", "worktrees").glob("*")), [])
+                self.assertEqual(list(work_of(repo).glob("t-*")), [])
                 self.assertEqual(list(run.rglob("close-task.js*")), [])
 
     def test_copy_differs_from_script_only_in_name_and_description(self):
@@ -5329,9 +5337,14 @@ def with_identity(tmp, env):
 
 
 def kept_branches(repo, env):
-    """The branches that the leftover command named, with the date of today."""
+    """The branches that the leftover command named, with the date of today.
+
+    The branches live in the work clone of the repository.
+    """
     names = "--format=%(refname:lstrip=2)"
-    found = git("for-each-ref", names, f"refs/heads/kept/{REF}-*", cwd=repo, env=env)
+    found = git(
+        "for-each-ref", names, f"refs/heads/kept/{REF}-*", cwd=work_clone(repo), env=env
+    )
     return found.splitlines()
 # The line that set prints for the worktree of an earlier run, with the
 # path of that worktree.
@@ -5363,7 +5376,7 @@ def dirty_lost(tmp, repo, env, wt):
 def renamed(tmp, repo, env, wt):
     """The first run is lost, and its task branch then takes another name."""
     lost(tmp, repo, env, wt)
-    git("branch", "-m", BRANCH, KEPT, cwd=repo, env=env)
+    git("branch", "-m", BRANCH, KEPT, cwd=work_clone(repo), env=env)
 
 
 class LeftoverTest(unittest.TestCase):
@@ -5374,7 +5387,7 @@ class LeftoverTest(unittest.TestCase):
 
     def ahead(self, repo, env, name):
         """The count of the commits of a branch that main lacks."""
-        return int(git("rev-list", "--count", f"main..{name}", cwd=repo, env=env))
+        return int(git("rev-list", "--count", f"main..{name}", cwd=work_clone(repo), env=env))
 
     def second_run(self, tmp, commits=1, end=noted, rows=({"ref": REF},)):
         """Start a second run after a first run left work for its task.
@@ -5518,7 +5531,9 @@ class LeftoverTest(unittest.TestCase):
             repo, env, _, _ = self.second_run(tmp, 1, dirty_lost)
             ultraclose("leftover", REF, cwd=repo, env=env)
             [kept] = kept_branches(repo, env)
-            self.assertEqual(git("show", f"{kept}:work.txt", cwd=repo, env=env), "work")
+            self.assertEqual(
+                git("show", f"{kept}:work.txt", cwd=work_clone(repo), env=env), "work"
+            )
 
     def test_leftover_keeps_work_when_aven_fails(self):
         # The command adds the note before it renames the branch. So a
@@ -5548,7 +5563,7 @@ class LeftoverTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, env, _, _ = self.second_run(tmp)
             taken = f"kept/{REF}-{time.strftime('%Y%m%d')}"
-            git("branch", taken, "main", cwd=repo, env=env)
+            git("branch", taken, "main", cwd=work_clone(repo), env=env)
             out = ultraclose("leftover", REF, cwd=repo, env=env)
             if f"{taken}-2" not in kept_branches(repo, env):
                 # The date changed between the two commands of the test.
@@ -5571,7 +5586,7 @@ class LeftoverTest(unittest.TestCase):
             self.assertEqual(len(kept), 2)
             # The first branch keeps the commits of the detached HEAD, and
             # the second branch keeps the task branch.
-            self.assertEqual(git("rev-parse", kept[0], cwd=repo, env=env), tip)
+            self.assertEqual(git("rev-parse", kept[0], cwd=work_clone(repo), env=env), tip)
             self.assertEqual(self.ahead(repo, env, kept[1]), 1)
             self.assertIn(REMOVED.format(wt), out)
             self.assertIn(RENAMED.format(BRANCH, kept[1], "1 commit"), out)
@@ -5605,7 +5620,8 @@ class LeftoverTest(unittest.TestCase):
 
     def test_leftover_leaves_directory_that_is_no_worktree(self):
         # A directory has the path of the task worktree. In that
-        # directory, git acts on the main checkout.
+        # directory, git acts on the repository that holds the directory,
+        # if any.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env, _, wt = self.second_run(tmp)
             Path(wt).mkdir(parents=True)
@@ -5632,7 +5648,8 @@ class LeftoverTest(unittest.TestCase):
             )
             self.assertEqual(state_of(second), before)
             self.assertEqual(
-                git("branch", "--list", f"task/{OTHER}", cwd=repo, env=env), ""
+                git("branch", "--list", f"task/{OTHER}", cwd=work_clone(repo), env=env),
+                "",
             )
             # Only a pending task starts, so next ignores the leftover
             # work of a task in another state.
@@ -5702,13 +5719,12 @@ class LeftoverTest(unittest.TestCase):
             run = Path(tmp, "run")
             ultraclose("init", "--run", str(run), cwd=repo, env=env)
             triage(tmp, repo, env, {"ref": REF})
-            # A file in place of the worktrees directory makes git fail.
-            blocker = Path(repo, ".claude", "worktrees")
-            blocker.parent.mkdir()
-            blocker.touch()
-            self.assertIn("git worktree add", refused("next", cwd=repo, env=env))
+            # A work directory that nobody can write makes git fail to
+            # create the worktree there. The work clone exists before.
+            cloned(repo, env)
+            with unwritable_dir(work_of(repo)):
+                self.assertIn("git worktree add", refused("next", cwd=repo, env=env))
             self.assertEqual(self.ahead(repo, env, BRANCH), 0)
-            blocker.unlink()
             launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
             self.assertEqual(launch["task"]["ref"], REF)
             self.assertEqual(
@@ -5772,7 +5788,7 @@ class LeftoverTest(unittest.TestCase):
                     printed = ultraclose(*command, cwd=repo, env=env)
                 self.assertEqual(printed.splitlines(), [f"{REF} {task_state}"])
                 self.assertFalse(Path(launch["task"]["wt"]).exists())
-                branches = git("branch", "--list", BRANCH, cwd=repo, env=env)
+                branches = git("branch", "--list", BRANCH, cwd=work_clone(repo), env=env)
                 self.assertEqual(bool(branches), keeps_branch)
 
     def test_set_keeps_dirty_worktree_of_its_run(self):
@@ -5943,17 +5959,17 @@ STILL_OPEN = (
 )
 
 
-def kept_worktree(wt, repo):
+def kept_worktree(wt, clone):
     """What the ACTION line of a landing holds when git did not remove the worktree.
 
-    The arguments are the worktree of the task and the main checkout.
-    Each command of the text quotes the worktree for a shell.
+    The arguments are the worktree of the task and the work clone that
+    holds it. Each command of the text quotes the worktree for a shell.
     """
     path = shlex.quote(str(wt))
     return (
         f"git did not remove the worktree {wt}. Repair the cause that the error"
         f" of git names, and run git worktree remove --force {path} again in the"
-        f" main checkout {repo}. When git then answers that {wt} is not a"
+        f" clone {clone}. When git then answers that {wt} is not a"
         f" working tree, delete the directory with rm -rf {path}. "
     )
 
@@ -5973,10 +5989,10 @@ def kept_directory(wt):
 
 # What the ACTION line of a landing holds when git did not delete the
 # branch of the task. The format arguments are the first step of the
-# repair and the main checkout.
+# repair and the work clone.
 KEPT_BRANCH = (
     f"git did not delete the branch task/{REF}. {{0}}, and then run git branch"
-    f" -q -D task/{REF} in the main checkout {{1}}. "
+    f" -q -D task/{REF} in the clone {{1}}. "
 )
 # The first steps of KEPT_BRANCH, after a failed removal of the worktree
 # of the task and after a removal that passed.
@@ -6101,7 +6117,15 @@ class LandCase(unittest.TestCase):
             text=True,
             timeout=timeout,
         )
-        return p.returncode, p.stdout.splitlines()
+        # A RESULT line of a proposal names the work clone as path. Each
+        # test that reads that line expects the work clone of the
+        # repository, so the line drops exactly that path.
+        named = f" path={work_clone(repo)}"
+        lines = [
+            line.replace(named, "", 1) if line.startswith(f"RESULT {REF} PR") else line
+            for line in p.stdout.splitlines()
+        ]
+        return p.returncode, lines
 
     @contextmanager
     def hung_landing(self, top, start):
@@ -6318,6 +6342,11 @@ class LandCase(unittest.TestCase):
         self.assertEqual(
             git("log", "-1", "--format=%s", cwd=repo, env=env), self.SUBJECT
         )
+        # The landing fetched the task branch into the main checkout for
+        # the squash, and it deleted that ref after the commit.
+        self.assertEqual(
+            git("for-each-ref", "refs/ultraclose", cwd=repo, env=env), ""
+        )
 
     def after_result(self, lines):
         """The lines that follow the RESULT line of a landing with the result OK.
@@ -6363,8 +6392,9 @@ class LandCase(unittest.TestCase):
         """
         if os.geteuid() == 0:
             self.skipTest("root deletes a file in a directory that it cannot write")
-        wt = Path(repo, ".claude", "worktrees", f"t-{REF}").resolve()
-        info = Path(repo, ".git", "info")
+        wt = task_worktree(repo).resolve()
+        # The worktree reads the exclude file of the work clone.
+        info = work_clone(repo) / "info"
         info.mkdir(exist_ok=True)
         with open(info / "exclude", "a") as f:
             f.write("ro/\n")
@@ -6385,11 +6415,11 @@ class LandCase(unittest.TestCase):
         writable again, the caller can delete it.
         """
         self.assertTrue(wt.exists())
-        listed = git("worktree", "list", "--porcelain", cwd=repo, env=env)
+        listed = git("worktree", "list", "--porcelain", cwd=work_clone(repo), env=env)
         self.assertNotIn(f"worktree {wt}", listed.splitlines())
         again = subprocess.run(
             ["git", "worktree", "remove", "--force", str(wt)],
-            cwd=repo,
+            cwd=work_clone(repo),
             env=env,
             capture_output=True,
             text=True,
@@ -6453,7 +6483,7 @@ class LandTest(LandCase):
             shared = Path(tmp, "shared")
             env["GOLANGCI_LINT_CACHE"] = str(shared)
             env["SEEN"] = str(Path(tmp, "seen"))
-            wt = Path(repo, ".claude", "worktrees", f"t-{REF}")
+            wt = task_worktree(repo)
             git_dir = git("rev-parse", "--absolute-git-dir", cwd=wt, env=env)
             # The check filled its cache, and the worktree stayed clean.
             self.assert_landed(repo, env, self.land(repo, env))
@@ -6585,8 +6615,8 @@ class LandTest(LandCase):
             self.assertEqual(lines[4:], [f"RESULT {REF} POSTDIRTY"])
             # The landing finished its task as a landing with the result OK
             # does, and it did not run next.
-            self.assertFalse(Path(repo, ".claude", "worktrees", f"t-{REF}").exists())
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertFalse(task_worktree(repo).exists())
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
             self.assertEqual(
                 self.task_states(tmp), {REF: "landed", self.OTHER: "pending"}
@@ -6633,7 +6663,7 @@ class LandTest(LandCase):
                     git("commit", "-q", "--no-verify", "-m", "b", cwd=repo, env=env)
                     Path(repo, self.FILE).write_text("changed\n")
                 elif before == "worktree":
-                    wt = Path(repo, ".claude", "worktrees", f"t-{REF}")
+                    wt = task_worktree(repo)
                     Path(wt, self.FILE).write_text("changed\n")
                 status, lines = self.land(repo, env)
                 self.assertEqual(status, 2, lines)
@@ -6751,7 +6781,7 @@ class LandTest(LandCase):
             )
             # The task landed, its aven task is still active, and the
             # landing did not run next.
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertEqual(aven_edits(env), [f"{REF} --status active"])
             self.assertEqual(
                 self.task_states(tmp), {REF: "landed", self.OTHER: "pending"}
@@ -6772,10 +6802,8 @@ class LandTest(LandCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env = self.start_task(tmp)
                 self.add_other(tmp, repo, env, after=[REF])
-                # git prints the path of a worktree without the symbolic
-                # links that the path of the temporary directory can hold.
-                wt = Path(repo, ".claude", "worktrees", f"t-{REF}").resolve()
-                git("worktree", "lock", wt, cwd=repo, env=env)
+                wt, clone = task_worktree(repo), work_clone(repo)
+                git("worktree", "lock", wt, cwd=clone, env=env)
                 status, lines = self.land(repo, env, *flags)
                 # The failure status sends the caller to the reports.
                 self.assertEqual(status, 1, lines)
@@ -6805,9 +6833,8 @@ class LandTest(LandCase):
                 # first, in the order of the reports. The worktree keeps
                 # the branch, so the repair of the branch removes the
                 # worktree first.
-                real = Path(repo).resolve()
-                repairs = kept_worktree(wt, real) + KEPT_BRANCH.format(
-                    FIRST_REMOVE, real
+                repairs = kept_worktree(wt, clone) + KEPT_BRANCH.format(
+                    FIRST_REMOVE, clone
                 )
                 action = self.action(lines)
                 self.assertTrue(action.startswith(repairs), action)
@@ -6830,17 +6857,18 @@ class LandTest(LandCase):
                 # git kept the worktree and the branch, and the land
                 # command refuses the landed task.
                 self.assertTrue(wt.exists())
-                self.assertIn(f"task/{REF}", branches(repo, env))
+                self.assertIn(f"task/{REF}", branches(clone, env))
                 self.assertIn(
                     f"{REF} is landed", refused("land", REF, cwd=repo, env=env)
                 )
                 # After the caller unlocks the worktree, the two commands
-                # of the reports remove the worktree and the branch.
-                git("worktree", "unlock", wt, cwd=repo, env=env)
+                # of the reports remove the worktree and the branch in the
+                # work clone.
+                git("worktree", "unlock", wt, cwd=clone, env=env)
                 for command, _, _ in reports:
-                    git(*command.split()[1:], cwd=repo, env=env)
+                    git(*command.split()[1:], cwd=clone, env=env)
                 self.assertFalse(wt.exists())
-                self.assertNotIn(f"task/{REF}", branches(repo, env))
+                self.assertNotIn(f"task/{REF}", branches(clone, env))
 
     def test_lands_task_whose_branch_git_does_not_delete(self):
         # A second worktree has the task branch checked out. So git
@@ -6848,7 +6876,8 @@ class LandTest(LandCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp)
             name, second = f"task/{REF}", Path(tmp, "second").resolve()
-            git("worktree", "add", "-q", "--force", second, name, cwd=repo, env=env)
+            clone = work_clone(repo)
+            git("worktree", "add", "-q", "--force", second, name, cwd=clone, env=env)
             status, lines = self.land(repo, env)
             self.assertEqual(status, 1, lines)
             # The landing reports only the command that failed, and the
@@ -6866,17 +6895,17 @@ class LandTest(LandCase):
             # cause that the error names, and then deletes the branch.
             self.assertEqual(
                 self.action(lines),
-                KEPT_BRANCH.format(FIRST_REPAIR, Path(repo).resolve()) + RUN_NEXT,
+                KEPT_BRANCH.format(FIRST_REPAIR, clone) + RUN_NEXT,
             )
             self.assertEqual(self.task_states(tmp), {REF: "landed"})
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
-            self.assertFalse(Path(repo, ".claude", "worktrees", f"t-{REF}").exists())
-            self.assertEqual(branches(repo, env), ["main", name])
+            self.assertFalse(task_worktree(repo).exists())
+            self.assertEqual(branches(clone, env), ["main", name])
             # After the second worktree leaves, the command of the report
             # deletes the branch.
-            git("worktree", "remove", second, cwd=repo, env=env)
-            git(*command.split()[1:], cwd=repo, env=env)
-            self.assertEqual(branches(repo, env), ["main"])
+            git("worktree", "remove", second, cwd=clone, env=env)
+            git(*command.split()[1:], cwd=clone, env=env)
+            self.assertEqual(branches(clone, env), ["main"])
 
     def test_dirty_checkout_lands_task_whose_worktree_git_does_not_remove(self):
         # The commit hook leaves a file in the main checkout, and git does
@@ -6885,8 +6914,8 @@ class LandTest(LandCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp, hook="touch left.txt")
             self.add_other(tmp, repo, env, after=[REF])
-            wt = Path(repo, ".claude", "worktrees", f"t-{REF}").resolve()
-            git("worktree", "lock", wt, cwd=repo, env=env)
+            wt, clone = task_worktree(repo), work_clone(repo)
+            git("worktree", "lock", wt, cwd=clone, env=env)
             status, lines = self.land(repo, env, "--next")
             self.assertEqual(status, 2, lines)
             # The reports of the two git commands come first. The output
@@ -6909,8 +6938,8 @@ class LandTest(LandCase):
                     f"ACTION The task landed, and the main checkout {real} then"
                     " held a change that the commit did not record. Stop landing,"
                     " find the cause, and repair the checkout before the next"
-                    f" landing. {kept_worktree(wt, real)}"
-                    f"{KEPT_BRANCH.format(FIRST_REMOVE, real)}Then run"
+                    f" landing. {kept_worktree(wt, clone)}"
+                    f"{KEPT_BRANCH.format(FIRST_REMOVE, clone)}Then run"
                     " ultraclose.py next, because this landing did not run it. Do"
                     " not land the task again.",
                     f"RESULT {REF} POSTDIRTY",
@@ -6953,7 +6982,7 @@ class LandTest(LandCase):
             self.assertEqual(self.action(lines), kept_directory(wt) + RUN_NEXT)
             self.assertEqual(self.task_states(tmp), {REF: "landed"})
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             # After the cause goes, the caller can delete the directory.
             shutil.rmtree(wt)
 
@@ -6964,7 +6993,7 @@ class LandTest(LandCase):
             repo, env = self.start_task(tmp)
             self.add_other(tmp, repo, env)
             other = f"task/{self.OTHER}"
-            git("branch", other, cwd=repo, env=env)
+            git("branch", other, cwd=work_clone(repo), env=env)
             status, lines = self.land(repo, env, "--next", stderr=subprocess.STDOUT)
             self.assertEqual(status, 1, lines)
             # The refusal of next follows the RESULT line.
@@ -6983,7 +7012,7 @@ class LandTest(LandCase):
             # The refusal keeps the times that the landing recorded.
             [entry] = state_of(Path(tmp, "run"))["landings"]
             self.assertEqual((entry["ref"], entry["result"]), (REF, "OK"))
-            git("branch", "-D", other, cwd=repo, env=env)
+            git("branch", "-D", other, cwd=work_clone(repo), env=env)
             self.assertEqual(self.next_refs(repo, env), [self.OTHER])
 
     def test_result_reaches_output_before_next(self):
@@ -7898,10 +7927,13 @@ class LockTest(LandCase):
 
     def test_lock_file_that_stays_ends_landing_with_locked(self):
         repo_lock = ".git/index.lock"
-        wt_lock = f".git/worktrees/t-{REF}/index.lock"
+        # The worktree of the task lies in the work clone, which is a bare
+        # repository, so its lock file lies in the work clone.
+        wt_lock = f"worktrees/t-{REF}/index.lock"
         # name: (the git command that finds the lock file, the hook, the
-        # lock file relative to the repository, whether the main checkout
-        # keeps the changes of the task)
+        # lock file relative to the main checkout or, for the worktree, to
+        # the work clone, whether the main checkout keeps the changes of
+        # the task)
         cases = {
             "the merge into the worktree": (
                 "merge --no-verify",
@@ -7934,7 +7966,7 @@ class LockTest(LandCase):
                 # The landing ran the command more than one time.
                 self.assertGreater(int(count.read_text()), 1, lines)
                 self.assertNotIn("CONFLICT", "\n".join(lines))
-                lock = Path(repo, path)
+                lock = Path(work_clone(repo) if path == wt_lock else repo, path)
                 self.assertFalse(lock.exists())
                 action = self.action(lines)
                 self.assertTrue(
@@ -8112,7 +8144,7 @@ class LandableTest(LandCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env = self.start_task(tmp)
                 self.add_other(tmp, repo, env, after=[REF])
-                wt = Path(repo, ".claude", "worktrees", f"t-{REF}")
+                wt = task_worktree(repo)
                 if kept:
                     Path(wt, "probe.txt").write_text("probe\n")
                 if ref == REF:
@@ -8297,8 +8329,10 @@ class TargetTest(LandCase):
             repo, env = self.start_task(tmp, "--target", RELEASE, checkout=RELEASE)
             main = git("rev-parse", "main", cwd=repo, env=env)
             # The task branch starts from the target, which holds a commit
-            # that main lacks.
-            ahead = git("log", "--format=%s", f"main..task/{REF}", cwd=repo, env=env)
+            # that main lacks. The work clone holds only the target, so the
+            # range names the commit of main.
+            clone = work_clone(repo)
+            ahead = git("log", "--format=%s", f"{main}..task/{REF}", cwd=clone, env=env)
             self.assertEqual(ahead.splitlines(), ["wip", "branch"])
             self.add_other(tmp, repo, env, after=[REF])
             status, lines = self.land(repo, env, "--next")
@@ -8336,20 +8370,10 @@ class TargetTest(LandCase):
         cases = {
             "a file that git does not track": ([], "untracked.txt", True),
             "pull requests": (["--target", "pr"], "untracked.txt", False),
-            # Git ignores the task worktrees after init, so a landing
-            # does not count them.
-            "the worktree of an earlier run": (
-                [],
-                ".claude/worktrees/t-APP-0009/file.txt",
-                False,
-            ),
         }
         for name, (flags, file, refuses) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env = launchable_repo(tmp)
-                # git reads no global ignore file in the environment of
-                # the test, so it ignores no worktree before init.
-                Path(repo, file).parent.mkdir(parents=True, exist_ok=True)
                 Path(repo, file).write_text("f\n")
                 self.assertNotEqual(git("status", "--porcelain", cwd=repo, env=env), "")
                 run = Path(tmp, "run").resolve()
@@ -8471,7 +8495,7 @@ class PullRequestTest(LandCase):
 
     def worktree(self, repo):
         """The worktree of the task of start_task."""
-        return Path(repo, ".claude", "worktrees", f"t-{REF}")
+        return task_worktree(repo)
 
     def commit(self, cwd, env, file, text="b\n"):
         """Record one commit that writes the text to the file."""
@@ -8485,18 +8509,20 @@ class PullRequestTest(LandCase):
         The how argument names the kind of the merge: squash for one
         squashed commit, merge for a merge commit, rebase for a copy of
         each commit of the branch, or ff for a fast-forward of main to the
-        branch. The main checkout has main checked out.
+        branch. The main checkout has main checked out. The branch lives in
+        the work clone, so the main checkout fetches it first.
         """
+        tip = fetched(repo, env, HEAD)
         if how == "squash":
-            git("merge", "-q", "--squash", HEAD, cwd=repo, env=env)
+            git("merge", "-q", "--squash", tip, cwd=repo, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=repo, env=env)
         elif how == "ff":
-            git("merge", "-q", "--ff-only", HEAD, cwd=repo, env=env)
+            git("merge", "-q", "--ff-only", tip, cwd=repo, env=env)
         elif how == "merge":
             merge = ("merge", "-q", "--no-verify", "--no-ff", "--no-edit")
-            git(*merge, HEAD, cwd=repo, env=env)
+            git(*merge, tip, cwd=repo, env=env)
         else:
-            git("cherry-pick", f"main..{HEAD}", cwd=repo, env=env)
+            git("cherry-pick", f"main..{tip}", cwd=repo, env=env)
 
     def test_landing_proposes_pull_request(self):
         # The commit hook of the repository fails, so a landing that
@@ -8511,14 +8537,17 @@ class PullRequestTest(LandCase):
                 )
                 if checkout:
                     Path(repo, "untracked.txt").write_text("u\n")
-                before = branch_heads(repo, env)
+                clone = work_clone(repo)
+                checkout, before = branch_heads(repo, env), branch_heads(clone, env)
                 change = before.pop(f"task/{REF}")
                 self.assert_proposed(self.land(repo, env))
                 # The base branch did not move, so the landing commits on
-                # no branch. It renames the task branch, which starts from
-                # the base branch.
-                self.assertEqual(branch_heads(repo, env), {**before, HEAD: change})
-                ahead = git("log", "--format=%s", f"main..{HEAD}", cwd=repo, env=env)
+                # no branch, and the main checkout keeps its branches. The
+                # landing renames the task branch in the work clone, which
+                # starts from the base branch.
+                self.assertEqual(branch_heads(repo, env), checkout)
+                self.assertEqual(branch_heads(clone, env), {**before, HEAD: change})
+                ahead = git("log", "--format=%s", f"main..{HEAD}", cwd=clone, env=env)
                 self.assertEqual(ahead, "wip")
                 self.assertFalse(self.worktree(repo).exists())
                 # The task waits as proposed, and it stays open in aven.
@@ -8550,7 +8579,7 @@ class PullRequestTest(LandCase):
                 self.assertEqual((landing[0], landing[1][-1]), (status, result))
                 self.assertRegex(landing[1][-3], r"^TIMES check=\S+$")
                 self.assertEqual(self.task(tmp)["state"], task_state)
-                self.assertIn(branch, branches(repo, env))
+                self.assertIn(branch, branches(work_clone(repo), env))
                 # A failed landing keeps the worktree for the next one.
                 self.assertEqual(self.worktree(repo).exists(), status == 2)
                 # The medians count a landing that proposed its task.
@@ -8561,7 +8590,9 @@ class PullRequestTest(LandCase):
     def test_branch_name_follows_commit_message(self):
         long = "fix: keep the summary and the notes of a relaunched task in its file\n"
         # name: (the commit message, the refs that the repository holds,
-        # the name of the branch)
+        # the name of the branch). The work clone holds each local branch,
+        # and the main checkout holds each remote branch, which a fetch
+        # there creates.
         cases = {
             "a type and a scope": (
                 "fix(mcp): retry a timeout\n\nThe body.\n",
@@ -8611,23 +8642,29 @@ class PullRequestTest(LandCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env = self.start_task(tmp, "--target", "pr")
                 Path(tmp, "run", "tasks", REF, "msg.txt").write_text(message)
+                clone = work_clone(repo)
                 for ref in held:
-                    git("update-ref", ref, "main", cwd=repo, env=env)
+                    at = repo if ref.startswith("refs/remotes/") else clone
+                    git("update-ref", ref, "main", cwd=at, env=env)
                 self.assert_proposed(
                     self.land(repo, env), f"RESULT {REF} PR head={branch} base=main"
                 )
-                self.assertIn(branch, branches(repo, env))
+                self.assertIn(branch, branches(clone, env))
                 self.assertEqual(self.task(tmp)["branch"], branch)
 
     def test_branch_named_after_type_blocks_landing(self):
         # Git keeps no branch below the name of another branch, so a
-        # branch named feat blocks every name that starts with feat/.
+        # branch named feat blocks every name that starts with feat/. The
+        # work clone holds the local branch, and the main checkout holds
+        # the remote branch.
         for held in ("refs/heads/feat", "refs/remotes/origin/feat"):
             with self.subTest(held), tempfile.TemporaryDirectory() as tmp:
                 repo, env = self.start_task(
                     tmp, "--target", "pr", "--check", self.RECORD
                 )
-                git("update-ref", held, "main", cwd=repo, env=env)
+                clone = work_clone(repo)
+                at = repo if held.startswith("refs/remotes/") else clone
+                git("update-ref", held, "main", cwd=at, env=env)
                 landing = self.land(repo, env)
                 self.assert_failed(repo, env, landing, "BRANCHTAKEN")
                 self.assertIn(
@@ -8644,9 +8681,9 @@ class PullRequestTest(LandCase):
                 # its branch and its worktree for the next landing.
                 self.assertFalse(Path(env["RAN"]).exists())
                 self.assertEqual(self.task(tmp)["state"], "approved")
-                self.assertIn(f"task/{REF}", branches(repo, env))
+                self.assertIn(f"task/{REF}", branches(clone, env))
                 self.assertTrue(self.worktree(repo).exists())
-                git("update-ref", "-d", held, cwd=repo, env=env)
+                git("update-ref", "-d", held, cwd=at, env=env)
                 status, lines = self.land(repo, env)
                 self.assertEqual((status, lines[-1]), (0, self.RESULT), lines)
 
@@ -8667,7 +8704,7 @@ class PullRequestTest(LandCase):
             )
             self.assertEqual(self.task(tmp)["state"], "approved")
             self.assertNotIn("branch", self.task(tmp))
-            self.assertIn(f"task/{REF}", branches(repo, env))
+            self.assertIn(f"task/{REF}", branches(work_clone(repo), env))
             self.assertTrue(self.worktree(repo).exists())
             # The next landing names a free branch.
             status, lines = self.land(repo, env)
@@ -8694,13 +8731,14 @@ class PullRequestTest(LandCase):
                     # The output names the file with the conflict.
                     self.assertIn(self.FILE, landing[1])
                     self.assertEqual(self.task(tmp)["state"], "approved")
-                    self.assertIn(f"task/{REF}", branches(repo, env))
+                    self.assertIn(f"task/{REF}", branches(work_clone(repo), env))
                 else:
                     # The branch of the pull request holds the base branch.
                     # The message of the merge commit does not name the
                     # task branch, whose name holds the task ref.
-                    git("merge-base", "--is-ancestor", "main", HEAD, cwd=repo, env=env)
-                    merge = git("log", "-1", "--format=%B", HEAD, cwd=repo, env=env)
+                    clone = work_clone(repo)
+                    git("merge-base", "--is-ancestor", "main", HEAD, cwd=clone, env=env)
+                    merge = git("log", "-1", "--format=%B", HEAD, cwd=clone, env=env)
                     self.assertEqual(merge, "Merge branch 'main'")
 
     def test_task_ref_in_commit_message(self):
@@ -8743,7 +8781,8 @@ class PullRequestTest(LandCase):
                 status, lines = self.land(repo, env)
                 self.assertEqual((status, lines[-1]), (0, self.RESULT), lines)
                 # The pull request shows that message.
-                log = git("log", "--format=%B", f"main..{HEAD}", cwd=repo, env=env)
+                clone = work_clone(repo)
+                log = git("log", "--format=%B", f"main..{HEAD}", cwd=clone, env=env)
                 self.assertEqual(log, message)
 
     def test_change_without_content_proposes_nothing(self):
@@ -8759,7 +8798,7 @@ class PullRequestTest(LandCase):
             # The landing stops before the check.
             self.assertFalse(Path(env["RAN"]).exists())
             self.assertEqual(self.task(tmp)["state"], "approved")
-            self.assertIn(f"task/{REF}", branches(repo, env))
+            self.assertIn(f"task/{REF}", branches(work_clone(repo), env))
 
     def test_next_starts_tasks_that_do_not_wait_for_merge(self):
         # name: (the init flags, the fields of the second task, whether
@@ -8800,79 +8839,80 @@ class PullRequestTest(LandCase):
         # of the pull request by then, so the landing proposes the task.
         # The second task, which waits for the slot, can then start. The
         # path of the worktree holds a space, a quote, and a command
-        # substitution. The landing and the merged command give the same
-        # git command for the worktree, and a shell still removes the
-        # worktree with it.
+        # substitution, because the directory of the work clones does. The
+        # landing and the merged command give the same git command for the
+        # worktree, and a shell still removes the worktree with it.
         with tempfile.TemporaryDirectory() as top:
             tmp = Path(top, "a b'$(c)")
             tmp.mkdir()
-            repo, env = self.start_task(tmp, "--target", "pr", "--limit", "1")
-            self.add_other(tmp, repo, env)
-            wt = self.worktree(repo).resolve()
-            git("worktree", "lock", wt, cwd=repo, env=env)
-            status, lines = self.land(repo, env, "--next")
-            # The failure status sends the caller to the report.
-            self.assertEqual(status, 1, lines)
-            # The report comes before the RESULT line. It names the git
-            # command quoted for a shell, it holds the error of git, and it
-            # says what the command left.
-            reports, rest = self.failed_commands(lines)
-            self.assertEqual(len(reports), 1, lines)
-            [(command, error, left)] = reports
-            self.assertEqual(
-                command, shlex.join(("git", "worktree", "remove", "--force", str(wt)))
-            )
-            self.assertIn("locked", error)
-            self.assertEqual(
-                left,
-                "The landing proposed the task, but its worktree still exists."
-                f" {self.AGAIN}",
-            )
-            # The ACTION line gives the repair of the worktree first, and
-            # it says that the merged command fails until the worktree
-            # goes. The list of Workflow inputs follows the RESULT line.
-            self.assertEqual(rest[1], self.RESULT)
-            action = rest[0].removeprefix("ACTION ")
-            self.assertTrue(
-                action.startswith(
-                    kept_worktree(wt, Path(repo).resolve())
-                    + f"Until the worktree goes, ultraclose.py merged {REF} fails,"
-                    f" because the worktree has the branch {HEAD} checked out, and"
-                    " git deletes no such branch. Launch one Workflow per object"
-                ),
-                lines,
-            )
-            started = json.loads("\n".join(rest[2:]))
-            self.assertEqual([t["task"]["ref"] for t in started], [self.OTHER])
-            # The task waits as proposed on the branch of the pull
-            # request, git kept the worktree, and the land command refuses
-            # the proposed task.
-            task = self.task(tmp)
-            self.assertEqual((task["state"], task["branch"]), ("proposed", HEAD))
-            self.assertTrue(wt.exists())
-            self.assertIn(f"{REF} is proposed", refused("land", REF, cwd=repo, env=env))
-            # After the merge, the worktree keeps the branch, so the merged
-            # command changes nothing. Its error names the worktree of the
-            # task and the command that removes it, quoted for a shell.
-            self.merge(repo, env)
-            before = self.task(tmp)
-            message = refused("merged", REF, cwd=repo, env=env)
-            self.assertIn(f"git cannot delete the branch {HEAD}", message)
-            self.assertIn(f"did not remove its worktree {wt}", message)
-            self.assertIn(f"Remove the worktree with {command} in the", message)
-            self.assertNotIn("Check out another branch there", message)
-            self.assertEqual(self.task(tmp), before)
-            self.assertNotIn(f"{REF} --status done", aven_edits(env))
-            # After the caller unlocks the worktree, the command of the
-            # report removes it in a shell. The merged command can then
-            # delete the branch.
-            git("worktree", "unlock", wt, cwd=repo, env=env)
-            subprocess.run(["sh", "-c", command], cwd=repo, env=env, check=True)
-            self.assertFalse(wt.exists())
-            ultraclose("merged", REF, cwd=repo, env=env)
-            self.assertEqual(self.task(tmp)["state"], "landed")
-            self.assertNotIn(HEAD, branches(repo, env))
-            self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
+            with runs_in(Path(tmp, "runs")):
+                repo, env = self.start_task(tmp, "--target", "pr", "--limit", "1")
+                self.add_other(tmp, repo, env)
+                wt, clone = self.worktree(repo), work_clone(repo)
+                git("worktree", "lock", wt, cwd=clone, env=env)
+                status, lines = self.land(repo, env, "--next")
+                # The failure status sends the caller to the report.
+                self.assertEqual(status, 1, lines)
+                # The report comes before the RESULT line. It names the git
+                # command quoted for a shell, it holds the error of git, and it
+                # says what the command left.
+                reports, rest = self.failed_commands(lines)
+                self.assertEqual(len(reports), 1, lines)
+                [(command, error, left)] = reports
+                self.assertEqual(
+                    command, shlex.join(("git", "worktree", "remove", "--force", str(wt)))
+                )
+                self.assertIn("locked", error)
+                self.assertEqual(
+                    left,
+                    "The landing proposed the task, but its worktree still exists."
+                    f" {self.AGAIN}",
+                )
+                # The ACTION line gives the repair of the worktree first, and
+                # it says that the merged command fails until the worktree
+                # goes. The list of Workflow inputs follows the RESULT line.
+                self.assertEqual(rest[1], self.RESULT)
+                action = rest[0].removeprefix("ACTION ")
+                self.assertTrue(
+                    action.startswith(
+                        kept_worktree(wt, clone)
+                        + f"Until the worktree goes, ultraclose.py merged {REF} fails,"
+                        f" because the worktree has the branch {HEAD} checked out, and"
+                        " git deletes no such branch. Launch one Workflow per object"
+                    ),
+                    lines,
+                )
+                started = json.loads("\n".join(rest[2:]))
+                self.assertEqual([t["task"]["ref"] for t in started], [self.OTHER])
+                # The task waits as proposed on the branch of the pull
+                # request, git kept the worktree, and the land command refuses
+                # the proposed task.
+                task = self.task(tmp)
+                self.assertEqual((task["state"], task["branch"]), ("proposed", HEAD))
+                self.assertTrue(wt.exists())
+                self.assertIn(f"{REF} is proposed", refused("land", REF, cwd=repo, env=env))
+                # After the merge, the worktree keeps the branch, so the merged
+                # command changes nothing. Its error names the worktree of the
+                # task and the command that removes it, quoted for a shell.
+                self.merge(repo, env)
+                before = self.task(tmp)
+                message = refused("merged", REF, cwd=repo, env=env)
+                self.assertIn(f"git cannot delete the branch {HEAD}", message)
+                self.assertIn(f"did not remove its worktree {wt}", message)
+                self.assertIn(f"Remove the worktree with {command} in the", message)
+                self.assertNotIn("Check out another branch there", message)
+                self.assertEqual(self.task(tmp), before)
+                self.assertNotIn(f"{REF} --status done", aven_edits(env))
+                # After the caller unlocks the worktree, the command of the
+                # report removes it in a shell in the work clone. The merged
+                # command can then delete the branch.
+                git("worktree", "unlock", wt, cwd=clone, env=env)
+                subprocess.run(["sh", "-c", command], cwd=clone, env=env, check=True)
+                self.assertFalse(wt.exists())
+                ultraclose("merged", REF, cwd=repo, env=env)
+                self.assertEqual(self.task(tmp)["state"], "landed")
+                self.assertNotIn(HEAD, branches(clone, env))
+                self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
 
     def test_proposes_task_whose_worktree_git_removes_in_part(self):
         # git deletes its record of the worktree and fails on a file in
@@ -8914,7 +8954,7 @@ class PullRequestTest(LandCase):
             # the branch checked out after the merge, the error of the
             # merged command names that worktree and not the directory.
             second = Path(tmp, "second").resolve()
-            git("worktree", "add", "-q", second, HEAD, cwd=repo, env=env)
+            git("worktree", "add", "-q", second, HEAD, cwd=work_clone(repo), env=env)
             self.merge(repo, env)
             message = refused("merged", REF, cwd=repo, env=env)
             self.assertIn(f"git cannot delete the branch {HEAD}", message)
@@ -8924,10 +8964,10 @@ class PullRequestTest(LandCase):
             self.assertEqual(self.task(tmp), task)
             # After the second worktree goes, the merged command lands the
             # task, and the directory does not keep it from the step.
-            git("worktree", "remove", second, cwd=repo, env=env)
+            git("worktree", "remove", second, cwd=work_clone(repo), env=env)
             ultraclose("merged", REF, cwd=repo, env=env)
             self.assertEqual(self.task(tmp)["state"], "landed")
-            self.assertNotIn(HEAD, branches(repo, env))
+            self.assertNotIn(HEAD, branches(work_clone(repo), env))
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
             # After the cause goes, the caller can delete the directory.
             shutil.rmtree(wt)
@@ -8961,14 +9001,14 @@ class PullRequestTest(LandCase):
                     self.assertIn(LACKS, message)
                     self.assertIn("--force", message)
                     self.assertEqual(self.task(tmp)["state"], "proposed")
-                    self.assertIn(HEAD, branches(repo, env))
+                    self.assertIn(HEAD, branches(work_clone(repo), env))
                     self.assertEqual(aven_edits(env), [f"{REF} --status active"])
                     self.commit(repo, env, f"b{n}.txt")
                 self.merge(repo, env, how)
                 out = ultraclose("merged", REF, cwd=repo, env=env)
                 self.assertEqual(out, f"{REF} landed\n")
                 self.assertEqual(self.task(tmp)["state"], "landed")
-                self.assertEqual(branches(repo, env), ["main"])
+                self.assertEqual(branches(work_clone(repo), env), ["main"])
                 self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
                 lines = ultraclose("status", cwd=repo, env=env).splitlines()
                 self.assertIn(ENDED, lines)
@@ -8982,12 +9022,12 @@ class PullRequestTest(LandCase):
             self.merge(repo, env, "ff")
             self.assertEqual(
                 git("rev-parse", "main", cwd=repo, env=env),
-                git("rev-parse", HEAD, cwd=repo, env=env),
+                git("rev-parse", HEAD, cwd=work_clone(repo), env=env),
             )
             out = ultraclose("merged", REF, cwd=repo, env=env)
             self.assertEqual(out, f"{REF} landed\n")
             self.assertEqual(self.task(tmp)["state"], "landed")
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
 
     def test_merged_finds_change_under_later_commit(self):
@@ -9002,7 +9042,7 @@ class PullRequestTest(LandCase):
                 out = ultraclose("merged", REF, cwd=repo, env=env)
                 self.assertEqual(out, f"{REF} landed\n")
                 self.assertEqual(self.task(tmp)["state"], "landed")
-                self.assertEqual(branches(repo, env), ["main"])
+                self.assertEqual(branches(work_clone(repo), env), ["main"])
 
     def test_merged_without_change_in_base_branch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -9014,22 +9054,24 @@ class PullRequestTest(LandCase):
             self.assertIn(LACKS, message)
             ultraclose("merged", REF, "--force", cwd=repo, env=env)
             self.assertEqual(self.task(tmp)["state"], "landed")
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
         with tempfile.TemporaryDirectory() as tmp:
             # A task whose branch is gone has no change to compare.
             repo, env = self.propose(tmp)
-            git("branch", "-q", "-D", HEAD, cwd=repo, env=env)
+            git("branch", "-q", "-D", HEAD, cwd=work_clone(repo), env=env)
             ultraclose("merged", REF, cwd=repo, env=env)
             self.assertEqual(self.task(tmp)["state"], "landed")
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
 
     def test_merged_changes_nothing_while_branch_is_checked_out(self):
-        # The main checkout has the branch of the pull request checked
-        # out, such as for a review, so git cannot delete the branch.
+        # A worktree of the work clone has the branch of the pull request
+        # checked out, such as for a review, so git cannot delete the
+        # branch.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.propose(tmp)
             self.merge(repo, env)
-            git("switch", "-q", HEAD, cwd=repo, env=env)
+            review = Path(tmp, "review").resolve()
+            git("worktree", "add", "-q", review, HEAD, cwd=work_clone(repo), env=env)
             message = refused("merged", REF, cwd=repo, env=env)
             self.assertIn(f"git cannot delete the branch {HEAD}", message)
             self.assertIn("the command changed nothing", message)
@@ -9037,8 +9079,8 @@ class PullRequestTest(LandCase):
             # The aven task stays open, and the run keeps the task.
             self.assertEqual(aven_edits(env), [f"{REF} --status active"])
             self.assertEqual(self.task(tmp)["state"], "proposed")
-            self.assertIn(HEAD, branches(repo, env))
-            git("switch", "-q", "main", cwd=repo, env=env)
+            self.assertIn(HEAD, branches(work_clone(repo), env))
+            git("switch", "-q", "--detach", cwd=review, env=env)
             ultraclose("merged", REF, cwd=repo, env=env)
             self.assertEqual(self.task(tmp)["state"], "landed")
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
@@ -9059,7 +9101,7 @@ class PullRequestTest(LandCase):
                 self.assertEqual(out, f"{REF} {task_state}\n")
                 self.assertFalse(self.worktree(repo).exists())
                 kept = [HEAD, "main"] if task_state == "noted" else ["main"]
-                self.assertEqual(branches(repo, env), kept)
+                self.assertEqual(branches(work_clone(repo), env), kept)
 
     def test_proposed_task_takes_no_landing(self):
         # A proposed task waits for its pull request to merge, and the
@@ -9080,8 +9122,10 @@ class PullRequestTest(LandCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp, "--target", "pr", "--check", self.HOLD)
             first, second = self.land_twice(tmp, repo, env)
+            # The RESULT line of the first landing names the work clone.
             status, output, _ = first
-            self.assertEqual((status, output.splitlines()[-1:]), (0, [self.RESULT]))
+            result = f"{self.RESULT} path={work_clone(repo)}"
+            self.assertEqual((status, output.splitlines()[-1:]), (0, [result]))
             # The second landing prints the error of a landing that starts
             # after the first one ends. It prints no RESULT line, and it
             # does not run next.
@@ -9091,7 +9135,7 @@ class PullRequestTest(LandCase):
             self.assertIn("merged command", message)
             task = self.task(tmp)
             self.assertEqual((task["state"], task["branch"]), ("proposed", HEAD))
-            self.assertEqual(branches(repo, env), [HEAD, "main"])
+            self.assertEqual(branches(work_clone(repo), env), [HEAD, "main"])
 
     def test_merged_takes_only_proposed_task(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -9102,7 +9146,7 @@ class PullRequestTest(LandCase):
             message = refused("merged", self.OTHER, cwd=repo, env=env)
             self.assertIn(f"unknown task {self.OTHER}", message)
             self.assertEqual(self.task(tmp)["state"], "inflight")
-            self.assertIn(f"task/{REF}", branches(repo, env))
+            self.assertIn(f"task/{REF}", branches(work_clone(repo), env))
 
     def test_relaunch_keeps_branch_and_pull_request(self):
         # The relaunch adds a commit to the branch of the pull request, so
@@ -9127,8 +9171,8 @@ class PullRequestTest(LandCase):
             # The landing keeps the name of the branch, and its result
             # names the pull request that the task records.
             self.assert_proposed(self.land(repo, env), f"{self.RESULT} pr={URL}")
-            self.assertEqual(branches(repo, env), [HEAD, "main"])
-            self.assertEqual(git("rev-parse", HEAD, cwd=repo, env=env), change)
+            self.assertEqual(branches(work_clone(repo), env), [HEAD, "main"])
+            self.assertEqual(git("rev-parse", HEAD, cwd=work_clone(repo), env=env), change)
             task = self.task(tmp)
             self.assertEqual((task["state"], task["pr"]), ("proposed", URL))
             # The pull request lacks the commit of the sync agent until the
@@ -9302,7 +9346,7 @@ class PullRequestTest(LandCase):
                     self.assertIn(f"recorded the pull request {URL}", message)
                     found = "closed"
                 self.assertEqual(state_of(third), before)
-                self.assertEqual(branches(repo, env), [HEAD, "main"])
+                self.assertEqual(branches(work_clone(repo), env), [HEAD, "main"])
                 out = ultraclose("leftover", REF, "--pr", found, cwd=repo, env=env)
                 [kept] = kept_branches(repo, env)
                 self.assertEqual(
@@ -9316,7 +9360,7 @@ class PullRequestTest(LandCase):
                 self.assertEqual(state_of(third), {**before, "left": {}})
                 launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
                 self.assertEqual(launch["task"]["branch"], f"task/{REF}")
-                self.assertEqual(branches(repo, env), [kept, "main", f"task/{REF}"])
+                self.assertEqual(branches(work_clone(repo), env), [kept, "main", f"task/{REF}"])
 
     def test_leftover_closes_task_whose_pull_request_merged(self):
         # A new run leaves the proposed task in the earlier run, and the
@@ -9363,7 +9407,7 @@ class PullRequestTest(LandCase):
                     out, [*removed, printed.replace("NEW", "".join(kept)), closed]
                 )
                 self.assertFalse(wt.exists())
-                self.assertEqual(branches(repo, env), [*kept, "main"])
+                self.assertEqual(branches(work_clone(repo), env), [*kept, "main"])
                 if kept:
                     # The branch keeps the change that the base branch
                     # lacks, and its note says that the task is done.
@@ -9389,17 +9433,17 @@ class PullRequestTest(LandCase):
             ultraclose("init", "--run", str(second), "--force", cwd=repo, env=env)
             triage(tmp, repo, env, {"ref": REF})
             self.merge(repo, env)
-            before = state_of(second), branches(repo, env)
+            before = state_of(second), branches(work_clone(repo), env)
             self.assertIn(HEAD, before[1])
             failing = Path(env["AVEN_ANSWERS"], "edit.fails")
             failing.touch()
             merged = ("leftover", REF, "--pr", "merged")
             message = refused(*merged, cwd=repo, env=env)
             self.assertIn(f"aven edit {REF} --status done failed", message)
-            self.assertEqual((state_of(second), branches(repo, env)), before)
+            self.assertEqual((state_of(second), branches(work_clone(repo), env)), before)
             failing.unlink()
             ultraclose(*merged, cwd=repo, env=env)
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertEqual(state_of(second)["tasks"][REF]["state"], "closed")
 
     def test_leftover_of_merged_pull_request_leaves_directory_that_is_no_worktree(
@@ -9419,12 +9463,12 @@ class PullRequestTest(LandCase):
             wt = self.worktree(repo)
             wt.mkdir(parents=True)
             Path(wt, "file.txt").write_text("f\n")
-            before = state_of(second), branches(repo, env), aven_edits(env)
+            before = state_of(second), branches(work_clone(repo), env), aven_edits(env)
             merged = ("leftover", REF, "--pr", "merged")
             message = refused(*merged, cwd=repo, env=env)
             self.assertIn(f"{wt} is not a git worktree", message)
             self.assertEqual(
-                (state_of(second), branches(repo, env), aven_edits(env)), before
+                (state_of(second), branches(work_clone(repo), env), aven_edits(env)), before
             )
             self.assertEqual(state_of(second)["tasks"][REF]["state"], "pending")
             self.assertTrue(Path(wt, "file.txt").is_file())
@@ -9468,7 +9512,7 @@ class PullRequestTest(LandCase):
             ultraclose("init", "--run", str(second), "--force", cwd=repo, env=env)
             record = {REF: {"branch": HEAD, "pr": URL}}
             self.assertEqual(state_of(second)["left"], record)
-            git("branch", "-m", HEAD, KEPT, cwd=repo, env=env)
+            git("branch", "-m", HEAD, KEPT, cwd=work_clone(repo), env=env)
             third = Path(tmp, "third").resolve()
             ultraclose("init", "--run", str(third), "--force", cwd=repo, env=env)
             self.assertEqual(state_of(third)["left"], {})
@@ -9481,7 +9525,7 @@ class PullRequestTest(LandCase):
             repo, env = self.propose(tmp)
             ultraclose("opened", REF, URL, cwd=repo, env=env)
             ultraclose(*set_args(REF, "closed"), cwd=repo, env=env)
-            self.assertIn(HEAD, branches(repo, env))
+            self.assertIn(HEAD, branches(work_clone(repo), env))
             second = Path(tmp, "second").resolve()
             out = ultraclose("init", "--run", str(second), "--force", cwd=repo, env=env)
             self.assertNotIn("left", out)
@@ -9604,9 +9648,6 @@ class OtherRepoTest(LandCase):
             self.assertEqual(
                 config["repos"], {OTHER_REPO: {"path": str(other), "base": "main", "check": "make"}}
             )
-            # git of the other repository ignores the worktrees of the tasks.
-            ignored = ("check-ignore", "-q", ".claude/worktrees/x")
-            git(*ignored, cwd=other, env=env)
             lines = ultraclose("status", cwd=repo, env=env).splitlines()
             self.assertIn(f"repo {OTHER_REPO}: {other}, base main, check make", lines)
 
@@ -9810,8 +9851,8 @@ class OtherRepoTest(LandCase):
     def test_proposes_task_whose_worktree_git_does_not_remove_in_other_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env, launch = self.start(tmp)
-            wt = launch["task"]["repos"][0]["wt"]
-            git("worktree", "lock", wt, cwd=other, env=env)
+            wt, clone = launch["task"]["repos"][0]["wt"], work_clone(other)
+            git("worktree", "lock", wt, cwd=clone, env=env)
             status, lines = self.land(repo, env)
             self.assertEqual(status, 1, lines)
             reports, rest = self.failed_commands(lines)
@@ -9822,7 +9863,7 @@ class OtherRepoTest(LandCase):
             self.assertTrue(
                 action.startswith(
                     "ACTION "
-                    + kept_worktree(wt, other)
+                    + kept_worktree(wt, clone)
                     + f"Until the worktree goes, ultraclose.py merged {REF} --repo"
                     f" {OTHER_REPO} fails, because the worktree has the branch"
                     f" {self.THEIR_HEAD} checked out, and git deletes no such branch."
@@ -9831,42 +9872,53 @@ class OtherRepoTest(LandCase):
             )
             self.assertEqual(rest[-1], f"RESULT {REF} PR head={HEAD} base=main")
             self.assertEqual(self.task(tmp)["state"], "proposed")
-            git("worktree", "unlock", wt, cwd=other, env=env)
+            git("worktree", "unlock", wt, cwd=clone, env=env)
             # After the merge there, the worktree keeps the branch, so the
-            # merged command changes nothing. Its error names the main
-            # checkout that the git command runs in.
-            git("merge", "-q", "--squash", self.THEIR_HEAD, cwd=other, env=env)
+            # merged command changes nothing. Its error names the work
+            # clone that the git command runs in.
+            tip = fetched(other, env, self.THEIR_HEAD)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             before = self.task(tmp)
             message = refused("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
             self.assertIn(
-                f"Remove the worktree with {command} in the main checkout {other},",
+                f"Remove the worktree with {command} in the clone {clone},",
                 " ".join(message.split()),
             )
             self.assertEqual(self.task(tmp), before)
-            # In the main checkout of the run, git does not know the worktree.
-            elsewhere = subprocess.run(
-                command.split(), cwd=repo, env=env, capture_output=True, text=True, check=False
-            )
-            self.assertIn("is not a working tree", elsewhere.stderr)
+            # In the main checkout of the run and in the main checkout of
+            # the other repository, git does not know the worktree.
+            for elsewhere in (repo, other):
+                p = subprocess.run(
+                    command.split(),
+                    cwd=elsewhere,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertIn("is not a working tree", p.stderr)
             self.assertTrue(Path(wt).exists())
-            git(*command.split()[1:], cwd=other, env=env)
+            git(*command.split()[1:], cwd=clone, env=env)
             out = ultraclose("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
             self.assertEqual(out.splitlines()[0], f"{REF} merged in {OTHER_REPO}")
-            self.assertNotIn(self.THEIR_HEAD, branches(other, env))
+            self.assertNotIn(self.THEIR_HEAD, branches(clone, env))
 
-    def test_watch_measures_file_system_of_other_repository(self):
+    def test_watch_measures_file_system_of_work_clones(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env = self.make_run(tmp)
-            # The worktrees of the tasks there fill the file system of the
-            # other repository. A path that the command cannot measure
-            # shows which paths it measures.
+            # The worktrees of the tasks in each repository fill the file
+            # system of the work clones, which lie in RUNS. The command
+            # does not measure the main checkout of the other repository,
+            # so it does not name a path there that it cannot measure.
             Path(other).rename(Path(tmp, "moved"))
             texts = disk_texts(repo, env)
-            self.assertTrue(
-                any(t.startswith(f"{other}: cannot measure the free space, ") for t in texts),
-                texts,
-            )
+            self.assertFalse(any(t.startswith(f"{other}:") for t in texts), texts)
+            # Without its disk paths, the run still measures RUNS.
+            for path in state_of(Path(tmp, "run"))["config"]["diskPaths"]:
+                ultraclose("config", "--no-disk-path", path, cwd=repo, env=env)
+            [text] = disk_texts(repo, env)
+            self.assertEqual(DISK_TEXT.fullmatch(text)["path"], RUNS)
 
     def test_triage_refuses_repository_that_run_does_not_hold(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -9910,7 +9962,7 @@ class OtherRepoTest(LandCase):
     def test_next_gives_task_worktree_in_each_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env, launch = self.start(tmp, own=False, theirs=False)
-            wt = Path(other, ".claude", "worktrees", f"t-{REF}")
+            wt = task_worktree(other)
             self.assertEqual(
                 launch["task"]["repos"],
                 [
@@ -9925,8 +9977,18 @@ class OtherRepoTest(LandCase):
                 ],
             )
             self.assertEqual(git("branch", "--show-current", cwd=wt, env=env), f"task/{REF}")
-            # The worktree is no change of the main checkout there.
+            # The worktree is no change of the main checkout there. Each
+            # main checkout keeps only the base branch, and git does not
+            # list a task worktree there.
             self.assertEqual(git("status", "--porcelain", cwd=other, env=env), "")
+            for checkout in (repo, other):
+                listed = git("worktree", "list", "--porcelain", cwd=checkout, env=env)
+                self.assertEqual(
+                    [line for line in listed.splitlines() if line.startswith("worktree ")],
+                    [f"worktree {checkout}"],
+                )
+                self.assertEqual(branches(checkout, env), ["main"])
+            self.assertIn(f"task/{REF}", branches(work_clone(other), env))
 
     def test_args_resumes_task_with_commit_only_in_other_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -9941,13 +10003,14 @@ class OtherRepoTest(LandCase):
             other_head = "fix/add-the-other-file"
             self.assertEqual(status, 0, lines)
             self.assertEqual(
-                lines[0], f"REPO {OTHER_REPO} head={other_head} base=main path={other}"
+                lines[0],
+                f"REPO {OTHER_REPO} head={other_head} base=main path={work_clone(other)}",
             )
             self.assertRegex(lines[1], "^ACTION ")
             self.assertIn("REPO line", lines[1])
             self.assertEqual(lines[2:], [f"RESULT {REF} PR head={HEAD} base=main"])
-            self.assertIn(other_head, branches(other, env))
-            self.assertIn(HEAD, branches(repo, env))
+            self.assertIn(other_head, branches(work_clone(other), env))
+            self.assertIn(HEAD, branches(work_clone(repo), env))
             for wt in (launch["task"]["wt"], launch["task"]["repos"][0]["wt"]):
                 self.assertFalse(Path(wt).exists(), wt)
             task = self.task(tmp)
@@ -9990,18 +10053,19 @@ class OtherRepoTest(LandCase):
             git("commit", "-q", "--no-verify", "-m", "c", cwd=other, env=env)
 
         def taken(tmp, other, env, wt):
-            # git keeps no branch below the name of another branch.
-            git("branch", "fix", cwd=other, env=env)
+            # git keeps no branch below the name of another branch. The
+            # work clone holds the branches of the task there.
+            git("branch", "fix", cwd=work_clone(other), env=env)
 
         def dirty(tmp, other, env, wt):
             Path(wt, "probe").write_text("probe\n")
 
         def missing(tmp, other, env, wt):
-            git("worktree", "remove", "--force", wt, cwd=other, env=env)
+            git("worktree", "remove", "--force", wt, cwd=work_clone(other), env=env)
 
         def lost(tmp, other, env, wt):
             missing(tmp, other, env, wt)
-            git("branch", "-q", "-D", f"task/{REF}", cwd=other, env=env)
+            git("branch", "-q", "-D", f"task/{REF}", cwd=work_clone(other), env=env)
 
         def no_message(tmp, other, env, wt):
             Path(tmp, "run", "tasks", REF, f"msg-{OTHER_REPO}.txt").unlink()
@@ -10069,12 +10133,12 @@ class OtherRepoTest(LandCase):
                 before = git("rev-parse", "HEAD", cwd=other, env=env)
                 status, lines = self.land(repo, env)
                 self.assertEqual((status, lines[-1]), (2, f"RESULT {REF} {result}"), lines)
-                # The action names the repository, the worktree, and the
-                # branch of the task there.
+                # The action names the repository, the worktree, the work
+                # clone, and the branch of the task there.
                 self.assertTrue(
                     lines[-2].startswith(
                         f"ACTION The landing failed in the repository {OTHER_REPO},"
-                        f" in the worktree {wt} of the main checkout {other}, on the"
+                        f" in the worktree {wt} of the clone {work_clone(other)}, on the"
                         f" branch task/{REF}. "
                     ),
                     lines,
@@ -10108,14 +10172,15 @@ class OtherRepoTest(LandCase):
                 repo, other, env, launch = self.start(tmp, own=own)
                 task = launch["task"]
                 path, wt = (other, task["repos"][0]["wt"]) if theirs else (repo, task["wt"])
-                git("worktree", "remove", "--force", wt, cwd=path, env=env)
-                git("branch", "-q", "-D", f"task/{REF}", cwd=path, env=env)
+                clone = work_clone(path)
+                git("worktree", "remove", "--force", wt, cwd=clone, env=env)
+                git("branch", "-q", "-D", f"task/{REF}", cwd=clone, env=env)
                 status, lines = self.land(repo, env)
                 self.assertEqual((status, lines[-1]), (2, f"RESULT {REF} NOWORKTREE"), lines)
                 lost = (
                     "The worktree of the task went missing after its review, and"
                     " the run records no commit of the task on main. Run git"
-                    f" worktree prune in the main checkout {path}. The branch"
+                    f" worktree prune in the clone {clone}. The branch"
                     f" task/{REF} is gone as well,"
                 )
                 self.assertIn(lost, lines[-2])
@@ -10146,7 +10211,7 @@ class OtherRepoTest(LandCase):
                 relaunch = json.loads(ultraclose("args", REF, "--sync", reason, cwd=repo, env=env))
                 self.assertEqual(relaunch["task"]["resume"]["sync"], reason)
                 self.assertTrue(Path(wt).exists())
-                ahead = git("rev-list", "--count", f"main..task/{REF}", cwd=path, env=env)
+                ahead = git("rev-list", "--count", f"main..task/{REF}", cwd=clone, env=env)
                 self.assertEqual(ahead, "0")
 
     def test_landing_without_change_ends_empty(self):
@@ -10328,7 +10393,7 @@ class OtherRepoTest(LandCase):
             self.assertEqual(status, 0, lines)
             self.assertEqual(
                 lines[0],
-                f"REPO {OTHER_REPO} head={self.THEIR_HEAD} base=main path={other}"
+                f"REPO {OTHER_REPO} head={self.THEIR_HEAD} base=main path={work_clone(other)}"
                 f" pr={self.THEIR_URL}",
             )
             self.assertIn(
@@ -10353,7 +10418,8 @@ class OtherRepoTest(LandCase):
     def test_landing_after_other_pull_request_merged(self):
         def merged(other, env, theirs):
             # The pull request merged before the run recorded the merge.
-            git("merge", "-q", "--squash", self.THEIR_HEAD, cwd=other, env=env)
+            tip = fetched(other, env, self.THEIR_HEAD)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
 
         def reverted(other, env, theirs):
@@ -10407,7 +10473,7 @@ class OtherRepoTest(LandCase):
                 self.assertIn(f"the worktree {wt} of {REF} holds changes", message)
                 self.assertEqual(self.task(tmp), before)
                 Path(wt, "probe").unlink()
-                git("worktree", "lock", wt, cwd=other, env=env)
+                git("worktree", "lock", wt, cwd=work_clone(other), env=env)
                 message = refused("merged", REF, *flags, cwd=repo, env=env)
                 self.assertIn(
                     f"git cannot remove the worktree {wt}, so the command changed nothing",
@@ -10415,14 +10481,14 @@ class OtherRepoTest(LandCase):
                 )
                 self.assertEqual(self.task(tmp), before)
                 self.assertTrue(Path(wt).exists())
-                self.assertIn(self.THEIR_HEAD, branches(other, env))
-                git("worktree", "unlock", wt, cwd=other, env=env)
+                self.assertIn(self.THEIR_HEAD, branches(work_clone(other), env))
+                git("worktree", "unlock", wt, cwd=work_clone(other), env=env)
                 out = ultraclose("merged", REF, *flags, cwd=repo, env=env)
                 self.assertEqual(out.splitlines()[0], f"{REF} merged in {OTHER_REPO}")
                 self.assertIn(f"{REF} stays approved.", out)
                 self.assertIn(f"land {REF} --next", out)
                 self.assertFalse(Path(wt).exists())
-                self.assertNotIn(self.THEIR_HEAD, branches(other, env))
+                self.assertNotIn(self.THEIR_HEAD, branches(work_clone(other), env))
                 task = self.task(tmp)
                 self.assertEqual(task["state"], "approved")
                 self.assertTrue(task["repos"][OTHER_REPO]["merged"])
@@ -10436,7 +10502,8 @@ class OtherRepoTest(LandCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env, launch = self.relaunch_after_landing(tmp, own=False)
             wt = launch["task"]["repos"][0]["wt"]
-            git("merge", "-q", "--squash", self.THEIR_HEAD, cwd=other, env=env)
+            tip = fetched(other, env, self.THEIR_HEAD)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             self.land(repo, env)
             ultraclose("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
@@ -10456,7 +10523,8 @@ class OtherRepoTest(LandCase):
         def merged(repo, env, task):
             # The user merged the pull request of the repository of the run
             # before the pull request of the other repository.
-            git("merge", "-q", "--squash", HEAD, cwd=repo, env=env)
+            tip = fetched(repo, env, HEAD)
+            git("merge", "-q", "--squash", tip, cwd=repo, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=repo, env=env)
 
         def reverted(repo, env, task):
@@ -10489,7 +10557,7 @@ class OtherRepoTest(LandCase):
                 self.assertEqual((status, lines[-1]), (0, f"RESULT {REF} PR"), lines)
                 self.assertEqual(
                     lines[0],
-                    f"REPO {OTHER_REPO} head={self.THEIR_HEAD} base=main path={other}"
+                    f"REPO {OTHER_REPO} head={self.THEIR_HEAD} base=main path={work_clone(other)}"
                     f" pr={self.THEIR_URL}",
                 )
                 # The other repository still holds a change, so the action
@@ -10537,15 +10605,16 @@ class OtherRepoTest(LandCase):
                 # The landing removed the worktree, so the merged command can
                 # delete the branch.
                 self.assertFalse(Path(wt).exists())
-                self.assertIn(HEAD, branches(repo, env))
-                git("merge", "-q", "--squash", self.THEIR_HEAD, cwd=other, env=env)
+                self.assertIn(HEAD, branches(work_clone(repo), env))
+                tip = fetched(other, env, self.THEIR_HEAD)
+                git("merge", "-q", "--squash", tip, cwd=other, env=env)
                 git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
                 out = ultraclose("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
                 self.assertIn(f"main holds the change of the branch {HEAD} of {REF} in {repo}.", out)
                 self.assertIn(f"Otherwise run ultraclose.py merged {REF}, which lands the task", out)
                 self.assertEqual(ultraclose("merged", REF, cwd=repo, env=env), f"{REF} landed\n")
                 self.assertEqual(self.task(tmp)["state"], "landed")
-                self.assertNotIn(HEAD, branches(repo, env))
+                self.assertNotIn(HEAD, branches(work_clone(repo), env))
 
     def test_landing_names_branch_of_dropped_repository_without_pull_request(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -10574,7 +10643,8 @@ class OtherRepoTest(LandCase):
             flags = ("--repo", OTHER_REPO)
             # The pull request of the other repository merged before the run
             # recorded the merge, so the landing leaves the task approved.
-            git("merge", "-q", "--squash", self.THEIR_HEAD, cwd=other, env=env)
+            tip = fetched(other, env, self.THEIR_HEAD)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             status, lines = self.land(repo, env)
             self.assertEqual((status, lines[-1]), (2, f"RESULT {REF} EMPTY"), lines)
@@ -10590,7 +10660,7 @@ class OtherRepoTest(LandCase):
             self.assertIn("The command changed nothing", message)
             self.assertEqual(self.task(tmp), before)
             self.assertTrue(Path(wt).exists())
-            self.assertIn(self.THEIR_HEAD, branches(other, env))
+            self.assertIn(self.THEIR_HEAD, branches(work_clone(other), env))
             out = ultraclose("merged", REF, *flags, cwd=repo, env=env)
             self.assertIn(f"{REF} stays approved.", out)
             self.assertFalse(Path(wt).exists())
@@ -10600,7 +10670,8 @@ class OtherRepoTest(LandCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env, _ = self.start(tmp)
             self.land(repo, env)
-            git("merge", "-q", "--squash", self.THEIR_HEAD, cwd=other, env=env)
+            tip = fetched(other, env, self.THEIR_HEAD)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             with open(Path(tmp, "run", "land.lock"), "w") as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
@@ -10612,7 +10683,8 @@ class OtherRepoTest(LandCase):
             repo, other, env, launch = self.relaunch_after_landing(tmp)
             wt = launch["task"]["repos"][0]["wt"]
             run = Path(tmp, "run")
-            git("merge", "-q", "--squash", self.THEIR_HEAD, cwd=other, env=env)
+            tip = fetched(other, env, self.THEIR_HEAD)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             queued = in_session(env, "queued")
             p = None
@@ -10638,8 +10710,9 @@ class OtherRepoTest(LandCase):
                     # The merged command records the merge in the other
                     # repository before the landing takes the lock. It removes
                     # the worktree and the branch of the task there.
-                    git("worktree", "remove", wt, cwd=other, env=env)
-                    git("branch", "-q", "-D", self.THEIR_HEAD, cwd=other, env=env)
+                    clone = work_clone(other)
+                    git("worktree", "remove", wt, cwd=clone, env=env)
+                    git("branch", "-q", "-D", self.THEIR_HEAD, cwd=clone, env=env)
                     with open(run / "state.lock", "w") as saved:
                         fcntl.flock(saved, fcntl.LOCK_EX)
                         st = state_of(run)
@@ -10653,8 +10726,10 @@ class OtherRepoTest(LandCase):
                     p.wait()
             self.assertEqual(p.returncode, 0, (output, error))
             lines = output.splitlines()
-            # The landing proposes the rest of the task.
-            self.assertEqual(lines[-1], f"RESULT {REF} PR head={HEAD} base=main pr={URL}")
+            # The landing proposes the rest of the task. Its RESULT line
+            # names the work clone of the repository of the run.
+            result = f"RESULT {REF} PR head={HEAD} base=main path={work_clone(repo)} pr={URL}"
+            self.assertEqual(lines[-1], result)
             self.assertFalse(any(line.startswith("REPO ") for line in lines), lines)
 
     def start_in_two_other_repositories(self, tmp):
@@ -10693,7 +10768,8 @@ class OtherRepoTest(LandCase):
             self.assertEqual(status, 0, lines)
             commits = {}
             for name, path in others.items():
-                git("merge", "-q", "--squash", f"fix/change-{name}", cwd=path, env=env)
+                tip = fetched(path, env, f"fix/change-{name}")
+                git("merge", "-q", "--squash", tip, cwd=path, env=env)
                 git("commit", "-q", "--no-verify", "-m", "squash", cwd=path, env=env)
                 commits[name] = git("rev-parse", "main", cwd=path, env=env)
                 out = ultraclose("merged", REF, "--repo", name, cwd=repo, env=env)
@@ -10720,7 +10796,8 @@ class OtherRepoTest(LandCase):
             # The pull request of x merged before the run recorded the merge,
             # so the landing of the relaunch ends in EMPTY there.
             other = others[OTHER_REPO]
-            git("merge", "-q", "--squash", f"fix/change-{OTHER_REPO}", cwd=other, env=env)
+            tip = fetched(other, env, f"fix/change-{OTHER_REPO}")
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             status, lines = self.land(repo, env)
             self.assertEqual((status, lines[-1]), (2, f"RESULT {REF} EMPTY"), lines)
@@ -10741,7 +10818,8 @@ class OtherRepoTest(LandCase):
             self.assertEqual(status, 0, lines)
             self.assertTrue(lines[0].startswith("REPO y head=fix/change-y "), lines)
             self.assertTrue(lines[-1].startswith(f"RESULT {REF} PR head={HEAD} "), lines)
-            git("merge", "-q", "--squash", "fix/change-y", cwd=others["y"], env=env)
+            tip = fetched(others["y"], env, "fix/change-y")
+            git("merge", "-q", "--squash", tip, cwd=others["y"], env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=others["y"], env=env)
             out = ultraclose("merged", REF, "--repo", "y", cwd=repo, env=env)
             self.assertIn(f"args {REF} --sync", out)
@@ -10775,18 +10853,20 @@ class OtherRepoTest(LandCase):
             self.assertIn(f"proposed {REF} in {OTHER_REPO} waits for the merge of {other_url} | t", lines)
             # The pull request of the repository of the run waits for the
             # pull request of the other repository.
-            git("merge", "-q", "--squash", HEAD, cwd=repo, env=env)
+            tip = fetched(repo, env, HEAD)
+            git("merge", "-q", "--squash", tip, cwd=repo, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=repo, env=env)
             message = refused("merged", REF, cwd=repo, env=env)
             self.assertIn(f"records no merge in {OTHER_REPO}", message)
-            self.assertIn(HEAD, branches(repo, env))
+            self.assertIn(HEAD, branches(work_clone(repo), env))
             # The merge of the other pull request lets it land.
-            git("merge", "-q", "--squash", other_head, cwd=other, env=env)
+            tip = fetched(other, env, other_head)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             out = ultraclose("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
             self.assertEqual(out.splitlines()[0], f"{REF} merged in {OTHER_REPO}")
             self.assertIn(f"args {REF} --sync", out)
-            self.assertNotIn(other_head, branches(other, env))
+            self.assertNotIn(other_head, branches(work_clone(other), env))
             self.assertEqual(self.task(tmp)["state"], "proposed")
             message = refused("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
             self.assertIn("merged already", message)
@@ -10802,7 +10882,8 @@ class OtherRepoTest(LandCase):
             message = refused("merged", REF, cwd=repo, env=env)
             self.assertIn(f"proposed no pull request in the repository {repo}", message)
             other_head = "fix/add-the-other-file"
-            git("merge", "-q", "--squash", other_head, cwd=other, env=env)
+            tip = fetched(other, env, other_head)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             out = ultraclose("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
             lines = out.splitlines()
@@ -10816,7 +10897,7 @@ class OtherRepoTest(LandCase):
             self.assertIn(f"The branch main of {OTHER_REPO} held the merge at {commit}", lines[2])
             # The task landed, so its work in the repository of the run goes.
             self.assertFalse(Path(launch["task"]["wt"]).exists())
-            self.assertNotIn(f"task/{REF}", branches(repo, env))
+            self.assertNotIn(f"task/{REF}", branches(work_clone(repo), env))
             # The sync starts the landed task again in the repository of the
             # run alone, because the change in the other repository merged.
             relaunch = json.loads(ultraclose("args", REF, "--sync", "pin", cwd=repo, env=env))
@@ -10831,28 +10912,31 @@ class OtherRepoTest(LandCase):
             wt = launch["task"]["repos"][0]["wt"]
             ultraclose(*set_args(REF, "closed"), cwd=repo, env=env)
             self.assertFalse(Path(wt).exists())
-            self.assertNotIn(f"task/{REF}", branches(other, env))
+            self.assertNotIn(f"task/{REF}", branches(work_clone(other), env))
 
     def test_set_noted_names_branch_of_other_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env, launch = self.start(tmp)
             ultraclose(*set_args(REF, "noted"), cwd=repo, env=env)
+            # The note names the work clone, which holds the branch.
             [(ref, note)] = aven_notes(env)
-            self.assertIn(f"In the repository {other}, the branch task/{REF}", note)
-            self.assertIn(f"task/{REF}", branches(other, env))
+            clone = work_clone(other)
+            self.assertIn(f"In the work clone {clone} of ", note)
+            self.assertIn(f", the branch task/{REF} holds the work", note)
+            self.assertIn(f"task/{REF}", branches(clone, env))
 
     def test_next_refuses_leftover_work_in_other_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env = self.make_run(tmp)
-            # An earlier run left a branch of the task in the other
-            # repository, with a commit that main lacks.
-            git("branch", f"task/{REF}", cwd=other, env=env)
-            git("switch", "-q", f"task/{REF}", cwd=other, env=env)
-            empty_commit(other, env, "earlier")
-            git("switch", "-q", "main", cwd=other, env=env)
+            # An earlier run left a branch of the task in the work clone of
+            # the other repository, with a commit that main lacks. The work
+            # clone is bare, so git commit-tree makes the commit.
+            clone = cloned(other, env)
+            tree = ("commit-tree", "-p", "main", "-m", "earlier", "main^{tree}")
+            git("branch", f"task/{REF}", git(*tree, cwd=clone, env=env), cwd=clone, env=env)
             triage(tmp, repo, env, {"ref": REF, "repos": {OTHER_REPO: []}})
             message = refused("next", cwd=repo, env=env)
-            self.assertIn(f"the branch task/{REF} in {other}, 1 commit ahead of main", message)
+            self.assertIn(f"the branch task/{REF} in {clone}, 1 commit ahead of main", message)
             # No landing proposed that branch as a pull request.
             message = refused("leftover", REF, "--pr", f"{OTHER_REPO}=merged", cwd=repo, env=env)
             self.assertIn(
@@ -10860,9 +10944,9 @@ class OtherRepoTest(LandCase):
                 f" {OTHER_REPO}, so the command takes no --pr flag for it",
                 message,
             )
-            self.assertIn(f"task/{REF}", branches(other, env))
+            self.assertIn(f"task/{REF}", branches(clone, env))
             out = ultraclose("leftover", REF, cwd=repo, env=env)
-            self.assertIn(f"renamed the branch task/{REF} in {other} to kept/{REF}-", out)
+            self.assertIn(f"renamed the branch task/{REF} in {clone} to kept/{REF}-", out)
             self.assertEqual(len(json.loads(ultraclose("next", cwd=repo, env=env))), 1)
 
     def test_leftover_moves_pull_request_branch_of_other_repository(self):
@@ -10880,21 +10964,24 @@ class OtherRepoTest(LandCase):
             self.assertIn(f"{REF} {other_head} repo={other}", lines)
             triage(tmp, repo, env, {"ref": REF, "repos": {OTHER_REPO: []}})
             message = " ".join(refused("next", cwd=repo, env=env).split())
-            self.assertIn(f"the branch {other_head} in {other} that a landing proposed", message)
+            # The text names the work clone, which holds the branch.
+            clone = work_clone(other)
+            self.assertIn(f"the branch {other_head} in {clone} that a landing proposed", message)
             self.assertIn("--pr NAME=STATE", message)
             # The command takes one flag per branch of a pull request.
             message = refused("leftover", REF, "--pr", "none", cwd=repo, env=env)
             self.assertIn("only with the --pr flag", message)
             # The pull request of the other repository merged, and the pull
             # request of the repository of the run never opened.
-            git("merge", "-q", "--squash", other_head, cwd=other, env=env)
+            tip = fetched(other, env, other_head)
+            git("merge", "-q", "--squash", tip, cwd=other, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=other, env=env)
             pr = ("--pr", "none", "--pr", f"{OTHER_REPO}=merged")
             out = ultraclose("leftover", REF, *pr, cwd=repo, env=env)
-            self.assertIn(f"deleted the branch {other_head} in {other}, whose change main holds", out)
+            self.assertIn(f"deleted the branch {other_head} in {clone}, whose change main holds", out)
             self.assertIn(f"renamed the branch {HEAD} to kept/{REF}-", out)
             self.assertIn("has no leftover work", out)
-            self.assertNotIn(other_head, branches(other, env))
+            self.assertNotIn(other_head, branches(clone, env))
             self.assertEqual(state_of(Path(run))["tasks"][REF]["state"], "pending")
 
     def test_init_moves_task_only_with_its_repository(self):
@@ -10933,7 +11020,7 @@ class SetTest(LandCase):
 
     def worktree(self, repo):
         """The worktree of the task of start_task."""
-        return Path(repo, ".claude", "worktrees", f"t-{REF}")
+        return task_worktree(repo)
 
     def test_sets_aven_task(self):
         # The task of start_task is active in aven.
@@ -11069,7 +11156,8 @@ class SetTest(LandCase):
                 repo, env = self.start_task(tmp)
                 wt = self.worktree(repo)
                 if merges:
-                    git("merge", "-q", "--squash", branch, cwd=repo, env=env)
+                    tip = fetched(repo, env, branch)
+                    git("merge", "-q", "--squash", tip, cwd=repo, env=env)
                     git("commit", "-q", "-m", "squash", cwd=repo, env=env)
                 if dirty:
                     Path(wt, "probe.txt").write_text("probe\n")
@@ -11077,7 +11165,7 @@ class SetTest(LandCase):
                 want = [line.replace(WT, str(wt)) for line in printed]
                 self.assertEqual(out.splitlines(), [*want, f"{REF} landed"])
                 self.assertEqual(wt.exists(), keeps_wt)
-                self.assertEqual(branch in branches(repo, env), keeps_branch)
+                self.assertEqual(branch in branches(work_clone(repo), env), keeps_branch)
                 self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
                 self.assertEqual(self.task_states(tmp), {REF: "landed"})
 
@@ -11088,11 +11176,13 @@ class SetTest(LandCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp)
             branch, other = f"task/{REF}", Path(tmp, "other").resolve()
-            git("merge", "-q", "--squash", branch, cwd=repo, env=env)
+            clone = work_clone(repo)
+            tip = fetched(repo, env, branch)
+            git("merge", "-q", "--squash", tip, cwd=repo, env=env)
             git("commit", "-q", "-m", "squash", cwd=repo, env=env)
             wt = str(self.worktree(repo))
-            git("worktree", "remove", "--force", wt, cwd=repo, env=env)
-            git("worktree", "add", "-q", str(other), branch, cwd=repo, env=env)
+            git("worktree", "remove", "--force", wt, cwd=clone, env=env)
+            git("worktree", "add", "-q", str(other), branch, cwd=clone, env=env)
             lines = ultraclose("set", REF, "landed", cwd=repo, env=env).splitlines()
             # The command ends after the refusal, and the task lands.
             self.assertEqual(len(lines), 2, lines)
@@ -11104,7 +11194,7 @@ class SetTest(LandCase):
             )
             self.assertIn(str(other), lines[0])
             self.assertEqual(lines[1], f"{REF} landed")
-            self.assertIn(branch, branches(repo, env))
+            self.assertIn(branch, branches(clone, env))
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
             self.assertEqual(self.task_states(tmp), {REF: "landed"})
 
@@ -11147,7 +11237,7 @@ class LandActionTest(LandCase):
 
     def worktree(self, repo):
         """The worktree of the task of start_task."""
-        return Path(repo, ".claude", "worktrees", f"t-{REF}")
+        return task_worktree(repo)
 
     def failures(self, tmp):
         """The count of the failed landings of the task, by reason."""
@@ -11217,8 +11307,8 @@ class LandActionTest(LandCase):
         }
         self.assertEqual(
             act(facts),
-            kept_worktree("WT", "REPO")
-            + KEPT_BRANCH.format(FIRST_REMOVE, "REPO")
+            kept_worktree("WT", "GIT")
+            + KEPT_BRANCH.format(FIRST_REMOVE, "GIT")
             + STILL_OPEN
             + RUN_NEXT,
         )
@@ -11228,7 +11318,7 @@ class LandActionTest(LandCase):
         self.assertEqual(
             act(facts),
             kept_directory("WT")
-            + KEPT_BRANCH.format(FIRST_REPAIR, "REPO")
+            + KEPT_BRANCH.format(FIRST_REPAIR, "GIT")
             + STILL_OPEN
             + RUN_NEXT,
         )
@@ -11719,16 +11809,17 @@ class LandActionTest(LandCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env = self.start_task(tmp)
                 wt, branch = self.worktree(repo), f"task/{REF}"
-                git("worktree", "remove", "--force", str(wt), cwd=repo, env=env)
+                clone = work_clone(repo)
+                git("worktree", "remove", "--force", str(wt), cwd=clone, env=env)
                 if not keeps:
-                    git("branch", "-q", "-D", branch, cwd=repo, env=env)
+                    git("branch", "-q", "-D", branch, cwd=clone, env=env)
                 landing = self.land(repo, env)
                 self.assert_failed(repo, env, landing, "NOWORKTREE")
                 action = self.action(landing[1])
                 lost = (
                     "The worktree of the task went missing after its review, and"
                     " the run records no commit of the task on main. Run git"
-                    f" worktree prune in the main checkout {repo}."
+                    f" worktree prune in the clone {clone}."
                 )
                 self.assertEqual(self.task_states(tmp), {REF: "approved"})
                 self.assertEqual(self.failures(tmp), {"NOWORKTREE": 1})
@@ -11739,8 +11830,8 @@ class LandActionTest(LandCase):
                         f"{lost} Then run {add} there, record the repair in"
                         " notes.md, and land the task again.",
                     )
-                    git("worktree", "prune", cwd=repo, env=env)
-                    git("worktree", "add", "-q", str(wt), branch, cwd=repo, env=env)
+                    git("worktree", "prune", cwd=clone, env=env)
+                    git("worktree", "add", "-q", str(wt), branch, cwd=clone, env=env)
                     self.assert_landed(repo, env, self.land(repo, env))
                 else:
                     self.assertEqual(
@@ -11750,7 +11841,7 @@ class LandActionTest(LandCase):
                         " starts from main at the implementer. Land the task after"
                         " its Workflow ends approved or landable.",
                     )
-                    git("worktree", "prune", cwd=repo, env=env)
+                    git("worktree", "prune", cwd=clone, env=env)
                     launch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
                     self.assertNotIn("resume", launch["task"])
 
@@ -11804,7 +11895,7 @@ class LandActionTest(LandCase):
             # command deletes the branch.
             out = ultraclose("set", REF, "landed", cwd=repo, env=env)
             self.assertEqual(out.splitlines(), [f"{REF} landed"])
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
             self.assertIn(ENDED, ultraclose("status", cwd=repo, env=env).splitlines())
 
@@ -11822,13 +11913,14 @@ class LandActionTest(LandCase):
             Path(wt, "b.txt").write_text("b\n")
             git("add", "-A", cwd=wt, env=env)
             git("commit", "-q", "--no-verify", "-m", "wip", cwd=wt, env=env)
-            git("worktree", "remove", "--force", str(wt), cwd=repo, env=env)
+            clone = work_clone(repo)
+            git("worktree", "remove", "--force", str(wt), cwd=clone, env=env)
             add = shlex.join(("git", "worktree", "add", str(wt), branch))
             self.assertEqual(
                 self.action(self.failed(repo, env, "NOWORKTREE")),
                 "The worktree of the task went missing after its review, and the"
                 " run records no commit of the task on main. Run git worktree"
-                f" prune in the main checkout {repo}. Then run {add} there, record"
+                f" prune in the clone {clone}. Then run {add} there, record"
                 " the repair in notes.md, and land the task again.",
             )
 
@@ -11860,7 +11952,7 @@ class LandActionTest(LandCase):
             out = ultraclose("set", REF, "landed", cwd=repo, env=env)
             self.assertEqual(out.splitlines(), [f"{REF} landed"])
             self.assertFalse(self.worktree(repo).exists())
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
             self.assertIn(ENDED, ultraclose("status", cwd=repo, env=env).splitlines())
 
@@ -11893,7 +11985,8 @@ class LandActionTest(LandCase):
             self.land(repo, env)
             ultraclose("opened", REF, URL, cwd=repo, env=env)
             ultraclose("args", REF, "--sync", "a conflict", cwd=repo, env=env)
-            git("merge", "-q", "--squash", HEAD, cwd=repo, env=env)
+            tip = fetched(repo, env, HEAD)
+            git("merge", "-q", "--squash", tip, cwd=repo, env=env)
             git("commit", "-q", "--no-verify", "-m", "squash", cwd=repo, env=env)
             self.assertEqual(
                 self.action(self.failed(repo, env, "EMPTY")),
@@ -11904,7 +11997,7 @@ class LandActionTest(LandCase):
             )
             # The task has landed, and the base branch holds its change.
             ultraclose("set", REF, "landed", cwd=repo, env=env)
-            self.assertEqual(branches(repo, env), ["main"])
+            self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertFalse(self.worktree(repo).exists())
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
 
@@ -12095,6 +12188,7 @@ def landing_facts(code):
         "branch": f"task/{REF}",
         "wt": "WT",
         "repo": "REPO",
+        "git": "GIT",
         "msg": "MSG",
         "next": True,
         "code": code,
@@ -13902,7 +13996,7 @@ class WorkflowOtherRepoTest(WorkflowCase):
         )
         calls["sync"] = synced["sync"]
         wt = self.THEIRS["wt"]
-        named = f"{wt}, on branch task/{REF}, which was cut from dev of the main checkout /repos/x."
+        named = f"{wt}, on branch task/{REF}, which was cut from dev of /repos/x."
         diff = f"`cd {wt} && git diff dev...HEAD`"
         # A command that works in the scratch directory starts with a `cd`
         # there. So the rule sends only the commands that act on a worktree

@@ -1510,7 +1510,10 @@ let
   # mounts a repository reads the same git config. Each host has a
   # state home of its own, so each record names a run of its own host.
   # The state home outlives the session, and the sandbox write paths
-  # hold this directory.
+  # hold this directory. The scripts also keep a bare work clone of each
+  # repository of a run here, with the worktree of each task. A
+  # sandboxed command cannot write the worktree records of the main
+  # checkout, and it can write this directory.
   skillRunsDir = "${config.xdg.stateHome}/claude-skill-runs";
 
   researchDir =
@@ -3448,6 +3451,12 @@ in
             # bundle still sends each clone to cloneRoot.
             "--allow-dir"
             config.dotfiles.reposDir
+            # The aven-ultraclose skill keeps a bare work clone of each
+            # repository of a run in this directory, and the task
+            # branches live there. The orchestrator pushes the branch of
+            # each pull request from the work clone with git_push.
+            "--allow-dir"
+            skillRunsDir
           ];
         };
         # Every git command runs without a prompt except the ones that

@@ -37,12 +37,15 @@ filter that narrows the queue, such as `--has-metadata review`.
 `${CLAUDE_SKILL_DIR}/scripts` holds both tools. Run `ultraclose.py` from
 inside the repository.
 
-Start the run in a session that Claude Code does not sandbox, such as a
-session in the terrarium VM. Claude Code 2.1.323 and later make the
-`.git/worktrees` directory of the repository read-only to sandboxed
-commands. In a sandboxed session on macOS, `ultraclose.py` then cannot
-create or remove the worktrees of the tasks, and the agents cannot commit
-in them.
+The tasks work in a bare clone of each repository, the work clone, in the
+directory that `DOTFILES_SKILL_RUNS_DIR` names. The worktree of each task
+lies beside the work clone, and the task branches live in the work clone.
+A sandboxed command cannot write the worktree records of the main
+checkout, and it can write the work clone. So a run works the same in a
+sandboxed session. Each command sets the base branch of each work clone to
+the base branch of its main checkout before it reads the branches. A
+landing on a branch target brings the task branch into the main checkout
+and commits there.
 
 | Tool | Purpose |
 | --- | --- |
@@ -329,8 +332,8 @@ refuses a base branch that holds a commit that its upstream branch lacks.
 
 The `repos` field of a triage row names each other repository that the
 task changes, as step 6 of the Setup section says. The worktree of the
-task in another repository is `.claude/worktrees/t-<ref>` of its main
-checkout, on the branch `task/<ref>`. The message of each other
+task in another repository belongs to the work clone of that repository,
+on the branch `task/<ref>`. The message of each other
 repository goes in `tasks/<ref>/msg-<name>.txt` of the run directory,
 beside the `msg.txt` of the repository of the run. The Workflow input
 names each worktree and each message file, so the agents find them.
@@ -825,8 +828,8 @@ for a task that is open again:
   each such task in the new run.
 
 A task that changes other repositories can leave each of these in each of
-those repositories too. The line of such work names the main checkout of
-its repository.
+those repositories too. The line of such work names the work clone of its
+repository.
 
 The branch of an earlier run can sit far behind the base branch. Every
 landing carries the whole branch, as one squashed commit or as the commits
@@ -1221,12 +1224,12 @@ gives each failed command, its error, and one line that says what the
 command left:
 
 ```text
-git worktree remove --force /repo/.claude/worktrees/t-APP-7KQ9 failed:
+git worktree remove --force /state/aven-ultraclose/work/repo-0123456789abcdef/t-APP-7KQ9 failed:
 fatal: cannot remove a locked working tree;
 use 'remove -f -f' to override or unlock first
 The task landed, but its worktree still exists. Repair the cause of the error, and run the git command again.
 git branch -q -D task/APP-7KQ9 failed:
-error: cannot delete branch 'task/APP-7KQ9' used by worktree at '/repo/.claude/worktrees/t-APP-7KQ9'
+error: cannot delete branch 'task/APP-7KQ9' used by worktree at '/state/aven-ultraclose/work/repo-0123456789abcdef/t-APP-7KQ9'
 The task landed, but its branch still exists. Repair the cause of the error, and run the git command again.
 TIMES check=1m22s (median 1m24s) commit=18s (median 18s)
 ```
@@ -1297,11 +1300,12 @@ When you fix something by hand before a landing, record the fix in
 
 Each landing with a `pr` target ends with the result `PR`. You then push
 the branch of the task and open its pull request, because `ultraclose.py`
-contacts no remote. The `RESULT` line names the branch as `head` and the
-base branch as `base`:
+does not contact a remote. The `RESULT` line names the branch as `head`, the
+base branch as `base`, and the work clone that holds the branch as
+`path`:
 
 ```text
-RESULT APP-7KQ9 PR head=fix/retry-a-timeout base=main
+RESULT APP-7KQ9 PR head=fix/retry-a-timeout base=main path=/state/aven-ultraclose/work/repo-0123456789abcdef/repo.git
 ```
 
 The landing gives the branch a name of the form `<type>/<slug>`. `<type>`
@@ -1322,8 +1326,10 @@ Take these steps for each `PR` result:
 1. If the `RESULT` line ends with `pr=<url>`, read that pull request with
    `mcp__github__pull_request_read` before the push. Act on its state as
    the list after these steps says, in place of steps 2 to 4.
-2. Push the `head` branch with `mcp__git__git_push`. Pass the main
-   checkout as `repo` and the branch as `ref`, and set `set_upstream`.
+2. Push the `head` branch with `mcp__git__git_push`. Pass the work clone
+   that `path` names as `repo` and the branch as `ref`, and set
+   `set_upstream`. The origin remote of the work clone has the URL of the
+   origin remote of the main checkout.
 3. Open the pull request with `mcp__github__create_pull_request`. Set
    `draft` to true, `head` to the `head` branch, and `base` to the `base`
    branch. Take `owner` and `repo` from the URL of the remote. In the run
@@ -1368,9 +1374,9 @@ line per other repository in which it proposed the task, before its
 `ACTION` line:
 
 ```text
-REPO x head=fix/retry-a-timeout base=main path=/home/me/repos/x
+REPO x head=fix/retry-a-timeout base=main path=/state/aven-ultraclose/work/x-0123456789abcdef/repo.git
 ACTION ...
-RESULT APP-7KQ9 PR head=fix/retry-a-timeout base=master
+RESULT APP-7KQ9 PR head=fix/retry-a-timeout base=master path=/state/aven-ultraclose/work/repo-0123456789abcdef/repo.git
 ```
 
 The `RESULT` line names no `head` when the task holds no change in the
@@ -1378,7 +1384,7 @@ repository of the run. Take the steps for each `PR` result for each
 `REPO` line first, and for the `RESULT` line last. For a `REPO` line,
 change the steps in these ways:
 
-- Pass the main checkout that `path` names as the `repo` of the push, and
+- Pass the work clone that `path` names as the `repo` of the push, and
   take `owner` and `repo` of the pull request from the URL of its remote.
 - Take the title and the body from `tasks/<ref>/msg-<name>.txt`, where
   `<name>` is the name that opens the line.
@@ -1441,7 +1447,7 @@ its error gives:
   proposed the task did not remove the worktree. git deletes no branch
   that a worktree has checked out. Remove the worktree with the
   `git worktree remove --force <worktree>` command that the error gives,
-  in the main checkout that the error names. Then run
+  in the work clone that the error names. Then run
   `ultraclose.py merged <ref>` again.
 
   When git fails to remove the worktree, repair the cause that its error
@@ -1450,9 +1456,8 @@ its error gives:
   only the directory stays. Delete the directory with `rm -rf <worktree>`.
   Then run `ultraclose.py merged <ref>` again.
 - **Another worktree has the branch checked out:** git deletes no such
-  branch. The main checkout can have the branch checked out after a
-  review. Ask the user to check out another branch there, and run the
-  command again.
+  branch. Check out another branch in that worktree, and run the command
+  again.
 
 When the pull request of another repository has merged, take the same
 steps with these changes:
@@ -1464,13 +1469,13 @@ steps with these changes:
   request of the task has merged. `merged <ref>` without `--repo` fails
   until each other pull request of the task has merged.
 - When `merged <ref> --repo <name>` fails, run each git command of the
-  repair in the main checkout of that repository, which the error names.
-  git acts only on the worktrees of the checkout that it runs in. So in
-  the main checkout of the run, `git worktree remove` answers that the
-  worktree is not a working tree. The other repository still lists the
-  worktree, and the worktree keeps the branch there. Delete the directory
-  with `rm -rf <worktree>` only after git gives that answer in the main
-  checkout of that repository.
+  repair in the work clone of that repository, which the error names.
+  git acts only on the worktrees of the repository that it runs in. So in
+  the work clone of the run, `git worktree remove` answers that the
+  worktree is not a working tree. The work clone of the other repository
+  still lists the worktree, and the worktree keeps the branch there.
+  Delete the directory with `rm -rf <worktree>` only after git gives that
+  answer in the work clone of that repository.
 - After the merge of the last other pull request, the command says how
   to sync the task for a pin to a commit that holds the merge. A flake
   input in the repository of the run is such a pin. The command names

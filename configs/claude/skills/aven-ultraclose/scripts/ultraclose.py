@@ -96,6 +96,20 @@ remove both files when they start a task at the implementer, so a
 relaunch never carries the text of an attempt that the implementer
 replaced.
 
+The tasks work in a bare clone of each repository, which this script
+calls the work clone. The work clone of a repository lies in the work
+directory of RECORDS in the directory of RUNS_DIR, and the worktree of
+each task lies beside it as t-REF. So the task branches, the task
+worktrees, and the kept branches live in the work clone, and every run
+of the host shares them. A sandboxed command can write there. It cannot
+write the worktree records of the main checkout of the session, and it
+cannot write any file of another repository. Each command that reads
+the branches of a repository first sets the base branch of its work
+clone to the base branch of its main checkout. It also sets the URL of
+the origin remote of the work clone to the URL of the origin remote of
+the main checkout. A landing that commits fetches the task branch from
+the work clone into the main checkout, and the commit runs there.
+
 A run ends when no task is pending, inflight, approved, or proposed.
 Each run takes a directory of its own. When the directory of init --run
 holds the state.json or the tasks directory of an earlier run, the new
@@ -235,9 +249,9 @@ branch. Then the landing renames the task branch to TYPE/SLUG, removes
 the worktree, and sets the task to proposed. TYPE is the Conventional
 Commits type of the subject of msg.txt, or feat for a subject without
 such a type. SLUG holds the words of the rest of the subject. The
-landing prints the result PR with the branch and the base branch. The
-script contacts no remote, so the caller pushes the branch and opens the
-pull request. The opened command then records the push and the address
+landing prints the result PR with the branch, the base branch, and the
+work clone as path. The script does not contact a remote, so the caller
+pushes the branch from that work clone and opens the pull request. The opened command then records the push and the address
 of the pull request. A landing after a relaunch can add commits to the
 branch of a pull request that the task records, so the caller runs the
 opened command again after the push. Until then, the status command
@@ -306,8 +320,8 @@ The repos field of a triage row maps the name of each other repository
 that the task changes to the files that the task edits there. The
 scheduler locks those files in that repository, and the shared globs
 match them as they match the files of the repository of the run. The
-start of such a task gives it a worktree in each of those repositories,
-at .claude/worktrees/t-REF of the main checkout, on the branch task/REF.
+start of such a task gives it a worktree in the work clone of each of
+those repositories, on the branch task/REF.
 The Workflow input names each of them in the repos field of the task.
 The message of each other repository goes to msg-NAME.txt in the task
 directory, beside the msg.txt of the repository of the run. A landing
@@ -322,7 +336,7 @@ the check of each repository that it proposes. The worktree and the
 branch of the task stay in each repository in which no landing proposed
 the task, the repository of the run included, until the task lands. The
 landing prints one REPO line per other repository that it proposes,
-with the branch, the base branch, and the main checkout. Its RESULT line
+with the branch, the base branch, and the work clone. Its RESULT line
 names the branch of the repository of the run only when it proposed the
 task there. The ACTION line of a failure in another repository opens
 with the name of that repository, the worktree of the task there, and
@@ -866,6 +880,9 @@ AGAIN = "Repair the cause of the error, and run the git command again."
 RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
 # The directory in RUNS_DIR that holds the records of this skill.
 RECORDS = "aven-ultraclose"
+# The directory in RECORDS that holds the work clone of each repository,
+# as work_dir() names it.
+WORK = "work"
 # The environment variable in which Claude Code names the session of each
 # command that it runs.
 SESSION = "CLAUDE_CODE_SESSION_ID"
@@ -1011,12 +1028,10 @@ def main_checkout():
     return p.stdout.splitlines()[0].split(" ", 1)[1]
 
 
-def record_file(repo):
-    """The file in which this host records the run of a repository.
+def runs_top():
+    """The directory that RUNS_DIR names.
 
-    The name of the file holds the name of the main checkout and a hash
-    of its path, so each repository has a file of its own. The command
-    ends when RUNS_DIR does not name a directory.
+    The command ends when RUNS_DIR does not name a directory.
     """
     top = os.environ.get(RUNS_DIR, "")
     if not top:
@@ -1025,8 +1040,101 @@ def record_file(repo):
             f" find the run of this repository. Set {RUNS_DIR} to the directory"
             " in which this host records its runs"
         )
+    return top
+
+
+def repo_key(repo):
+    """The name of a main checkout and a hash of its path.
+
+    Each repository of the host has a key of its own.
+    """
     digest = hashlib.sha256(repo.encode()).hexdigest()[:16]
-    return Path(top, RECORDS, f"{Path(repo).name}-{digest}.json")
+    return f"{Path(repo).name}-{digest}"
+
+
+def record_file(repo):
+    """The file in which this host records the run of a repository.
+
+    The name of the file is the key of the repository, as repo_key()
+    gives it. The command ends when RUNS_DIR does not name a directory.
+    """
+    return Path(runs_top(), RECORDS, f"{repo_key(repo)}.json")
+
+
+def work_dir(main):
+    """The directory of the work clone of a repository, whose main checkout is main.
+
+    The directory holds the bare clone as repo.git and the worktree of
+    each task as t-REF. Every run of the host uses the same directory for
+    a repository, so a run resumes the branches and the worktrees that an
+    earlier run left.
+    """
+    return Path(runs_top(), RECORDS, WORK, repo_key(main))
+
+
+# The work clones that this command has synced, by the path of the clone
+# and the name of the base branch.
+SYNCED = set()
+
+
+def clone(main, base):
+    """The work clone of a repository, created and synced with its main checkout.
+
+    The tasks of a run work in a bare clone of each repository, outside
+    the main checkout. A sandboxed command cannot write the worktree
+    records of the main checkout of the session. It cannot write any file
+    of another repository either. It can write the directory of RUNS_DIR,
+    where the clone lies. So the task worktrees, the task branches, and
+    the kept branches live in the clone. The main checkout gives only the
+    base branch.
+
+    The function creates the clone when it does not exist. It sets the
+    branch BASE of the clone to the branch BASE of the main checkout. So
+    a task starts from the base branch that the user sees. It sets the
+    URL of the origin remote of the clone to the URL that the main
+    checkout stores for its origin remote. So a push from the clone
+    reaches the remote of the repository. The function syncs each clone
+    and base branch once per command. Return the path of the
+    clone.
+    """
+    path = work_dir(main) / "repo.git"
+    if (str(path), base) in SYNCED:
+        return str(path)
+    # A main checkout that is gone, or that lacks the base branch, gives
+    # the clone nothing to sync. The function then returns the path of
+    # the clone as it is, and the git commands that read the clone find
+    # what an earlier sync left there.
+    if not Path(main).is_dir() or not branch_exists(main, base):
+        return str(path)
+    if not (path / "HEAD").exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # git clones into a directory of its own, and a rename then puts
+        # the clone at its path. So a command that stops during the clone
+        # does not leave a part of a clone at the path.
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        sh(
+            "git", "clone", "-q", "--bare", "--no-tags", "--single-branch",
+            "--branch", base, main, str(tmp), cwd=path.parent,
+        )
+        try:
+            tmp.rename(path)
+        except OSError:
+            # Another command created the clone during this one.
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not (path / "HEAD").exists():
+                raise
+    url = sh("git", "config", "--get", "remote.origin.url", cwd=main, check=False)
+    if url.returncode:
+        sh("git", "remote", "remove", "origin", cwd=path, check=False)
+    elif sh("git", "remote", "set-url", "origin", url.stdout.strip(), cwd=path, check=False).returncode:
+        sh("git", "remote", "add", "origin", url.stdout.strip(), cwd=path)
+    sh(
+        "git", "fetch", "-q", "--no-tags", "--no-write-fetch-head", main,
+        f"+refs/heads/{base}:refs/heads/{base}", cwd=path,
+    )
+    SYNCED.add((str(path), base))
+    return str(path)
 
 
 def record_text(repo, run):
@@ -1362,7 +1470,12 @@ def state(run):
 
 
 def worktree(cfg, ref):
-    return f"{cfg['worktrees']}/t-{ref}"
+    """The worktree of a task in the repository of the run.
+
+    The worktree lies in the work directory of the repository, as
+    work_dir() names it.
+    """
+    return other_worktree(cfg["repo"], ref)
 
 
 def task_branch(ref):
@@ -1390,8 +1503,8 @@ def other_repos(cfg):
 
 
 def other_worktree(path, ref):
-    """The worktree of a task in another repository, whose main checkout is path."""
-    return f"{path}/.claude/worktrees/t-{ref}"
+    """The worktree of a task in a repository whose main checkout is path."""
+    return f"{work_dir(path)}/t-{ref}"
 
 
 def message_name(name):
@@ -1413,9 +1526,11 @@ def task_repos(cfg, t, ref):
     branch holds the change.
 
     Each entry holds the name of the repository, which is empty for the
-    repository of the run, and its main checkout as repo. It also holds
-    the base branch, the worktree of the task, the branch of the task,
-    the file of the task directory that holds the message, and the check
+    repository of the run, its work clone as repo, and its main checkout
+    as main. The function creates and syncs the clone, as clone() says.
+    The entry also holds the base branch, the worktree of the task, and
+    the branch of the task. Its msg value names the file of the task
+    directory that holds the message, and its check value holds the check
     of that repository. The pr value holds the pull request that the task
     records there, or an empty text. The proposed value says whether a
     landing proposed the task there, which renames the branch. The record
@@ -1427,7 +1542,8 @@ def task_repos(cfg, t, ref):
     found = [
         {
             "name": "",
-            "repo": cfg["repo"],
+            "repo": clone(cfg["repo"], cfg["base"]),
+            "main": cfg["repo"],
             "base": cfg["base"],
             "wt": worktree(cfg, ref),
             "branch": branch(t, ref),
@@ -1450,7 +1566,8 @@ def task_repos(cfg, t, ref):
         found.append(
             {
                 "name": name,
-                "repo": held[name]["path"],
+                "repo": clone(held[name]["path"], held[name]["base"]),
+                "main": held[name]["path"],
                 "base": held[name]["base"],
                 "wt": other_worktree(held[name]["path"], ref),
                 "branch": entry.get("branch") or task_branch(ref),
@@ -1548,7 +1665,13 @@ def target_text(cfg):
 
 
 def branch_exists(repo, name):
-    """Whether the repository has a local branch with the given name."""
+    """Whether the repository has a local branch with the given name.
+
+    A repository that does not exist has no branch, such as a work clone
+    that no command has created yet.
+    """
+    if not Path(repo).is_dir():
+        return False
     head = f"refs/heads/{name}"
     found = sh("git", "rev-parse", "-q", "--verify", head, cwd=repo, check=False)
     return not found.returncode
@@ -1804,7 +1927,7 @@ def workflow_args(st, run, ref, resume=None):
         task["repos"] = [
             {
                 "name": p["name"],
-                "repo": p["repo"],
+                "repo": p["main"],
                 "base": p["base"],
                 "wt": p["wt"],
                 "branch": p["branch"],
@@ -2238,60 +2361,6 @@ def take_over(repo, old, run, new, rejected, fresh):
     return stay, waited, added
 
 
-def ignore_worktrees(repo, command="init"):
-    """Make git ignore the task worktrees of a repository.
-
-    The command names the command of this script that runs the
-    function, for its error.
-
-    The worktrees sit inside the main checkout. Without the exclude
-    entry, git lists them as files that it does not track, and the main
-    checkout then never counts as clean.
-
-    When no ignore rule covers the worktrees, the function adds the
-    entry to the info/exclude file of the git directory. It creates the
-    info directory first when the repository has none. git init copies
-    that directory from its template directory, and a template directory
-    can hold no info directory.
-
-    The entry is a line of its own. When the last line of the exclude
-    file does not end with a newline, the function writes a newline
-    before the entry. Without that newline, git reads the entry as the
-    end of the pattern of the last line. The joined pattern matches
-    neither the worktrees nor the paths that the last line covers.
-
-    When the function cannot write the entry, it ends the command with
-    an error that names the exclude file.
-    """
-    ignored = sh(
-        "git", "check-ignore", "-q", ".claude/worktrees/x", cwd=repo, check=False
-    )
-    if ignored.returncode:
-        common = out(
-            "git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=repo
-        )
-        exclude = Path(common, "info", "exclude")
-        try:
-            exclude.parent.mkdir(exist_ok=True)
-            # Binary mode reads the last byte of an exclude file in any
-            # encoding. Append mode sends each write to the end of the
-            # file, wherever the read stops.
-            with open(exclude, "ab+") as f:
-                entry = b".claude/worktrees/\n"
-                if f.seek(0, os.SEEK_END):
-                    f.seek(-1, os.SEEK_END)
-                    if f.read(1) != b"\n":
-                        entry = b"\n" + entry
-                f.write(entry)
-        except OSError as e:
-            die(
-                f"{command} cannot add the line .claude/worktrees/ to {exclude}:"
-                f" {e}. Without that line, git lists each task worktree as an"
-                " untracked file of the main checkout. Remove the cause and run"
-                f" {command} again"
-            )
-
-
 def upstream_of(repo, name):
     """The remote branch that a local branch follows, or None.
 
@@ -2371,9 +2440,7 @@ def add_repos(cfg, tasks, a, command):
     the command ends when that branch holds a commit that its upstream
     branch lacks, because the pull request then carries that commit. For
     a base branch that follows no remote branch, the function adds a text
-    to the unchecked list that it returns. The function also makes git of
-    each repository that it adds ignore the task worktrees, as
-    ignore_worktrees() says.
+    to the unchecked list that it returns.
 
     Return the repositories by name, and the unchecked texts.
     """
@@ -2436,7 +2503,6 @@ def add_repos(cfg, tasks, a, command):
                 f" {name} carries the commits of the local branch {base} that the"
                 " remote lacks"
             )
-        ignore_worktrees(path, command)
         check = repos.get(name, {}).get("check", "")
         repos[name] = {"path": path, "base": base, "check": check}
     for name, check in a.repo_check:
@@ -2470,10 +2536,6 @@ def cmd_init(a):
         )
     filters = queue_filters({}, a)
     check_labels(repo, a)
-    # A landing counts each task worktree as a change of the main checkout
-    # unless git ignores the worktrees. So git ignores them before init
-    # reads the changes of the main checkout.
-    ignore_worktrees(repo)
     base, pr = base_of(a.target)
     # What init prints about a check that it did not run.
     unchecked = ""
@@ -2591,7 +2653,6 @@ def cmd_init(a):
         "target": a.target,
         "base": base,
         "repos": repos,
-        "worktrees": f"{repo}/.claude/worktrees",
         "limit": a.limit,
         "rounds": a.rounds,
         "models": role_models({}, a.model),
@@ -2913,7 +2974,9 @@ def repos_rows_refusal(st, rows):
             entry = t["repos"][name]
             path = held.get(name, {}).get("path")
             name_of = entry.get("branch") or task_branch(ref)
-            if path and Path(path).is_dir() and branch_exists(path, name_of):
+            # The branch lives in the work clone of the repository.
+            work = path and clone(path, held[name]["base"])
+            if work and branch_exists(work, name_of):
                 found.append(
                     f"{ref}: the task has the branch {name_of} in {path}, so the row"
                     f" keeps the repository {name}"
@@ -3086,23 +3149,24 @@ def left_branches(repo, st, refs):
     task changes. The repos field of an entry records each branch of
     such a pull request that has not merged, with the main checkout and
     the base branch of its repository, because the new run might not
-    hold that repository.
+    hold that repository. Each branch lives in the work clone of its
+    repository, as clone() says.
 
     Return the record, by ref, and the refs that the record adds for the
     tasks of the state st.
     """
 
-    def exists(path, name):
-        return Path(path).is_dir() and branch_exists(path, name)
+    def exists(path, base, name):
+        return Path(path).is_dir() and branch_exists(clone(path, base), name)
 
     def kept(entry):
         found = {}
-        if "branch" in entry and branch_exists(repo, entry["branch"]):
+        if "branch" in entry and exists(repo, st["config"]["base"], entry["branch"]):
             found = {key: entry[key] for key in ("branch", "pr") if key in entry}
         others = {
             name: other
             for name, other in entry.get("repos", {}).items()
-            if exists(other["path"], other["branch"])
+            if exists(other["path"], other["base"], other["branch"])
         }
         if others:
             found["repos"] = others
@@ -3145,8 +3209,8 @@ def leftovers(st, run, refs):
 
     The function also looks in each other repository that the task
     changes, and in each other repository where left_branches() records a
-    branch of the task. The text of such a repository names its main
-    checkout.
+    branch of the task. The text of such a repository names its work
+    clone, which holds the branches and the worktree of the task.
     """
     def ahead(place, name):
         base = place["base"]
@@ -3193,8 +3257,9 @@ def leftover_places(st, ref):
     entry stands for another repository that the triage row of the task
     names and that the run holds, or where left_branches() records a
     branch of the task. Each entry holds the name of the repository,
-    which is empty for the repository of the run, its main checkout as
-    repo, its base branch, and the worktree of the task there. The
+    which is empty for the repository of the run, its work clone as
+    repo, its main checkout as main, its base branch, and the worktree of
+    the task there. The
     proposal value holds the record of left_branches() for the branch of
     a pull request there that still exists, or None. The function leaves
     out a repository whose main checkout is gone.
@@ -3206,10 +3271,11 @@ def leftover_places(st, ref):
     places = [
         {
             "name": "",
-            "repo": cfg["repo"],
+            "repo": (own_clone := clone(cfg["repo"], cfg["base"])),
+            "main": cfg["repo"],
             "base": cfg["base"],
             "wt": worktree(cfg, ref),
-            "proposal": own if own and branch_exists(cfg["repo"], own["branch"]) else None,
+            "proposal": own if own and branch_exists(own_clone, own["branch"]) else None,
         }
     ]
     held = other_repos(cfg)
@@ -3223,12 +3289,14 @@ def leftover_places(st, ref):
         )
         if not Path(path).is_dir():
             continue
-        if other and not branch_exists(path, other["branch"]):
+        work = clone(path, base)
+        if other and not branch_exists(work, other["branch"]):
             other = None
         places.append(
             {
                 "name": name,
-                "repo": path,
+                "repo": work,
+                "main": path,
                 "base": base,
                 "wt": other_worktree(path, ref),
                 "proposal": other,
@@ -3382,7 +3450,7 @@ def cmd_leftover(a):
                 if closing
                 else f"A new attempt starts on a new branch from {place['base']}."
             )
-            where = f" of the repository {place['repo']}" if place["name"] else ""
+            where = f" of the clone {place['repo']}" if place["name"] else ""
             aven_note(
                 repo,
                 ref,
@@ -3396,9 +3464,10 @@ def cmd_leftover(a):
             count = ("git", "rev-list", "--count", f"{place['base']}..{commit}")
             return int(out(*count, cwd=place["repo"]))
 
-        # In a directory that is no worktree, git acts on the main
-        # checkout that holds the directory. The check comes before the
-        # aven command, so the refusal leaves the aven task as it is.
+        # In a directory that is not a worktree, git acts on the
+        # repository that holds the directory, if any. The check comes
+        # before the aven command, so the refusal leaves the aven task as
+        # it is.
         for place in places:
             wt = place["wt"]
             if Path(wt).exists():
@@ -3527,7 +3596,13 @@ def start(st, run, ref):
 
 
 def fill_slots(run):
-    """Start one task per free slot, and print the list of their Workflow inputs."""
+    """Start one task per free slot, and print the list of their Workflow inputs.
+
+    A landing with --next commits on the base branch of the main checkout
+    before it calls this function. So the function syncs each work clone
+    again, and each task starts from the base branch with that commit.
+    """
+    SYNCED.clear()
     with state(run) as st:
         # A pending task that waits for another task starts in a later
         # call. The command reports its leftover work in the first call,
@@ -3631,14 +3706,14 @@ def cmd_set(a):
         if a.state == "noted" and mine:
             # The branch of a noted task stays, and a later attempt reads
             # the note in its task file.
-            if branch_exists(repo, name):
+            if branch_exists(places[0]["repo"], name):
                 note += f"\n\nThe branch {name} holds the work of this attempt."
                 if url:
                     note += f" The pull request of that branch is {url}."
             for p in places[1:]:
                 if branch_exists(p["repo"], p["branch"]):
                     note += (
-                        f"\n\nIn the repository {p['repo']}, the branch"
+                        f"\n\nIn the work clone {p['repo']} of {p['main']}, the branch"
                         f" {p['branch']} holds the work of this attempt."
                     )
                     if p["pr"]:
@@ -3710,9 +3785,9 @@ def clear_work(p, task_state, mine):
 def default_disk_paths(repo):
     """The disk paths that a run starts with.
 
-    The worktrees fill the file system of the repository. Most build
-    caches fill the home directory of the user, which another file system
-    can hold.
+    Most build caches fill the home directory of the user, which another
+    file system can hold. The disks() function also watches the file
+    system of the work clones.
     """
     home = os.path.expanduser("~")
     return list(dict.fromkeys([repo, home])) if os.path.isdir(home) else [repo]
@@ -3755,10 +3830,9 @@ def disks(cfg):
     # Each disk path with its device and its usage, or with no device and
     # the cause that kept the command from measuring it.
     measured = []
-    # The worktrees of the tasks in another repository fill the file
-    # system of that repository, so the run watches it too.
-    others = [entry["path"] for entry in other_repos(cfg).values()]
-    for path in dict.fromkeys(disk_paths(cfg) + others):
+    # The worktrees of the tasks fill the file system of the work clones,
+    # which lie in the directory of RUNS_DIR, so the run watches it too.
+    for path in dict.fromkeys(disk_paths(cfg) + [runs_top()]):
         try:
             measured.append((path, os.stat(path).st_dev, shutil.disk_usage(path)))
         except OSError as e:
@@ -4099,14 +4173,14 @@ def environment_failure(log):
 # command name, such as the main checkout that the command runs in, stays
 # unquoted. Every landing knows these facts:
 #
-# - ref, base, branch, wt, repo: the task, the base branch, the task
-#   branch, the worktree, and the main checkout. These facts name the
-#   repository of the run, unless the landing fails in another repository
-#   of the task. They then name that repository.
+# - ref, base, branch, wt, repo, git: the task, the base branch, the task
+#   branch, the worktree, the main checkout, and the work clone. These
+#   facts name the repository of the run, unless the landing fails in
+#   another repository of the task. They then name that repository.
 # - others: one entry per other repository in which a landing with the
 #   result PR proposed the task, and an empty list for every other
-#   landing. Each entry holds the name of the repository and its main
-#   checkout as path. It also holds the base branch, the worktree as wt,
+#   landing. Each entry holds the name of the repository and its work
+#   clone as path. It also holds the base branch, the worktree as wt,
 #   the branch of the pull request as head, and the recorded pull request
 #   as url. Its unremoved value says what the removal of its worktree
 #   left.
@@ -4165,7 +4239,7 @@ def unremoved_repair(c, unremoved, wt, repo, head, merged):
         text = (
             f"git did not remove the worktree {wt}. Repair the cause that the"
             f" error of git names, and run git worktree remove --force {path} again"
-            f" in the main checkout {repo}. When git then answers that {wt} is"
+            f" in the clone {repo}. When git then answers that {wt} is"
             f" not a working tree, delete the directory with rm -rf {path}. "
         )
         if c["code"] == "PR":
@@ -4207,12 +4281,12 @@ def repairs(c):
       it to done.
     - others: the unremoved value of each other repository, in its entry.
     """
-    ref, repo, br = c["ref"], c["repo"], c["branch"]
+    ref, br = c["ref"], c["branch"]
     merged = f"ultraclose.py merged {ref}"
     # The branch of a repository in which the landing proposed nothing
     # keeps its name.
     head = c["head"] or br
-    text = unremoved_repair(c, c["unremoved"], c["wt"], repo, head, merged)
+    text = unremoved_repair(c, c["unremoved"], c["wt"], c["git"], head, merged)
     if c["undeleted"]:
         # git keeps the branch that a worktree has checked out, and the
         # worktree of the task has the task branch checked out.
@@ -4223,7 +4297,7 @@ def repairs(c):
         )
         text += (
             f"git did not delete the branch {br}. {first}, and then run git"
-            f" branch -q -D {shlex.quote(br)} in the main checkout {repo}. "
+            f" branch -q -D {shlex.quote(br)} in the clone {c['git']}. "
         )
     if c["open"]:
         text += (
@@ -4302,8 +4376,8 @@ def others_steps(c):
         else f" The task holds no change in {c['repo']}, so the RESULT line names no branch."
     )
     return (
-        "Then push the branch of each REPO line in the main checkout that its"
-        " path names, and open its pull request against its base branch, as the"
+        "Then push the branch of each REPO line from the clone that its path"
+        " names, and open its pull request against its base branch, as the"
         f" Pull requests section of SKILL.md says.{own}{dropped_steps(c)}{read}"
     )
 
@@ -4458,7 +4532,7 @@ def no_worktree_action(c):
     lost = (
         "The worktree of the task went missing after its review, and the run"
         f" records no commit of the task on {base}. Run git worktree prune in"
-        f" the main checkout {c['repo']}."
+        f" the clone {c['git']}."
     )
     if c["has_branch"]:
         add = shlex.join(("git", "worktree", "add", c["wt"], c["branch"]))
@@ -4786,6 +4860,7 @@ def cmd_land(a):
         "base": base,
         "wt": wt,
         "repo": repo,
+        "git": "",
         "msg": msg,
         "next": a.next,
         "head": "",
@@ -4806,7 +4881,8 @@ def cmd_land(a):
             "base": p["base"],
             "branch": p["branch"],
             "wt": p["wt"],
-            "repo": p["repo"],
+            "repo": p["main"],
+            "git": p["repo"],
             "msg": run / "tasks" / ref / p["msg"],
         }
 
@@ -4875,7 +4951,7 @@ def cmd_land(a):
         if c["name"] and code not in PASSED:
             text = (
                 f"The landing failed in the repository {c['name']}, in the worktree"
-                f" {c['wt']} of the main checkout {c['repo']}, on the branch"
+                f" {c['wt']} of the clone {c['git']}, on the branch"
                 f" {c['branch']}. {text}"
             )
         print(f"ACTION {text}")
@@ -4976,7 +5052,7 @@ def cmd_land(a):
                 else None
             ),
             owners=(
-                [(q["repo"], q["base"]) for q in places if q["own"]]
+                [(q["main"], q["base"]) for q in places if q["own"]]
                 if several
                 else None
             ),
@@ -5213,7 +5289,11 @@ def cmd_land(a):
         )
         if own:
             opened = f" pr={own['url']}" if own["url"] else ""
-            print(f"RESULT {ref} PR head={own['head']} base={base}{opened}", flush=True)
+            print(
+                f"RESULT {ref} PR head={own['head']} base={base}"
+                f" path={own['repo']}{opened}",
+                flush=True,
+            )
         else:
             print(f"RESULT {ref} PR", flush=True)
         return not any(unremoved.values())
@@ -5236,6 +5316,9 @@ def cmd_land(a):
         prints it, and the task lands.
         """
         head = out("git", "rev-parse", "HEAD", cwd=repo)
+        # The ref of the main checkout that holds the commits of the task
+        # branch during the squash.
+        landing_ref = f"refs/ultraclose/{br}"
 
         def rollback():
             """Restore the main checkout to the commit before the squash.
@@ -5301,8 +5384,14 @@ def cmd_land(a):
                 die(error)
             return p
 
+        # The task branch lives in the work clone. The main checkout gets
+        # its commits under a ref of its own, which the squash reads.
+        git_step(
+            "git", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+            places[0]["repo"], f"+refs/heads/{br}:{landing_ref}",
+        )
         rc, log = unlocked(
-            lambda: logged("squash", "git", "merge", "--squash", br, cwd=repo),
+            lambda: logged("squash", "git", "merge", "--squash", landing_ref, cwd=repo),
             lambda r: log_lock(*r),
         )
         if lock := log_lock(rc, log):
@@ -5390,12 +5479,15 @@ def cmd_land(a):
         delete = ("git", "branch", "-q", "-D", br)
         edit = ("aven", "edit", ref, "--status", "done")
         landed = "The task landed"
+        sh("git", "update-ref", "-d", landing_ref, cwd=repo, check=False)
         # What the failed commands left, as the actions of OK and
         # POSTDIRTY read it.
         left = {
             "unremoved": remove_worktree(landed, places[0]),
             "undeleted": not passed(
-                *delete, left=lambda: f"{landed}, but its branch still exists. {AGAIN}"
+                *delete,
+                left=lambda: f"{landed}, but its branch still exists. {AGAIN}",
+                cwd=places[0]["repo"],
             ),
             "open": not passed(
                 *edit,
@@ -5446,7 +5538,7 @@ def cmd_land(a):
             # The other repositories whose pull request of the task merged.
             # task_repos() leaves them out.
             merged = sorted(n for n, e in t.get("repos", {}).items() if e.get("merged"))
-        facts.update(branch=br, merged=merged)
+        facts.update(branch=br, merged=merged, git=places[0]["repo"])
         if not pr:
             if out("git", "branch", "--show-current", cwd=repo) != base:
                 fail("NOTBASE", f"the main checkout is not on {base}")
@@ -5608,7 +5700,9 @@ def cmd_land(a):
             # fails the landing before the check.
             head = p["record"].get("branch")
             if not head:
-                taken = known_branches(path)
+                # The clone holds the local branches of the task, and the
+                # main checkout holds the remote branches that it fetched.
+                taken = known_branches(path) | known_branches(p["main"])
                 text = (run / "tasks" / ref / p["msg"]).read_text()
                 head = pr_branch(text, taken)
                 if held := above(head, taken):
@@ -5795,7 +5889,7 @@ def cmd_merged(a):
         if not a.repo and waiting:
             names = " ".join(q["name"] for q in waiting)
             die(
-                f"the pull request of {a.ref} in {path} merges after the pull"
+                f"the pull request of {a.ref} in {p['main']} merges after the pull"
                 f" requests of {a.ref} in the other repositories, because its"
                 " change can depend on theirs, such as with a pin to a commit. The"
                 f" run records no merge in {names} yet. Record the merge of each of"
@@ -5811,7 +5905,7 @@ def cmd_merged(a):
                 f" into each commit that {base} gained after the fork of {name}."
                 " The command changed nothing. Bring the merged pull request"
                 f" into {base} first, such as with a pull while the main"
-                f" checkout {path} has {base} checked out. Pass --force when the"
+                f" checkout {p['main']} has {base} checked out. Pass --force when the"
                 f" pull request merged with commits that {name} lacks"
             )
         # The base branch of another repository holds the merge here. The
@@ -5850,16 +5944,16 @@ def cmd_merged(a):
                 # worktree of the task, which then keeps the branch. A
                 # directory that git no longer lists as a worktree keeps no
                 # branch, and neither does a worktree on another branch.
-                # git acts on the worktrees of the checkout that it runs in,
-                # so the hint names the main checkout of the repository. The
-                # command of the hint quotes the worktree for a shell.
+                # git acts on the worktrees of the repository that it runs
+                # in, so the hint names the work clone of the repository.
+                # The command of the hint quotes the worktree for a shell.
                 listed = listed_worktrees(path) or {}
                 if listed.get(os.path.realpath(wt)) == name:
                     remove = shlex.join(("git", "worktree", "remove", "--force", wt))
                     hint = (
                         f"The landing that proposed {a.ref} did not remove its"
                         f" worktree {wt}, which keeps the branch. Remove the"
-                        f" worktree with {remove} in the main checkout {path},"
+                        f" worktree with {remove} in the clone {path},"
                         " and repair the cause that git names when it fails."
                         " Then run the command again"
                     )
@@ -5922,8 +6016,8 @@ def cmd_merged(a):
     # The user can merge the pull request of the repository of the run
     # early, and a fix can revert the change there. The base branch then
     # holds the change of the branch, and merged lands the task.
-    own, url = rest[0]["branch"], rest[0]["pr"]
-    if branch_exists(repo, own) and holds(repo, cfg["base"], own):
+    own, url, work = rest[0]["branch"], rest[0]["pr"], rest[0]["repo"]
+    if branch_exists(work, own) and holds(work, cfg["base"], own):
         named = f" {url}" if url else ""
         print(
             f"{cfg['base']} holds the change of the branch {own} of {a.ref} in"

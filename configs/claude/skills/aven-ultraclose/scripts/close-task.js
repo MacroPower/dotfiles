@@ -80,7 +80,7 @@ const MESSAGES = SEVERAL ? `${MSG}${OTHERS.map(o => `, ${o.msg}`).join('')}` : M
 const OTHER_DIFFS = OTHERS.map(o => `, \`cd ${o.wt} && git diff ${o.base}...HEAD\``).join('')
 const othersRule = SEVERAL ? `
 - The task also changes other repositories, and it has a worktree in each of them:${OTHERS.map(o => `
-  - ${o.wt}, on branch ${o.branch}, which was cut from ${o.base} of the main checkout ${o.repo}.`).join('')}
+  - ${o.wt}, on branch ${o.branch}, which was cut from ${o.base} of ${o.repo}.`).join('')}
   Each rule about the worktree ${T.wt} holds for these worktrees too, and the base branch of a repository takes the place of ${base} in its worktree. Work only in the worktrees of the task, use absolute paths under them, and start every shell command that acts on one of them with a \`cd\` to that worktree. Never change files or git state in the main checkout of any of these repositories. The task is one change across the worktrees, so implement, test, and commit it in each worktree that it touches. rules.md gives the rules of each repository.` : ''
 
 // One task that the orchestrator files.
