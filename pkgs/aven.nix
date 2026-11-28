@@ -290,6 +290,13 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # hook matches. A release that rewords the rule fails the test until you
   # update the match of the hook.
   #
+  # The hook prints the Local Conventions section of `prime` only when the
+  # output holds the `## Open Issues` heading. For a project with no open
+  # tasks, `prime` must print that heading and a `Project:` line with the
+  # key of the project under Local Conventions. A release that drops
+  # either one for such a project fails the test until you update the
+  # hook.
+  #
   # The track-issue skill finds the epic of a task with `list --epics`.
   # `list --epics --open` must leave out a done epic, and `list --epics`
   # must print it. After `epic add`, `epic list` must print the child.
@@ -306,6 +313,11 @@ stdenvNoCC.mkDerivation (finalAttrs: {
           echo "$1" >&2
           exit 1
         }
+        primed=$(aven prime)
+        [[ $primed == *'## Open Issues'* ]] ||
+          fail '`prime` does not print the Open Issues heading for a project with no open tasks'
+        sed -n '/^## Local Conventions/,$p' <<<"$primed" | grep -qx 'Project: alpha' ||
+          fail '`prime` does not print the Project line under Local Conventions for a project with no open tasks'
         read -r _ task _ <<<"$(aven add 'plain task')"
         grep -q '^Use sentence case for task titles: ' <<<"$(aven prime)" ||
           fail '`prime` does not print the rule for task titles that the claude-aven-prime hook replaces'

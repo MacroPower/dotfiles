@@ -1142,11 +1142,18 @@ let
   # It prints nothing outside a tracked project, and a failing `aven` never
   # blocks startup.
   #
+  # The hook prints the Local Conventions section of `aven prime` and every
+  # section after it. That section opens with the `Project:` line, which
+  # names the key that `aven --project` takes. aven prints the section for
+  # a project with no open tasks too, so the hook prints it for every
+  # tracked project.
+  #
   # aven prints one fixed rule for task titles under Local Conventions:
   # sentence case. The hook replaces that line with the conventions of
   # this config, which the track-issue skill states in full. The
   # task-conventions test of pkgs/aven.nix fails when a release rewords
-  # that line.
+  # that line, or when `prime` leaves out the `Open Issues` heading or the
+  # `Project:` line for a project with no open tasks.
   avenPrime = pkgs.writeShellApplication {
     name = "claude-aven-prime";
     runtimeInputs = [
@@ -1161,9 +1168,6 @@ let
       esac
       echo "aven tracks tasks for this project. Load the \`aven\` skill before running \`aven\` commands."
       echo "When you notice a bug outside the current task, or the user defers one, file it with the \`track-issue\` skill instead of fixing it or dropping it."
-      case $out in
-      *"Summary: total=0 "*) exit 0 ;;
-      esac
       echo
       # The backticks of the conventions are Markdown, not commands.
       # shellcheck disable=SC2016

@@ -50,8 +50,10 @@ echo "aven updated to $latestVersion"
 # aven-ultraclose and aven-ultrareview skills say that the value is the
 # key of a project, not that prefix. They also fail when `aven prime`
 # rewords the rule for task titles that the claude-aven-prime hook of
-# home/claude.nix replaces, or when `list --epics` or `epic add` changes
-# the output that the track-issue skill reads.
+# home/claude.nix replaces. For a project with no open tasks, they fail
+# when `prime` leaves out the Open Issues heading or the `Project:`
+# line. They also fail when `list --epics` or `epic add` changes the
+# output that the track-issue skill reads.
 echo "  building tests..."
 # shellcheck disable=SC2016 # Nix, not the shell, expands the expression.
 (cd "$DIRNAME/.." && nix build --no-link --impure --expr '((builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.callPackage ./pkgs/aven.nix { }).tests')
