@@ -985,6 +985,17 @@ class AskTest(Case):
         answers = self.state()["tasks"]["APP-0001"]["answers"]
         self.assertIn("APP-0002", answers[0]["answer"])
 
+    def test_an_issue_sent_to_a_task_of_the_run_reaches_its_next_reviser(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0002", "approved")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("answer", "A1", "Create and review")
+        self.cmd("add", "APP-0002", "--issue", "A1")
+        self.assertEqual(self.states()["APP-0002"], "pending")
+        (answer,) = self.state()["tasks"]["APP-0002"]["answers"]
+        self.assertIn(ISSUE["title"], answer["question"])
+        self.assertIn("## Observed", answer["question"])
+
     def test_skip_records_the_issue_in_a_note(self):
         self.started("APP-0001")
         self.result("APP-0001", "approved", issues=[ISSUE])

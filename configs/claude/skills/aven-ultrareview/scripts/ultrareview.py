@@ -1086,6 +1086,7 @@ def cmd_add(a):
             if not is_open(full):
                 die(f"{task['ref']} is {task['status']}, so the run does not review it")
             found[task["ref"]] = task
+        known = {ref for ref in found if ref in st["tasks"]}
         for ref, task in found.items():
             t = st["tasks"].get(ref)
             if t is None:
@@ -1116,6 +1117,19 @@ def cmd_add(a):
                 )
                 if origin["state"] in SETTLED:
                     origin["state"] = "pending"
+            if new_ref in known:
+                # The user sent the issue to a task that the run already
+                # holds, so no new task carries its description. The next
+                # reviser of that task gets the issue as an answer.
+                st["tasks"][new_ref]["answers"].append(
+                    {
+                        "question": f'The review of {ask["ref"]} found the issue'
+                        f' "{ask["data"]["title"]}":\n\n{ask["data"]["description"]}',
+                        "answer": "The user sent this issue to this task. Make sure"
+                        " the task covers it, and drop each point that the task"
+                        " already settles.",
+                    }
+                )
         print_action(st)
 
 

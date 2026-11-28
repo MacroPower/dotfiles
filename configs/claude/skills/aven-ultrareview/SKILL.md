@@ -261,6 +261,8 @@ of the issue and the file that holds its description. Take these steps:
 
 For a second change that a task holds, `add --issue` also sends the first
 task through the review again, and its agents remove the moved content.
+When you pass a task that the run already holds, `add --issue` gives its
+next reviser the description of the issue, because no new task carries it.
 
 The run does not end while an issue waits for its task, and `status`
 lists each such issue as `accepted`.
