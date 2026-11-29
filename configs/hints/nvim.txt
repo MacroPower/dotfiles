@@ -41,6 +41,7 @@ EDITING
   J          join lines
   C-a/C-x    inc/dec number
   Y          yank to end of line
+  M-h/j/k/l  move line/selection
   C-l        clear search highlight
 LSP
   K          hover

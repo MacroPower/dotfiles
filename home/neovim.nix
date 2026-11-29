@@ -79,6 +79,20 @@ in
           MiniIcons.mock_nvim_web_devicons()
           require("mini.notify").setup({})
           require("mini.surround").setup({})
+          require("mini.move").setup({})
+          -- mini.move yanks the moved text into register z. yanky records
+          -- yanks in its history and copies the history into the numbered
+          -- registers, so ignore TextYankPost while a move runs.
+          for _, name in ipairs({ "move_line", "move_selection" }) do
+            local move = MiniMove[name]
+            MiniMove[name] = function(...)
+              local saved = vim.o.eventignore
+              vim.opt.eventignore:append("TextYankPost")
+              local ok, err = pcall(move, ...)
+              vim.o.eventignore = saved
+              assert(ok, err)
+            end
+          end
           require("mini.indentscope").setup({
             symbol = "│",
             options = { try_as_border = true },
