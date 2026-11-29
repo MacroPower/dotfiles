@@ -1,10 +1,14 @@
-"""Tests for the context commands of the commit and commit-push-pr skills.
+"""Tests for the commands of the commit and commit-push-pr skills.
 
 Claude Code runs each !`command` of a skill before it loads the skill,
 and the load fails when one command exits nonzero. The tests run the
 commands of the Context section of each skill in temporary repositories
 that hold a staged change and an unstaged one. They also fail when a
-skill holds a command that they do not run. They do not cover the
+skill holds a command that they do not run.
+
+The tests also run the example command that creates a branch in
+commit-push-pr. They check that a Bash(prefix:*) rule of its
+allowed-tools list starts that command. They do not cover the
 permission check that Claude Code runs on each command.
 
 Run with: python3 test_commit_context.py. No dagger check runs them.
@@ -34,7 +38,15 @@ def context_commands(skill):
     return dict(re.findall(r"^- (.+?): !`([^`]+)`$", section, re.MULTILINE))
 
 
-class ContextCommandsTest(unittest.TestCase):
+def allowed_bash_prefixes(skill):
+    """Return the prefix of each Bash(prefix:*) rule that a skill allows."""
+    frontmatter = skill_text(skill).split("\n---\n", 1)[0]
+    return re.findall(r"^  - Bash\((.+):\*\)$", frontmatter, re.MULTILINE)
+
+
+class RepoTestCase(unittest.TestCase):
+    """Give each test an empty repository on the branch main."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -65,6 +77,8 @@ class ContextCommandsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, f"{command}: {result.stderr}")
         return result.stdout
 
+
+class ContextCommandsTest(RepoTestCase):
     def change_file(self):
         """Stage one line of a file, then add a line that stays unstaged."""
         path = self.repo / "file"
@@ -112,6 +126,20 @@ class ContextCommandsTest(unittest.TestCase):
                 self.assert_diffs(context)
                 log = context["Recent commits"].splitlines()
                 self.assertEqual([line.split(" ", 1)[1] for line in log], want)
+
+
+class BranchCommandTest(RepoTestCase):
+    def test_example_is_allowed_and_creates_the_branch(self):
+        text = skill_text("commit-push-pr")
+        example = re.search(r"such as `(git [^`]+ (\S+/\S+))`", text)
+        self.assertIsNotNone(example, "no example command creates a branch")
+        command, branch = example.groups()
+        prefixes = allowed_bash_prefixes("commit-push-pr")
+        allowed = any(command.startswith(f"{prefix} ") for prefix in prefixes)
+        self.assertTrue(allowed, f"{command} starts with none of {prefixes}")
+        self.run_command(command)
+        current = self.run_command("git branch --show-current")
+        self.assertEqual(current.strip(), branch)
 
 
 if __name__ == "__main__":

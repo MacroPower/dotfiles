@@ -3,7 +3,7 @@ name: commit-push-pr
 description: Commit, push, and open a PR
 disable-model-invocation: true
 allowed-tools:
-  - Bash(git checkout --branch:*)
+  - Bash(git checkout -b:*)
   - Bash(git add:*)
   - Bash(git status:*)
   - Bash(git hook list:*)
@@ -42,7 +42,7 @@ If the codebase follows conventional commits (visible in recent commits above), 
 
 Based on the above changes:
 
-1. If on `main`, `master`, or the default branch of origin, create a new branch named `<type>/<name>`, such as `fix/retry-timeout`. Choose `<type>` from the Conventional Commit Reference, whether or not the codebase follows conventional commits. The push and the draft pull request run without a prompt only from a branch with a name of that form.
+1. If on `main`, `master`, or the default branch of origin, create a new branch with `git checkout -b <type>/<name>`, such as `git checkout -b fix/retry-timeout`. Choose `<type>` from the Conventional Commit Reference, whether or not the codebase follows conventional commits. The push and the draft pull request run without a prompt only from a branch with a name of that form.
 2. Create a single git commit with an appropriate message. When the commit message, or the title or body of the pull request, breaks a prose rule, a hook denies the call with its findings. Rewrite the text and make the call again.
 3. Run `git hook list pre-push` to find the pre-push hooks of the repository. It exits 1 when the repository has none. It lists the hook file as `hook from hookdir`, and `git rev-parse --git-path hooks/pre-push` prints the path of that file.
 4. If step 3 found a hook, run the checks of each hook in Bash, because `mcp__git__git_push` skips every pre-push hook. Read each hook and run the commands that it runs. If a check fails, report the failure and stop before step 5.
