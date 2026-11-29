@@ -391,6 +391,12 @@ class InitTest(Case):
         self.assertEqual(self.state()["config"]["limit"], 3)
         self.assertIn(f"run={self.run}", self.cmd("status"))
 
+    def test_init_caps_each_launch_at_2_rounds_by_default(self):
+        self.init()
+        self.assertEqual(self.state()["config"]["rounds"], 2)
+        self.cmd("config", "--rounds", "5")
+        self.assertEqual(self.state()["config"]["rounds"], 5)
+
     def test_init_refuses_without_the_directory_of_records(self):
         del self.env[RUNS_DIR]
         err = self.refused("init", "--run", str(self.run), "--project", "app")
@@ -2085,6 +2091,18 @@ class SkillTest(unittest.TestCase):
         python = re.search(r'^DECISION = "(.*)"$', SCRIPT.read_text(), re.M).group(1)
         js = re.search(r"^const DECISION = '(.*)'$", WORKFLOW.read_text(), re.M).group(1)
         self.assertEqual(python, js)
+
+    def test_the_skill_and_both_scripts_cap_a_launch_at_2_rounds(self):
+        python = re.search(
+            r'"--rounds", type=positive, default=(\d+)', SCRIPT.read_text()
+        ).group(1)
+        js = re.search(
+            r"^const ROUNDS = args\.rounds \|\| (\d+)$", WORKFLOW.read_text(), re.M
+        ).group(1)
+        skill = re.search(
+            r"caps each launch at (\d+) review rounds", SKILL.read_text()
+        ).group(1)
+        self.assertEqual((python, js, skill), ("2", "2", "2"))
 
     def test_the_skill_tells_the_orchestrator_to_take_each_action(self):
         skill = SKILL.read_text()

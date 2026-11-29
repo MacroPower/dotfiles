@@ -319,7 +319,7 @@ lists each such issue as `accepted`.
 
 ## Caps
 
-The Workflow caps each launch at 3 review rounds, and the `--rounds` flag
+The Workflow caps each launch at 2 review rounds, and the `--rounds` flag
 of `init` or `config` changes the cap. At the cap, a reviser applies only
 the exact fixes of the open findings, and a reviewer checks only those
 fixes. A task with open findings then ends `unconverged`, and its findings

@@ -1901,7 +1901,7 @@ def main():
         metavar="N",
         help="review each open task that has passed fewer than N reviews",
     )
-    s.add_argument("--rounds", type=positive, default=3, help="review rounds per launch")
+    s.add_argument("--rounds", type=positive, default=2, help="review rounds per launch")
     s.add_argument(
         "--base",
         metavar="BRANCH",

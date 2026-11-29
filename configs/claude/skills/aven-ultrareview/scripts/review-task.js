@@ -20,7 +20,7 @@ export const meta = {
 // prints.
 const { run, repo, base } = args
 const T = args.task
-const ROUNDS = args.rounds || 3
+const ROUNDS = args.rounds || 2
 // The model that the agents of each role run on, by the name of the
 // role. The roles are reviewer and reviser. The challenger takes the
 // model of the reviewer role. The agents of a role that the field leaves
