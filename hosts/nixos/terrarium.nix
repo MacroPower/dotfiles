@@ -18,6 +18,10 @@ let
   # can hold. hostModule sets it as the MemoryMax of every session scope,
   # and homeModule names it in the Claude Code host notes.
   sessionMemoryMax = "75%";
+  # The address of the DNS forwarder that hostModule runs in the VM, and
+  # the DNS server of Lima's network, which the forwarder queries.
+  dnsForwarder = "127.0.0.53";
+  limaDNS = "192.168.5.2";
 in
 {
   inherit system;
@@ -35,6 +39,18 @@ in
       # home-manager writes the entries of home.sessionVariables,
       # home.sessionPath, and home.sessionSearchVariables to this script.
       sessionVarsScript = "${userHome.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh";
+      # The config of the DNS forwarder of the VM. The comment on
+      # services.coredns says why it answers AAAA queries itself.
+      corefile = ''
+        . {
+          bind ${dnsForwarder}
+          errors
+          template IN AAAA {
+            rcode NOERROR
+          }
+          forward . ${limaDNS}
+        }
+      '';
     in
     {
       imports = [
@@ -84,12 +100,13 @@ in
         fi
       '';
 
-      # These assertions fail the evaluation when a bash login shell does
-      # not export an entry of home.sessionVariables. The first assertion
-      # reads /etc/profile. It also fails when /etc/profile sources the
-      # home-manager script before the system environment, because the
-      # NixOS script then replaces PATH and EDITOR. The second assertion
-      # reads the home-manager script.
+      # The first two assertions fail the evaluation when a bash login
+      # shell does not export an entry of home.sessionVariables. The first
+      # assertion reads /etc/profile. It also fails when /etc/profile
+      # sources the home-manager script before the system environment,
+      # because the NixOS script then replaces PATH and EDITOR. The second
+      # assertion reads the home-manager script. The third assertion fails
+      # when CoreDNS does not run as root.
       assertions =
         let
           # The line of /etc/profile that sources a script. lib.splitString
@@ -106,6 +123,7 @@ in
           unexported = lib.filter (
             name: !lib.hasInfix "\nexport ${name}=" userHome.sessionVariablesPackage.text
           ) sessionVariableNames;
+          corednsService = config.systemd.services.coredns.serviceConfig;
         in
         [
           {
@@ -129,6 +147,16 @@ in
               does not export these entries of home.sessionVariables, so
               the agents that workmux starts do not get them:
               ${lib.concatStringsSep ", " unexported}
+            '';
+          }
+          {
+            # The comment on services.coredns says why CoreDNS runs as
+            # root.
+            assertion = !corednsService.DynamicUser && (corednsService.User or "root") == "root";
+            message = ''
+              terrarium: CoreDNS does not run as root, so the terrarium
+              daemon sends its UDP replies through TPROXY, and clients
+              that read from an unconnected socket never get them.
             '';
           }
         ];
@@ -292,14 +320,123 @@ in
       };
       users.groups.envoy = { };
 
-      # Terrarium VM-wide network filter daemon.
+      # Lima's VZ driver runs gvisor-tap-vsock in its host agent, and the
+      # DNS server of gvisor-tap-vsock answers at 192.168.5.2. It looks up
+      # A, CNAME, MX, NS, SRV, and TXT records with the resolver of macOS,
+      # which follows each network that the Mac joins. gvisor-tap-vsock
+      # 0.9.0 forwards each query of another type, such as AAAA, to the
+      # nameservers of /etc/resolv.conf on the Mac. It reads that file
+      # one time, when the VM starts.
+      # After the Mac moves to another network, those nameservers might
+      # not answer, and every AAAA query then fails with SERVFAIL after 2
+      # seconds. A lookup of both A and AAAA records waits for the AAAA
+      # answer. The hostResolver settings of Lima configure another DNS
+      # server, which VZ guests do not query.
+      #
+      # The VM has no global IPv6 address and no IPv6 route, so AAAA
+      # records are of no use here. CoreDNS answers each AAAA query with
+      # an empty NOERROR reply and forwards every other query to
+      # 192.168.5.2. The Lima names, such as host.lima.internal, and the
+      # names of the Mac's network still resolve through macOS. dnsmasq
+      # does not fit here, because its filter-AAAA option forwards each
+      # AAAA query and removes the records from the answer.
+      #
+      # The terrarium daemon forwards the queries that it intercepts to
+      # the first nameserver of /etc/resolv.conf. It skips 127.0.0.1,
+      # where its own proxy listens, so CoreDNS listens on 127.0.0.53.
+      # networking.nameservers adds 127.0.0.53 as a static resolvconf
+      # entry. openresolv lists only the local nameservers when one is
+      # present, so /etc/resolv.conf names 127.0.0.53 alone and drops the
+      # 192.168.5.2 entry of dhcpcd. Every lookup in the VM, root's
+      # included, then goes through CoreDNS, and every lookup fails while
+      # CoreDNS is down. The daemon reads the file when it starts and
+      # when it reloads.
+      #
+      # CoreDNS runs as root, so that the daemon neither redirects its
+      # queries nor sends its replies through TPROXY. The daemon redirects
+      # the DNS queries of every user except root and Envoy to its proxy.
+      # A redirect of the queries of CoreDNS loops them back to CoreDNS.
+      # The daemon also marks for TPROXY each UDP packet of those users
+      # that does not go to port 53. Each reply of CoreDNS goes from port
+      # 53 to the port of the client. A client that reads from an
+      # unconnected socket then never gets the reply. The nixpkgs module
+      # limits CoreDNS to the capability to bind port 53.
+      services.coredns = {
+        enable = true;
+        config = corefile;
+      };
+      systemd.services.coredns.serviceConfig.DynamicUser = lib.mkForce false;
+      networking.nameservers = [ dnsForwarder ];
+
+      # This check fails the system build when the Corefile stops
+      # answering AAAA queries itself or stops forwarding A queries. It
+      # also fails when CoreDNS listens on 127.0.0.1, the address of the
+      # DNS proxy of terrarium. The build sandbox cannot reach
+      # 192.168.5.2, so each forwarded query fails with SERVFAIL there.
+      # The sandbox does not allow a bind to port 53, so the check runs
+      # CoreDNS on port 5353.
+      system.checks = [
+        (pkgs.runCommand "coredns-answers-aaaa"
+          {
+            nativeBuildInputs = [
+              config.services.coredns.package
+              pkgs.dnsutils
+            ];
+            corefile = pkgs.writeText "Corefile" corefile;
+          }
+          ''
+            coredns -conf="$corefile" -dns.port=5353 &
+            pid=$!
+            trap 'kill "$pid"' EXIT
+            query() {
+              dig @"$1" -p 5353 +time=1 +tries=1 example.org "$2"
+            }
+            for _ in $(seq 50); do
+              if query ${dnsForwarder} AAAA >/dev/null; then
+                break
+              fi
+              sleep 0.1
+            done
+            answer=$(query ${dnsForwarder} AAAA) || {
+              echo "CoreDNS did not answer an AAAA query on ${dnsForwarder}." >&2
+              exit 1
+            }
+            if ! grep -q 'status: NOERROR' <<<"$answer" || ! grep -q 'ANSWER: 0,' <<<"$answer"; then
+              printf 'CoreDNS did not answer an AAAA query with an empty NOERROR reply:\n%s\n' "$answer" >&2
+              exit 1
+            fi
+            answer=$(query ${dnsForwarder} A) || true
+            if ! grep -q 'status: SERVFAIL' <<<"$answer"; then
+              printf 'CoreDNS did not forward an A query to ${limaDNS}:\n%s\n' "$answer" >&2
+              exit 1
+            fi
+            if query 127.0.0.1 A >/dev/null; then
+              echo "CoreDNS answered on 127.0.0.1, where the DNS proxy of terrarium listens." >&2
+              exit 1
+            fi
+            touch "$out"
+          ''
+        )
+      ];
+
+      # Terrarium VM-wide network filter daemon. network-local-commands
+      # adds the static 127.0.0.53 entry to /etc/resolv.conf, and the
+      # daemon reads that file when it starts. A switch starts both
+      # units again in one transaction, and the targets that order them
+      # at boot do not take part in that transaction. So the daemon
+      # orders itself after network-local-commands directly.
       systemd.services.terrarium = {
         description = "Terrarium VM-wide network filter daemon";
         after = [
           "network-online.target"
+          "network-local-commands.service"
           "nftables.service"
+          "coredns.service"
         ];
-        wants = [ "network-online.target" ];
+        wants = [
+          "network-online.target"
+          "coredns.service"
+        ];
         partOf = [ "nftables.service" ];
         wantedBy = [
           "multi-user.target"
