@@ -89,8 +89,12 @@ The queue includes each such task that anyone files during the run, and
 
 The review marker is the metadata key `review`. Its value counts the
 reviews that the task has passed, such as `review=1`. `--pass <N>` sets
-the pass of a run, and the default is 1. Each run adds one review per
-task. So after a first run, `--pass 2` reviews every task a second time.
+the pass of a run, and the default is 1.
+
+Each run adds at most one review per task. So after a first run, `--pass 2`
+reviews every task a second time. The count starts from the marker at the
+first launch of the task in the run. A later approval in the same run, such
+as after `add`, writes the same count again.
 
 Tasks whose latest review did not end in an approval lose the marker. So
 `aven-ultraclose` can take only reviewed tasks with `--has-metadata
@@ -185,7 +189,7 @@ Repeat until `ultrareview.py status` prints an `ended` line:
 
 | Status | State | What `result` writes to the aven task |
 | --- | --- | --- |
-| `approved` | `reviewed` | The marker with the next count, and a note with the summary |
+| `approved` | `reviewed` | The marker with the count from before the run plus 1, and a note with the summary |
 | `needs-user` | `waiting` | Nothing. It stores each question for the user. |
 | `close` | `waiting` | Nothing. It stores the proposal to close the task. |
 | `unconverged` | `waiting` with a question, and `noted` without one | A note with the open findings. It stores each question for the user. |

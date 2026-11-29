@@ -568,7 +568,7 @@ class AddTest(Case):
         self.assertEqual(self.states()["APP-0001"], "pending")
         self.launch()
         self.result("APP-0001", "approved")
-        self.assertEqual(self.aven("APP-0001")["metadata"]["review"], "2")
+        self.assertEqual(self.aven("APP-0001")["metadata"]["review"], "1")
 
 
 class LaunchTest(Case):
@@ -649,6 +649,40 @@ class ResultTest(Case):
         self.assertTrue((d / "result-1.json").is_file())
         self.assertFalse((d / "review-APP-0001").exists())
         self.assertIn("ended:", self.cmd("status"))
+
+    def test_a_second_approval_in_a_run_keeps_the_count(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("answer", "A1", "Create and review")
+        self.cmd("add", "APP-0001", "--issue", "A1")
+        self.launch()
+        out = self.result("APP-0001", "approved", summary="The issue is covered.")
+        self.assertIn("RESULT APP-0001 reviewed review=2", out)
+        task = self.aven("APP-0001")
+        self.assertEqual(task["metadata"]["review"], "2")
+        self.assertEqual(task["notes"][-1], "Review 2 passed. The issue is covered.")
+
+    def test_an_approval_after_a_removed_marker_counts_from_the_first_launch(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.assertNotIn("review", self.aven("APP-0001")["metadata"])
+        self.cmd("answer", "A1", "Retry")
+        self.launch()
+        out = self.result("APP-0001", "approved")
+        self.assertIn("RESULT APP-0001 reviewed review=2", out)
+        self.assertEqual(self.aven("APP-0001")["metadata"]["review"], "2")
+
+    def test_a_result_without_an_approval_removes_the_marker_of_the_run(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved")
+        self.cmd("add", "APP-0001")
+        self.launch()
+        self.result("APP-0001", "unconverged", findings=[FINDING])
+        self.assertNotIn("review", self.aven("APP-0001")["metadata"])
 
     def test_result_takes_a_task_one_time(self):
         self.started("APP-0001")

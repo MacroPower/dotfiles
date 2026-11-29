@@ -18,8 +18,9 @@ notes, and each field that the user decides.
 
 The marker is the metadata key review. Its value counts the reviews that
 the task has passed. A run with --pass N reviews each open task whose
-count is less than N, and each run adds one review per task. A task
-whose latest review did not end in an approval loses the marker.
+count is less than N. Each run adds at most one review per task, so each
+approval of a task in one run writes the same count. A task whose latest
+review did not end in an approval loses the marker.
 
 The next and args commands write a copy of review-task.js into the
 directory of each task that they start. The meta of the copy names its
@@ -416,7 +417,8 @@ def new_task(title, priority):
         "title": title,
         "priority": priority,
         "state": "pending",
-        # The count of reviews that the task had passed at its last launch.
+        # The count of reviews that the task had passed at its first launch
+        # of the run.
         "count": 0,
         # Whether the task carried the marker at its last launch.
         "marked": False,
@@ -855,8 +857,10 @@ def workflow_args(st, run, ref, wt):
 def start(st, run, ref):
     """Start one launch of a task, and return its Workflow input.
 
-    The launch does not write an aven field. It reads the count of the task, so
-    the result command can set the marker to that count plus 1.
+    The launch does not write an aven field. The first launch of a task in
+    the run reads the count of the task, and a later launch keeps that
+    count. The result command sets the marker to the count plus 1, so the
+    run adds at most one review to the task.
     """
     cfg, t = st["config"], st["tasks"][ref]
     repo = cfg["repo"]
@@ -873,7 +877,10 @@ def start(st, run, ref):
         (d / "before-description.md").write_text(full.get("description") or "")
     t["title"] = full["task"]["title"]
     t["priority"] = full["task"]["priority"]
-    t["count"] = count_of(full)
+    if not t["launches"]:
+        # The marker of a later launch can hold the review that this run
+        # added, or be gone after a result without an approval.
+        t["count"] = count_of(full)
     t["marked"] = MARKER in (full.get("metadata") or {})
     install_workflow(st, run, ref)
     wt = add_worktree(st, run, ref)
