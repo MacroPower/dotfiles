@@ -33,7 +33,9 @@ the directory of its task, and the result command applies it. Each
 decision that belongs to the user becomes an ask. The asks command
 prints the open asks as the questions of one AskUserQuestion call, and
 the answer command applies each answer. The defer command ends asks
-without an answer and writes each one into its task as a note.
+without an answer and writes each one into its task as a note. After the
+asks command prints a batch, the user is answering until no ask is open,
+and each action leads back to the asks command.
 
 Each command that changes the run ends with an ACTION line, which names
 what the caller does next.
@@ -460,7 +462,27 @@ def asks_of(st, ref=None, kinds=KINDS, states=("open",)):
     ]
 
 
+def answering(st):
+    """Whether the user is answering the open asks of the run.
+
+    The asks command records the batch that it prints. The user is
+    answering from then until no ask is open.
+    """
+    return "batch" in st and bool(asks_of(st))
+
+
+def ask_again(st):
+    """What an action that starts tasks adds while the user is answering."""
+    if not answering(st):
+        return ""
+    return " Then run `ultrareview.py asks` again in the same turn."
+
+
 def new_ask(st, kind, ref, data):
+    if not asks_of(st):
+        # The user has answered or deferred each earlier ask, so the
+        # user is not answering this one yet.
+        st.pop("batch", None)
     n = st["nextAsk"]
     st["nextAsk"] = n + 1
     ask = {"id": f"A{n}", "kind": kind, "ref": ref, "state": "open", "data": data}
@@ -878,9 +900,11 @@ def ended(st):
 def action(st):
     """What the caller does next, from the state of the run.
 
-    The caller asks the user only when no task is inflight and no task
-    can start. So a run reviews every task that it can while the user is
-    away.
+    While the user is not answering, the caller asks only when no task is
+    inflight and no task can start. So a run reviews every task that it
+    can while the user is away. While the user is answering, the caller
+    starts each task that can start and then asks again, whether or not a
+    task is inflight.
     """
     cfg = st["config"]
     inflight = in_state(st, "inflight")
@@ -888,9 +912,9 @@ def action(st):
     if free > 0 and (in_state(st, "pending") or unheld(st)):
         return (
             "Run `ultrareview.py next`, and launch one Workflow per object that"
-            " it prints."
+            f" it prints.{ask_again(st)}"
         )
-    if inflight:
+    if inflight and not answering(st):
         return (
             f"End the turn. {len(inflight)} Workflow"
             f"{'s run' if len(inflight) > 1 else ' runs'}, and each result wakes you."
@@ -908,6 +932,24 @@ def action(st):
             " prints the title and the description file of each."
         )
     return "The run has ended. Write the report."
+
+
+def batch_action(st):
+    """The next step after a command that can run in the middle of a batch.
+
+    While an ask of the batch that asks printed last is open, the action
+    of the run can send the caller to asks. That command prints the ask
+    again, so the caller records the rest of the batch first. The user
+    can also leave a question unanswered, and then the status command
+    gives the action of the run.
+    """
+    if any(x["id"] in st.get("batch", ()) for x in asks_of(st)):
+        return (
+            "Answer the rest of the batch. If the user left a question of it"
+            " unanswered, run `ultrareview.py status` after the last answer, and"
+            " take its action."
+        )
+    return action(st)
 
 
 def print_action(st):
@@ -1158,7 +1200,7 @@ def cmd_add(a):
                         " already settles.",
                     }
                 )
-        print_action(st)
+        print(f"ACTION {batch_action(st)}")
 
 
 def cmd_next(a):
@@ -1175,9 +1217,10 @@ def cmd_next(a):
             launched.append(start(st, run, ref))
         print(json.dumps(launched, indent=1))
         if launched:
+            then = ask_again(st) or " Then end the turn."
             print(
                 "ACTION Launch one Workflow per object, with the script field as"
-                " scriptPath and the object as args. Then end the turn."
+                f" scriptPath and the object as args.{then}"
             )
         else:
             print_action(st)
@@ -1196,7 +1239,7 @@ def cmd_args(a):
         print(json.dumps([start(st, run, ref)], indent=1))
         print(
             "ACTION Launch one Workflow for the object, with the script field as"
-            " scriptPath and the object as args."
+            f" scriptPath and the object as args.{ask_again(st)}"
         )
 
 
@@ -1456,10 +1499,11 @@ def cmd_asks(a):
             print("no ask is open")
             print_action(st)
             return
+        st["batch"] = [x["id"] for x in batch]
         print(
             json.dumps(
                 {
-                    "ids": [x["id"] for x in batch],
+                    "ids": st["batch"],
                     "questions": [question_of(st, x) for x in batch],
                 },
                 indent=1,
@@ -1606,10 +1650,7 @@ def cmd_answer(a):
                         " filed no task. Act on that answer yourself."
                     )
         print(f"ANSWER {ask['id']} {ask['state']}")
-        if asks_of(st):
-            then = "Answer the rest of the batch, then run `ultrareview.py asks`."
-        else:
-            then = action(st)
+        then = batch_action(st)
         print(f"ACTION{extra} Then: {then}" if extra else f"ACTION {then}")
 
 
@@ -1651,7 +1692,7 @@ def cmd_defer(a):
             if not asks_of(st, ref, kinds=OWN):
                 st["tasks"][ref]["state"] = "noted"
                 print(f"noted {ref}")
-        print_action(st)
+        print(f"ACTION {batch_action(st)}")
 
 
 def cmd_set(a):
@@ -1667,7 +1708,7 @@ def cmd_set(a):
         t["state"] = "noted"
         drop_worktree(repo, worktree(run, ref))
         print(f"noted {ref}")
-        print_action(st)
+        print(f"ACTION {batch_action(st)}")
 
 
 # Arguments

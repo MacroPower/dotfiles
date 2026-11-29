@@ -800,6 +800,13 @@ class ResultTest(Case):
 
 
 class AskTest(Case):
+    # The action of a command that runs while an ask of the batch is open.
+    REST = (
+        "Answer the rest of the batch. If the user left a question of it"
+        " unanswered, run `ultrareview.py status` after the last answer, and take"
+        " its action."
+    )
+
     def waiting(self, **fields):
         self.started("APP-0001")
         return self.result("APP-0001", "needs-user", questions=[QUESTION], **fields)
@@ -825,6 +832,7 @@ class AskTest(Case):
         self.started("APP-0001")
         other = {**QUESTION, "question": "Which timeout?"}
         self.result("APP-0001", "needs-user", questions=[QUESTION, other])
+        self.cmd("asks")
         out = self.cmd("answer", "A1", "retry")
         self.assertIn("Answer the rest of the batch", out)
         self.assertEqual(self.states()["APP-0001"], "waiting")
@@ -847,6 +855,154 @@ class AskTest(Case):
                 "reported": [],
             },
         )
+
+    def asked(self, inflight=()):
+        """A run that has asked the first 4 of 5 open asks.
+
+        A1 is the question of APP-0001, and A2 to A5 are its issues. The
+        tasks of inflight stay inflight.
+        """
+        self.started("APP-0001", *inflight)
+        self.result(
+            "APP-0001",
+            "needs-user",
+            questions=[QUESTION],
+            issues=[{**ISSUE, "title": f"issue {n}"} for n in range(4)],
+        )
+        self.assertIn("1 more ask waits", self.cmd("asks"))
+
+    def answers(self, *pairs):
+        """Answer the asks in order, and return the action of the last answer."""
+        for ask_id, text in pairs:
+            out = self.cmd("answer", ask_id, text)
+        return out.rpartition("\nACTION ")[2]
+
+    def test_the_action_after_a_batch_starts_the_tasks_and_asks_again(self):
+        self.asked()
+        action = self.answers(("A1", "Retry"))
+        self.assertEqual(action.strip(), self.REST)
+        action = self.answers(("A2", "Skip"), ("A3", "Skip"), ("A4", "Skip"))
+        self.assertIn("ultrareview.py next", action)
+        self.assertIn("ultrareview.py asks` again in the same turn", action)
+        (o,), action = self.objects(self.cmd("next"))
+        self.assertEqual(o["task"]["ref"], "APP-0001")
+        self.assertIn("ultrareview.py asks` again in the same turn", action)
+        self.assertNotIn("end the turn", action)
+        batch, _ = self.objects(self.cmd("asks"))
+        self.assertEqual(batch["ids"], ["A5"])
+        action = self.answers(("A5", "Skip"))
+        self.assertIn("End the turn. 1 Workflow runs", action)
+        self.assertNotIn("ultrareview.py asks", action)
+
+    def test_the_action_after_a_batch_asks_again_while_workflows_run(self):
+        self.asked(inflight=["APP-0002"])
+        action = self.answers(*((f"A{n}", "Skip") for n in (2, 3, 4)))
+        self.assertEqual(action.strip(), self.REST)
+        action = self.answers(("A1", "Retry"))
+        self.assertIn("ultrareview.py next", action)
+        self.cmd("next")
+        # No task can start now, and two Workflows run.
+        self.assertIn("ACTION ask:", self.cmd("status"))
+
+    def test_a_full_limit_does_not_stop_the_questions(self):
+        self.asked(inflight=["APP-0002"])
+        self.cmd("config", "--limit", "1")
+        action = self.answers(
+            ("A1", "Retry"), ("A2", "Skip"), ("A3", "Skip"), ("A4", "Skip")
+        )
+        self.assertTrue(action.startswith("ask:"), action)
+
+    def test_the_action_of_a_filed_issue_leads_back_to_the_asks(self):
+        self.asked()
+        self.answers(
+            ("A1", "Retry"),
+            ("A2", "Skip"),
+            ("A3", "Skip"),
+            ("A4", "Create and review"),
+        )
+        self.task("APP-0002")
+        out = self.cmd("add", "APP-0002", "--issue", "A4")
+        self.assertIn("ultrareview.py next", out)
+        self.assertIn("ultrareview.py asks` again in the same turn", out)
+
+    def test_a_filed_issue_in_mid_batch_leads_to_the_rest_of_the_batch(self):
+        self.asked()
+        self.answers(("A2", "Create and review"))
+        self.task("APP-0002")
+        out = self.cmd("add", "APP-0002", "--issue", "A2")
+        self.assertIn(f"ACTION {self.REST}\n", out)
+
+    def test_a_deferred_ask_in_mid_batch_leads_to_the_rest_of_the_batch(self):
+        self.asked()
+        out = self.cmd("defer", "A2")
+        self.assertIn(f"ACTION {self.REST}\n", out)
+        self.answers(("A1", "Retry"), ("A3", "Skip"))
+        # The defer of the last open ask of the batch ends the batch.
+        out = self.cmd("defer", "A4")
+        self.assertIn("ultrareview.py next", out)
+        self.assertIn("ultrareview.py asks` again in the same turn", out)
+
+    def test_a_set_task_in_mid_batch_leads_to_the_rest_of_the_batch(self):
+        self.asked(inflight=["APP-0002"])
+        out = self.cmd("set", "APP-0002", "noted", "--note", "dropped")
+        self.assertIn(f"ACTION {self.REST}\n", out)
+
+    def test_an_added_task_in_mid_batch_leads_to_the_rest_of_the_batch(self):
+        self.asked()
+        self.task("APP-0002")
+        out = self.cmd("add", "APP-0002")
+        self.assertIn(f"ACTION {self.REST}\n", out)
+
+    def test_a_question_left_unanswered_has_a_next_step(self):
+        self.asked()
+        action = self.answers(("A1", "Retry"), ("A2", "Skip"), ("A3", "Skip"))
+        self.assertIn("run `ultrareview.py status` after the last answer", action)
+        action = self.cmd("status").rpartition("\nACTION ")[2]
+        self.assertIn("ultrareview.py next", action)
+        self.assertIn("ultrareview.py asks` again in the same turn", action)
+
+    def test_a_new_ask_in_mid_questions_does_not_stop_them(self):
+        self.asked(inflight=["APP-0002", "APP-0003"])
+        out = self.result(
+            "APP-0002", "approved", issues=[{**ISSUE, "title": "another"}]
+        )
+        self.assertIn("ACTION ask:", out)
+
+    def test_a_relaunch_while_the_user_answers_asks_again(self):
+        self.asked(inflight=["APP-0002"])
+        out = self.cmd("args", "APP-0002")
+        self.assertIn("ultrareview.py asks` again in the same turn", out)
+
+    def test_an_ask_after_the_last_answer_waits_for_the_workflows(self):
+        self.started("APP-0001", "APP-0002", "APP-0003")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("asks")
+        self.answers(("A1", "Skip"))
+        out = self.result(
+            "APP-0002", "approved", issues=[{**ISSUE, "title": "another"}]
+        )
+        self.assertIn("ACTION End the turn. 1 Workflow runs", out)
+
+    def test_an_ask_after_a_dismissed_dialog_waits_for_the_workflows(self):
+        self.asked(inflight=["APP-0002", "APP-0003"])
+        self.cmd("defer")
+        out = self.result(
+            "APP-0002", "approved", issues=[{**ISSUE, "title": "another"}]
+        )
+        self.assertIn("ACTION End the turn. 1 Workflow runs", out)
+
+    def test_a_run_that_has_not_asked_does_not_ask_again(self):
+        self.task("APP-0001")
+        self.task("APP-0002")
+        self.init("--limit", "1")
+        _, action = self.objects(self.cmd("next"))
+        self.assertIn("Then end the turn.", action)
+        self.assertNotIn("ultrareview.py asks", action)
+        _, action = self.objects(self.cmd("args", "APP-0001"))
+        self.assertNotIn("ultrareview.py asks", action)
+        out = self.result("APP-0001", "approved", issues=[ISSUE])
+        self.assertIn("ultrareview.py next", out)
+        self.assertNotIn("ultrareview.py asks", out)
 
     def test_a_relaunch_after_an_error_passes_the_answers_again(self):
         self.waiting()

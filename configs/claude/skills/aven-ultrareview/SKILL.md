@@ -174,7 +174,9 @@ Repeat until `ultrareview.py status` prints an `ended` line:
 2. Launch one Workflow per object:
    `Workflow({scriptPath: <script>, args: <object>})`. For `<script>`,
    pass the `script` field of the object. Do not set a model in the call.
-3. End the turn. Each Workflow completion wakes you with a result.
+3. End the turn. Each Workflow completion wakes you with a result. When
+   the `ACTION` line of `next` says to run `asks` instead, follow the
+   Questions section.
 4. For each result, write the result verbatim, as JSON, to the
    `result.json` file that its `action` field names. Then run
    `ultrareview.py result <ref>`, and take the action that it prints.
@@ -200,10 +202,18 @@ task by hand, such as when the user tells you to drop it.
 
 ## Questions
 
-Ask the user only when an `ACTION` line says `ask`, or when the user asks
-for the open questions. The script gives that action when a question is
+Ask the user only when an `ACTION` line says `ask` or says to run `asks`,
+or when the user asks for the open questions.
+
+After `asks` prints a batch, the user is answering until no question is
+open. At every other time, the script says `ask` only when a question is
 open, no Workflow runs, and no task can start. So the run reviews every
 task that it can before it stops for the user.
+
+While the user is answering, the run keeps offering the open questions,
+even when Workflows run. An `ACTION` line that starts tasks also says to
+run `asks` again. Start and launch those tasks, then run `asks` in the
+same turn.
 
 1. Run `ultrareview.py asks`. It prints the ids of at most 4 open
    questions and a `questions` value.
@@ -213,9 +223,16 @@ task that it can before it stops for the user.
 3. For each question, in the order of the ids, run
    `ultrareview.py answer <id> '<answer>'`. Pass the label of the option
    that the user chose, or the text that the user typed in its place.
+   When a Workflow ends during the batch, run `result` for it after the
+   last `answer`.
 4. Take the action of the last `answer` in the same turn, because a
-   notification does not follow an answer. That action sends you back to
-   `asks` while questions are open, and to `next` after the last one.
+   notification does not follow an answer. While questions are open, that
+   action sends you to `next` when a task can start, and then back to
+   `asks`. When no task can start, it sends you straight to `asks`. After
+   the last question, it gives the next step of the run. When the user
+   left a question of the batch unanswered, record the other answers, run
+   `ultrareview.py status`, and take its action. The last `answer` still
+   says to answer the rest of the batch in that case.
 
 When the user dismisses the dialog or asks to stop, run
 `ultrareview.py defer`. It ends every open question without an answer and
