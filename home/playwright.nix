@@ -1,6 +1,25 @@
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
+  commandScope = config.dotfiles.claude.commandScope;
+  # `playwright-cli open` starts a daemon that holds the browser, and
+  # later commands talk to it. The scope of a command of Claude Code
+  # stops each process that the command leaves behind, so with
+  # commandScope.enable every call runs through claude-command-daemon.
+  # The daemon then lives in a scope that outlives the command, and
+  # `playwright-cli close` still ends it.
+  playwrightCli =
+    if commandScope.enable then
+      pkgs.writeShellScriptBin "playwright-cli" ''
+        exec ${lib.getExe commandScope.daemonProgram} ${lib.getExe pkgs.playwright-cli} "$@"
+      ''
+    else
+      pkgs.playwright-cli;
   # playwright-cli reads ~/.playwright/cli.config.json as its global config
   # (merged under any project-local .playwright/cli.config.json; not XDG).
   # An explicit browserName suppresses the launchOptions.channel = "chrome"
@@ -11,17 +30,23 @@ let
   };
 in
 {
-  dotfiles.claude.skills.playwright-cli.source = ../configs/claude/skills/playwright-cli;
+  dotfiles = {
+    claude.skills.playwright-cli.source = ../configs/claude/skills/playwright-cli;
 
-  # ~/.playwright sits directly under $HOME (not XDG), so none of the
-  # blanket read paths in home/claude.nix cover it. The bundle feeds the
-  # sandbox read allowlist and the Read(...) permission entries; the
-  # browser cache is already readable (~/.cache on Linux, ~/Library/Caches
-  # read+write on macOS where the sandbox runs).
-  dotfiles.claude.toolBundles.playwright = {
-    sandbox.allowRead = [ "~/.playwright" ];
+    # ~/.playwright sits directly under $HOME (not XDG), so none of the
+    # blanket read paths in home/claude.nix cover it. The bundle feeds the
+    # sandbox read allowlist and the Read(...) permission entries; the
+    # browser cache is already readable (~/.cache on Linux, ~/Library/Caches
+    # read+write on macOS where the sandbox runs).
+    claude.toolBundles.playwright = {
+      sandbox.allowRead = [ "~/.playwright" ];
+    };
+
+    # The wrapper has no package metadata, so the README inventory reads
+    # the metadata of the package that it wraps.
+    extraInventoryPackages = lib.optionals commandScope.enable [ pkgs.playwright-cli ];
   };
 
-  home.packages = [ pkgs.playwright-cli ];
+  home.packages = [ playwrightCli ];
   home.file.".playwright/cli.config.json".source = cliConfig;
 }

@@ -1141,6 +1141,51 @@ let
     '';
   };
 
+  # The program that CLAUDE_CODE_SHELL_PREFIX names when
+  # cfg.commandScope.enable is set. The script runs each command of
+  # Claude Code in a capped systemd scope, and its header describes the
+  # scope. It names each tool by its store path, because it must not
+  # change the PATH that the command inherits.
+  commandScopeScript = mkCommandScopeProgram "claude-command-scope" ../scripts/claude-command-scope.sh;
+  # The program that starts a daemon in a capped scope that outlives
+  # the command that starts it. The header of the script describes the
+  # scope.
+  commandDaemonScript = mkCommandScopeProgram "claude-command-daemon" ../scripts/claude-command-daemon.sh;
+  # Builds one of the command scope scripts and fills its @name@
+  # placeholders.
+  mkCommandScopeProgram =
+    name: file:
+    pkgs.writeShellApplication {
+      inherit name;
+      text =
+        builtins.replaceStrings
+          [
+            "@bash@"
+            "@busctl@"
+            "@systemdRun@"
+            "@systemctl@"
+            "@setsid@"
+            "@tail@"
+            "@slice@"
+            "@daemonSlice@"
+            "@tasksMax@"
+            "@memoryMax@"
+          ]
+          [
+            (lib.getExe pkgs.bashInteractive)
+            (lib.getExe' pkgs.systemd "busctl")
+            (lib.getExe' pkgs.systemd "systemd-run")
+            (lib.getExe' pkgs.systemd "systemctl")
+            (lib.getExe' pkgs.util-linux "setsid")
+            (lib.getExe' pkgs.coreutils "tail")
+            "${cfg.commandScope.slice}.slice"
+            "${cfg.commandScope.slice}-daemons.slice"
+            (toString cfg.commandScope.tasksMax)
+            cfg.commandScope.memoryMax
+          ]
+          (builtins.readFile file);
+    };
+
   # Appends every settings and skills edit Claude Code reports, including
   # the settings.local.json the workmux worktree hook writes. hook-router
   # creates this directory in its own logger, so a host that has never run
@@ -2962,6 +3007,56 @@ in
       };
     };
 
+    commandScope = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Run each Bash tool command, hook command, and stdio MCP server
+          of Claude Code in a systemd user scope of its own, through
+          CLAUDE_CODE_SHELL_PREFIX. The scope caps the tasks and the
+          memory of the command and of every process that it starts.
+          systemd stops the scope when the shell of the command exits, so
+          the processes that the command left behind end with it.
+          scripts/claude-command-scope.sh describes the scope. Only a
+          Linux host with a systemd user manager can enable it.
+        '';
+      };
+      slice = mkOption {
+        type = types.str;
+        default = "claude";
+        description = "Name of the systemd user slice, without the .slice suffix, that holds every command scope. A dash in the name nests the slice in another slice.";
+      };
+      tasksMax = mkOption {
+        type = types.ints.positive;
+        default = 4096;
+        description = "TasksMax of each command scope. A fork in the scope fails with EAGAIN when the processes and threads of the scope reach it.";
+      };
+      memoryMax = mkOption {
+        type = types.str;
+        default = "50%";
+        description = "MemoryMax of each command scope, in bytes with a K, M, G, or T suffix, or as a share of the host's memory.";
+      };
+      sliceMemoryMax = mkOption {
+        type = types.str;
+        default = "75%";
+        description = "MemoryMax of the slice, which every command scope shares, in the same units as memoryMax.";
+      };
+      daemonProgram = mkOption {
+        type = types.package;
+        readOnly = true;
+        internal = true;
+        default = commandDaemonScript;
+        description = ''
+          The claude-command-daemon program, which runs a program that
+          must outlive its command in a capped scope that the end of the
+          command does not stop. A module that installs a tool that
+          starts such a daemon, such as home/playwright.nix, runs the
+          tool through it when enable is set.
+        '';
+      };
+    };
+
     workmux = {
       agent = mkOption {
         type = types.str;
@@ -3388,7 +3483,36 @@ in
           directory outside /tmp for a Darwin host.
         '';
       }
+      {
+        assertion = !(cfg.commandScope.enable && pkgs.stdenv.hostPlatform.isDarwin);
+        message = ''
+          dotfiles.claude: commandScope.enable runs each command of Claude
+          Code in a systemd user scope, and a Darwin host does not have a
+          systemd user manager. Leave it off on this host.
+        '';
+      }
     ];
+
+    # The slice that holds every command scope of
+    # cfg.commandScope.enable. Its memory limit covers all the commands
+    # of every Claude Code session of the user together.
+    #
+    # sd-switch stops and starts an active unit whose file changed,
+    # unless the unit names another switch method. A stop of the slice
+    # stops every scope in it, the daemon slice included. It ends each
+    # running command, hook, and stdio MCP server of every session, and
+    # the switch itself when an agent runs it. So the switch keeps the
+    # running slice. The daemon-reload of the switch applies a new
+    # MemoryMax to it.
+    systemd.user.slices = lib.mkIf cfg.commandScope.enable {
+      ${cfg.commandScope.slice} = {
+        Unit = {
+          Description = "Commands of Claude Code";
+          X-SwitchMethod = "keep-old";
+        };
+        Slice.MemoryMax = cfg.commandScope.sliceMemoryMax;
+      };
+    };
 
     dotfiles.claude.skills = {
       aven.source = "${pkgs.aven}/share/aven/skills/claude";
@@ -5008,6 +5132,18 @@ in
         servers = injectCaEnv (lib.recursiveUpdate bundledServers cfg.extraMcpServers);
       };
 
+      # git commit, git fetch, and git merge start their automatic
+      # maintenance in the background by default. The scope of a command
+      # stops that maintenance when the command ends. A repack
+      # that never finishes leaves the loose objects in place, so the
+      # next command starts it again. With these settings, the
+      # maintenance runs in the foreground of the git command that
+      # starts it.
+      git.settings = lib.mkIf cfg.commandScope.enable {
+        gc.autoDetach = false;
+        maintenance.autoDetach = false;
+      };
+
       claude-code = {
         enable = true;
         package = claudeWrapped;
@@ -5040,6 +5176,9 @@ in
               # and aven-ultrareview skills record their runs. The
               # comment on skillRunsDir describes it.
               DOTFILES_SKILL_RUNS_DIR = skillRunsDir;
+            }
+            // lib.optionalAttrs cfg.commandScope.enable {
+              CLAUDE_CODE_SHELL_PREFIX = lib.getExe commandScopeScript;
             };
             # Prompt cache TTL. The main conversation holds a 1-hour
             # cache so long thinking pauses and slow tool runs still hit
@@ -5691,6 +5830,8 @@ in
         pkgs.claude-json-sync
       ]
       ++ lib.optionals cfg.clauth.enable [ pkgs.clauth ]
+      # The host notes tell agents to start a daemon with it.
+      ++ lib.optionals cfg.commandScope.enable [ commandDaemonScript ]
       # `mcp-destiny login` signs in from a terminal.
       ++ lib.optionals cfg.toolBundles.destiny.enable [ pkgs.mcp-destiny ]
       ++ lib.optionals cfg.proseLint.enable [

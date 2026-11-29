@@ -561,6 +561,12 @@ To change the CPUs or the memory, set `.cpus` or `.memory` with the same `limact
 The VM has no swap, so the kernel kills a process when memory runs out. These settings in `hosts/nixos/terrarium.nix` decide which process the kernel kills and bring the user manager back after a kill:
 
 - `sessionMemoryMax` limits the processes of one login to a share of the VM's memory. Workmux starts every agent with `limactl shell`, and Lima carries those shells over one SSH connection, so every agent runs in one login. When the processes of that login need more than the limit, the kernel kills the largest of them and no process outside the login.
+- `commandScope` runs each command of Claude Code in a systemd user scope of its own, outside the login. The scope caps the tasks and the memory of the command at `commandTasksMax` and `commandMemoryMax`. All the commands together hold at most `commandSliceMemoryMax` of the VM's memory.
+- When a command needs more memory than its own limit, the kernel kills one of its processes. When all the commands together need more memory than the slice limit, the kernel kills the largest process of any command. That process can belong to a command of another session. In both cases systemd stops the rest of the command that lost the process, and the agents keep running.
+- When the shell of a command exits, systemd stops each process that the command left behind. `claude-command-daemon` starts a daemon that outlives its command in a scope with the same limits, and `playwright-cli` runs through it. For the same reason, git runs its automatic maintenance in the foreground of the git command that starts it. `scripts/claude-command-scope.sh` runs each command in its scope, and `python3 scripts/test_claude_command_scope.py` tests it in the VM.
+- `systemd-run --user --scope` moves a command out of its command scope. That command then does not count toward the slice limit, and systemd does not stop it when the command ends. Do not wrap commands in it, because the command scope already caps each command.
+- `sessionMemoryMax` and `commandSliceMemoryMax` are separate limits, so together they allow more than `sessionMemoryMax`. The gap between the two leaves room for the agents. When the agents hold more than the gap while the commands fill their share, the whole VM can still run out of memory.
+- The command scopes live in the user manager. So a restart or a crash of the user manager ends every running command and every stdio MCP server of every Claude Code session. While the user manager does not answer, Claude Code runs each command without a scope.
 - `OOMScoreAdjust` on `user@.service` puts the user services, such as rootless Docker, level with the commands of a login. When the whole VM runs out of memory, the kernel kills the largest process first.
 - `Restart` on `user@.service` starts the user manager again after a signal kills it.
 
@@ -570,11 +576,15 @@ To list the processes that the kernel killed today to free memory, run this comm
 journalctl -k --since today -g 'Killed process'
 ```
 
-`task switch` applies a new `sessionMemoryMax` and a new `Restart` to the running VM. The user manager and its services get a new `OOMScoreAdjust` only when the manager starts. To apply it, reboot the VM or restart the manager. The restart stops every user service and every rootless Docker container, so wait until no session uses Docker. Then run this command in the VM:
+`task switch` applies a new `sessionMemoryMax` and a new `Restart` to the running VM. The user manager and its services get a new `OOMScoreAdjust` only when the manager starts. To apply it, reboot the VM or restart the manager. The restart stops every user service, every rootless Docker container, and every running command and stdio MCP server of Claude Code. So wait until no session uses Docker or runs a command. Then run this command in the VM:
 
 ```sh
 sudo systemctl restart "user@$(id -u).service"
 ```
+
+After the restart, restart each agent, so that it starts its MCP servers again.
+
+`task switch` also applies a new `commandSliceMemoryMax` to the running VM. The switch keeps the running slice of the commands, so the commands and the MCP servers keep running through it. When a switch turns `commandScope` off, it removes the slice and stops it. The stop ends every running command and stdio MCP server of Claude Code. A Claude Code session that started before the switch might keep its old command settings, so restart each agent after a change to `commandScope`.
 
 ### Session variables
 

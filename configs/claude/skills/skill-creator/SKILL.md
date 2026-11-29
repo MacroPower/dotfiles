@@ -241,16 +241,16 @@ After all runs finish:
 
 3. **Do an analyst pass**: Read the benchmark data, and find patterns that the aggregate statistics might hide. The "Analyzing Benchmark Results" section of `agents/analyzer.md` lists the patterns to find. They include non-discriminating assertions that pass with or without the skill, high-variance evals that might be flaky, and trade-offs between time and tokens.
 
-4. **Launch the viewer** with both the qualitative outputs and the quantitative data:
+4. **Launch the viewer** with both the qualitative outputs and the quantitative data. Run this command in the foreground of a Bash call with `run_in_background: true`, so that the server keeps running after the call returns. Do not start it with `nohup` or a trailing `&`, because some hosts stop each process that a Bash command leaves running when the command ends:
 
    ```bash
-   nohup python <skill-creator-path>/eval-viewer/generate_review.py \
+   python -u <skill-creator-path>/eval-viewer/generate_review.py \
      <workspace>/iteration-N \
      --skill-name "my-skill" \
-     --benchmark <workspace>/iteration-N/benchmark.json \
-     > /dev/null 2>&1 &
-   VIEWER_PID=$!
+     --benchmark <workspace>/iteration-N/benchmark.json
    ```
+
+   The output of the background task gives the URL of the viewer. The `-u` flag makes Python write each line of that output at once. Without the flag, Python holds the output in a buffer until the server stops.
 
    From iteration 2 on, also pass `--previous-workspace <workspace>/iteration-<N-1>`.
 
@@ -292,11 +292,7 @@ When the user tells you they're done, read `feedback.json`:
 
 Empty feedback means the user thought the output was fine. Focus your improvements on the test cases where the user had specific complaints.
 
-Kill the viewer server when you are done with it:
-
-```bash
-kill $VIEWER_PID 2>/dev/null
-```
+When you are done with the viewer server, stop its background task with TaskStop.
 
 ---
 

@@ -15,9 +15,20 @@ let
   # logrotate keeps this many rotated files of each log.
   logRotations = 7;
   # The share of the VM's memory that the processes of one login session
-  # can hold. hostModule sets it as the MemoryMax of every session scope,
-  # and homeModule names it in the Claude Code host notes.
+  # can hold. hostModule sets it as the MemoryMax of every session scope.
   sessionMemoryMax = "75%";
+  # The share of the VM's memory that every command of Claude Code holds
+  # together. homeModule sets it as the limit of the slice that holds the
+  # command scopes, and names it in the host notes. The commands left
+  # the session scope, so the agents in that scope need the rest of the
+  # sessionMemoryMax budget. The two limits are separate, so the user
+  # services do not get a guaranteed share while the agents and the
+  # commands both run near their limits.
+  commandSliceMemoryMax = "60%";
+  # The limits of each command of Claude Code. homeModule sets them on
+  # the scope of each command and names them in the host notes.
+  commandTasksMax = 4096;
+  commandMemoryMax = "50%";
   # The address of the DNS forwarder that hostModule runs in the VM, and
   # the DNS server of Lima's network, which the forwarder queries.
   dnsForwarder = "127.0.0.53";
@@ -193,7 +204,8 @@ in
       # manager and its services keep their old oom_score_adj until the
       # manager starts again. To apply the new value, reboot the VM or
       # run `sudo systemctl restart "user@$(id -u).service"`. The restart
-      # stops every user service and every rootless Docker container.
+      # stops every user service, every rootless Docker container, and
+      # every running command and stdio MCP server of Claude Code.
       systemd.services."user@".serviceConfig = {
         OOMScoreAdjust = -100;
         Restart = "on-failure";
@@ -215,6 +227,17 @@ in
       # logind sets OOMPolicy=continue on each session scope, so the
       # other processes of the scope keep running. A switch applies the
       # limit to the running scopes.
+      #
+      # The commands of the agents do not count toward this limit.
+      # dotfiles.claude.commandScope in homeModule runs each command in
+      # a capped scope of the user manager, outside the session scope,
+      # and the slice of those scopes has a limit of its own. So the
+      # kernel enforces the limit of a command or of the slice by killing
+      # a process of the commands, not an agent. The two limits are
+      # separate, and together they allow more than sessionMemoryMax. When
+      # the agents hold more than the share that commandSliceMemoryMax
+      # leaves them while the commands fill the slice, the whole VM can
+      # still run out of memory.
       #
       # systemd-oomd does not fit here. It kills a whole cgroup, and the
       # cgroup of the scope holds every agent.
@@ -630,6 +653,17 @@ in
           # creds). Surface it as a local kubectx source so guest-local
           # clusters behave like any normal cluster.
           guestKubeconfigLocal = true;
+          # Every agent of the VM runs in one login session. A command
+          # that fills the memory of the session then makes the kernel
+          # kill the agents of other worktrees. So each command gets a
+          # scope with limits of its own. hostModule describes the session
+          # limit in the comment on its session-.scope drop-in.
+          commandScope = {
+            enable = true;
+            tasksMax = commandTasksMax;
+            memoryMax = commandMemoryMax;
+            sliceMemoryMax = commandSliceMemoryMax;
+          };
           # home/claude.nix renders this text as the Host Environment
           # section of ~/.claude/CLAUDE.md. Only this host has the access
           # log, the daemon that redirects UDP datagrams, and the memory
@@ -692,7 +726,15 @@ in
 
             Hooks that also need the internet fail in the namespace. The Claude Code hook that lints commit messages finds a message only when the shell runs `git` itself. In this command, `git` is an argument of `unshare`, so that hook does not lint the message. Before you commit, run `prose-lint --commit < msg.txt` to lint the message yourself.
 
-            systemd limits the processes of one login to ${sessionMemoryMax} of the VM's memory. The commands of every Claude Code session that the login started count toward the limit. When those processes need more memory than the limit, the kernel kills the largest one with SIGKILL. Shells report the kill as exit status 137, and `go test` reports it as `signal: killed`.
+            systemd runs each Bash command in a scope of its own. The processes and threads of one command number at most ${toString commandTasksMax}, and they hold at most ${commandMemoryMax} of the VM's memory. The commands of every Claude Code session together hold at most ${commandSliceMemoryMax} of the VM's memory. When a command reaches its task limit, each new fork in the command fails with `Resource temporarily unavailable`.
+
+            When a command needs more memory than its own limit, the kernel kills one of its processes with SIGKILL. When all the commands together need more memory than their shared limit, the kernel kills the largest process of any command. That process can belong to an idle command of another Claude Code session. In both cases systemd then stops every other process of the command that lost the process. So a command that used little memory can still end with a kill. Shells report the kill as exit status 137 or 143, and `go test` reports it as `signal: killed`.
+
+            When the shell of a command exits, systemd stops every process that the command left running, such as a server that the command started with `&`. Start a server that later commands use and that stays in the foreground with `run_in_background: true`, and stop it with TaskStop. Start a program that forks a daemon for later commands and then exits with `claude-command-daemon <program> <arguments>`. The daemon then runs in a scope with the same limits, and that scope ends when the daemon exits. `playwright-cli` runs through `claude-command-daemon` by itself, so `playwright-cli open` keeps its browser for later commands, and `playwright-cli close` ends it. git runs its automatic maintenance, such as `git gc --auto`, in the foreground of the git command that starts it, because systemd stops a maintenance run that git starts in the background.
+
+            `systemd-run --user --scope` moves a command out of its command scope. That command then does not count toward the shared limit, and systemd does not stop it when the command ends. Do not wrap commands in it, because the command scope already caps each command.
+
+            A restart or a crash of the user manager (`user@$(id -u).service`) ends every running command and every stdio MCP server of every Claude Code session. While the user manager does not answer, commands run without a scope and without these limits.
 
             After the kernel kills a command, list the processes that the kernel killed today to free memory:
 
