@@ -760,8 +760,8 @@ model:
 | --- | --- |
 | `implementer` | The implementer of each task |
 | `sync` | The sync agent of each task that you sync |
-| `reviewer` | Each reviewer, including the reviewer of the final cycle |
-| `fixer` | Each fixer, including the fixer of the final cycle |
+| `reviewer` | Each reviewer, including the reviewer of each bounded cycle |
+| `fixer` | Each fixer, including the fixer of each bounded cycle |
 | `narrow` | The agent that narrows the claims of a `landable` change |
 | `default` | Each agent whose role has no model of its own |
 
@@ -808,7 +808,8 @@ with `config --model`.
 When the reviewer of the final cycle returns nothing, the `action` field
 of the result notes the task and names no model. A reviewer of the same
 Workflow answered on the model of that role before the final cycle, so
-the model works.
+the model works. When the reviewer of a bounded cycle before the cap
+returns nothing, the next round runs a full review.
 
 ## Leftover work
 
@@ -1048,14 +1049,15 @@ notes.
 ## Caps
 
 The Workflow caps each task at 2 review rounds, and the `--rounds` flag of
-`init` or `config` changes the cap. At the cap it runs one final cycle. In
-that cycle, a fixer applies only the exact fixes of the open findings, and
-a reviewer checks only those fixes. If findings remain, the reviewer
-decides between `landable` and `unconverged`.
+`init` or `config` changes the cap. At the cap it runs one bounded cycle,
+the final cycle. In a bounded cycle, a fixer applies only the exact fixes
+of the open findings, and a reviewer checks only those fixes. If findings
+remain after the final cycle, the reviewer decides between `landable` and
+`unconverged`.
 
-The task is `landable` only when the reviewer reports that the change
-leaves the base branch strictly better and that no open finding is a
-regression. Otherwise the task is `unconverged`. The reviewer decides
+At the cap, the task is `landable` only when the reviewer reports that the
+change leaves the base branch strictly better and that no open finding is
+a regression. Otherwise the task is `unconverged`. The reviewer decides
 whether each open finding is a regression by this rule:
 
 | Open finding | Regression |
@@ -1069,6 +1071,21 @@ whether each open finding is a regression by this rule:
 Only a fault in behavior is a regression, because an `unconverged` task
 stays open together with each task that waits for it. Every `landable`
 task lands, and a follow-up task tracks each of its open findings.
+
+Rounds whose findings are all `minor` and none a regression start a
+bounded cycle before the cap. Each round with a `blocker` or a
+`major` finding, or with a regression of any severity, takes a full
+round. Before the cap, the bounded review ends the task in these cases:
+
+| Bounded review | Result |
+| --- | --- |
+| No findings, and a verdict other than `reject` | `approved` |
+| Only `minor` findings with no regression, a verdict other than `reject`, and a change that leaves the base branch strictly better | `landable` |
+
+Every other bounded review before the cap becomes the review of the next
+round. So a `reject` ends the task `rejected`, and the fixer of the next
+round answers each other finding. When the bounded reviewer returns
+nothing, the next round runs a full review.
 
 Agents must not learn the cap, because an agent that knows it rushes or
 softens its work near it. The Workflow prompts never state the cap or say

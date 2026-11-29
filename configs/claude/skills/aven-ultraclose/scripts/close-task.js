@@ -1,12 +1,12 @@
 export const meta = {
   name: 'close-task',
-  description: 'Implement one aven task in its worktree, then loop adversarial review and fixes until a reviewer has no findings or the task reaches its cap',
+  description: 'Implement one aven task in its worktree, then loop adversarial review and fixes until a reviewer has no findings, has only minor findings, or the task reaches its cap',
   phases: [
     { title: 'Implement', detail: 'one implementer, in the task worktree' },
     { title: 'Sync', detail: 'merge the base branch into a branch that no longer lands' },
     { title: 'Review', detail: 'a fresh adversarial reviewer per round' },
     { title: 'Fix', detail: 'a fresh fixer answers each finding' },
-    { title: 'Final', detail: 'at the cap: exact fixes, one bounded review, then narrow the claims' },
+    { title: 'Final', detail: 'at the cap or after a round of minor findings: exact fixes, one bounded review, then narrow the claims' },
   ],
 }
 
@@ -25,9 +25,9 @@ const ROUNDS = args.rounds || 2
 // The model that the agents of each role run on, by the name of the
 // role. `ultraclose.py` fills the field from the run config. The roles
 // are implementer, sync, reviewer, fixer, and narrow. The reviewer and
-// the fixer of the final cycle take the models of the reviewer role and
-// the fixer role. The agents of a role that the field leaves out follow
-// the session model.
+// the fixer of each bounded cycle take the models of the reviewer role
+// and the fixer role. The agents of a role that the field leaves out
+// follow the session model.
 const MODELS = args.models || {}
 const RESUME = T.resume || null
 const FIRST = RESUME ? RESUME.round : 1
@@ -352,9 +352,9 @@ Verdict:
 
 // What a reviewer after the first round learns about the earlier rounds.
 // The afresh flag adds the sentence that asks for a new review of the
-// whole diff. Each loop round after the first one sets the flag.
-// boundedNote limits the final review to the last fixes, so that review
-// leaves the flag unset.
+// whole diff. Each full review after the first round sets the flag.
+// boundedNote limits the bounded review of a bounded cycle to the last
+// fixes, so that review leaves the flag unset.
 const historyNote = (rebutted, afresh) => `
 Earlier review rounds already happened, and ${HISTORY} records each finding with the fixer's answer. Read it. Verify each claimed fix in the code. Do not raise a rebutted finding again unless the rebuttal is wrong, and then say why.${afresh ? ' Then review the whole diff afresh, because fixes introduce new faults.' : ''}
 ${rebutted.length ? 'Rebuttals so far:\n' + rebutted.join('\n') : ''}
@@ -364,11 +364,11 @@ const listFindings = findings => findings
   .map((f, i) => `${i + 1}. [${f.severity}] ${f.location}\n   Problem: ${f.problem}\n   Evidence: ${f.evidence}\n   Fix: ${f.fix}`)
   .join('\n')
 
-// The scope of the final review: the findings of the last round and
-// their exact fixes. The review steps of reviewPrompt follow this note
-// in the prompt, and they describe a review of the whole change. So the
-// note limits what the reviewer checks in those steps, and what the
-// reviewer reports.
+// The scope of the bounded review of a bounded cycle: the findings of
+// the last round and their exact fixes. The review steps of reviewPrompt
+// follow this note in the prompt, and they describe a review of the
+// whole change. So the note limits what the reviewer checks in those
+// steps, and what the reviewer reports.
 const boundedNote = open => `
 This review is narrow. A fixer applied only the exact fixes of the findings below. Do not review the whole diff again. In the review steps, check only these findings and what their fixes changed. Report a finding only when it is one of these findings and it is still open, or when one of these fixes introduced it.
 ${listFindings(open)}
@@ -558,10 +558,12 @@ const modelCheck = role => MODELS[role]
 const errorAction = (role, relaunch) => `${modelCheck(role)}${MODELS[role] ? 'Then relaunch' : 'Relaunch'} the task one time: run \`${relaunch}\`, and launch the object that it prints from the path in its script field. If that relaunch ends in error as well, note the task with \`${NOTE_COMMAND}\`.`
 
 // The action of an unconverged result whose narrowing agent returned
-// nothing. The change is a strict improvement, so a relaunch at the
-// final cycle can still land it after the orchestrator corrects a wrong
-// model. A relaunched task runs in a new Workflow, so the orchestrator
-// notes the task only when it does not relaunch it.
+// nothing, at the cap or before it. A relaunch with --final reviews the
+// change one more time and then runs the final cycle. The change is a
+// strict improvement, so that relaunch can still land it after the
+// orchestrator corrects a wrong model. A relaunched task runs in a new
+// Workflow, so the orchestrator notes the task only when it does not
+// relaunch it.
 const narrowAction = MODELS.narrow
   ? `${modelCheck('narrow')}When the model was wrong, relaunch the task after you correct it: run \`${RELAUNCH} --final\`, and do not note the task. ${noteAfter('When the model is right, do not relaunch the task, and note it instead')}`
   : NOTE
@@ -595,17 +597,31 @@ Review the whole diff against ${base} again. Give the merge the most attention: 
 }
 
 const rebutted = []
+// True when every finding is minor and none is a regression. A blocker,
+// a major finding, or a regression of any severity keeps the task in
+// the loop of full reviews.
+const settles = findings => findings.every(f => f.severity === 'minor' && !f.regression)
+// The bounded review before the cap that becomes the review of the next
+// round, in place of a new reviewer call.
+let carried = null
 for (let round = FIRST; ; round++) {
   out.rounds = round
-  const history = round > 1 ? historyNote(rebutted, true) : ''
-  const rev = await attempt(reviewPrompt(round, out.summary, extra + history), { role: 'reviewer', label: `review ${T.ref} r${round}`, phase: 'Review', schema: REVIEW_SCHEMA })
-  if (!rev) return done('error', { notes: `the reviewer of round ${round} returned nothing`, action: errorAction('reviewer', RELAUNCH) })
+  let rev = carried
+  carried = null
+  if (!rev) {
+    const history = round > 1 ? historyNote(rebutted, true) : ''
+    rev = await attempt(reviewPrompt(round, out.summary, extra + history), { role: 'reviewer', label: `review ${T.ref} r${round}`, phase: 'Review', schema: REVIEW_SCHEMA })
+    if (!rev) return done('error', { notes: `the reviewer of round ${round} returned nothing`, action: errorAction('reviewer', RELAUNCH) })
+  }
   if (rev.verdict === 'reject') return done('rejected', { notes: rev.reject_reason, findings: rev.findings })
   if (rev.findings.length === 0) return done('approved')
   log(`${T.ref}: round ${round} has ${rev.findings.length} findings`)
 
+  // The bounded cycle starts at the cap, and before the cap after a round
+  // whose findings are all minor and none a regression.
   const capped = round >= LAST
-  const fix = await attempt(fixPrompt(round, rev.findings, capped, out), { role: 'fixer', label: `fix ${T.ref} r${round}`, phase: capped ? 'Final' : 'Fix', schema: FIX_SCHEMA })
+  const bounded = capped || settles(rev.findings)
+  const fix = await attempt(fixPrompt(round, rev.findings, bounded, out), { role: 'fixer', label: `fix ${T.ref} r${round}`, phase: bounded ? 'Final' : 'Fix', schema: FIX_SCHEMA })
   if (!fix) return done('error', { notes: `the fixer of round ${round} returned nothing`, findings: rev.findings, action: errorAction('fixer', RELAUNCH) })
   out.summary = fix.summary
   out.notes = fix.notes
@@ -615,17 +631,29 @@ for (let round = FIRST; ; round++) {
     const r = fix.responses.find(x => x.finding === i + 1)
     if (r && r.action === 'rebutted') rebutted.push(`- ${f.location}: ${f.problem}\n  Rebuttal: ${r.detail}`)
   })
-  if (!capped) continue
+  if (!bounded) continue
 
-  // The cap: one bounded review of the exact fixes, then land or note.
-  log(`${T.ref}: reached the cap at round ${round}`)
+  // The bounded cycle: one bounded review of the exact fixes, then land
+  // or note. The bounded cycle at the cap is the final cycle, and there
+  // the task lands when no open finding is a regression. Before the cap,
+  // the task lands only when every open finding is minor and none is a
+  // regression. Every other result before the cap becomes the review of
+  // the next round.
+  log(capped ? `${T.ref}: reached the cap at round ${round}` : `${T.ref}: round ${round} has only minor findings`)
   out.rounds = round + 1
   out.boundedReview = true
-  const fin = await attempt(reviewPrompt(round + 1, out.summary, boundedNote(rev.findings) + historyNote(rebutted, false)), { role: 'reviewer', label: `review ${T.ref} final`, phase: 'Final', schema: REVIEW_SCHEMA })
-  if (!fin) return done('unconverged', { notes: 'the final reviewer returned nothing, so the findings of the last round stand unverified', findings: rev.findings })
-  if (fin.verdict !== 'reject' && fin.findings.length === 0) return done('approved')
-  const landable = fin.verdict !== 'reject' && fin.improves_base && !fin.findings.some(f => f.regression)
-  if (!landable) return done('unconverged', { notes: fin.reject_reason, findings: fin.findings })
+  const fin = await attempt(reviewPrompt(round + 1, out.summary, boundedNote(rev.findings) + historyNote(rebutted, false)), { role: 'reviewer', label: capped ? `review ${T.ref} final` : `review ${T.ref} r${round} bounded`, phase: 'Final', schema: REVIEW_SCHEMA })
+  if (!fin && capped) return done('unconverged', { notes: 'the final reviewer returned nothing, so the findings of the last round stand unverified', findings: rev.findings })
+  if (fin && fin.verdict !== 'reject' && fin.findings.length === 0) return done('approved')
+  const landable = fin && fin.verdict !== 'reject' && fin.improves_base && (capped ? !fin.findings.some(f => f.regression) : settles(fin.findings))
+  if (!landable && capped) return done('unconverged', { notes: fin.reject_reason, findings: fin.findings })
+  if (!landable) {
+    // A bounded review that returned nothing leaves carried null, so the
+    // next round runs a full review.
+    out.boundedReview = false
+    carried = fin
+    continue
+  }
   const narrow = await attempt(narrowPrompt(fin.findings, out), { role: 'narrow', label: `narrow ${T.ref}`, phase: 'Final', schema: NARROW_SCHEMA })
   if (!narrow) return done('unconverged', { notes: 'the change is a strict improvement, but the narrowing agent returned nothing', findings: fin.findings, action: narrowAction })
   out.summary = narrow.summary

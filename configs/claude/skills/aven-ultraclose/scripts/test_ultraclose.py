@@ -13515,6 +13515,164 @@ class WorkflowRoundCapTest(WorkflowCase):
         self.assertTrue(result["boundedReview"])
 
 
+MINOR = {**FINDING, "severity": "minor"}
+MINOR_ONLY = {**CHANGES, "findings": [MINOR]}
+# The sentence of the prompt of a fixer in a bounded cycle.
+EXACT = "Keep this pass minimal"
+
+
+class WorkflowMinorRoundTest(WorkflowCase):
+    """A round whose findings are all minor and none a regression.
+
+    Such a round starts the bounded cycle before the cap. Each other
+    round takes a full round.
+    """
+
+    # The agents of a task whose first round has only a minor finding,
+    # up to the bounded review of that round.
+    MINOR_ROUND = {"impl": IMPLEMENTED, "review r1": MINOR_ONLY, "fix r1": fixed(1)}
+
+    def test_minor_round_starts_bounded_cycle(self):
+        result, calls = self.run_workflow({**self.MINOR_ROUND, "review r1 bounded": APPROVE})
+        self.assertEqual(result["status"], "approved")
+        self.assertTrue(result["boundedReview"])
+        self.assertEqual(result["rounds"], 2)
+        self.assertIn(EXACT, calls["fix r1"]["prompt"])
+        self.assertIn("This review is narrow.", calls["review r1 bounded"]["prompt"])
+        self.assertIn("1. [minor] a.py:1", calls["review r1 bounded"]["prompt"])
+
+    def test_minor_findings_of_bounded_review_land(self):
+        result, calls = self.run_workflow(
+            {**self.MINOR_ROUND, "review r1 bounded": MINOR_ONLY, "narrow": NARROWED}
+        )
+        self.assertEqual(result["status"], "landable")
+        self.assertEqual(result["followups"], NARROWED["followups"])
+        self.assertEqual(result["findings"], [MINOR])
+        self.assertTrue(result["boundedReview"])
+        self.assertIn("1. [minor] a.py:1", calls["narrow"]["prompt"])
+
+    def test_rounds_that_take_a_full_round(self):
+        # name: the findings of the first review
+        cases = {
+            "a minor regression": [{**MINOR, "regression": True}],
+            "a minor and a major finding": [MINOR, FINDING],
+            "a major finding": [FINDING],
+        }
+        for name, findings in cases.items():
+            with self.subTest(name):
+                result, calls = self.run_workflow(
+                    {
+                        "impl": IMPLEMENTED,
+                        "review r1": {**CHANGES, "findings": findings},
+                        "fix r1": fixed(1),
+                        "review r2": APPROVE,
+                    }
+                )
+                self.assertEqual(result["status"], "approved")
+                self.assertFalse(result["boundedReview"])
+                self.assertNotIn(EXACT, calls["fix r1"]["prompt"])
+
+    def test_bounded_review_before_cap_goes_on(self):
+        # name: (the agents after the minor round, status, the fields of
+        # the result)
+        cases = {
+            "a major finding": (
+                {
+                    "review r1 bounded": CHANGES,
+                    "fix r2": fixed(2),
+                    "review r3": APPROVE,
+                },
+                "approved",
+                {"boundedReview": False, "rounds": 3},
+            ),
+            "a minor finding of a change that is no improvement": (
+                {
+                    "review r1 bounded": {**MINOR_ONLY, "improves_base": False},
+                    "fix r2": fixed(2),
+                    "review r2 bounded": APPROVE,
+                },
+                "approved",
+                {"boundedReview": True, "rounds": 3},
+            ),
+            "a reject": (
+                {"review r1 bounded": REJECT},
+                "rejected",
+                {"notes": REJECT["reject_reason"], "findings": [FINDING]},
+            ),
+            # Minor findings of an improvement land without the reject,
+            # so only the verdict keeps this one from the narrowing agent.
+            "a reject of minor findings of an improvement": (
+                {
+                    "review r1 bounded": {
+                        **MINOR_ONLY,
+                        "verdict": "reject",
+                        "improves_base": True,
+                        "reject_reason": "r",
+                    }
+                },
+                "rejected",
+                {"notes": "r", "findings": [MINOR]},
+            ),
+            "an approval of a change that is no improvement": (
+                {"review r1 bounded": {**APPROVE, "improves_base": False}},
+                "approved",
+                {"boundedReview": True},
+            ),
+            "a bounded reviewer that returns nothing": (
+                {
+                    "review r1 bounded": None,
+                    "review r1 bounded retry": None,
+                    "review r2": APPROVE,
+                },
+                "approved",
+                {"boundedReview": False, "rounds": 2},
+            ),
+        }
+        for name, (agents, status, fields) in cases.items():
+            with self.subTest(name):
+                result, calls = self.run_workflow({**self.MINOR_ROUND, **agents})
+                self.assertEqual(result["status"], status)
+                for key, value in fields.items():
+                    self.assertEqual(result[key], value, key)
+                self.assertNotIn("narrow", calls)
+                if "fix r2" in calls:
+                    self.assertEqual(
+                        EXACT in calls["fix r2"]["prompt"],
+                        name != "a major finding",
+                    )
+
+    def test_bounded_reviewer_that_returns_nothing_leads_to_full_review(self):
+        _, calls = self.run_workflow(
+            {
+                **self.MINOR_ROUND,
+                "review r1 bounded": None,
+                "review r1 bounded retry": None,
+                "review r2": APPROVE,
+            }
+        )
+        prompt = calls["review r2"]["prompt"]
+        self.assertIn("Then review the whole diff afresh", prompt)
+        self.assertNotIn("This review is narrow.", prompt)
+
+    def test_minor_round_at_cap_runs_final_cycle(self):
+        # The bounded review at the cap keeps the label of the final
+        # review, and an open finding that is no regression lands.
+        result, _ = self.run_workflow(
+            {
+                "impl": IMPLEMENTED,
+                "review r1": CHANGES,
+                "fix r1": fixed(1),
+                "review r2": MINOR_ONLY,
+                "fix r2": fixed(2),
+                "review final": CHANGES,
+                "narrow": NARROWED,
+            },
+            rounds=2,
+        )
+        self.assertEqual(result["status"], "landable")
+        self.assertEqual(result["findings"], [FINDING])
+
+
 class WorkflowReviewScopeTest(WorkflowCase):
     """How much of the change each reviewer reviews.
 
