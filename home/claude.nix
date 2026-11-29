@@ -4873,8 +4873,16 @@ in
         # beside the database. The daemon then syncs the change without
         # waiting for its sync interval.
         sandbox.allowUnixSockets = [ "${config.xdg.stateHome}/aven/db.sqlite.host.sock" ];
+        # systemd and launchd know the daemon service by a fixed name. So
+        # the variables of a probe do not isolate the commands that
+        # manage it, and the instruction forbids them. The probe still
+        # sets XDG_CONFIG_HOME, which keeps the systemd unit file that
+        # `aven daemon install` writes on Linux out of the real config
+        # directory. It sets XDG_DATA_HOME because aven passes that
+        # variable and XDG_CONFIG_HOME on to its macOS app.
         instructions.items = [
           "Refs like `APP-7KQ9` name aven tasks. Load the `aven` skill before running `aven` commands."
+          "To try out aven commands without touching the real workspace, point HOME, XDG_STATE_HOME, XDG_DATA_HOME, and XDG_CONFIG_HOME at one new directory: `d=$(mktemp -d); HOME=$d XDG_STATE_HOME=$d/state XDG_DATA_HOME=$d/data XDG_CONFIG_HOME=$d/config aven ...`. A probe that sets only HOME still opens the real database, because every session exports XDG_STATE_HOME. A probe that passes only `--db` still writes project paths to the real `~/.config/aven/config.yaml` and its log to the real `~/.local/state/aven/aven.log`. Never run `aven daemon install`, `uninstall`, `restart`, or `repair` in a probe. The variables do not isolate these commands, which can act on the real daemon service through `systemctl --user` on Linux and `launchctl` on macOS."
         ];
       };
 

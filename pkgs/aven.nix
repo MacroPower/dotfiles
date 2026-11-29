@@ -123,10 +123,15 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   #   nix build --no-link --impure --expr '((builtins.getFlake (toString ./.))
   #     .inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.callPackage
   #     ./pkgs/aven.nix { }).tests'
+  #
+  # Each test sets XDG_STATE_HOME along with HOME. The Nix sandbox does
+  # not set XDG_STATE_HOME, but a user session does, and aven opens its
+  # database there. So an `export` line that someone copies from a test
+  # into a shell keeps aven out of the real database.
   passthru.tests.project-scope =
     runCommand "aven-project-scope-test" { nativeBuildInputs = [ finalAttrs.finalPackage ]; }
       ''
-        export HOME=$TMPDIR AVEN_NO_UPDATE_CHECK=1
+        export HOME=$TMPDIR XDG_STATE_HOME=$TMPDIR/.local/state AVEN_NO_UPDATE_CHECK=1
         for project in alpha beta; do
           mkdir $project
           aven project create $project
@@ -233,7 +238,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   passthru.tests.unknown-label =
     runCommand "aven-unknown-label-test" { nativeBuildInputs = [ finalAttrs.finalPackage ]; }
       ''
-        export HOME=$TMPDIR AVEN_NO_UPDATE_CHECK=1
+        export HOME=$TMPDIR XDG_STATE_HOME=$TMPDIR/.local/state AVEN_NO_UPDATE_CHECK=1
         for project in alpha beta; do
           mkdir $project
           aven project create $project
@@ -303,7 +308,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   passthru.tests.task-conventions =
     runCommand "aven-task-conventions-test" { nativeBuildInputs = [ finalAttrs.finalPackage ]; }
       ''
-        export HOME=$TMPDIR AVEN_NO_UPDATE_CHECK=1
+        export HOME=$TMPDIR XDG_STATE_HOME=$TMPDIR/.local/state AVEN_NO_UPDATE_CHECK=1
         mkdir alpha
         aven project create alpha
         aven project path add alpha $PWD/alpha
