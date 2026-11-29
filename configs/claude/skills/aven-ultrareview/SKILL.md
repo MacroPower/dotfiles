@@ -188,7 +188,7 @@ Repeat until `ultrareview.py status` prints an `ended` line:
 | `approved` | `reviewed` | The marker with the next count, and a note with the summary |
 | `needs-user` | `waiting` | Nothing. It stores each question for the user. |
 | `close` | `waiting` | Nothing. It stores the proposal to close the task. |
-| `unconverged` | `noted` | A note with the open findings |
+| `unconverged` | `waiting` with a question, and `noted` without one | A note with the open findings. It stores each question for the user. |
 | `error` | `pending`, and `noted` after a second error | A note after the second error |
 
 Each status other than `approved` also removes the marker of the task.
@@ -306,8 +306,10 @@ lists each such issue as `accepted`.
 The Workflow caps each launch at 3 review rounds, and the `--rounds` flag
 of `init` or `config` changes the cap. At the cap, a reviser applies only
 the exact fixes of the open findings, and a reviewer checks only those
-fixes. A task with open findings then ends `unconverged`. Its findings go
-into a note, and the task waits for a later run.
+fixes. A task with open findings then ends `unconverged`, and its findings
+go into a note. When the result holds a question, the task waits for the
+answer of the user, and the run then launches the task again. Otherwise
+the task waits for a later run.
 
 Agents must not learn the cap, because an agent that knows it rushes or
 softens its work near it. Keep the cap out of everything that agents

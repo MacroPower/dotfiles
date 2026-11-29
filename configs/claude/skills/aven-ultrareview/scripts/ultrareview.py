@@ -1372,9 +1372,17 @@ def cmd_result(a):
             if full is None:
                 die(f"aven does not know the task {ref}")
             unsent = [x for x in t["answers"] if not x.get("sent")]
+            # The questions that the user gets from this result. A task
+            # with one waits, and the launch after the answers also gets
+            # each answer that no launch has applied.
+            questions = []
+            if status in ("needs-user", "unconverged"):
+                questions = res.get("questions") or []
             # An answer that arrived during the launch needs a launch
             # of its own, so the task does not settle before it.
-            again = bool(unsent) and status in ("approved", "unconverged")
+            again = (
+                bool(unsent) and not questions and status in ("approved", "unconverged")
+            )
             original = d / "before-description.md"
             if (
                 not t["snapshot"]
@@ -1410,39 +1418,33 @@ def cmd_result(a):
             else:
                 step("unmark", unmark)
             if status == "unconverged" and not again:
-                open_questions = "\n".join(
-                    f"- {q['question']}" for q in res.get("questions") or []
-                )
                 body = (
                     "The review did not converge, so the task has open findings."
                     f" {notes}".rstrip() + f"\n\n{findings_text(res)}"
                 ).strip()
-                if open_questions:
-                    body += f"\n\nOpen questions for the user:\n{open_questions}"
                 step("note", lambda: aven_note(repo, ref, body))
             # The asks of an earlier launch of this task give way to the
             # asks of this result.
             for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
                 settle(ask, "a later launch replaced the ask")
-            if status == "needs-user":
-                for q in res["questions"]:
-                    new_ask(
-                        st,
-                        "question",
-                        ref,
-                        {
-                            "question": q["question"],
-                            "header": q.get("header", ""),
-                            "options": [
-                                {
-                                    "label": o["label"],
-                                    "description": o.get("description", ""),
-                                }
-                                for o in q["options"]
-                            ],
-                        },
-                    )
-                    t["asked"].append(q["question"])
+            for q in questions:
+                new_ask(
+                    st,
+                    "question",
+                    ref,
+                    {
+                        "question": q["question"],
+                        "header": q.get("header", ""),
+                        "options": [
+                            {
+                                "label": o["label"],
+                                "description": o.get("description", ""),
+                            }
+                            for o in q["options"]
+                        ],
+                    },
+                )
+                t["asked"].append(q["question"])
             if status == "close":
                 new_ask(st, "close", ref, dict(res["close"]))
             if (data := proposal_of(res, full)) is not None:
@@ -1477,7 +1479,7 @@ def cmd_result(a):
                 t["state"], outcome = "pending", "pending, for the new answers"
             elif status == "approved":
                 t["state"], outcome = "reviewed", f"reviewed {MARKER}={t['count'] + 1}"
-            elif status == "unconverged":
+            elif status == "unconverged" and not questions:
                 t["state"], outcome = "noted", "noted, with its open findings"
             else:
                 t["state"], outcome = "waiting", "waiting for the user"

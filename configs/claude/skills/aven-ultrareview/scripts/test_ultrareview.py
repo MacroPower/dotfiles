@@ -705,17 +705,57 @@ class ResultTest(Case):
         self.assertEqual(self.ran("edit"), [])
 
     def test_an_unconverged_task_gets_its_findings_as_a_note(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        out = self.result("APP-0001", "unconverged", findings=[FINDING])
+        self.assertIn("noted", out)
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertIn("1. [major] Proposed solution: p", note)
+        self.assertNotIn("review", self.aven("APP-0001")["metadata"])
+        self.assertEqual(self.asks(), [])
+        self.assertIn("ended:", self.cmd("status"))
+
+    def test_an_unconverged_task_asks_its_questions(self):
         self.started("APP-0001")
         out = self.result(
             "APP-0001", "unconverged", findings=[FINDING], questions=[QUESTION]
         )
-        self.assertIn("noted", out)
+        self.assertIn("waiting for the user", out)
+        self.assertIn("ACTION ask:", out)
         (note,) = self.aven("APP-0001")["notes"]
         self.assertIn("1. [major] Proposed solution: p", note)
-        self.assertIn("Should the client retry?", note)
-        self.assertNotIn("review", self.aven("APP-0001")["metadata"])
-        self.assertEqual(self.asks(), [])
-        self.assertIn("ended:", self.cmd("status"))
+        self.assertNotIn("Should the client retry?", note)
+        batch, _ = self.objects(self.cmd("asks"))
+        (question,) = batch["questions"]
+        self.assertIn("Should the client retry?", question["question"])
+        self.cmd("answer", "A1", "Retry")
+        (o,) = self.launch()
+        self.assertEqual(
+            o["task"]["resume"],
+            {
+                "round": 2,
+                "answers": [{"question": "Should the client retry?", "answer": "Retry"}],
+                "asked": ["Should the client retry?"],
+                "reported": [],
+            },
+        )
+
+    def test_an_unconverged_question_keeps_the_answers_that_no_launch_applied(self):
+        self.started("APP-0001", "APP-0002")
+        fix = {"ref": "APP-0001", "problem": "The title is stale.", "fix": "Retitle it."}
+        self.result("APP-0002", "approved", fixes=[fix])
+        out = self.result(
+            "APP-0001", "unconverged", findings=[FINDING], questions=[QUESTION]
+        )
+        self.assertIn("RESULT APP-0001 waiting for the user", out)
+        self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
+        self.cmd("answer", "A1", "Retry")
+        (o,) = self.launch()
+        self.assertEqual(
+            [a["answer"] for a in o["task"]["resume"]["answers"]],
+            ["Apply this fix: Retitle it.", "Retry"],
+        )
 
     def test_one_error_relaunches_and_two_errors_note_the_task(self):
         self.started("APP-0001")
