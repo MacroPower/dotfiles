@@ -23,8 +23,8 @@ const testPID = "12345"
 // assert against the same decisions production emits.
 const (
 	cloneDeniedReason        = "Direct git clone of a remote URL is blocked. Use mcp__git__git_clone instead. A clone from a local path runs in Bash."
-	fetchDeniedReason        = "Direct git fetch usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git fetch ../other main`."
-	pullDeniedReason         = "Direct git pull usage is blocked. Use mcp__git__git_pull instead. That tool refuses a remote on the local file system. Pull from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git pull ../other main`."
+	fetchDeniedReason        = "Direct git fetch usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git fetch ../other main`, or by the name of a remote with a local URL, as in `git -C /tmp/clone fetch origin`. Give `-C` or `cd` a literal path."
+	pullDeniedReason         = "Direct git pull usage is blocked. Use mcp__git__git_pull instead. That tool refuses a remote on the local file system. Pull from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git pull ../other main`, or by the name of a remote with a local URL, as in `git -C /tmp/clone pull origin`. Give `-C` or `cd` a literal path."
 	pushDeniedReason         = "Direct git push usage is blocked. Use mcp__git__git_push instead. That tool refuses a remote on the local file system. Push to one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git push ../other main`."
 	remoteUpdateDeniedReason = "Direct git remote update usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, and name its remote-tracking branches in the refspec, as in `git fetch ../other '+refs/heads/*:refs/remotes/origin/*'`."
 	kubectxReason            = "Do not use kubectx or kubens directly. Use mcp__kubectx__list to list contexts and mcp__kubectx__select to switch contexts."
@@ -47,16 +47,18 @@ func canonicalRules() *cmdrules.Engine {
 			Reason:        cloneDeniedReason,
 		},
 		{
-			Command:         "git",
-			Args:            []string{"fetch"},
-			ExceptLocalPath: true,
-			Reason:          fetchDeniedReason,
+			Command:           "git",
+			Args:              []string{"fetch"},
+			ExceptLocalPath:   true,
+			ExceptLocalRemote: true,
+			Reason:            fetchDeniedReason,
 		},
 		{
-			Command:         "git",
-			Args:            []string{"pull"},
-			ExceptLocalPath: true,
-			Reason:          pullDeniedReason,
+			Command:           "git",
+			Args:              []string{"pull"},
+			ExceptLocalPath:   true,
+			ExceptLocalRemote: true,
+			Reason:            pullDeniedReason,
 		},
 		{
 			Command:         "git",

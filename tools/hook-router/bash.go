@@ -9,6 +9,8 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
+	"go.jacobcolvin.com/dotfiles/tools/hook-router/cmdrules"
+	"go.jacobcolvin.com/dotfiles/tools/hook-router/git"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/hook"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/kubectx"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/msglint"
@@ -84,9 +86,10 @@ func handleBash(input []byte, stdout io.Writer, cfg config, logger *slog.Logger)
 	return handleBashCtx(context.Background(), input, stdout, cfg, logger)
 }
 
-// handleBashCtx is [handleBash] with the context the message-lint
-// waiver store uses. Every other check in the handler is in-process
-// and needs no context.
+// handleBashCtx is [handleBash] with the context of the message-lint
+// waiver store and of the git commands that [remoteURL] runs for the
+// command rules. Every other check in the handler is in-process and
+// does not need a context.
 //
 // A command that matches an ask rule gets its ask through [writeAsk].
 // Under cfg.promptGuard, a Workflow agent's command therefore gets a
@@ -123,7 +126,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 		return nil
 	}
 
-	if rule, reason, matched := cfg.commandRules.Check(prog); matched {
+	if rule, reason, matched := cfg.commandRules.Check(ctx, prog, h.Cwd); matched {
 		decision, ruleKind := "denied", "command-deny"
 		if rule.Ask() {
 			decision, ruleKind = "ask", "command-ask"
@@ -279,6 +282,32 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	}
 
 	return nil
+}
+
+// remoteURL returns the [cmdrules.RemoteResolver] of the hook. The
+// resolver reads the URL through a [git.Runner] and logs each remote
+// that it finds, because that remote can exempt a command from a rule.
+// It does not log the URL, which can embed a credential.
+func remoteURL(logger *slog.Logger) cmdrules.RemoteResolver {
+	return func(ctx context.Context, dir, name string) (string, bool) {
+		url, err := (&git.Runner{Dir: dir}).RemoteURL(ctx, name)
+		if err != nil {
+			logger.DebugContext(ctx, "remote unresolved",
+				slog.String("dir", dir),
+				slog.String("remote", name),
+				slog.Any("error", err),
+			)
+
+			return "", false
+		}
+
+		logger.InfoContext(ctx, "remote resolved",
+			slog.String("dir", dir),
+			slog.String("remote", name),
+		)
+
+		return url, true
+	}
 }
 
 // handlePostBash records bash command failures for later analysis.

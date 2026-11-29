@@ -150,8 +150,11 @@ func TestRunnerSkipsEnvironmentRepository(t *testing.T) { //nolint:paralleltest 
 
 			want := gitOutput(t, dir, "rev-parse", "HEAD")
 
+			runGit(t, dir, "remote", "add", "origin", "../up")
+
 			other := initTestRepo(t)
 			runGit(t, other, "checkout", "-b", "fix/y")
+			runGit(t, other, "remote", "add", "origin", "../other-up")
 
 			require.NoError(t, os.WriteFile(filepath.Join(other, "new.txt"), []byte("new\n"), 0o644))
 			runGit(t, other, "add", ".")
@@ -178,6 +181,10 @@ func TestRunnerSkipsEnvironmentRepository(t *testing.T) { //nolint:paralleltest 
 			sha, err := runner.HeadSHA(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, want, sha)
+
+			url, err := runner.RemoteURL(t.Context(), "origin")
+			require.NoError(t, err)
+			assert.Equal(t, "../up", url)
 		})
 	}
 }
@@ -300,6 +307,9 @@ func TestRunnerWithoutGit(t *testing.T) { //nolint:paralleltest // t.Setenv
 	require.NotErrorIs(t, err, git.ErrNoBranch)
 
 	_, err = runner.HeadSHA(t.Context())
+	require.ErrorIs(t, err, exec.ErrNotFound)
+
+	_, err = runner.RemoteURL(t.Context(), "origin")
 	require.ErrorIs(t, err, exec.ErrNotFound)
 }
 
@@ -528,4 +538,55 @@ func TestCurrentBranch_MissingDir(t *testing.T) {
 	_, err := runner.CurrentBranch(t.Context())
 	require.Error(t, err)
 	require.NotErrorIs(t, err, git.ErrNoBranch)
+}
+
+func TestRemoteURL(t *testing.T) {
+	t.Parallel()
+
+	dir := initTestRepo(t)
+	runGit(t, dir, "remote", "add", "origin", "../up")
+	runGit(t, dir, "remote", "add", "short", "gh:o/r")
+	runGit(t, dir, "config", "url.https://github.com/.insteadOf", "gh:")
+
+	cases := map[string]struct {
+		name string
+		want string
+		err  bool
+	}{
+		"configured URL": {
+			name: "origin",
+			want: "../up",
+		},
+		"URL after an insteadOf rewrite": {
+			name: "short",
+			want: "https://github.com/o/r",
+		},
+		"unknown remote": {
+			name: "upstream",
+			err:  true,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := (&git.Runner{Dir: dir}).RemoteURL(t.Context(), tc.name)
+			if tc.err {
+				require.Error(t, err)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestRemoteURL_NotGitRepo(t *testing.T) {
+	t.Parallel()
+
+	got, err := (&git.Runner{Dir: t.TempDir()}).RemoteURL(t.Context(), "origin")
+	require.Error(t, err)
+	assert.Empty(t, got)
 }

@@ -24,8 +24,8 @@ func mustParse(t *testing.T, command string) *syntax.File {
 
 const (
 	cloneDeniedReason        = "Direct git clone of a remote URL is blocked. Use mcp__git__git_clone instead. A clone from a local path runs in Bash."
-	fetchDeniedReason        = "Direct git fetch usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git fetch ../other main`."
-	pullDeniedReason         = "Direct git pull usage is blocked. Use mcp__git__git_pull instead. That tool refuses a remote on the local file system. Pull from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git pull ../other main`."
+	fetchDeniedReason        = "Direct git fetch usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git fetch ../other main`, or by the name of a remote with a local URL, as in `git -C /tmp/clone fetch origin`. Give `-C` or `cd` a literal path."
+	pullDeniedReason         = "Direct git pull usage is blocked. Use mcp__git__git_pull instead. That tool refuses a remote on the local file system. Pull from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git pull ../other main`, or by the name of a remote with a local URL, as in `git -C /tmp/clone pull origin`. Give `-C` or `cd` a literal path."
 	pushDeniedReason         = "Direct git push usage is blocked. Use mcp__git__git_push instead. That tool refuses a remote on the local file system. Push to one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git push ../other main`."
 	remoteUpdateDeniedReason = "Direct git remote update usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, and name its remote-tracking branches in the refspec, as in `git fetch ../other '+refs/heads/*:refs/remotes/origin/*'`."
 	kubectxReason            = "Do not use kubectx or kubens directly. Use mcp__kubectx__list to list contexts and mcp__kubectx__select to switch contexts."
@@ -49,16 +49,18 @@ func canonicalRules() *cmdrules.Engine {
 			Reason:        cloneDeniedReason,
 		},
 		{
-			Command:         "git",
-			Args:            []string{"fetch"},
-			ExceptLocalPath: true,
-			Reason:          fetchDeniedReason,
+			Command:           "git",
+			Args:              []string{"fetch"},
+			ExceptLocalPath:   true,
+			ExceptLocalRemote: true,
+			Reason:            fetchDeniedReason,
 		},
 		{
-			Command:         "git",
-			Args:            []string{"pull"},
-			ExceptLocalPath: true,
-			Reason:          pullDeniedReason,
+			Command:           "git",
+			Args:              []string{"pull"},
+			ExceptLocalPath:   true,
+			ExceptLocalRemote: true,
+			Reason:            pullDeniedReason,
 		},
 		{
 			Command:         "git",
@@ -311,7 +313,7 @@ func TestCommandRulesCheck_Except(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			_, got, denied := rules.Check(prog)
+			_, got, denied := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", denied)
 
 			if denied {
@@ -485,7 +487,7 @@ func TestCommandRulesCheck_GitClone(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			_, got, denied := rules.Check(prog)
+			_, got, denied := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", denied)
 
 			if denied {
@@ -745,7 +747,7 @@ func TestCommandRulesCheck_GitRemoteOps(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			_, got, matched := rules.Check(prog)
+			_, got, matched := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", matched)
 
 			if matched {
@@ -839,7 +841,7 @@ func TestCommandRulesCheck_ExceptBare(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			rule, got, matched := rules.Check(prog)
+			rule, got, matched := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", matched)
 
 			if matched {
@@ -1077,7 +1079,7 @@ func TestCommandRulesCheck_RemoteURLAndLocalPath(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			_, got, matched := rules.Check(prog)
+			_, got, matched := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", matched)
 
 			if matched {
@@ -1143,7 +1145,7 @@ func TestCommandRulesCheck_Kubectx(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			_, got, denied := rules.Check(prog)
+			_, got, denied := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", denied)
 
 			if denied {
@@ -1457,7 +1459,7 @@ func TestCommandRulesCheck_Ask(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			rule, got, matched := rules.Check(prog)
+			rule, got, matched := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", matched)
 
 			if matched {
@@ -1667,7 +1669,7 @@ func TestCommandRulesCheck_Redirect(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tt.input)
-			rule, got, matched := rules.Check(prog)
+			rule, got, matched := rules.Check(t.Context(), prog, "")
 			assert.Equal(t, tt.want != "", matched)
 
 			if tt.want != "" {
@@ -1689,7 +1691,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 		})
 
 		prog := mustParse(t, "danger --really")
-		rule, reason, denied := rules.Check(prog)
+		rule, reason, denied := rules.Check(t.Context(), prog, "")
 		require.True(t, denied)
 		assert.Equal(t, "danger is blocked", reason)
 		assert.Equal(t, "danger", rule.Command)
@@ -1709,7 +1711,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 			"git stash pop",
 		} {
 			prog := mustParse(t, input)
-			_, reason, denied := rules.Check(prog)
+			_, reason, denied := rules.Check(t.Context(), prog, "")
 			assert.Truef(t, denied, "expected deny for %q", input)
 			assert.Equal(t, "no git", reason)
 		}
@@ -1728,12 +1730,12 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 
 		matchInput := "kubectx select my-context"
 		prog := mustParse(t, matchInput)
-		_, _, denied := rules.Check(prog)
+		_, _, denied := rules.Check(t.Context(), prog, "")
 		assert.True(t, denied, "expected deny for %q", matchInput)
 
 		nonMatchInput := "kubectx --foo select"
 		prog = mustParse(t, nonMatchInput)
-		_, _, denied = rules.Check(prog)
+		_, _, denied = rules.Check(t.Context(), prog, "")
 		assert.False(t, denied, "expected allow for %q (non-git rules do not skip flags)", nonMatchInput)
 	})
 
@@ -1750,7 +1752,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 		})
 
 		prog := mustParse(t, "git stash")
-		_, reason, denied := rules.Check(prog)
+		_, reason, denied := rules.Check(t.Context(), prog, "")
 		require.True(t, denied)
 		assert.Equal(t, "blocked", reason)
 	})
@@ -1770,7 +1772,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 		})
 
 		prog := mustParse(t, "git stash --keep-index")
-		_, _, denied := rules.Check(prog)
+		_, _, denied := rules.Check(t.Context(), prog, "")
 		assert.True(t, denied)
 	})
 
@@ -1782,7 +1784,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 
 		rules := cmdrules.New([]cmdrules.Rule{bundleRule, extraRule})
 		prog := mustParse(t, "danger now")
-		_, reason, denied := rules.Check(prog)
+		_, reason, denied := rules.Check(t.Context(), prog, "")
 		require.True(t, denied)
 		assert.Equal(t, "from bundle", reason)
 	})
@@ -1798,7 +1800,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 		})
 
 		prog := mustParse(t, "gh repo delete foo")
-		rule, reason, matched := rules.Check(prog)
+		rule, reason, matched := rules.Check(t.Context(), prog, "")
 		require.True(t, matched)
 		assert.Equal(t, "denied", reason)
 		assert.False(t, rule.Ask())
@@ -1815,7 +1817,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 		})
 
 		prog := mustParse(t, "git stash")
-		_, reason, denied := rules.Check(prog)
+		_, reason, denied := rules.Check(t.Context(), prog, "")
 		require.True(t, denied)
 		assert.Equal(t, "first", reason)
 	})
@@ -1825,7 +1827,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 
 		var rules *cmdrules.Engine
 		prog := mustParse(t, "git stash")
-		_, _, denied := rules.Check(prog)
+		_, _, denied := rules.Check(t.Context(), prog, "")
 		assert.False(t, denied)
 	})
 
@@ -1834,7 +1836,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 
 		rules := cmdrules.New(nil)
 		prog := mustParse(t, "git stash")
-		_, _, denied := rules.Check(prog)
+		_, _, denied := rules.Check(t.Context(), prog, "")
 		assert.False(t, denied)
 		assert.True(t, rules.Empty())
 	})
@@ -1918,7 +1920,7 @@ func TestCommandRulesCheck_GrepFind(t *testing.T) {
 			t.Parallel()
 
 			prog := mustParse(t, tc.command)
-			_, reason, denied := rules.Check(prog)
+			_, reason, denied := rules.Check(t.Context(), prog, "")
 			assert.Equalf(t, tc.want, denied, "deny mismatch for %q", tc.command)
 
 			if tc.want {

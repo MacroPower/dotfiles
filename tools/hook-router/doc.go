@@ -4,14 +4,16 @@
 // It handles these hook events:
 //
 //   - PreToolUse:Bash evaluates command deny and ask rules from
-//     --command-rules JSON. It denies a foreground `sleep` over the
-//     --sleep-guard-config ceiling, and never checks a run_in_background
-//     call. With --rm-guard, it denies an rm or rmdir whose target
-//     Claude Code stops on a permission prompt. It lints the commit message or
-//     pull request text a `git commit` or `gh pr create` carries through
-//     --message-lint-config and denies with the findings. It rewrites
-//     read-only grep and find into rg and bfs, and rewrites kubectl with
-//     KUBECONFIG.
+//     --command-rules JSON. A rule can exempt a git call that names a
+//     remote whose URL is a local path. The hook reads that URL with
+//     git from the repository of the call. It denies a foreground
+//     `sleep` over the --sleep-guard-config ceiling, and never checks a
+//     run_in_background call. With --rm-guard, it denies an rm or rmdir
+//     whose target Claude Code stops on a permission prompt. It lints
+//     the commit message or pull request text a `git commit` or `gh pr
+//     create` carries through --message-lint-config and denies with the
+//     findings. It rewrites read-only grep and find into rg and bfs,
+//     and rewrites kubectl with KUBECONFIG.
 //   - PreToolUse:MCP evaluates MCP tool allow, ask, and deny lists from
 //     --mcp-rules JSON. "MCP" is a routing sentinel, and the tool name
 //     comes from the payload. A conditional rule in the same JSON

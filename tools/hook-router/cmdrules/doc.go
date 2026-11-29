@@ -9,7 +9,9 @@
 //
 // A rule can depend on the repository that a call names. It can match
 // only a call that names a remote URL, and it can exempt a call that
-// names a local path. A rule that sends `git clone` or `git fetch` to
-// a tool for remote repositories then leaves a call between local
-// repositories alone.
+// names a local path or a remote whose URL is a local path. A rule
+// that sends `git clone` or `git fetch` to a tool for remote
+// repositories then leaves a call between local repositories alone. For
+// the URL of a remote, the engine follows the directory that the script
+// changes to and asks the [RemoteResolver] of its caller.
 package cmdrules

@@ -85,6 +85,25 @@ func (g *Runner) CurrentBranch(ctx context.Context) (string, error) {
 	return branch, nil
 }
 
+// RemoteURL returns the URL that git fetches from for the remote
+// name, after the url.<base>.insteadOf rewrites of the git config. The
+// URL can embed a credential, so it must not appear in a message. It
+// returns an error when Dir is not in a git repository, or when the
+// repository has no remote of that name.
+func (g *Runner) RemoteURL(ctx context.Context, name string) (string, error) {
+	names, err := repositoryEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	out, err := g.command(ctx, names, "remote", "get-url", "--", name).Output()
+	if err != nil {
+		return "", fmt.Errorf("git remote get-url %s: %w", name, err)
+	}
+
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
 // command returns the git command that runs args in Dir. The command
 // starts in the environment of the process, without the variables that
 // names lists.

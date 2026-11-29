@@ -1,6 +1,7 @@
 package cmdrules
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -49,10 +50,10 @@ const (
 // quoted, or expanded word, so `git -C "$dir" clone` matches a clone
 // rule. Other commands match strictly from position 1.
 //
-// OnlyRemoteURL and ExceptLocalPath serve a rule that sends a command
-// to a tool for remote repositories. With them, the rule leaves alone
-// a call that reads only the local file system. Both fields read each
-// word of the call after Args.
+// OnlyRemoteURL, ExceptLocalPath, and ExceptLocalRemote serve a rule
+// that sends a command to a tool for remote repositories. With them,
+// the rule leaves alone a call that reads only the local file system.
+// Each field reads the words of the call after Args.
 //
 // With OnlyRemoteURL, the rule matches only when one of those words is
 // a remote URL. A remote URL is a word with a `:` before its first
@@ -69,19 +70,52 @@ const (
 // a default remote, so only a path shows that the call reads a local
 // repository.
 //
-// A word that starts with `-` is an option, and it is neither a remote
-// URL nor a local path. In a word that holds an expansion, only the
-// text before the first expansion counts. "$url" is therefore not a
-// remote URL, and "$dir/repo" is not a local path.
+// For OnlyRemoteURL and ExceptLocalPath, a word that starts with `-`
+// is an option, and it is neither a remote URL nor a local path. In a
+// word that holds an expansion, only the text before the first
+// expansion counts. "$url" is therefore not a remote URL, and
+// "$dir/repo" is not a local path.
+//
+// ExceptLocalRemote exempts a git call that names a remote whose URL
+// is a local path, such as `git fetch origin` in a clone of a local
+// repository. Set it for a git command that takes the name of a remote
+// as its first word that is not an option, such as `git fetch`. The
+// rule reads the words in order, skips options, and decides at the
+// first word that names a remote:
+//
+//   - The [RemoteResolver] of the engine gives the URL of a remote of
+//     the repository of the call. That repository is the one of the
+//     working directory after each `cd` of the script and each -C of
+//     the call.
+//   - A remote that the resolver does not find has the URL that an
+//     earlier command of the script sets for that name. A script that
+//     creates its repository reaches this case.
+//
+// The commands that set a URL are `git clone`, `git remote add`,
+// `git remote set-url`, and `git config remote.<name>.url`. The engine
+// does not compare the directory of such a command with the directory
+// of the call. When one of them sets a URL that is not a local path,
+// the rule applies to every later call that names that remote,
+// whatever the resolver gives.
+//
+// The engine reads directories and URLs from the text of the script,
+// with plain variables that the script assigns, HOME, and PWD. A URL
+// that the text does not give is a local path only when its word
+// starts with one. The repository of a `git clone` can also be an
+// expansion and then a `/`, as in "$dir/up". The rule applies to a
+// call when the text does not give its remote, when the call does not
+// name one, or when it has --all, --multiple, or -m. The start of
+// either long name, such as --mul, counts as that name.
 type Rule struct {
-	Command         string   `json:"command"`
-	Args            []string `json:"args,omitempty"`
-	Except          []string `json:"except,omitempty"`
-	ExceptBare      bool     `json:"exceptBare,omitempty"`
-	OnlyRemoteURL   bool     `json:"onlyRemoteURL,omitempty"`
-	ExceptLocalPath bool     `json:"exceptLocalPath,omitempty"`
-	Action          string   `json:"action,omitempty"`
-	Reason          string   `json:"reason"`
+	Command           string   `json:"command"`
+	Args              []string `json:"args,omitempty"`
+	Except            []string `json:"except,omitempty"`
+	ExceptBare        bool     `json:"exceptBare,omitempty"`
+	OnlyRemoteURL     bool     `json:"onlyRemoteURL,omitempty"`
+	ExceptLocalPath   bool     `json:"exceptLocalPath,omitempty"`
+	ExceptLocalRemote bool     `json:"exceptLocalRemote,omitempty"`
+	Action            string   `json:"action,omitempty"`
+	Reason            string   `json:"reason"`
 }
 
 // Ask reports whether the rule resolves to an "ask" decision rather
@@ -101,14 +135,35 @@ func (r Rule) Ask() bool {
 // command's ask rules, subcommand-scoped rules must precede a
 // catch-all fallback for the same command.
 type Engine struct {
-	rules []Rule
+	resolveRemote RemoteResolver
+	rules         []Rule
+}
+
+// Option configures an [Engine]. The options are:
+//
+//   - [WithRemoteResolver]
+type Option func(*Engine)
+
+// WithRemoteResolver returns an [Option] that sets the
+// [RemoteResolver] of [Rule.ExceptLocalRemote]. Without one, only the
+// remotes that a script sets itself have a known URL.
+func WithRemoteResolver(resolve RemoteResolver) Option {
+	return func(e *Engine) {
+		e.resolveRemote = resolve
+	}
 }
 
 // New builds a [*Engine] from the given rules. A nil
 // or empty slice yields an empty engine that matches nothing. Rules
 // are evaluated in slice order; the first match wins.
-func New(rules []Rule) *Engine {
-	return &Engine{rules: rules}
+func New(rules []Rule, opts ...Option) *Engine {
+	e := &Engine{rules: rules}
+
+	for _, opt := range opts {
+		opt(e)
+	}
+
+	return e
 }
 
 // Empty reports whether the engine has no rules. A nil receiver
@@ -136,7 +191,10 @@ func (r *Engine) Rules() []Rule {
 // its reason. Every rule is evaluated against each [*syntax.CallExpr]
 // in declaration order; when two rules could match the same call, the
 // first declared wins.
-func (r *Engine) Check(prog *syntax.File) (Rule, string, bool) {
+//
+// dir is the absolute directory that prog starts in, or "" when it is
+// unknown. Only [Rule.ExceptLocalRemote] reads it.
+func (r *Engine) Check(ctx context.Context, prog *syntax.File, dir string) (Rule, string, bool) {
 	if r == nil || len(r.rules) == 0 {
 		return Rule{}, "", false
 	}
@@ -144,26 +202,33 @@ func (r *Engine) Check(prog *syntax.File) (Rule, string, bool) {
 	var (
 		matched Rule
 		found   bool
+		leave   []func()
 	)
 
+	state := newScript(dir)
+
 	syntax.Walk(prog, func(node syntax.Node) bool {
+		// Walk passes nil after the children of a node.
+		if node == nil {
+			leave[len(leave)-1]()
+
+			leave = leave[:len(leave)-1]
+
+			return true
+		}
+
 		if found {
 			return false
 		}
 
-		call, ok := node.(*syntax.CallExpr)
-		if !ok {
-			return true
-		}
-
-		for _, rule := range r.rules {
-			if matchRule(call, rule) {
-				matched = rule
-				found = true
-
+		if call, ok := node.(*syntax.CallExpr); ok {
+			matched, found = r.matchCall(ctx, state, call)
+			if found {
 				return false
 			}
 		}
+
+		leave = append(leave, state.enter(node))
 
 		return true
 	})
@@ -175,21 +240,42 @@ func (r *Engine) Check(prog *syntax.File) (Rule, string, bool) {
 	return matched, matched.Reason, true
 }
 
-// matchRule reports whether call satisfies rule. See [Rule]
-// for the matching semantics.
-func matchRule(call *syntax.CallExpr, rule Rule) bool {
+// matchCall returns the first rule that call satisfies. state holds
+// what the script says before call.
+func (r *Engine) matchCall(ctx context.Context, state *script, call *syntax.CallExpr) (Rule, bool) {
+	for _, rule := range r.rules {
+		rest, ok := matchRule(call, rule)
+		if !ok {
+			continue
+		}
+
+		if rule.ExceptLocalRemote && state.localRemote(ctx, r.resolveRemote, call, rest) {
+			continue
+		}
+
+		return rule, true
+	}
+
+	return Rule{}, false
+}
+
+// matchRule reports whether call satisfies rule, apart from
+// [Rule.ExceptLocalRemote]. When it does, matchRule also returns the
+// words of the call after [Rule.Args]. See [Rule] for the matching
+// semantics.
+func matchRule(call *syntax.CallExpr, rule Rule) ([]*syntax.Word, bool) {
 	if len(call.Args) < 1 {
-		return false
+		return nil, false
 	}
 
 	parts0 := call.Args[0].Parts
 	if len(parts0) != 1 {
-		return false
+		return nil, false
 	}
 
 	lit0, ok := parts0[0].(*syntax.Lit)
 	if !ok || lit0.Value != rule.Command {
-		return false
+		return nil, false
 	}
 
 	// Phase 1 collects rule.Args (with git-specific flag skipping).
@@ -235,14 +321,14 @@ func matchRule(call *syntax.CallExpr, rule Rule) bool {
 		}
 
 		if lit.Value != rule.Args[matched] {
-			return false
+			return nil, false
 		}
 
 		matched++
 	}
 
 	if matched < len(rule.Args) {
-		return false
+		return nil, false
 	}
 
 	// idx points at the slot after the last args literal
@@ -251,11 +337,11 @@ func matchRule(call *syntax.CallExpr, rule Rule) bool {
 	rest := call.Args[idx+1:]
 
 	if excepted(rest, rule) {
-		return false
+		return nil, false
 	}
 
 	if !rule.OnlyRemoteURL && !rule.ExceptLocalPath {
-		return true
+		return rest, true
 	}
 
 	var remoteURL, localPath bool
@@ -271,10 +357,10 @@ func matchRule(call *syntax.CallExpr, rule Rule) bool {
 	}
 
 	if rule.OnlyRemoteURL && !remoteURL {
-		return false
+		return nil, false
 	}
 
-	return !rule.ExceptLocalPath || !localPath
+	return rest, !rule.ExceptLocalPath || !localPath
 }
 
 // excepted reports whether [Rule.Except] exempts a call from rule.
@@ -352,10 +438,7 @@ func classify(word *syntax.Word) wordKind {
 		return wordLocalPath
 	}
 
-	colon := strings.IndexByte(text, ':')
-	slash := strings.IndexByte(text, '/')
-
-	if colon >= 0 && (slash < 0 || colon < slash) {
+	if isRemoteURL(text) {
 		return wordRemoteURL
 	}
 
@@ -370,6 +453,20 @@ func classify(word *syntax.Word) wordKind {
 	}
 
 	return wordOther
+}
+
+// isRemoteURL reports whether url names a repository on another host.
+// Such a URL has a `:` before its first `/`, and it does not start
+// with file://.
+func isRemoteURL(url string) bool {
+	if strings.HasPrefix(url, "file://") {
+		return false
+	}
+
+	colon := strings.IndexByte(url, ':')
+	slash := strings.IndexByte(url, '/')
+
+	return colon >= 0 && (slash < 0 || colon < slash)
 }
 
 // literalStart returns the text of word before its first expansion,
@@ -428,9 +525,9 @@ func leadingLit(word *syntax.Word) string {
 // misconfiguration is loud. Unknown fields are silently dropped
 // (lenient json.Unmarshal), matching the other hook-router JSON flag
 // parsers.
-func Parse(s string) (*Engine, error) {
+func Parse(s string, opts ...Option) (*Engine, error) {
 	if s == "" {
-		return New(nil), nil
+		return New(nil, opts...), nil
 	}
 
 	var rules []Rule
@@ -448,5 +545,5 @@ func Parse(s string) (*Engine, error) {
 		}
 	}
 
-	return New(rules), nil
+	return New(rules, opts...), nil
 }

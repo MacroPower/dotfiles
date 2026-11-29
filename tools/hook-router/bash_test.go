@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1783,4 +1784,94 @@ func TestTruncateHeadTail(t *testing.T) {
 		assert.True(t, strings.HasSuffix(out, strings.Repeat("T", 50)))
 		assert.NotContains(t, out, "M", "middle must be dropped")
 	})
+}
+
+// TestHandleBashLocalRemote runs fetches by remote name through
+// [handleBash] with the rules that [configFlags.parse] builds, so the
+// hook reads each remote with git from real repositories. The session
+// starts in a checkout whose origin is on another host.
+func TestHandleBashLocalRemote(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+
+	rules, err := json.Marshal(canonicalRules().Rules())
+	require.NoError(t, err)
+
+	cfg, err := configFlags{commandRules: string(rules)}.parse(config{}, nil, logger)
+	require.NoError(t, err)
+
+	runGit := func(dir string, args ...string) {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+	}
+
+	session := initTestRepo(t)
+	runGit(session, "remote", "add", "origin", "https://github.com/o/r.git")
+
+	scratch := t.TempDir()
+	runGit(scratch, "clone", "-q", initTestRepo(t), "cl")
+
+	clone := filepath.Join(scratch, "cl")
+
+	tests := map[string]struct {
+		command string
+		cwd     string
+		want    string
+	}{
+		"fetch in a clone of a local repository": {
+			command: "git fetch origin",
+			cwd:     clone,
+		},
+		"pull after cd to the clone": {
+			command: "cd " + clone + " && git pull --ff-only -- origin",
+			cwd:     session,
+		},
+		"fetch with -C": {
+			command: "git -C cl fetch origin",
+			cwd:     scratch,
+		},
+		"clone and fetch in one command": {
+			command: "cd " + scratch + " && git init -q up && git -C up commit -q --allow-empty -m i && git clone -q up new && git -C new fetch origin",
+			cwd:     session,
+		},
+		"remote on another host": {
+			command: "git fetch origin",
+			cwd:     session,
+			want:    fetchDeniedReason,
+		},
+		"directory that does not exist": {
+			command: "git -C missing pull origin",
+			cwd:     scratch,
+			want:    pullDeniedReason,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			input, err := json.Marshal(map[string]any{
+				"cwd":        tc.cwd,
+				"tool_input": map[string]any{"command": tc.command},
+			})
+			require.NoError(t, err)
+
+			var stdout bytes.Buffer
+
+			require.NoError(t, handleBash(input, &stdout, cfg, logger))
+
+			if tc.want == "" {
+				assert.Empty(t, stdout.String())
+				return
+			}
+
+			hso := preToolDecision(t, &stdout)
+			assert.Equal(t, "deny", hso["permissionDecision"])
+			assert.Equal(t, tc.want, hso["permissionDecisionReason"])
+		})
+	}
 }

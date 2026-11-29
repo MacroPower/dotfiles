@@ -292,6 +292,23 @@ let
           path then runs.
         '';
       };
+      exceptLocalRemote = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Whether a git call that names a remote with a local URL is
+          exempt, such as `git fetch origin` in a clone of a local
+          repository. hook-router reads the URL with git from the
+          repository of the call. It finds that repository from the
+          working directory, each `cd` of the command, and `-C`. For a
+          repository that the command creates, it takes the URL from an
+          earlier command, such as `git clone` or `git remote add`. A
+          remote that the command sets to a URL other than a local path
+          is not exempt. Set the option for a git command whose first
+          word that is not an option names a remote, such as
+          `git fetch`.
+        '';
+      };
       reason = mkOption {
         type = types.nonEmptyStr;
         description = "Message shown when the rule denies a command or asks for confirmation.";
@@ -3552,9 +3569,11 @@ in
         # a remote URL. A fetch, a pull, or a push that names no
         # repository reaches the default remote, and a plain word names
         # a remote. The fetch rule, the pull rule, and the push rule
-        # therefore exempt only a call that names a local path. The
-        # reason of each of these rules tells the agent to name that
-        # path.
+        # therefore exempt a call that names a local path. The fetch
+        # rule and the pull rule also exempt a call that names a remote
+        # with a local URL, such as `git fetch origin` in a clone of a
+        # local repository. The reason of each of these rules tells the
+        # agent what to name.
         #
         # A push to a local path runs without a prompt, because it
         # writes to no other host. git runs the hooks of the other
@@ -3576,13 +3595,15 @@ in
             command = "git";
             args = [ "fetch" ];
             exceptLocalPath = true;
-            reason = "Direct git fetch usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git fetch ../other main`.";
+            exceptLocalRemote = true;
+            reason = "Direct git fetch usage is blocked. Use mcp__git__git_fetch instead. That tool refuses a remote on the local file system. Fetch from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git fetch ../other main`, or by the name of a remote with a local URL, as in `git -C /tmp/clone fetch origin`. Give `-C` or `cd` a literal path.";
           }
           {
             command = "git";
             args = [ "pull" ];
             exceptLocalPath = true;
-            reason = "Direct git pull usage is blocked. Use mcp__git__git_pull instead. That tool refuses a remote on the local file system. Pull from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git pull ../other main`.";
+            exceptLocalRemote = true;
+            reason = "Direct git pull usage is blocked. Use mcp__git__git_pull instead. That tool refuses a remote on the local file system. Pull from one in Bash by a literal path that starts with `/`, `./`, `../`, or `file://`, as in `git pull ../other main`, or by the name of a remote with a local URL, as in `git -C /tmp/clone pull origin`. Give `-C` or `cd` a literal path.";
           }
           {
             command = "git";
