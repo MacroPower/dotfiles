@@ -1643,6 +1643,131 @@ class AskTest(Case):
         self.assertEqual(notes[1:], ["x", self.FIX_NOTE])
 
 
+class LaunchRoundsTest(Case):
+    """The count of review rounds that the input of each launch carries."""
+
+    FIX = {"ref": "APP-0001", "problem": "The title is stale.", "fix": "Retitle it."}
+
+    def rounds(self):
+        (o,) = self.launch()
+        return o["rounds"]
+
+    def answered(self):
+        """A run in which APP-0001 waits for the launch of one answer."""
+        self.started("APP-0001")
+        self.result("APP-0001", "unconverged", rounds=3, findings=[FINDING], questions=[QUESTION])
+        self.cmd("answer", "A1", "Retry")
+
+    def test_a_launch_that_only_applies_answers_gets_one_round(self):
+        self.answered()
+        (o,) = self.launch()
+        self.assertEqual(o["rounds"], 1)
+        # The rounds of history.md go on from the earlier launch.
+        self.assertEqual(o["task"]["resume"]["round"], 4)
+
+    def test_a_fix_from_another_review_gets_one_round(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.assertEqual(self.rounds(), 1)
+
+    def test_a_fix_before_the_first_launch_gets_the_full_count(self):
+        self.started("APP-0002")
+        self.task("APP-0001")
+        self.cmd("add", "APP-0001")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.assertEqual(self.state()["tasks"]["APP-0001"]["launches"], 0)
+        self.assertEqual(self.rounds(), 2)
+
+    def test_a_relaunch_after_an_error_keeps_the_count(self):
+        self.answered()
+        self.launch()
+        self.result("APP-0001", "error")
+        self.assertEqual(self.rounds(), 1)
+        (o,), _ = self.objects(self.cmd("args", "APP-0001"))
+        self.assertEqual(o["rounds"], 1)
+
+    def test_a_relaunch_after_an_error_keeps_the_full_count_of_an_answer(self):
+        # The answer to a close that the user turned down carries the full
+        # flag.
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "invalid", "evidence": "No fault.", "duplicate_of": ""},
+        )
+        self.cmd("answer", "A1", "Keep open")
+        self.assertEqual(self.rounds(), 2)
+        self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.assertEqual(self.rounds(), 2)
+
+    def test_a_relaunch_after_an_error_keeps_the_full_count_of_add(self):
+        # Add of a settled task sets the full flag of the task, and the
+        # answer that the launch applies carries none.
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.cmd("defer")
+        self.cmd("add", "APP-0001")
+        self.assertEqual(self.rounds(), 2)
+        t = self.state()["tasks"]["APP-0001"]
+        self.assertTrue(t["full"])
+        self.assertEqual(len(t["answers"]), 1)
+        self.assertFalse(any(x.get("full") for x in t["answers"]))
+        self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.assertEqual(self.rounds(), 2)
+
+    def test_a_split_gets_the_full_count(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[{**ISSUE, "split": True}])
+        self.cmd("answer", "A1", "Create and review")
+        self.task("APP-0002")
+        self.cmd("add", "APP-0002", "--issue", "A1")
+        launched = {o["task"]["ref"]: o["rounds"] for o in self.objects(self.cmd("next"))[0]}
+        self.assertEqual(launched, {"APP-0001": 2, "APP-0002": 2})
+
+    def test_a_routed_issue_gets_the_full_count(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0002", "needs-user", questions=[QUESTION])
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("answer", "A1", "Retry")
+        self.cmd("answer", "A2", "Create and review")
+        self.cmd("add", "APP-0002", "--issue", "A2")
+        self.assertEqual(self.rounds(), 2)
+
+    def test_a_close_that_the_user_turned_down_gets_the_full_count(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "invalid", "evidence": "No fault.", "duplicate_of": ""},
+        )
+        self.cmd("answer", "A1", "Keep open")
+        self.assertEqual(self.rounds(), 2)
+        # The next launch after that one only applies answers.
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.cmd("answer", "A2", "Retry")
+        self.assertEqual(self.rounds(), 1)
+
+    def test_add_of_a_settled_task_gets_the_full_count(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.cmd("defer")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        # The fix stays in the run, so the launch after add applies it.
+        self.cmd("add", "APP-0001")
+        (o,) = self.launch()
+        self.assertEqual(len(o["task"]["resume"]["answers"]), 1)
+        self.assertEqual(o["rounds"], 2)
+        # The launch after that one only applies answers.
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.cmd("answer", "A2", "Retry")
+        self.assertEqual(self.rounds(), 1)
+
+
 class EndTest(Case):
     def test_a_run_ends_with_a_noted_task_and_under_pass_2(self):
         self.task("APP-0001")
@@ -2031,7 +2156,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("## Answers before round 4", calls["answers"]["prompt"])
         self.assertIn("- Docs name a removed flag", calls["review r4"]["prompt"])
 
-    def test_each_launch_gets_the_full_count_of_rounds(self):
+    def test_the_cap_counts_from_the_first_round_of_the_launch(self):
         _, calls = self.run_workflow(
             {
                 "review r4": CHANGES,

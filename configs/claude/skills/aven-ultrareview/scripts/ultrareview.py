@@ -484,6 +484,9 @@ def new_task(title, priority):
         # The number of the next review round. The rounds of history.md
         # continue from one launch to the next.
         "round": 1,
+        # Whether the next launch gets the full count of rounds, though it
+        # follows a launch of the run. launch_rounds reads it.
+        "full": False,
         "launches": 0,
         "errors": 0,
         # The answers of the user that a launch has not yet applied.
@@ -915,6 +918,29 @@ def install_workflow(st, run, ref):
         tmp.replace(copy)
 
 
+def launch_rounds(cfg, t):
+    """The count of review rounds of the next launch of a task.
+
+    The cap of each launch counts from the first round of that launch. A
+    launch that only applies answers to a task that an earlier launch of
+    the run reviewed gets one round. Such answers are the answers of the
+    user to questions and the fixes that the reviews of other tasks hand
+    to the task. Each answer that changes what the task covers carries
+    the full flag. A split, a routed issue, and a close that the user
+    turned down give such answers. Each launch with such an answer gets
+    the full count of the run. So do the first launch of a task and the
+    launch after `add` of a settled task.
+    """
+    if (
+        t["round"] > 1
+        and t["answers"]
+        and not t.get("full")
+        and not any(x.get("full") for x in t["answers"])
+    ):
+        return 1
+    return cfg["rounds"]
+
+
 def workflow_args(st, run, ref, wt):
     cfg, t = st["config"], st["tasks"][ref]
     task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref), "wt": str(wt)}
@@ -931,7 +957,7 @@ def workflow_args(st, run, ref, wt):
         "run": str(run),
         "repo": cfg["repo"],
         "base": cfg["base"],
-        "rounds": cfg["rounds"],
+        "rounds": launch_rounds(cfg, t),
         "models": models(cfg),
         "script": str(script_path(run, ref)),
         "task": task,
@@ -1259,6 +1285,7 @@ def cmd_add(a):
             elif t["state"] in SETTLED:
                 t["state"] = "pending"
                 t["errors"] = 0
+                t["full"] = True
                 print(f"added {ref} again, for another review")
             else:
                 print(f"kept {ref}, which is {t['state']}")
@@ -1277,6 +1304,7 @@ def cmd_add(a):
                         "answer": f"The user moved that change to the new task"
                         f" {new_ref}. Remove its content from this task, and link"
                         " the two tasks.",
+                        "full": True,
                     }
                 )
                 if origin["state"] in SETTLED:
@@ -1292,6 +1320,7 @@ def cmd_add(a):
                         "answer": "The user sent this issue to this task. Make sure"
                         " the task covers it, and drop each point that the task"
                         " already settles.",
+                        "full": True,
                     }
                 )
         print(f"ACTION {batch_action(st)}")
@@ -1599,6 +1628,7 @@ def cmd_result(a):
             t["answers"] = unsent
             t["errors"] = 0
             t["round"] = max(int(res.get("rounds") or 0) + 1, t["round"])
+            t["full"] = False
             if again:
                 t["state"], outcome = "pending", "pending, for the new answers"
             elif status == "approved":
@@ -1715,6 +1745,9 @@ def cmd_answer(a):
                         f" {d['kind']}. {d['evidence']}",
                         "answer": text,
                         "noted": True,
+                        # The launch that proposed the close did not review
+                        # the task as one that stays open.
+                        "full": True,
                     }
                 )
                 settle(ask, text)

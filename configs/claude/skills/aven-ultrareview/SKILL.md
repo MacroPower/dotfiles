@@ -336,6 +336,16 @@ When the result holds a question, the task waits for the answer of the
 user, and the run then launches the task again. Otherwise the task waits
 for a later run.
 
+The cap of each launch counts from the first round of that launch, and
+the round numbers of `history.md` go on from the earlier launches. The
+later launches of a task in one run get these caps:
+
+- 1 review round: each launch that only applies the answers to questions
+  and the fixes that the reviews of other tasks hand to the task.
+- The full cap: each launch that removes a split, takes a routed issue,
+  or follows `add` of a settled task. The launch after a close that the
+  user turned down also gets it.
+
 Agents must not learn the cap, because an agent that knows it rushes or
 softens its work near it. Keep the cap out of everything that agents
 read: `rules.md` and each note on a task.

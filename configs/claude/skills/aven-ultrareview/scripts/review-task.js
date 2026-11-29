@@ -27,9 +27,10 @@ const ROUNDS = args.rounds || 2
 // out follow the session model.
 const MODELS = args.models || {}
 // A task that an earlier launch reviewed. The round field holds the
-// number of the next round, so the rounds of history.md continue. Each
-// launch gets the full count of rounds, because only an answer of the
-// user starts another launch.
+// number of the next round, so the rounds of history.md continue. The
+// cap of each launch counts ROUNDS from its own first round.
+// `ultrareview.py` sets ROUNDS for each launch, and it passes 1 to a
+// later launch that only applies answers.
 const RESUME = T.resume || {}
 const FIRST = RESUME.round || 1
 const LAST = FIRST + ROUNDS - 1
