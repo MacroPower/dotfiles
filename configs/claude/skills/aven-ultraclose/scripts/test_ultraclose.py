@@ -5165,24 +5165,24 @@ class ArgsTest(unittest.TestCase):
         # name: (the text of each stored file, the commits of the task
         # branch, the flags, the resume field)
         cases = {
-            "both files": (both, 1, [], {"round": 1, "lastRound": 3, **kept}),
+            "both files": (both, 1, [], {"round": 1, "lastRound": 2, **kept}),
             "no file": (
                 {},
                 1,
                 [],
-                {"round": 1, "lastRound": 3, "summary": "", "notes": ""},
+                {"round": 1, "lastRound": 2, "summary": "", "notes": ""},
             ),
             "only the summary": (
                 {"summary": "a summary\n"},
                 1,
                 [],
-                {"round": 1, "lastRound": 3, "summary": "a summary", "notes": ""},
+                {"round": 1, "lastRound": 2, "summary": "a summary", "notes": ""},
             ),
             "an empty notes file": (
                 {"summary": "a summary\n", "notes": ""},
                 1,
                 [],
-                {"round": 1, "lastRound": 3, "summary": "a summary", "notes": ""},
+                {"round": 1, "lastRound": 2, "summary": "a summary", "notes": ""},
             ),
             "text of several paragraphs": (
                 {"summary": "one\n\ntwo\n", "notes": "\nthree\nfour\n\n"},
@@ -5190,7 +5190,7 @@ class ArgsTest(unittest.TestCase):
                 [],
                 {
                     "round": 1,
-                    "lastRound": 3,
+                    "lastRound": 2,
                     "summary": "one\n\ntwo",
                     "notes": "three\nfour",
                 },
@@ -12498,7 +12498,8 @@ class WorkflowCase(unittest.TestCase):
         argument holds the input of the script as `ultraclose.py` printed
         it, and the driver then runs the copy of the script that the input
         names. Without it, the input names a task outside any run, with
-        the given rounds and resume field. That input holds the models
+        the given rounds and resume field. That input holds the rounds
+        field only when the rounds argument is not None, and the models
         field only when the models argument is not None. The landing
         argument holds the pr field of that input and the branch of its
         task, and the input holds neither field without it. The pull
@@ -12523,9 +12524,10 @@ class WorkflowCase(unittest.TestCase):
             "run": "/run",
             "repo": "/repo",
             "base": "main",
-            "rounds": rounds,
             "task": task,
         }
+        if rounds is not None:
+            outside["rounds"] = rounds
         if models is not None:
             outside["models"] = models
         if landing is not None:
@@ -13293,6 +13295,26 @@ class WorkflowHistoryTest(WorkflowCase):
         # changed from round to round.
         self.assertIn("its severity in brackets", prompt)
         self.assertIn("such as `1. [minor] a.py:1`", prompt)
+
+
+class WorkflowRoundCapTest(WorkflowCase):
+    """The round that ends the review loop."""
+
+    def test_input_without_rounds_caps_at_second_round(self):
+        # run_workflow fails when the script calls other agents than these.
+        result, _ = self.run_workflow(
+            {
+                "impl": IMPLEMENTED,
+                "review r1": CHANGES,
+                "fix r1": fixed(1),
+                "review r2": CHANGES,
+                "fix r2": fixed(2),
+                "review final": APPROVE,
+            },
+            rounds=None,
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertTrue(result["boundedReview"])
 
 
 class WorkflowReviewScopeTest(WorkflowCase):
