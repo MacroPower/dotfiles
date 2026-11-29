@@ -62,3 +62,5 @@ TELESCOPE PICKER
 MISC
   -          parent dir
   s          jump2d
+  [b/]b      prev/next buffer
+  [B/]B      first/last buffer

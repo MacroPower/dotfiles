@@ -22,6 +22,13 @@
 # - A yank with a motion by line, a search motion, or a textobject of
 #   mini.ai or of treesitter moves the cursor away from where the yank
 #   started.
+# - The tabline does not show one tab for each listed buffer, or marks
+#   another tab than the current buffer as current. It shows a tab for
+#   the buffer of the starter, of mini.files, or of Telescope. The keys
+#   [b, ]b, [B, and ]B do not move to the previous, the next, the first,
+#   and the last tab.
+# - The current tab does not take the colors of the Normal group, or the
+#   current tab with unsaved changes does not take its background.
 #
 # The check runs the nvim of the configuration with its init.lua and its
 # plugins. nvim exits 0 when init.lua fails, so no run relies on the exit
@@ -32,7 +39,9 @@
 # of a move that raises an error, and the cursor line and the buffer
 # around the yank to z. The run that covers the other yanks types its
 # keys the way a person does and reads the buffer, the cursor, and
-# register "0 after each case.
+# register "0 after each case. The run that covers the tabline reads
+# the string that mini.tabline draws and the highlight groups of the
+# current tab.
 #
 # The check needs script of util-linux to give nvim a terminal, so it
 # builds only on Linux.
@@ -252,6 +261,64 @@ pkgs.runCommand "neovim-headless-check"
     1,2,3,4,5 cursor=5:0 yanked=3|4|
     foo(bar,,  baz) x cursor=2:5 yanked=bar,|  baz
     local function f(),  return 1,end cursor=3:2 yanked=local function f()|  return 1|end
+    EOF
+
+    # tabline.lua writes one line to "tabs" for each state of the tabline:
+    # the filetype of the current buffer, then the group and the name of
+    # each tab that mini.tabline draws. The pattern skips the icon that
+    # mini.icons puts before each name. The last two lines compare the
+    # colors of the current tabs with those of Normal. Each of [B, ]B, [b,
+    # and ]b runs from a buffer where the key of the other case lands on
+    # another tab. So a config that swaps the two keys fails the diff.
+    cat >tabline.lua <<'EOF'
+    local seen = { "showtabline=" .. vim.o.showtabline }
+    local function tabs()
+      local t = { vim.bo.filetype }
+      local line = MiniTabline.make_tabline_string()
+      for group, name in line:gmatch("%%#MiniTabline(%w+)#%%%d+@MiniTablineSwitchBuffer@ %S+ (%S+) ") do
+        table.insert(t, group .. ":" .. name)
+      end
+      table.insert(seen, table.concat(t, " "))
+    end
+    vim.cmd("edit a.txt")
+    vim.cmd("edit b.lua")
+    vim.cmd("edit c.md")
+    tabs()
+    for _, keys in ipairs({ "[B", "]B", "[b", "[b", "]b" }) do
+      vim.api.nvim_feedkeys(keys, "x", false)
+      tabs()
+    end
+    MiniStarter.open()
+    tabs()
+    MiniStarter.close()
+    MiniFiles.open()
+    tabs()
+    MiniFiles.close()
+    require("telescope.builtin").buffers()
+    tabs()
+    local function hl(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
+    local normal = hl("Normal")
+    for _, group in ipairs({ "MiniTablineCurrent", "MiniTablineModifiedCurrent" }) do
+      local h = hl(group)
+      table.insert(seen, group .. " fg=" .. tostring(h.fg == normal.fg)
+        .. " bg=" .. tostring(h.bg == normal.bg) .. " bold=" .. tostring(h.bold))
+    end
+    vim.fn.writefile(seen, "tabs")
+    EOF
+    timeout 60 nvim -i NONE -u $initLua --headless -c 'luafile tabline.lua' -c 'qa!' </dev/null
+    diff -u --label want --label got - tabs <<'EOF'
+    showtabline=2
+    markdown Hidden:a.txt Hidden:b.lua Current:c.md
+    text Current:a.txt Hidden:b.lua Hidden:c.md
+    markdown Hidden:a.txt Hidden:b.lua Current:c.md
+    lua Hidden:a.txt Current:b.lua Hidden:c.md
+    text Current:a.txt Hidden:b.lua Hidden:c.md
+    lua Hidden:a.txt Current:b.lua Hidden:c.md
+    ministarter Hidden:a.txt Hidden:b.lua Hidden:c.md
+    minifiles Hidden:a.txt Visible:b.lua Hidden:c.md
+    TelescopePrompt Hidden:a.txt Visible:b.lua Hidden:c.md
+    MiniTablineCurrent fg=true bg=true bold=true
+    MiniTablineModifiedCurrent fg=false bg=true bold=true
     EOF
 
     touch "$out"

@@ -99,6 +99,7 @@ in
             draw = { animation = require("mini.indentscope").gen_animation.none() },
           })
           require("mini.bracketed").setup({})
+          require("mini.tabline").setup({})
           require("mini.splitjoin").setup({})
 
           local hi = require("mini.hipatterns")
@@ -186,6 +187,10 @@ in
             highlights = {
               NormalFloat = { bg = "${base00}" },
               FloatBorder = { bg = "${base00}" },
+              -- onedark gives the current tab no colors, so it takes the grey of
+              -- the tabline fill and renders dimmer than the hidden tabs.
+              MiniTablineCurrent = { fg = "$fg", bg = "${base00}", fmt = "bold" },
+              MiniTablineModifiedCurrent = { fg = "$orange", bg = "${base00}", fmt = "bold,italic" },
             },
           })
           require("onedark").load()
