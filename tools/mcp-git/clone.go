@@ -99,13 +99,14 @@ var (
 // CloneInput is the JSON input schema for the git_clone tool.
 type CloneInput struct {
 	URL            string   `json:"url"                      jsonschema:"Repository URL to clone"`
-	Dest           string   `json:"dest"                     jsonschema:"Destination directory path"`
-	Branch         string   `json:"branch,omitzero"          jsonschema:"Branch to clone"`
+	Dest           string   `json:"dest"                     jsonschema:"Directory of the shared clone"`
+	Checkout       string   `json:"checkout,omitzero"        jsonschema:"Name of your checkout. Omit it on your first call, and git_clone makes a checkout with a new random name. Pass the name from the result on later calls to update that checkout."`
+	Branch         string   `json:"branch,omitzero"          jsonschema:"Branch to check out (default: the HEAD of the remote)"`
 	Ref            string   `json:"ref,omitzero"             jsonschema:"Branch or tag to check out (alias for branch)"`
 	SparsePaths    []string `json:"sparse_paths,omitzero"    jsonschema:"Paths for sparse checkout (implies sparse)"`
-	Depth          int      `json:"depth,omitzero"           jsonschema:"Shallow clone depth"`
+	Depth          int      `json:"depth,omitzero"           jsonschema:"Shallow clone depth; an existing full clone stays full"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitzero" jsonschema:"Override the default per-operation timeout in seconds; 0 means use the server default"`
-	SingleBranch   bool     `json:"single_branch,omitzero"   jsonschema:"Clone only the specified branch"`
+	SingleBranch   bool     `json:"single_branch,omitzero"   jsonschema:"Clone only the specified branch; applies to a new clone"`
 	Sparse         bool     `json:"sparse,omitzero"          jsonschema:"Enable sparse checkout (only root files unless sparse_paths is set)"`
 }
 
@@ -170,6 +171,11 @@ func (h *handler) handleClone(
 		return toolError(sparseErr), nil, nil
 	}
 
+	checkoutErr := checkCheckoutName(input.Checkout)
+	if checkoutErr != nil {
+		return toolError(checkoutErr), nil, nil
+	}
+
 	destErr := h.checkDest(input.Dest)
 	if destErr != nil {
 		return toolError(destErr), nil, nil
@@ -202,12 +208,17 @@ func (h *handler) handleClone(
 
 	repoErr := checkGitDir(ctx, gitDir)
 	if repoErr == nil {
-		return h.pullExisting(ctx, input)
+		originErr := h.checkOrigin(ctx, input.URL, input.Dest)
+		if originErr != nil {
+			return toolError(originErr), nil, nil
+		}
+
+		return h.checkoutResult(ctx, input, fmt.Sprintf("Fetched %s into %s", input.URL, input.Dest), "")
 	}
 
-	// Only a corrupt .git directory moves the checkout aside. The
-	// check can also fail when the checkout is healthy, such as when
-	// the server cannot start git.
+	// Only a corrupt .git directory moves the clone aside. The check
+	// can also fail when the clone is healthy, such as when the server
+	// cannot start git.
 	if !errors.Is(repoErr, ErrNotRepo) {
 		return toolError(repoErr), nil, nil
 	}
@@ -232,15 +243,15 @@ func (h *handler) handleClone(
 //   - The directory holds no config file.
 //
 // The config files of the directory are config, and config.worktree
-// when extensions.worktreeConfig is set. A sparse clone sets that
-// extension.
+// when extensions.worktreeConfig is set. git sparse-checkout sets that
+// extension, and git_clone runs it in each new checkout.
 //
 // A cleanup job such as systemd-tmpfiles on /tmp deletes old files one
 // at a time. It can remove HEAD, config, or both, and keep the rest of
 // the directory. git reports that a directory without HEAD is not a
 // git repository. git opens a git directory that has HEAD and no
 // config file. git clone writes the origin remote to the config file,
-// so a checkout that lost the file has no origin to pull from.
+// so a clone that lost the file has no origin to fetch from.
 //
 // A crash can leave a config file cut short or full of NUL bytes. git
 // then cannot parse a line of the file, or a value such as the number
@@ -266,7 +277,7 @@ func (h *handler) handleClone(
 // directory. For example, the server cannot start git, a signal kills
 // git, or git cannot parse another config file than those of gitDir.
 // Examples of such files are the global config and a file that an
-// include directive names. The checkout can then be healthy, so the
+// include directive names. The clone can then be healthy, so the
 // error is not [ErrNotRepo]. [repoOpenError] describes that error.
 func checkGitDir(ctx context.Context, gitDir string) error {
 	args := []string{"--git-dir", gitDir, "rev-parse", "--git-dir"}
@@ -383,10 +394,10 @@ func messageLine(message, prefix string) string {
 	return ""
 }
 
-// moveAside renames a corrupt checkout at dest to a timestamped
-// sibling path and returns that path, so a clone can take dest. It
-// renames the checkout and deletes nothing, because the working tree
-// can hold files that exist nowhere else.
+// moveAside renames a corrupt clone at dest to a timestamped sibling
+// path and returns that path, so a new clone can take dest. It renames
+// the clone and deletes nothing, because its working trees can hold
+// files that exist nowhere else.
 func (h *handler) moveAside(dest string) (string, error) {
 	aside := fmt.Sprintf("%s.corrupt-%s", dest, time.Now().UTC().Format("20060102T150405.000000000Z"))
 
@@ -433,34 +444,6 @@ func (h *handler) checkURL(url string) error {
 	return fmt.Errorf("%w: %s", ErrDeniedURL, url)
 }
 
-//nolint:unparam // signature matches mcp.AddTool handler contract.
-func (h *handler) pullExisting(ctx context.Context, input CloneInput) (*mcp.CallToolResult, any, error) {
-	originErr := h.checkOrigin(ctx, input.URL, input.Dest)
-	if originErr != nil {
-		return toolError(originErr), nil, nil
-	}
-
-	// runRemote takes the git-directory lock that the
-	// remote-operation tools use, nested under the dest lock
-	// handleClone already holds; the ordering is fixed, so it
-	// cannot deadlock.
-	out, err := h.runRemote(ctx, remoteOp{
-		repo:     input.Dest,
-		remote:   defaultRemote,
-		worktree: true,
-		timeout:  input.TimeoutSeconds,
-		args:     buildPullArgs(defaultRemote, PullInput{Repo: input.Dest}),
-	})
-	if err != nil {
-		return toolError(fmt.Errorf("pulling latest changes in %s: %w", input.Dest, err)), nil, nil
-	}
-
-	return remoteResult(
-		fmt.Sprintf("Pulled latest changes in %s", input.Dest),
-		out,
-	), nil, nil
-}
-
 // checkOrigin verifies that url is the URL of the origin remote of the
 // existing repo at dest. A repo that has no origin remote fails with
 // [ErrNoOrigin], as [remoteMissing] decides. When git cannot read the
@@ -476,11 +459,11 @@ func (h *handler) pullExisting(ctx context.Context, input CloneInput) (*mcp.Call
 //
 // checkOrigin passes to checkURL the URL that git reads for origin,
 // after the url.<base>.insteadOf rewrites of the git config. When
-// checkURL refuses that URL, no url makes git_clone pull the repo.
-// [handler.handleClone] refuses the URL itself as url. A rewrite can
-// change another url to that URL, and [handler.runRemote] then refuses
-// to pull from origin. The [ErrDeniedOriginURL] error therefore does
-// not name the URL.
+// checkURL refuses that URL, no url makes git_clone fetch into the
+// repo. [handler.handleClone] refuses the URL itself as url. A
+// rewrite can change another url to that URL, and [handler.runRemote]
+// then refuses to fetch from origin. The [ErrDeniedOriginURL] error
+// therefore does not name the URL.
 //
 // git clone stores url as the URL of origin. git applies the
 // url.<base>.insteadOf rewrites of the git config each time it reads
@@ -493,35 +476,35 @@ func (h *handler) pullExisting(ctx context.Context, input CloneInput) (*mcp.Call
 // An [ErrOriginMismatch] error names the URL of [handler.storedOrigin]
 // for origin, and it names url. It names both URLs before the
 // rewrites. git_clone accepts the first URL as url, and a caller that
-// passes it matches the checkout. The URL that git reads for origin
-// does not always match the checkout. git applies the rewrites to that
+// passes it matches the clone. The URL that git reads for origin
+// does not always match the clone. git applies the rewrites to that
 // URL again when a caller passes it as url. A rewrite whose base
 // starts with the prefix that the rewrite replaces changes its own
 // output.
 //
 // The error names each of the two without a trailing ".git" suffix. It
 // keeps the suffix of the URL of storedOrigin when the URL without it
-// does not match the checkout, as [matchingForm] decides. It keeps the
+// does not match the clone, as [matchingForm] decides. It keeps the
 // suffix of url when the URL without it equals the first URL that the
 // error names. The two URLs therefore differ before [stripCredential]
 // removes a credential from each.
 //
 // When storedOrigin returns no URL, the error names for origin the url
 // input that [handler.matchingInput] returns, as matchingInput returns
-// it. That input matches the checkout as well, so it differs from url.
+// it. That input matches the clone as well, so it differs from url.
 // For example, storedOrigin returns no URL when [handler.checkURL]
 // refuses the URL that the git config stores for origin, such as the
 // alias gh:org/repo of a rewrite whose insteadOf value is gh:. That
 // rewrite gives a URL that checkURL accepts, and matchingInput returns
-// that URL when the URL matches the checkout.
+// that URL when the URL matches the clone.
 //
 // When matchingInput returns no input either, no url makes git_clone
-// pull the repo, and checkOrigin fails with [ErrUnmatchedOrigin]. For
-// example, the git config can hold a second rewrite that changes the
-// URL that the first rewrite gives for the alias. git applies the
-// first rewrite when it reads origin. It applies the second rewrite
-// when a caller passes that URL as url, so that url names another URL
-// than the URL of origin.
+// fetch into the repo, and checkOrigin fails with
+// [ErrUnmatchedOrigin]. For example, the git config can hold a second
+// rewrite that changes the URL that the first rewrite gives for the
+// alias. git applies the first rewrite when it reads origin. It
+// applies the second rewrite when a caller passes that URL as url, so
+// that url names another URL than the URL of origin.
 //
 // The tool result holds the error, so the error names each URL as
 // [stripCredential] returns it. The git config of dest can store a
@@ -554,7 +537,7 @@ func (h *handler) checkOrigin(ctx context.Context, url, dest string) error {
 
 	// The check comes before the comparison. A rewrite can change a
 	// url to the URL of origin. That url passes the comparison, and
-	// runRemote then refuses to pull from origin.
+	// runRemote then refuses to fetch from origin.
 	if h.checkURL(origin) != nil {
 		return unusableDest(ErrDeniedOriginURL, dest)
 	}
@@ -618,8 +601,8 @@ func (h *handler) checkOrigin(ctx context.Context, url, dest string) error {
 
 // unusableDest returns reason as an error that names dest and tells
 // the caller how to continue. reason is a fault of the repository at
-// dest that keeps git_clone from pulling it, whatever the url input
-// holds.
+// dest that keeps git_clone from fetching into it, whatever the url
+// input holds.
 func unusableDest(reason error, dest string) error {
 	return fmt.Errorf("%w: %s: choose another dest, or delete the directory and retry", reason, dest)
 }
@@ -933,68 +916,109 @@ func stripCredential(url string) string {
 	return user + "@" + hostPath
 }
 
-// clone clones input.URL into input.Dest and returns the result of the
-// git_clone tool. input.Dest holds the absolute path that
-// [handler.handleClone] makes from the dest input.
+// clone clones input.URL into input.Dest, gives the caller a checkout
+// of the new clone, and returns the result of the git_clone tool.
+// input.Dest holds the absolute path that [handler.handleClone] makes
+// from the dest input.
 //
-// A non-empty aside names the path that a corrupt checkout at the
-// destination moved to. The result ends with the sentence of
-// [asideNote], which names that path, both when the clone succeeds and
-// when it fails. After a failure, the destination does not hold the
-// old checkout, and only the error tells the caller where its files
-// are.
+// A clone of an empty repository does not hold a commit to check out.
+// The call then succeeds without a checkout, and the result says that
+// the repository is empty.
+//
+// A non-empty aside names the path that a corrupt clone at the
+// destination moved to. The result names that path with the sentence
+// of [asideNote], both when the call succeeds and when it fails. After
+// a failure, the destination does not hold the old clone, and only the
+// error tells the caller where its files are.
 //
 //nolint:unparam // signature matches mcp.AddTool handler contract.
 func (h *handler) clone(ctx context.Context, input CloneInput, aside string) (*mcp.CallToolResult, any, error) {
 	err := h.runClone(ctx, input)
 	if err != nil {
-		if aside != "" {
-			err = fmt.Errorf("%w\n\n%s", err, asideNote(aside))
-		}
-
-		return toolError(err), nil, nil
+		return asideError(err, aside), nil, nil
 	}
 
-	msg := fmt.Sprintf("Cloned %s into %s", input.URL, input.Dest)
-	if len(input.SparsePaths) > 0 {
-		msg += fmt.Sprintf(" (sparse: %s)", strings.Join(input.SparsePaths, ", "))
+	action := fmt.Sprintf("Cloned %s into %s", input.URL, input.Dest)
+
+	// --all also lists HEAD, which can name a commit that no ref names.
+	commit, err := gitValue(ctx, "-C", input.Dest, "rev-list", "--max-count=1", "--all")
+	if err != nil {
+		return asideError(fmt.Errorf("reading the commits of %s: %w", input.Dest, err), aside), nil, nil
 	}
 
+	if commit == "" {
+		return cloneResult(action, aside, "The repository is empty, so git_clone made no checkout"), nil, nil
+	}
+
+	return h.checkoutResult(ctx, input, action, aside)
+}
+
+// checkoutResult gives the caller its checkout of the clone at
+// input.Dest, as [handler.syncCheckout] describes, and returns the
+// result of the git_clone tool. action and aside are the arguments of
+// [cloneResult]. The result ends with the name, the path, and the
+// commit of the checkout, each on a line of its own.
+//
+//nolint:unparam // signature matches mcp.AddTool handler contract.
+func (h *handler) checkoutResult(
+	ctx context.Context,
+	input CloneInput,
+	action, aside string,
+) (*mcp.CallToolResult, any, error) {
+	co, err := h.syncCheckout(ctx, input)
+	if err != nil {
+		return asideError(err, aside), nil, nil
+	}
+
+	detail := fmt.Sprintf("checkout: %s\npath: %s\ncommit: %s", co.name, co.path, co.commit)
+
+	return cloneResult(action, aside, detail), nil, nil
+}
+
+// cloneResult returns the result of a git_clone call that succeeded.
+// action says what the call did to the clone, and aside is the aside
+// of [handler.clone]. The text ends with detail, after a blank line.
+func cloneResult(action, aside, detail string) *mcp.CallToolResult {
+	msg := action
 	if aside != "" {
 		msg += ". " + asideNote(aside)
 	}
 
 	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: msg}},
-	}, nil, nil
+		Content: []mcp.Content{&mcp.TextContent{Text: msg + "\n\n" + detail}},
+	}
+}
+
+// asideError returns the tool result for err. When aside is not empty,
+// the text ends with the sentence of [asideNote].
+func asideError(err error, aside string) *mcp.CallToolResult {
+	if aside != "" {
+		err = fmt.Errorf("%w\n\n%s", err, asideNote(aside))
+	}
+
+	return toolError(err)
 }
 
 // asideNote returns the sentence that tells the caller of git_clone
-// where the corrupt checkout of the destination moved to. aside is the
+// where the corrupt clone of the destination moved to. aside is the
 // path of [handler.moveAside]. The sentence ends with the path and has
 // no final period, so that the caller can read where the path ends.
 func asideNote(aside string) string {
-	return "The previous checkout had a corrupt .git directory and moved to " + aside
+	return "The previous clone had a corrupt .git directory and moved to " + aside
 }
 
-// runClone runs git clone for input. When input names sparse paths, it
-// then sets them as the sparse checkout of the clone.
+// runClone runs git clone for input. The clone does not check out any
+// file, so its main checkout does not hold a file of the repository.
+// [handler.syncCheckout] then makes the checkouts.
 //
-// Each git command takes the options of [guardOptions] and
-// [hookOptions]. A new clone holds the hook files of the template
-// directory, and git runs them when it checks out the clone. git also
-// runs each hook of the global config in the clone, where the remote
-// chose every file. [handler.runRemote] reads the git config of an
-// existing repository before it runs git. The config of a new clone
-// does not exist before the clone, so runClone disables the hooks of
-// [readUserHooks]. The command of [sparseCheckoutArgs] runs after the
-// clone, and it names the working tree itself.
+// The command takes the options of [guardOptions] and [hookOptions].
+// A new clone holds the hook files of the template directory.
+// [handler.runRemote] reads the git config of an existing repository
+// before it runs git. The config of a new clone does not exist before
+// the clone, so runClone disables the hooks of [readUserHooks].
 //
-// Each git command also takes the options of
-// [handler.credentialArgs], which authenticate a clone from GitHub
-// over https. A sparse clone without a depth leaves out each blob
-// that its checkout does not hold. The command of [sparseCheckoutArgs]
-// then fetches the blobs of the sparse paths from origin.
+// The command also takes the options of [handler.credentialArgs],
+// which authenticate a clone from GitHub over https.
 func (h *handler) runClone(ctx context.Context, input CloneInput) error {
 	hooks, err := readUserHooks(ctx)
 	if err != nil {
@@ -1008,30 +1032,7 @@ func (h *handler) runClone(ctx context.Context, input CloneInput) error {
 		return fmt.Errorf("%w: %w", ErrClone, err)
 	}
 
-	if len(input.SparsePaths) > 0 {
-		_, err = h.runGit(ctx, sparseCheckoutArgs(opts, input.Dest, input.SparsePaths)...)
-		if err != nil {
-			return fmt.Errorf("setting sparse checkout: %w", err)
-		}
-	}
-
 	return nil
-}
-
-// sparseCheckoutArgs returns the arguments of the git command that
-// sets paths as the sparse checkout of the new clone at dest. opts
-// holds the options that come before the subcommand, and dest is an
-// absolute path.
-//
-// The command runs after the clone, and the caller can write the git
-// config of the clone between the two commands. core.worktree in that
-// config names the working tree, and git writes the files of paths
-// there. The remote chooses the content of those files. --work-tree
-// wins over core.worktree, so git writes the files in dest. git
-// resolves a relative --work-tree against the directory of -C, so
-// dest must be absolute.
-func sparseCheckoutArgs(opts []string, dest string, paths []string) []string {
-	return slices.Concat(opts, []string{"--work-tree=" + dest, "-C", dest, "sparse-checkout", "set"}, paths)
 }
 
 // checkSparsePaths validates each path in paths for use with
@@ -1066,11 +1067,16 @@ func checkSparsePaths(paths []string) error {
 // buildCloneArgs converts a [CloneInput] into the argument list for git clone.
 //
 // The list names the remote of the new clone [defaultRemote], because
-// [handler.pullExisting] pulls from the remote of that name. Without
+// [handler.syncCheckout] fetches from the remote of that name. Without
 // --origin, git names the remote after clone.defaultRemoteName of the
 // git config.
+//
+// The clone does not check out any file. It does not set a sparse
+// checkout either, which git worktree add copies to each new
+// checkout. A sparse call without a depth makes a partial clone, which
+// downloads each blob when a checkout needs it.
 func buildCloneArgs(input CloneInput) []string {
-	args := []string{"clone", "-q", "--origin", defaultRemote}
+	args := []string{"clone", "-q", "--origin", defaultRemote, "--no-checkout"}
 
 	if input.Depth > 0 {
 		args = append(args, "--depth", fmt.Sprintf("%d", input.Depth))
@@ -1084,15 +1090,9 @@ func buildCloneArgs(input CloneInput) []string {
 		args = append(args, "--single-branch")
 	}
 
-	if input.Sparse || len(input.SparsePaths) > 0 {
-		args = append(args, "--sparse")
-
-		if input.Depth == 0 {
-			args = append(args, "--filter=blob:none")
-		}
+	if wantsSparse(input) && input.Depth == 0 {
+		args = append(args, "--filter=blob:none")
 	}
 
-	args = append(args, "--", input.URL, input.Dest)
-
-	return args
+	return append(args, "--", input.URL, input.Dest)
 }

@@ -122,7 +122,7 @@
 | [marksman](https://github.com/artempyanykh/marksman)                                    | 2026-02-08                 | Language Server for Markdown (upstream self-contained release)                                                                     | MIT               |
 | [mcp-destiny](https://github.com/MacroPower/dotfiles/tree/main/tools/mcp-destiny)       | 0.1.0                      | MCP server (stdio) for Agg's Destiny Vault Manager                                                                                 | Apache-2.0        |
 | [mcp-fetch](https://github.com/MacroPower/dotfiles/tree/main/tools/mcp-fetch)           | 0.1.0                      | MCP fetch server (stdio) for Claude Code                                                                                           | Apache-2.0        |
-| [mcp-git](https://github.com/MacroPower/dotfiles/tree/main/tools/mcp-git)               | 0.2.0                      | MCP server exposing idempotent git operations                                                                                      | Apache-2.0        |
+| [mcp-git](https://github.com/MacroPower/dotfiles/tree/main/tools/mcp-git)               | 0.2.0                      | MCP server exposing git operations                                                                                                 | Apache-2.0        |
 | [mcp-http-proxy](https://github.com/MacroPower/dotfiles/tree/main/tools/mcp-http-proxy) | 0.1.0                      | Stdio MCP server proxying to an upstream Streamable HTTP endpoint                                                                  | Apache-2.0        |
 | [mcp-kubectx](https://github.com/MacroPower/dotfiles/tree/main/tools/mcp-kubectx)       | 0.1.0                      | MCP server for Kubernetes context selection with ServiceAccount-scoped credentials                                                 | Apache-2.0        |
 | [mermaid-cli](https://github.com/mermaid-js/mermaid-cli)                                | 12.0.0                     | Generation of diagrams from text in a similar manner as markdown                                                                   | MIT               |
@@ -309,10 +309,10 @@ task switch
 
 ### Clones
 
-Every NixOS host removes a clone under `/tmp/git` as a whole, so an agent finds every file of a clone or no clone at all. The OrbStack machine and the [sandbox VM](#sandbox-vm) are NixOS hosts too. Agents clone other repositories into `/tmp/git/<owner>/<repo>` and read them there. `hosts/nixos/default.nix` imports `hosts/nixos/clones.nix`, which holds the settings that keep the clones whole:
+Every NixOS host removes a clone under `/tmp/git` as a whole, so an agent finds every file of a clone or no clone at all. The OrbStack machine and the [sandbox VM](#sandbox-vm) are NixOS hosts too. Agents clone other repositories into `/tmp/git/<owner>/<repo>`. Each agent reads a clone in a checkout of its own, which `mcp__git__git_clone` makes under `.worktrees/` of the clone. `hosts/nixos/default.nix` imports `hosts/nixos/clones.nix`, which holds the settings that keep the clones whole:
 
 - A `systemd-tmpfiles` rule keeps the daily cleanup of `/tmp` out of `/tmp/git`. That cleanup checks each file on its own and deletes a file that nothing read or changed in the last 10 days. Without the rule, a clone loses each file that no agent read and no fetch wrote in that time. The sandbox VM mounts the root filesystem with `noatime`, so a read leaves no trace on a file there. Without the rule, a clone in the VM keeps only the files of its last fetch.
-- `expire-clones.service` runs every day and removes each clone that nothing changed in the last 10 days. `cloneMaxAge` sets that span. Every fetch changes its clone, so each `mcp__git__git_clone` call that pulls a clone keeps it for 10 more days. Reads do not change a clone. The service leaves a clone alone while a call of the git MCP server works on it.
+- `expire-clones.service` runs every day and removes each clone that nothing changed in the last 10 days. `cloneMaxAge` sets that span. Every fetch changes its clone, so each `mcp__git__git_clone` call on a clone keeps it for 10 more days. The service removes the checkouts of a clone together with the clone. Reads do not change a clone. The service leaves a clone alone while a call of the git MCP server works on it.
 
 The settings apply only on a host that keeps the `git` bundle of `dotfiles.claude.toolBundles` on, and the bundle is on by default. On a Linux host, that bundle tells agents to clone into `/tmp/git`.
 
@@ -443,7 +443,7 @@ sudo task switch
 
 ### Clones
 
-Each Darwin host keeps the clones of agents outside `/tmp`, so an agent finds every file of a clone or no clone at all. Agents clone other repositories into `~/Library/Caches/git-clones/<owner>/<repo>` and read them there. `cloneRoot` in `home/claude.nix` sets that directory.
+Each Darwin host keeps the clones of agents outside `/tmp`, so an agent finds every file of a clone or no clone at all. Agents clone other repositories into `~/Library/Caches/git-clones/<owner>/<repo>`, and each agent reads a clone in a checkout of its own under `.worktrees/` of the clone. `cloneRoot` in `home/claude.nix` sets that directory.
 
 macOS 14 and later clean `/tmp` every day with `/usr/libexec/tmp_cleaner`. The script checks each file on its own and deletes a file that nothing read or changed in the last three days. A clone in `/tmp` then loses each file that no agent read and no fetch wrote in that time. The script reads no setting, so a Darwin host cannot keep the script out of a directory. The evaluation of a Darwin host fails when the `git` bundle of `dotfiles.claude.toolBundles` is on and `cloneRoot` lies in `/tmp`.
 

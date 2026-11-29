@@ -85,6 +85,8 @@ var (
 
 	loadDocsTemplates = sync.OnceValues(buildDocsTemplates)
 
+	loadFilterTemplate = sync.OnceValues(buildFilterTemplate)
+
 	loadEmptyTemplates = sync.OnceValues(buildEmptyTemplates)
 
 	loadConflictTemplates = sync.OnceValues(buildConflictTemplates)
@@ -444,6 +446,29 @@ func buildDocsTemplates() (*docsTemplates, error) {
 	b.remove(author)
 
 	return tm, b.err
+}
+
+// buildFilterTemplate builds the template of [initFilterRepo].
+func buildFilterTemplate() (string, error) {
+	base, err := loadBaseTemplates()
+	if err != nil {
+		return "", err
+	}
+
+	root := filepath.Join(templateDir, "filter")
+	author := filepath.Join(root, "author")
+	bare := filepath.Join(root, "bare.git")
+
+	var b templateBuilder
+
+	b.copy(base.bare, bare)
+	b.clone(base.work, author, bare)
+	b.write(filepath.Join(author, ".gitattributes"), "*.txt filter=x\n")
+	b.commit(author, "a.txt", "a", "add a filtered file")
+	b.git("-C", author, "push", "-q")
+	b.remove(author)
+
+	return bare, b.err
 }
 
 // emptyTemplates holds a repository as git init creates it, and a
@@ -860,6 +885,21 @@ func pushDocsUpdate(t *testing.T, bare string) {
 	replaceRepo(t, bare, tm.updated)
 }
 
+// initFilterRepo returns a new bare repository whose checked-out
+// branch holds the file a.txt, and a .gitattributes file that puts each
+// .txt file under the filter x.
+func initFilterRepo(t *testing.T) string {
+	t.Helper()
+
+	template, err := loadFilterTemplate()
+	require.NoError(t, err)
+
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	copyTemplate(t, template, bare)
+
+	return bare
+}
+
 // initRepo returns a new repository in a new directory under parent,
 // as git init creates it.
 func initRepo(t *testing.T, parent string) string {
@@ -1246,6 +1286,11 @@ func TestFixturesStartNoGit(t *testing.T) { //nolint:paralleltest // The new pro
 			t.Helper()
 
 			pushDocsUpdate(t, initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare)
+		},
+		"initFilterRepo": func(t *testing.T) {
+			t.Helper()
+
+			initFilterRepo(t)
 		},
 		"initCloneAt": func(t *testing.T) {
 			t.Helper()

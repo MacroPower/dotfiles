@@ -124,7 +124,7 @@ func main() {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "git_clone",
-		Description: "Clone a git repo. Idempotent: clones if the dest is absent, else fast-forward pulls. A dest whose .git directory is corrupt moves aside and is cloned again.",
+		Description: "Clone a git repo into a shared clone at dest, and give you a checkout of your own at <dest>/.worktrees/<checkout>. Read files from the path in the result, never from dest. Clones if the dest is absent, else fetches. Each call checks out ref or branch, or the remote HEAD, on a detached HEAD in your checkout only, and the result names the checkout, its path, and its commit. Omit checkout on your first call, and pass the name from the result on later calls. Refuses a checkout that holds uncommitted changes. A dest whose .git directory is corrupt moves aside and is cloned again.",
 	}, h.handleClone)
 
 	mcp.AddTool(srv, &mcp.Tool{

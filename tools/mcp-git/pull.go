@@ -63,8 +63,7 @@ func (h *handler) handlePull(
 
 // buildPullArgs converts a [PullInput] into the argument list for
 // git pull, targeting the already-resolved remote name. Without
-// Rebase the pull is fast-forward only, matching the pull that
-// git_clone performs on an existing destination.
+// Rebase the pull is fast-forward only.
 //
 // The list always holds the options of [fetchGuardArgs].
 func buildPullArgs(remote string, input PullInput) []string {

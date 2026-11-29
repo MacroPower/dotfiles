@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -34,6 +35,86 @@ func resultText(t *testing.T, result *mcp.CallToolResult) string {
 	return tc.Text
 }
 
+// cloneReply holds the parts of the result of a git_clone call that
+// succeeded.
+type cloneReply struct {
+	head   string // what the call did to the shared clone
+	name   string // name of the checkout
+	path   string // path of the checkout
+	commit string // commit of the checkout
+}
+
+// cloneOK runs a git_clone call that must succeed, and it reads the
+// result.
+func cloneOK(t *testing.T, h *handler, input CloneInput) cloneReply {
+	t.Helper()
+
+	result, _, err := h.handleClone(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.False(t, result.IsError, resultText(t, result))
+
+	head, body, found := strings.Cut(resultText(t, result), "\n\n")
+	require.True(t, found, resultText(t, result))
+
+	lines := strings.Split(body, "\n")
+	require.Len(t, lines, 3, body)
+
+	reply := cloneReply{head: head}
+
+	for i, field := range []struct {
+		label string
+		value *string
+	}{
+		{"checkout: ", &reply.name},
+		{"path: ", &reply.path},
+		{"commit: ", &reply.commit},
+	} {
+		value, ok := strings.CutPrefix(lines[i], field.label)
+		require.True(t, ok, body)
+
+		*field.value = value
+	}
+
+	return reply
+}
+
+// cloneFails runs a git_clone call that must fail with a tool error,
+// and it returns the text of the error.
+func cloneFails(t *testing.T, h *handler, input CloneInput) string {
+	t.Helper()
+
+	result, _, err := h.handleClone(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.True(t, result.IsError, resultText(t, result))
+
+	return resultText(t, result)
+}
+
+// headOf returns the commit that the repository or the worktree at
+// dir has checked out.
+func headOf(t *testing.T, dir string) string {
+	t.Helper()
+
+	return gitOut(t, "-C", dir, "rev-parse", "HEAD")
+}
+
+// requireNoSparseMain requires that the main checkout of the clone at
+// dest has no core.sparseCheckout of its own.
+func requireNoSparseMain(t *testing.T, dest string) {
+	t.Helper()
+
+	//nolint:gosec // test helper
+	cmd := exec.CommandContext(t.Context(), "git", "-C", dest, "config", "--worktree", "--get", "core.sparseCheckout")
+
+	out, err := cmd.Output()
+
+	var exitErr *exec.ExitError
+
+	require.ErrorAs(t, err, &exitErr)
+	require.Equal(t, 1, exitErr.ExitCode())
+	require.Empty(t, string(out))
+}
+
 func TestBuildCloneArgs(t *testing.T) {
 	t.Parallel()
 
@@ -43,26 +124,29 @@ func TestBuildCloneArgs(t *testing.T) {
 	}{
 		"minimal": {
 			input: CloneInput{URL: "https://github.com/a/b", Dest: "/tmp/b"},
-			want:  []string{"clone", "-q", "--origin", "origin", "--", "https://github.com/a/b", "/tmp/b"},
+			want: []string{
+				"clone", "-q", "--origin", "origin", "--no-checkout",
+				"--", "https://github.com/a/b", "/tmp/b",
+			},
 		},
 		"with depth": {
 			input: CloneInput{URL: "https://github.com/a/b", Dest: "/tmp/b", Depth: 1},
 			want: []string{
-				"clone", "-q", "--origin", "origin", "--depth", "1",
+				"clone", "-q", "--origin", "origin", "--no-checkout", "--depth", "1",
 				"--", "https://github.com/a/b", "/tmp/b",
 			},
 		},
 		"with branch": {
 			input: CloneInput{URL: "https://github.com/a/b", Dest: "/tmp/b", Branch: "main"},
 			want: []string{
-				"clone", "-q", "--origin", "origin", "--branch", "main",
+				"clone", "-q", "--origin", "origin", "--no-checkout", "--branch", "main",
 				"--", "https://github.com/a/b", "/tmp/b",
 			},
 		},
 		"with single branch": {
 			input: CloneInput{URL: "https://github.com/a/b", Dest: "/tmp/b", SingleBranch: true},
 			want: []string{
-				"clone", "-q", "--origin", "origin", "--single-branch",
+				"clone", "-q", "--origin", "origin", "--no-checkout", "--single-branch",
 				"--", "https://github.com/a/b", "/tmp/b",
 			},
 		},
@@ -72,14 +156,15 @@ func TestBuildCloneArgs(t *testing.T) {
 				Depth: 1, Branch: "dev", SingleBranch: true,
 			},
 			want: []string{
-				"clone", "-q", "--origin", "origin", "--depth", "1", "--branch", "dev", "--single-branch",
+				"clone", "-q", "--origin", "origin", "--no-checkout",
+				"--depth", "1", "--branch", "dev", "--single-branch",
 				"--", "https://github.com/a/b", "/tmp/b",
 			},
 		},
 		"with sparse bool": {
 			input: CloneInput{URL: "https://github.com/a/b", Dest: "/tmp/b", Sparse: true},
 			want: []string{
-				"clone", "-q", "--origin", "origin", "--sparse", "--filter=blob:none",
+				"clone", "-q", "--origin", "origin", "--no-checkout", "--filter=blob:none",
 				"--", "https://github.com/a/b", "/tmp/b",
 			},
 		},
@@ -89,7 +174,7 @@ func TestBuildCloneArgs(t *testing.T) {
 				SparsePaths: []string{"src", "docs"},
 			},
 			want: []string{
-				"clone", "-q", "--origin", "origin", "--sparse", "--filter=blob:none",
+				"clone", "-q", "--origin", "origin", "--no-checkout", "--filter=blob:none",
 				"--", "https://github.com/a/b", "/tmp/b",
 			},
 		},
@@ -99,7 +184,7 @@ func TestBuildCloneArgs(t *testing.T) {
 				Sparse: true, Depth: 1,
 			},
 			want: []string{
-				"clone", "-q", "--origin", "origin", "--depth", "1", "--sparse",
+				"clone", "-q", "--origin", "origin", "--no-checkout", "--depth", "1",
 				"--", "https://github.com/a/b", "/tmp/b",
 			},
 		},
@@ -382,6 +467,11 @@ func TestHandleValidation(t *testing.T) {
 			input: CloneInput{URL: "https://github.com/a/b", Dest: "/tmp/x", SparsePaths: []string{""}},
 			want:  "sparse path is invalid: empty path",
 		},
+		"checkout with a slash": {
+			input: CloneInput{URL: "https://github.com/a/b", Dest: "/tmp/x", Checkout: "a/b"},
+			want: "checkout name is invalid: \"a/b\" must be one path segment " +
+				"that does not start with '-' or '.'",
+		},
 	}
 
 	for name, tt := range tests {
@@ -636,27 +726,22 @@ func TestHandleClone(t *testing.T) {
 	h := &handler{allowFileURLs: true}
 
 	dest := filepath.Join(t.TempDir(), "cloned")
+	input := CloneInput{URL: bare, Dest: dest}
 
 	// First call: clone.
-	result, _, err := h.handleClone(t.Context(), nil, CloneInput{
-		URL:  bare,
-		Dest: dest,
-	})
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	assert.Contains(t, resultText(t, result), "Cloned")
+	first := cloneOK(t, h, input)
+	assert.Equal(t, "Cloned "+bare+" into "+dest, first.head)
+	assert.Equal(t, filepath.Join(dest, ".worktrees", first.name), first.path)
+	assert.Equal(t, baseRepos(t).firstCommit, first.commit)
+	assert.Equal(t, first.commit, headOf(t, first.path))
+	assert.FileExists(t, filepath.Join(first.path, "README"))
 
 	_, statErr := os.Stat(filepath.Join(dest, ".git"))
 	require.NoError(t, statErr, ".git directory should exist after clone")
 
-	// Second call: pull.
-	result, _, err = h.handleClone(t.Context(), nil, CloneInput{
-		URL:  bare,
-		Dest: dest,
-	})
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	assert.Contains(t, resultText(t, result), "Pulled")
+	// Second call: fetch.
+	second := cloneOK(t, h, input)
+	assert.Equal(t, "Fetched "+bare+" into "+dest, second.head)
 }
 
 // Each case names one destination with another spelling, and
@@ -697,30 +782,26 @@ func TestHandleCloneDestSpelling(t *testing.T) {
 
 			require.NoError(t, os.Remove(lockPath))
 
-			result, _, err := h.handleClone(t.Context(), nil, input)
-			require.NoError(t, err)
-			require.False(t, result.IsError, resultText(t, result))
-			assert.Equal(t, "Cloned "+bare+" into "+dest, resultText(t, result))
+			reply := cloneOK(t, h, input)
+			assert.Equal(t, "Cloned "+bare+" into "+dest, reply.head)
 
 			// The call leaves no lock file beside the clone or
 			// inside it.
 			assert.Equal(t, []string{"cloned"}, dirEntries(t, parent))
-			assert.Equal(t, []string{".git", "README"}, dirEntries(t, dest))
+			assert.Equal(t, []string{".git", ".worktrees"}, dirEntries(t, dest))
 
-			result, _, err = h.handleClone(t.Context(), nil, input)
-			require.NoError(t, err)
-			require.False(t, result.IsError, resultText(t, result))
-			assert.Contains(t, resultText(t, result), "Pulled latest changes in "+dest)
+			reply = cloneOK(t, h, input)
+			assert.Equal(t, "Fetched "+bare+" into "+dest, reply.head)
 
 			assert.Equal(t, []string{"cloned"}, dirEntries(t, parent))
-			assert.Equal(t, []string{".git", "README"}, dirEntries(t, dest))
+			assert.Equal(t, []string{".git", ".worktrees"}, dirEntries(t, dest))
 		})
 	}
 }
 
 // A directory name can start with two dots. Such a name is not a ".."
 // segment, so a dest under that directory stays under the allowed
-// directory. The second call pulls, and the pull checks the path of
+// directory. The second call fetches, and the fetch checks the path of
 // the repository as git_fetch, git_pull, and git_push check it.
 func TestHandleCloneDestNameStartsWithTwoDots(t *testing.T) {
 	t.Parallel()
@@ -733,16 +814,12 @@ func TestHandleCloneDestNameStartsWithTwoDots(t *testing.T) {
 	dest := filepath.Join(allowDir, "..owner", "repo")
 	input := CloneInput{URL: bare, Dest: dest}
 
-	result, _, err := h.handleClone(t.Context(), nil, input)
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
-	assert.Equal(t, "Cloned "+bare+" into "+dest, resultText(t, result))
-	assert.Equal(t, []string{".git", "README"}, dirEntries(t, dest))
+	reply := cloneOK(t, h, input)
+	assert.Equal(t, "Cloned "+bare+" into "+dest, reply.head)
+	assert.Equal(t, []string{".git", ".worktrees"}, dirEntries(t, dest))
 
-	result, _, err = h.handleClone(t.Context(), nil, input)
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
-	assert.Contains(t, resultText(t, result), "Pulled latest changes in "+dest)
+	reply = cloneOK(t, h, input)
+	assert.Equal(t, "Fetched "+bare+" into "+dest, reply.head)
 }
 
 // [handler.checkDest] removes a ".." segment and the segment before
@@ -807,13 +884,12 @@ func TestHandleCloneRelativeDestThroughSymlink(t *testing.T) { //nolint:parallel
 
 	h := &handler{allowFileURLs: true, allowDirs: mustResolveAllowDirs(t, allowDir)}
 
-	result, _, err := h.handleClone(t.Context(), nil, CloneInput{URL: bare, Dest: "../cloned"})
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
+	reply := cloneOK(t, h, CloneInput{URL: bare, Dest: "../cloned"})
 
 	dest := filepath.Join(allowDir, "cloned")
-	assert.Equal(t, "Cloned "+bare+" into "+dest, resultText(t, result))
-	assert.Equal(t, []string{".git", "README"}, dirEntries(t, dest))
+	assert.Equal(t, "Cloned "+bare+" into "+dest, reply.head)
+	assert.Equal(t, filepath.Join(dest, ".worktrees", reply.name), reply.path)
+	assert.Equal(t, []string{".git", ".worktrees"}, dirEntries(t, dest))
 
 	// The call leaves no lock file in either directory.
 	assert.Equal(t, []string{"cloned", "link"}, dirEntries(t, allowDir))
@@ -864,14 +940,14 @@ func TestHandleCloneWithToken(t *testing.T) {
 	require.False(t, result.IsError)
 	assert.Contains(t, resultText(t, result), "Cloned")
 
-	// Pull with token set.
+	// Fetch with token set.
 	result, _, err = h.handleClone(t.Context(), nil, CloneInput{
 		URL:  bare,
 		Dest: dest,
 	})
 	require.NoError(t, err)
 	require.False(t, result.IsError)
-	assert.Contains(t, resultText(t, result), "Pulled")
+	assert.Contains(t, resultText(t, result), "Fetched")
 }
 
 func TestHandleCloneRef(t *testing.T) {
@@ -884,17 +960,16 @@ func TestHandleCloneRef(t *testing.T) {
 	h := &handler{allowFileURLs: true}
 	dest := filepath.Join(t.TempDir(), "cloned")
 
-	result, _, err := h.handleClone(t.Context(), nil, CloneInput{
+	reply := cloneOK(t, h, CloneInput{
 		URL:  bare,
 		Dest: dest,
 		Ref:  "v1.0.0",
 	})
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
-	assert.Contains(t, resultText(t, result), "Cloned")
+	assert.Contains(t, reply.head, "Cloned")
 
 	// Verify HEAD is at the tagged commit.
-	cmd := exec.CommandContext(t.Context(), "git", "-C", dest, "describe", "--tags", "--exact-match", "HEAD")
+	//nolint:gosec // test helper
+	cmd := exec.CommandContext(t.Context(), "git", "-C", reply.path, "describe", "--tags", "--exact-match", "HEAD")
 	out, descErr := cmd.Output()
 	require.NoError(t, descErr)
 	assert.Equal(t, "v1.0.0", strings.TrimSpace(string(out)))
@@ -907,66 +982,928 @@ func TestHandleCloneSparse(t *testing.T) {
 	bare := initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare
 
 	h := &handler{allowFileURLs: true}
-	dest := filepath.Join(t.TempDir(), "cloned")
+	input := CloneInput{
+		URL:         bare,
+		Dest:        filepath.Join(t.TempDir(), "cloned"),
+		Checkout:    "a",
+		SparsePaths: []string{"docs"},
+	}
 
 	// Clone with sparse checkout.
-	result, _, err := h.handleClone(t.Context(), nil, CloneInput{
-		URL:         bare,
-		Dest:        dest,
-		SparsePaths: []string{"docs"},
-	})
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
-	assert.Contains(t, resultText(t, result), "sparse: docs")
+	reply := cloneOK(t, h, input)
+	assert.Equal(t, []string{".git", "README", "docs"}, dirEntries(t, reply.path))
 
-	// docs/ should exist, other/ should not.
-	_, statErr := os.Stat(filepath.Join(dest, "docs", "guide"))
-	require.NoError(t, statErr, "docs/guide should exist")
+	// A later call without sparse inputs keeps the sparse checkout.
+	input.SparsePaths = nil
 
-	_, statErr = os.Stat(filepath.Join(dest, "other", "x"))
-	require.ErrorIs(t, statErr, os.ErrNotExist, "other/x should not exist in sparse checkout")
-
-	// Pull should still work.
-	result, _, err = h.handleClone(t.Context(), nil, CloneInput{
-		URL:  bare,
-		Dest: dest,
-	})
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
-	assert.Contains(t, resultText(t, result), "Pulled")
+	reply = cloneOK(t, h, input)
+	assert.Equal(t, []string{".git", "README", "docs"}, dirEntries(t, reply.path))
 }
 
-// The caller can write the git config of a new clone before git_clone
-// sets its sparse checkout. core.worktree in that config names a
-// directory outside the destination.
-func TestSparseCheckoutArgsKeepWorkTree(t *testing.T) {
+// The checkouts of a depth-1 clone stay where each caller put them. A
+// call that fetches a new commit moves only its own checkout.
+func TestHandleCloneKeepsOtherCheckouts(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	tm := repos(t)
+
+	runGitCmds(t, [][]string{{"git", "-C", bare, "tag", "v1"}})
+
+	h := &handler{allowFileURLs: true}
+
+	// git ignores --depth in a clone from a local path, so the clone
+	// reads the bare repository through a file:// URL.
+	input := CloneInput{
+		URL:      "file://" + bare,
+		Dest:     filepath.Join(t.TempDir(), "cloned"),
+		Depth:    1,
+		Ref:      "v1",
+		Checkout: "a",
+	}
+
+	old := cloneOK(t, h, input)
+	require.FileExists(t, filepath.Join(input.Dest, ".git", "shallow"))
+
+	pushRemoteCommit(t, bare)
+
+	input.Ref = ""
+	input.Checkout = "b"
+
+	next := cloneOK(t, h, input)
+	assert.Equal(t, tm.remoteCommit, next.commit)
+	assert.Equal(t, tm.remoteCommit, headOf(t, next.path))
+	assert.FileExists(t, filepath.Join(next.path, remoteFile))
+
+	assert.Equal(t, tm.firstCommit, headOf(t, old.path))
+	assert.Equal(t, tm.firstCommit, gitOut(t, "-C", old.path, "rev-parse", "v1^{commit}"))
+	assert.NoFileExists(t, filepath.Join(old.path, remoteFile))
+}
+
+// An annotated tag is an object of its own, and the checkout must hold
+// the commit that the tag names.
+func TestHandleCloneAnnotatedTag(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	tm := repos(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: "file://" + bare, Dest: filepath.Join(t.TempDir(), "cloned"), Depth: 1}
+
+	cloneOK(t, h, input)
+
+	pushRemoteCommit(t, bare)
+	runGitCmds(t, [][]string{{
+		"git", "-C", bare, "-c", "user.name=Test", "-c", "user.email=test@test.com",
+		"tag", "-a", "-m", "release", "v1", tm.remoteCommit,
+	}})
+	require.NotEqual(t, tm.remoteCommit, gitOut(t, "-C", bare, "rev-parse", "v1"))
+
+	input.Ref = "v1"
+
+	reply := cloneOK(t, h, input)
+	assert.Equal(t, tm.remoteCommit, reply.commit)
+	assert.Equal(t, tm.remoteCommit, headOf(t, reply.path))
+}
+
+// A call with the name of a checkout moves that checkout to the new
+// commit. An untracked file does not block the move.
+func TestHandleCloneUpdatesCheckout(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned")}
+
+	first := cloneOK(t, h, input)
+	require.NoError(t, os.WriteFile(filepath.Join(first.path, "untracked"), []byte("x"), 0o644))
+
+	pushRemoteCommit(t, bare)
+
+	input.Checkout = first.name
+
+	second := cloneOK(t, h, input)
+	assert.Equal(t, first.path, second.path)
+	assert.Equal(t, repos(t).remoteCommit, headOf(t, second.path))
+	assert.FileExists(t, filepath.Join(second.path, remoteFile))
+	assert.FileExists(t, filepath.Join(second.path, "untracked"))
+	assert.Equal(t, []string{first.name}, dirEntries(t, filepath.Join(input.Dest, ".worktrees")))
+}
+
+func TestHandleCloneRefusesDirtyCheckout(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		stage bool
+	}{
+		"modified file": {},
+		"staged change": {stage: true},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			bare := initBareRepo(t)
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+			reply := cloneOK(t, h, input)
+			readme := filepath.Join(reply.path, "README")
+			require.NoError(t, os.WriteFile(readme, []byte("my change"), 0o644))
+
+			if tc.stage {
+				runGitCmds(t, [][]string{{"git", "-C", reply.path, "add", "README"}})
+			}
+
+			pushRemoteCommit(t, bare)
+
+			text := cloneFails(t, h, input)
+			assert.Contains(t, text, ErrDirtyCheckout.Error()+": ")
+			assert.Contains(t, text, filepath.Join(".worktrees", "a")+": discard them, or omit checkout")
+
+			content, err := os.ReadFile(readme)
+			require.NoError(t, err)
+			assert.Equal(t, "my change", string(content))
+			assert.Equal(t, reply.commit, headOf(t, reply.path))
+		})
+	}
+}
+
+// The main checkout does not hold a file of the repository, and a
+// sparse call does not make it sparse. git worktree add copies the
+// sparse settings of the main checkout to each later checkout.
+func TestHandleCloneEmptyMainCheckout(t *testing.T) {
 	t.Parallel()
 
 	bare := initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare
-
 	h := &handler{allowFileURLs: true}
 	dest := filepath.Join(t.TempDir(), "cloned")
-	outside := t.TempDir()
-	opts := slices.Concat(guardOptions(), hookOptions(nil))
-	paths := []string{"docs"}
 
-	out, err := h.runGit(t.Context(), slices.Concat(opts, buildCloneArgs(CloneInput{
-		URL:         bare,
-		Dest:        dest,
-		SparsePaths: paths,
-	}))...)
-	require.NoError(t, err, out)
+	cloneOK(t, h, CloneInput{URL: bare, Dest: dest, SparsePaths: []string{"docs"}})
 
-	setWorkTree(t, dest, outside)
+	assert.Equal(t, []string{".git", ".worktrees"}, dirEntries(t, dest))
+	requireNoSparseMain(t, dest)
+}
 
-	out, err = h.runGit(t.Context(), sparseCheckoutArgs(opts, dest, paths)...)
-	require.NoError(t, err, out)
+// Each checkout keeps its own sparse settings.
+func TestHandleCloneSparsePerCheckout(t *testing.T) {
+	t.Parallel()
 
-	entries, err := os.ReadDir(outside)
+	bare := initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned")}
+
+	all := []string{".git", "README", "docs", "other"}
+	docs := []string{".git", "README", "docs"}
+
+	input.Checkout, input.SparsePaths = "a", []string{"docs"}
+	a := cloneOK(t, h, input)
+
+	input.Checkout, input.SparsePaths = "b", nil
+	b := cloneOK(t, h, input)
+
+	assert.Equal(t, all, dirEntries(t, b.path))
+	assert.Equal(t, docs, dirEntries(t, a.path))
+
+	pushDocsUpdate(t, bare)
+
+	// A call without sparse inputs keeps the settings of the checkout.
+	input.Checkout = "a"
+	a = cloneOK(t, h, input)
+
+	assert.Equal(t, docs, dirEntries(t, a.path))
+
+	guide, err := os.ReadFile(filepath.Join(a.path, "docs", "guide"))
 	require.NoError(t, err)
-	assert.Empty(t, entries)
+	assert.Equal(t, "guide v2", string(guide))
 
-	assert.FileExists(t, filepath.Join(dest, "docs", "guide"))
+	// A call with sparse inputs changes the settings of an existing
+	// checkout. sparse alone keeps only the files at the root.
+	input.Checkout, input.SparsePaths = "b", []string{"other"}
+	b = cloneOK(t, h, input)
+
+	assert.Equal(t, []string{".git", "README", "other"}, dirEntries(t, b.path))
+
+	input.SparsePaths, input.Sparse = nil, true
+	b = cloneOK(t, h, input)
+
+	assert.Equal(t, []string{".git", "README"}, dirEntries(t, b.path))
+
+	// A new checkout of a sparse call without paths does the same.
+	input.Checkout = "c"
+	c := cloneOK(t, h, input)
+
+	assert.Equal(t, []string{".git", "README"}, dirEntries(t, c.path))
+	requireNoSparseMain(t, input.Dest)
+}
+
+// A clone that git clone --sparse made has a sparse main checkout, and
+// git worktree add copies its settings to each new worktree. A call
+// without sparse inputs must still get every file.
+func TestHandleCloneSparseMainCheckout(t *testing.T) {
+	t.Parallel()
+
+	bare := initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare
+	dest := filepath.Join(t.TempDir(), "cloned")
+
+	runGitCmds(t, [][]string{{"git", "clone", "-q", "--sparse", bare, dest}})
+	require.Equal(t, "true", gitOut(t, "-C", dest, "config", "--worktree", "--get", "core.sparseCheckout"))
+
+	reply := cloneOK(t, &handler{allowFileURLs: true}, CloneInput{URL: bare, Dest: dest, Checkout: "new"})
+
+	assert.Equal(t, []string{".git", "README", "docs", "other"}, dirEntries(t, reply.path))
+	assert.Equal(t, []string{".git", ".worktrees", "README"}, dirEntries(t, dest),
+		"the call must not write the main checkout")
+}
+
+// The server makes the name of a checkout when the call names none.
+func TestHandleCloneNamesCheckouts(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned")}
+
+	first := cloneOK(t, h, input)
+	second := cloneOK(t, h, input)
+
+	assert.NotEqual(t, first.name, second.name)
+
+	for _, reply := range []cloneReply{first, second} {
+		assert.Regexp(t, `^[a-z0-9]{8}$`, reply.name)
+		assert.Equal(t, filepath.Join(input.Dest, ".worktrees", reply.name), reply.path)
+		assert.DirExists(t, reply.path)
+	}
+}
+
+func TestNewCheckoutName(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".worktrees", "taken"), 0o755))
+
+	names := []string{"taken", "free"}
+
+	got, err := newCheckoutName(root, func() string {
+		name := names[0]
+		names = names[1:]
+
+		return name
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "free", got)
+}
+
+func TestCheckCheckoutName(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		name string
+		err  error
+	}{
+		"omitted":          {name: ""},
+		"plain name":       {name: "review"},
+		"inner dot":        {name: "v1.2"},
+		"inner dash":       {name: "a-b"},
+		"two segments":     {name: "a/b", err: ErrDeniedCheckout},
+		"trailing slash":   {name: "a/", err: ErrDeniedCheckout},
+		"absolute path":    {name: "/a", err: ErrDeniedCheckout},
+		"leading dash":     {name: "-a", err: ErrDeniedCheckout},
+		"leading dot":      {name: ".a", err: ErrDeniedCheckout},
+		"dot":              {name: ".", err: ErrDeniedCheckout},
+		"dot dot":          {name: "..", err: ErrDeniedCheckout},
+		"git directory":    {name: ".git", err: ErrDeniedCheckout},
+		"git in uppercase": {name: ".GIT", err: ErrDeniedCheckout},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkCheckoutName(tc.name), tc.err)
+		})
+	}
+}
+
+// writeCheckoutConfig appends text to the config.worktree file of the
+// checkout name of the clone at dest.
+func writeCheckoutConfig(t *testing.T, dest, name, text string) {
+	t.Helper()
+
+	require.NoError(t, appendFile(filepath.Join(dest, ".git", "worktrees", name, "config.worktree"), text))
+}
+
+// The caller can write the config.worktree file of its checkout, and
+// git runs a filter that the file names when it writes a file.
+func TestHandleCloneRefusesCheckoutConfig(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+	reply := cloneOK(t, h, input)
+	script, marker := markerScript(t)
+
+	writeCheckoutConfig(t, input.Dest, "a", configText("filter.x.smudge", script))
+
+	info := filepath.Join(input.Dest, ".git", "info")
+	require.NoError(t, os.MkdirAll(info, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(info, "attributes"), []byte("* filter=x\n"), 0o644))
+
+	pushRemoteCommit(t, bare)
+
+	assert.Contains(t, cloneFails(t, h, input),
+		ErrDeniedConfig.Error()+": the repository sets filter.x.smudge.")
+	requireNotRun(t, marker)
+	assert.Equal(t, reply.commit, headOf(t, reply.path))
+}
+
+// core.worktree in the config.worktree file of a checkout names another
+// directory. git_clone must still write the files into the checkout.
+func TestHandleCloneIgnoresCheckoutWorkTree(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	parent := t.TempDir()
+	outside := t.TempDir()
+	h := &handler{allowFileURLs: true, allowDirs: mustResolveAllowDirs(t, parent, outside)}
+	input := CloneInput{URL: bare, Dest: filepath.Join(parent, "cloned"), Checkout: "a"}
+
+	cloneOK(t, h, input)
+	writeCheckoutConfig(t, input.Dest, "a", configText("core.worktree", outside))
+	pushRemoteCommit(t, bare)
+
+	reply := cloneOK(t, h, input)
+
+	requireEmptyDir(t, outside)
+	assert.Equal(t, repos(t).remoteCommit, reply.commit)
+	assert.FileExists(t, filepath.Join(reply.path, remoteFile))
+}
+
+// git status runs git in each populated submodule, with the git config
+// of the submodule. The caller can write that config, so a call that
+// moves a checkout must not look inside a submodule.
+func TestHandleCloneSkipsSubmoduleConfig(t *testing.T) {
+	t.Parallel()
+
+	s := initSubmoduleRepos(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: s.bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+	reply := cloneOK(t, h, input)
+
+	runGitCmds(t, [][]string{{
+		"git", "-C", reply.path, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init",
+	}})
+
+	script, marker := markerScript(t)
+	gitDir := filepath.Join(input.Dest, ".git", "worktrees", "a", "modules", "sub")
+
+	appendGitConfig(t, gitDir, configText("filter.x.clean", script))
+
+	info := filepath.Join(gitDir, "info")
+	require.NoError(t, os.MkdirAll(info, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(info, "attributes"), []byte("* filter=x\n"), 0o644))
+
+	// git runs the clean filter to compare a changed file.
+	require.NoError(t, os.WriteFile(filepath.Join(reply.path, "sub", "README"), []byte("HELLO"), 0o644))
+
+	cloneOK(t, h, input)
+	requireNotRun(t, marker)
+}
+
+// A git fetch in the main checkout replaces FETCH_HEAD. git_clone must
+// still check out the commit that the call names.
+func TestHandleCloneIgnoresFetchHead(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	tm := repos(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+	cloneOK(t, h, input)
+	pushRemoteCommit(t, bare)
+	runGitCmds(t, [][]string{
+		{"git", "-C", bare, "branch", "other", tm.firstCommit},
+		{"git", "-C", input.Dest, "fetch", "-q", "origin", "other"},
+	})
+
+	reply := cloneOK(t, h, input)
+	assert.Equal(t, tm.remoteCommit, reply.commit)
+	assert.Equal(t, tm.remoteCommit, headOf(t, reply.path))
+}
+
+// A depth on a later call must not make a full clone shallow, because
+// every caller shares the clone.
+func TestHandleCloneKeepsFullClone(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: "file://" + bare, Dest: filepath.Join(t.TempDir(), "cloned")}
+
+	cloneOK(t, h, input)
+	pushRemoteCommit(t, bare)
+
+	input.Depth, input.Checkout = 1, "b"
+
+	reply := cloneOK(t, h, input)
+
+	assert.NoFileExists(t, filepath.Join(input.Dest, ".git", "shallow"))
+	assert.Equal(t, "2", gitOut(t, "-C", bare, "rev-list", "--count", "HEAD"))
+	assert.Equal(t, "2", gitOut(t, "-C", reply.path, "rev-list", "--count", "HEAD"))
+}
+
+func TestCloneFetchArgs(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		shallow bool
+		input   CloneInput
+		want    []string
+	}{
+		"remote HEAD": {
+			want: []string{"--", "origin", "+HEAD:refs/mcp-git/fetched"},
+		},
+		"branch": {
+			input: CloneInput{Branch: "dev"},
+			want:  []string{"--", "origin", "+dev:refs/mcp-git/fetched"},
+		},
+		"depth in a shallow clone": {
+			shallow: true,
+			input:   CloneInput{Depth: 3},
+			want:    []string{"--depth", "3", "--", "origin", "+HEAD:refs/mcp-git/fetched"},
+		},
+		"shallow clone without a depth": {
+			shallow: true,
+			want:    []string{"--", "origin", "+HEAD:refs/mcp-git/fetched"},
+		},
+		"depth in a full clone": {
+			input: CloneInput{Depth: 3},
+			want:  []string{"--", "origin", "+HEAD:refs/mcp-git/fetched"},
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			repo := initWorkClone(t, initBareRepo(t))
+
+			if tc.shallow {
+				shallow := filepath.Join(repo, ".git", "shallow")
+				require.NoError(t, os.WriteFile(shallow, []byte(baseRepos(t).firstCommit+"\n"), 0o644))
+			}
+
+			got, err := cloneFetchArgs(t.Context(), repo, tc.input)
+			require.NoError(t, err)
+
+			want := append([]string{
+				"fetch", "--no-recurse-submodules", "--upload-pack=git-upload-pack", "--no-prune",
+			}, tc.want...)
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+// The global config can set fetch.prune, and git_clone must still
+// fetch a branch or a tag by its short name into its own ref, also
+// when an earlier call wrote the ref.
+func TestHandleCloneWithFetchPrune(t *testing.T) { //nolint:paralleltest // t.Setenv
+	tm := baseRepos(t)
+
+	tcs := map[string]struct {
+		ref string
+	}{
+		"branch":          {ref: tm.branch},
+		"lightweight tag": {ref: "light"},
+		"annotated tag":   {ref: "annotated"},
+	}
+
+	for name, tc := range tcs { //nolint:paralleltest // setGlobalConfig calls t.Setenv.
+		t.Run(name, func(t *testing.T) {
+			bare := initBareRepo(t)
+			runGitCmds(t, [][]string{
+				{"git", "-C", bare, "tag", "light"},
+				{
+					"git", "-C", bare, "-c", "user.name=Test", "-c", "user.email=test@test.com",
+					"tag", "-a", "-m", "release", "annotated",
+				},
+			})
+			setGlobalConfig(t, "[fetch]\n\tprune = true\n\tpruneTags = true\n")
+
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+			cloneOK(t, h, input)
+
+			input.Ref = tc.ref
+
+			for range 2 {
+				assert.Equal(t, tm.firstCommit, cloneOK(t, h, input).commit)
+			}
+		})
+	}
+}
+
+// git finds the repository of a directory from the directory up, and a
+// copy of a checkout holds the .git file of the original. git_clone
+// must refuse each such directory, and leave the HEAD of the main
+// checkout and of the other checkouts as it was.
+func TestHandleCloneRefusesForeignDirectory(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		setup func(t *testing.T, a, b string)
+		err   error
+	}{
+		"plain directory": {
+			setup: func(t *testing.T, _, b string) {
+				t.Helper()
+
+				require.NoError(t, os.Mkdir(b, 0o755))
+			},
+			err: ErrNotCheckout,
+		},
+		"file": {
+			setup: func(t *testing.T, _, b string) {
+				t.Helper()
+
+				require.NoError(t, os.WriteFile(b, nil, 0o644))
+			},
+			err: ErrNotCheckout,
+		},
+		"copy of another checkout": {
+			setup: func(t *testing.T, a, b string) {
+				t.Helper()
+
+				require.NoError(t, copyTree(a, b))
+			},
+			err: ErrNotCheckout,
+		},
+		"symbolic link to another checkout": {
+			setup: func(t *testing.T, a, b string) {
+				t.Helper()
+
+				require.NoError(t, os.Symlink(a, b))
+			},
+			err: ErrDeniedWorktreePath,
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			bare := initBareRepo(t)
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+			a := cloneOK(t, h, input)
+			main := headOf(t, input.Dest)
+
+			tc.setup(t, a.path, filepath.Join(input.Dest, ".worktrees", "b"))
+			pushRemoteCommit(t, bare)
+
+			input.Checkout = "b"
+
+			assert.Contains(t, cloneFails(t, h, input), tc.err.Error())
+			assert.Equal(t, a.commit, headOf(t, a.path))
+			assert.Equal(t, main, headOf(t, input.Dest))
+			assert.NoFileExists(t, filepath.Join(input.Dest, remoteFile))
+		})
+	}
+}
+
+// git clone succeeds on an empty repository, which does not hold a
+// commit to check out.
+func TestHandleCloneEmptyRepository(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		corrupt bool
+	}{
+		"new dest":     {},
+		"corrupt dest": {corrupt: true},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			bare := filepath.Join(t.TempDir(), "bare.git")
+			initEmptyBare(t, bare)
+
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+			if tc.corrupt {
+				require.NoError(t, os.MkdirAll(filepath.Join(input.Dest, ".git"), 0o755))
+			}
+
+			result, _, err := h.handleClone(t.Context(), nil, input)
+			require.NoError(t, err)
+
+			text := resultText(t, result)
+			require.False(t, result.IsError, text)
+
+			head, detail, _ := strings.Cut(text, "\n\n")
+			assert.True(t, strings.HasPrefix(head, "Cloned "), text)
+			assert.Equal(t, "The repository is empty, so git_clone made no checkout", detail)
+			assert.Equal(t, tc.corrupt, strings.Contains(head, ". "+asideNote(input.Dest+".corrupt-")), text)
+			assert.NoDirExists(t, filepath.Join(input.Dest, ".worktrees"))
+
+			// The same dest gives a checkout after the first push.
+			pushRemoteCommit(t, bare)
+
+			reply := cloneOK(t, h, input)
+			assert.Equal(t, repos(t).remoteCommit, headOf(t, reply.path))
+			assert.FileExists(t, filepath.Join(reply.path, remoteFile))
+		})
+	}
+}
+
+// git sparse-checkout set refuses a file only when the index holds it.
+// git_clone refuses it for a new checkout too, and it leaves an existing
+// checkout where it is.
+func TestHandleCloneRefusesSparseFile(t *testing.T) {
+	t.Parallel()
+
+	docs := func(t *testing.T) string {
+		t.Helper()
+
+		return initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare
+	}
+	submodule := func(t *testing.T) string {
+		t.Helper()
+
+		return initSubmoduleRepos(t).bare
+	}
+
+	tcs := map[string]struct {
+		repo     func(t *testing.T) string
+		path     string
+		existing bool
+	}{
+		"file on a new checkout":       {repo: docs, path: "docs/guide"},
+		"file on an existing checkout": {repo: docs, path: "docs/guide", existing: true},
+		"file at the root":             {repo: docs, path: "README"},
+		"submodule":                    {repo: submodule, path: "sub"},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			bare := tc.repo(t)
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+			var before cloneReply
+
+			if tc.existing {
+				before = cloneOK(t, h, input)
+				pushDocsUpdate(t, bare)
+			}
+
+			input.SparsePaths = []string{tc.path}
+
+			assert.Contains(t, cloneFails(t, h, input),
+				fmt.Sprintf("%s: %q is not a directory in commit ", ErrDeniedSparsePath, tc.path))
+
+			checkout := filepath.Join(input.Dest, ".worktrees", "a")
+
+			if tc.existing {
+				assert.Equal(t, before.commit, headOf(t, checkout))
+			} else {
+				assert.NoDirExists(t, checkout)
+			}
+		})
+	}
+}
+
+// A directory can end with a slash, and a path that the commit does not
+// hold passes, as both do for git sparse-checkout set.
+func TestHandleCloneSparsePathForms(t *testing.T) {
+	t.Parallel()
+
+	bare := initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{
+		URL:         bare,
+		Dest:        filepath.Join(t.TempDir(), "cloned"),
+		Checkout:    "a",
+		SparsePaths: []string{"docs/", "missing"},
+	}
+
+	for range 2 {
+		reply := cloneOK(t, h, input)
+		assert.Equal(t, []string{".git", "README", "docs"}, dirEntries(t, reply.path))
+	}
+}
+
+// git refuses a pattern as a sparse path, after the checkout moved.
+func TestHandleCloneSparseFailureNamesCommit(t *testing.T) {
+	t.Parallel()
+
+	bare := initDocsRepo(t, filepath.Join(t.TempDir(), "bare.git")).bare
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+	reply := cloneOK(t, h, input)
+	pushDocsUpdate(t, bare)
+
+	commit := gitOut(t, "-C", bare, "rev-parse", "HEAD")
+	require.NotEqual(t, reply.commit, commit)
+
+	input.SparsePaths = []string{"do*"}
+
+	assert.Contains(t, cloneFails(t, h, input), "which is now at "+commit+": ")
+	assert.Equal(t, commit, headOf(t, reply.path))
+}
+
+// The checkouts go into dest. A .git directory that is a symbolic link
+// gives the clone another main checkout.
+func TestHandleCloneRefusesLinkedGitDir(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	h := &handler{allowFileURLs: true}
+	other := filepath.Join(t.TempDir(), "other")
+
+	cloneOK(t, h, CloneInput{URL: bare, Dest: other, Checkout: "a"})
+
+	dest := filepath.Join(t.TempDir(), "cloned")
+	require.NoError(t, os.Mkdir(dest, 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(other, ".git"), filepath.Join(dest, ".git")))
+
+	assert.Contains(t, cloneFails(t, h, CloneInput{URL: bare, Dest: dest, Checkout: "b"}),
+		ErrNoMainCheckout.Error()+": the git directory of "+dest)
+	assert.NoDirExists(t, filepath.Join(dest, ".worktrees"))
+	assert.Equal(t, []string{"a"}, dirEntries(t, filepath.Join(other, ".worktrees")))
+}
+
+// With worktree.useRelativePaths, the gitdir file of a checkout holds a
+// relative path.
+func TestHandleCloneWithRelativeWorktreePaths(t *testing.T) { //nolint:paralleltest // t.Setenv
+	setGlobalConfig(t, "[worktree]\n\tuseRelativePaths = true\n")
+
+	bare := initBareRepo(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+	cloneOK(t, h, input)
+
+	link, err := os.ReadFile(filepath.Join(input.Dest, ".git", "worktrees", "a", "gitdir"))
+	require.NoError(t, err)
+	require.False(t, filepath.IsAbs(string(link)), string(link))
+
+	pushRemoteCommit(t, bare)
+
+	reply := cloneOK(t, h, input)
+	assert.Equal(t, repos(t).remoteCommit, headOf(t, reply.path))
+}
+
+// With submodule.recurse, git checkout and git reset also update each
+// submodule, with the git config of the submodule. git_clone must leave
+// the submodules alone.
+func TestHandleCloneSkipsSubmoduleUpdate(t *testing.T) { //nolint:paralleltest // t.Setenv
+	setGlobalConfig(t, "[submodule]\n\trecurse = true\n")
+
+	// The upstream of the parent holds a commit that moves the
+	// submodule, and the commit before it adds the submodule.
+	s := initAdvancedSubmoduleRepos(t)
+	runGitCmds(t, [][]string{{"git", "-C", s.bare, "tag", "old", s.bareHead + "~1"}})
+
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: s.bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a", Ref: "old"}
+
+	reply := cloneOK(t, h, input)
+	sub := filepath.Join(reply.path, "sub")
+
+	runGitCmds(t, [][]string{
+		{"git", "-C", reply.path, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init"},
+		{"git", "-C", sub, "fetch", "-q", "origin"},
+	})
+	require.Equal(t, s.subHead, headOf(t, sub))
+	require.NotEqual(t, s.subHead, gitOut(t, "-C", s.bare, "rev-parse", s.bareHead+":sub"))
+
+	input.Ref = ""
+
+	moved := cloneOK(t, h, input)
+	assert.Equal(t, s.bareHead, moved.commit)
+	assert.Equal(t, s.subHead, headOf(t, sub))
+
+	// The submodule is now active in the config of the clone, and a
+	// new checkout must not populate it.
+	input.Checkout = "b"
+
+	added := cloneOK(t, h, input)
+	requireEmptyDir(t, filepath.Join(added.path, "sub"))
+}
+
+// git refuses to add a worktree at the path of a worktree that it still
+// records, so git_clone prunes the record of a deleted checkout.
+func TestHandleCloneReplacesDeletedCheckout(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+	first := cloneOK(t, h, input)
+	require.NoError(t, os.RemoveAll(first.path))
+
+	second := cloneOK(t, h, input)
+	assert.Equal(t, first.path, second.path)
+	assert.FileExists(t, filepath.Join(second.path, "README"))
+}
+
+// A step after git worktree add can fail, such as a required filter of
+// the global config. git_clone then removes the new checkout. When the
+// removal fails as well, such as after the step added a refused key to
+// the config of the clone, the error says that the checkout is left.
+func TestHandleCloneRemovesFailedCheckout(t *testing.T) { //nolint:paralleltest // t.Setenv
+	tcs := map[string]struct {
+		// smudge returns the script of the filter, for the clone at
+		// dest.
+		smudge func(dest string) string
+
+		want    string
+		removed bool
+	}{
+		"removes the checkout": {
+			smudge:  func(string) string { return "#!/bin/sh\nexit 1\n" },
+			want:    "\n\ngit_clone removed the checkout",
+			removed: true,
+		},
+		"cannot remove the checkout": {
+			smudge: func(dest string) string {
+				return "#!/bin/sh\nprintf '[filter \"y\"]\\n\\tsmudge = y\\n' >> '" +
+					filepath.Join(dest, ".git", "config") + "'\nexit 1\n"
+			},
+			want: "\n\ngit_clone could not remove the checkout, so remove it with git_worktree_remove and force: " +
+				ErrDeniedConfig.Error(),
+		},
+	}
+
+	for name, tc := range tcs { //nolint:paralleltest // setGlobalConfig calls t.Setenv.
+		t.Run(name, func(t *testing.T) {
+			bare := initFilterRepo(t)
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+			smudge := writeHookIn(t, t.TempDir(), "smudge", tc.smudge(input.Dest))
+			setGlobalConfig(t, configText("filter.x.smudge", smudge)+configText("filter.x.required", "true"))
+
+			text := cloneFails(t, h, input)
+			assert.Contains(t, text, "smudge filter x failed")
+			assert.Contains(t, text, tc.want)
+
+			checkout := filepath.Join(input.Dest, ".worktrees", "a")
+			gitDir := filepath.Join(input.Dest, ".git", "worktrees", "a")
+
+			if !tc.removed {
+				assert.DirExists(t, checkout)
+				assert.DirExists(t, gitDir)
+
+				return
+			}
+
+			assert.NoDirExists(t, checkout)
+			assert.NoDirExists(t, gitDir)
+
+			setGlobalConfig(t, "")
+
+			reply := cloneOK(t, h, input)
+			assert.FileExists(t, filepath.Join(reply.path, "a.txt"))
+		})
+	}
+}
+
+// The removal of a checkout that git_clone could not fill must work
+// after the call used its time budget, and whatever config the checkout
+// holds.
+func TestRemoveCheckout(t *testing.T) {
+	t.Parallel()
+
+	bare := initBareRepo(t)
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+
+	reply := cloneOK(t, &handler{allowFileURLs: true}, input)
+	writeCheckoutConfig(t, input.Dest, "a", configText("filter.x.smudge", "false"))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	h := &handler{allowFileURLs: true, timeout: time.Nanosecond}
+	require.NoError(t, h.removeCheckout(ctx, input.Dest, reply.path))
+
+	assert.NoDirExists(t, reply.path)
+	assert.NoDirExists(t, filepath.Join(input.Dest, ".git", "worktrees", "a"))
 }
 
 func TestHandleOriginMismatch(t *testing.T) {
@@ -985,7 +1922,7 @@ func TestHandleOriginMismatch(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.IsError)
 
-	// Try to pull with a different URL.
+	// Try to fetch with a different URL.
 	result, _, err = h.handleClone(t.Context(), nil, CloneInput{
 		URL:  "/tmp/different-repo",
 		Dest: dest,
@@ -1550,7 +2487,7 @@ func TestCheckOriginUnmatched(t *testing.T) {
 	}
 }
 
-// A caller cannot make git_clone pull a destination whose origin
+// A caller cannot make git_clone fetch into a destination whose origin
 // remote matches no url input. git_clone must return the same error
 // for each url input that it accepts, and it must leave the
 // destination in place. It refuses the alias that the git config
@@ -2011,7 +2948,7 @@ const httpRewrite = "[url \"" + aliasPrefix + "\"]\n\tinsteadOf = http://example
 // a url input, such as an alias that a rewrite expands. The mismatch
 // error must not name that URL. A call that passes the URL that the
 // error names for origin must pass the checks that git_clone runs on
-// the url input before it pulls.
+// the url input before it fetches.
 func TestHandleCloneMismatchSkipsRefusedStoredURL(t *testing.T) {
 	t.Parallel()
 
@@ -2082,8 +3019,8 @@ func TestHandleCloneMismatchSkipsRefusedStoredURL(t *testing.T) {
 			)
 
 			// handleClone runs these checks on the url input before it
-			// pulls. The test runs them without handleClone, because
-			// the pull contacts the remote.
+			// fetches. The test runs them without handleClone, because
+			// the fetch contacts the remote.
 			require.NoError(t, tc.h.checkURL(tc.got))
 			require.NoError(t, tc.h.checkOrigin(t.Context(), tc.got, dest))
 		})
@@ -2096,7 +3033,7 @@ func TestHandleCloneMismatchSkipsRefusedStoredURL(t *testing.T) {
 const insecureRewrite = "[url \"http://example.invalid/\"]\n\tinsteadOf = " + aliasPrefix + "\n"
 
 // A destination can hold a repository whose origin remote has a URL
-// that git_clone refuses as the url input. git_clone does not pull
+// that git_clone refuses as the url input. git_clone does not fetch
 // from such a URL, also when a rewrite changes the url input to that
 // URL. The error must therefore say that git_clone refuses the URL of
 // origin, whatever the url input holds. It must not name the URL, and
@@ -2152,8 +3089,8 @@ func TestHandleCloneDeniedOriginURL(t *testing.T) {
 			url:    aliasPrefix + "org/repo.git",
 		},
 		// The two URLs that checkOrigin compares are equal after the
-		// rewrite. git_clone refuses to pull from an http URL, so the
-		// url input does not make it pull the destination.
+		// rewrite. git_clone refuses to fetch from an http URL, so the
+		// url input does not make it fetch into the destination.
 		"rewrite turns the url input into the http URL of origin": {
 			h:      &handler{},
 			config: insecureRewrite,
@@ -2168,7 +3105,7 @@ func TestHandleCloneDeniedOriginURL(t *testing.T) {
 		},
 		// The git config stores a URL that git_clone accepts as the
 		// url input. git reads an http URL for origin, and git_clone
-		// refuses to pull from it.
+		// refuses to fetch from it.
 		"rewrite turns the stored URL into an http URL": {
 			h:      &handler{},
 			config: insecureRewrite,
@@ -2448,8 +3385,8 @@ func TestHandleCloneRefusesRewrittenURL(t *testing.T) { //nolint:paralleltest //
 
 // git clone stores the url input as the URL of origin. git applies the
 // rewrite of the global config each time it reads that URL. A second
-// git_clone call with the same inputs must still pull.
-func TestHandleClonePullsRewrittenURL(t *testing.T) { //nolint:paralleltest // t.Setenv
+// git_clone call with the same inputs must still fetch.
+func TestHandleCloneFetchesRewrittenURL(t *testing.T) { //nolint:paralleltest // t.Setenv
 	bare := initBareRepo(t)
 
 	setGlobalRewrite(t, bare)
@@ -2472,17 +3409,17 @@ func TestHandleClonePullsRewrittenURL(t *testing.T) { //nolint:paralleltest // t
 	result, _, err = h.handleClone(t.Context(), nil, input)
 	require.NoError(t, err)
 	require.False(t, result.IsError, resultText(t, result))
-	assert.Contains(t, resultText(t, result), "Pulled")
+	assert.Contains(t, resultText(t, result), "Fetched")
 }
 
 // git clone names the remote of a new clone after
-// clone.defaultRemoteName of the git config. git_clone pulls from
+// clone.defaultRemoteName of the git config. git_clone fetches from
 // origin, so the remote of its clone must have that name whatever the
-// key says. A second git_clone call with the same inputs must then
-// pull. A sparse clone without a depth leaves out each blob that its
-// checkout does not hold. git fetches each blob that the checkout
-// needs from the remote of the clone, both when it sets the sparse
-// paths and when the second call pulls.
+// key says. A second git_clone call with the same checkout must then
+// fetch. A sparse clone without a depth leaves out each blob that no
+// checkout holds. git fetches each blob that a checkout needs from the
+// remote of the clone, both when it adds the checkout and when the
+// second call moves it.
 func TestHandleCloneIgnoresDefaultRemoteName(t *testing.T) { //nolint:paralleltest // t.Setenv
 	tcs := map[string]struct {
 		sparsePaths []string
@@ -2512,17 +3449,16 @@ func TestHandleCloneIgnoresDefaultRemoteName(t *testing.T) { //nolint:parallelte
 				URL:         "file://" + bare,
 				Dest:        filepath.Join(t.TempDir(), "cloned"),
 				SparsePaths: tc.sparsePaths,
+				Checkout:    "a",
 			}
 
-			result, _, err := h.handleClone(t.Context(), nil, input)
-			require.NoError(t, err)
-			require.False(t, result.IsError, resultText(t, result))
-			assert.Contains(t, resultText(t, result), "Cloned")
+			reply := cloneOK(t, h, input)
+			assert.Contains(t, reply.head, "Cloned")
 
 			assert.Equal(t, defaultRemote, gitOut(t, "-C", input.Dest, "remote"))
-			assert.FileExists(t, filepath.Join(input.Dest, "docs", "guide"))
+			assert.FileExists(t, filepath.Join(reply.path, "docs", "guide"))
 
-			objects := gitOut(t, "-C", input.Dest, "rev-list", "--objects", "--missing=print", "HEAD")
+			objects := gitOut(t, "-C", reply.path, "rev-list", "--objects", "--missing=print", "HEAD")
 
 			want := docs.otherBlob
 			if tc.partial {
@@ -2533,12 +3469,10 @@ func TestHandleCloneIgnoresDefaultRemoteName(t *testing.T) { //nolint:parallelte
 
 			pushDocsUpdate(t, bare)
 
-			result, _, err = h.handleClone(t.Context(), nil, input)
-			require.NoError(t, err)
-			require.False(t, result.IsError, resultText(t, result))
-			assert.Contains(t, resultText(t, result), "Pulled")
+			reply = cloneOK(t, h, input)
+			assert.Contains(t, reply.head, "Fetched")
 
-			got, err := os.ReadFile(filepath.Join(input.Dest, "docs", "guide"))
+			got, err := os.ReadFile(filepath.Join(reply.path, "docs", "guide"))
 			require.NoError(t, err)
 			assert.Equal(t, "guide v2", string(got))
 		})
@@ -2860,10 +3794,9 @@ func TestHandleCloneCredential(t *testing.T) { //nolint:paralleltest // t.Setenv
 	}
 }
 
-// A sparse clone without a depth leaves out each blob that its
-// checkout does not hold. git sparse-checkout set then fetches the
-// blobs of the sparse paths from origin, and that fetch must take the
-// token as well.
+// A sparse clone without a depth leaves out each blob that no checkout
+// holds. git reset then fetches the blobs of a new checkout from
+// origin, and that fetch must take the token as well.
 func TestHandleCloneSparseCredential(t *testing.T) { //nolint:paralleltest // t.Setenv
 	const token = "ghp_test123"
 
@@ -2878,27 +3811,25 @@ func TestHandleCloneSparseCredential(t *testing.T) { //nolint:paralleltest // t.
 
 	dest := filepath.Join(t.TempDir(), "cloned")
 
-	result, _, err := (&handler{token: token}).handleClone(t.Context(), nil, CloneInput{
+	reply := cloneOK(t, &handler{token: token}, CloneInput{
 		URL:         "git@github.com:a/b.git",
 		Dest:        dest,
 		SparsePaths: []string{"docs"},
 	})
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
 
-	assert.FileExists(t, filepath.Join(dest, "docs", "guide"))
-	assert.NoFileExists(t, filepath.Join(dest, "other", "x"))
+	assert.FileExists(t, filepath.Join(reply.path, "docs", "guide"))
+	assert.NoFileExists(t, filepath.Join(reply.path, "other", "x"))
 
 	// The clone lacks the blob of a path outside the sparse checkout.
-	// git clone therefore left out the blobs, and git sparse-checkout
-	// set fetched the blob of docs/guide.
+	// git clone therefore left out the blobs, and the new checkout
+	// fetched the blob of docs/guide.
 	missing := gitOut(t, "-C", dest, "rev-list", "--objects", "--missing=print", "HEAD")
 	assert.Contains(t, strings.Fields(missing), "?"+docs.otherBlob)
 }
 
 // A new clone holds the hook files of the template directory, and git
-// fires hooks when it checks out the clone and when it sets the sparse
-// checkout.
+// fires hooks when it writes the index of a checkout, such as when it
+// sets the sparse checkout.
 func TestHandleCloneSkipsHooks(t *testing.T) { //nolint:paralleltest // t.Setenv
 	bare := initBareRepo(t)
 	script, marker := markerScript(t)
@@ -2926,8 +3857,8 @@ func TestHandleCloneSkipsHooks(t *testing.T) { //nolint:paralleltest // t.Setenv
 }
 
 // A hook of the global config runs in the new clone, and the remote
-// chose each file of that clone. git fires hooks when it checks out
-// the clone and when it sets the sparse checkout.
+// chose each file of that clone. git fires hooks when it writes the
+// index of a checkout, such as when it sets the sparse checkout.
 func TestHandleCloneSkipsGlobalHooks(t *testing.T) { //nolint:paralleltest // t.Setenv
 	bare := initBareRepo(t)
 	script, marker := markerScript(t)
@@ -2975,7 +3906,7 @@ func TestHandleCloneIgnoresConfigOfWorkingDirectory(t *testing.T) { //nolint:par
 
 // The environment of the server can set variables that point git at a
 // repository, such as GIT_DIR and GIT_WORK_TREE. git_clone must still
-// clone into the destination of the call, and a second call must pull
+// clone into the destination of the call, and a second call must fetch
 // there. Both calls must leave the repository that the variables name
 // as it was.
 //
@@ -2994,7 +3925,8 @@ func TestHandleCloneSkipsRepositoryVariables(t *testing.T) { //nolint:parallelte
 	before := readTree(t, other)
 
 	h := &handler{allowFileURLs: true}
-	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned")}
+	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
+	checkout := filepath.Join(input.Dest, ".worktrees", "a")
 
 	unset := setRepositoryEnv(t, other, env)
 	result, _, err := h.handleClone(t.Context(), nil, input)
@@ -3005,8 +3937,8 @@ func TestHandleCloneSkipsRepositoryVariables(t *testing.T) { //nolint:parallelte
 	assert.Equal(t, before, readTree(t, other), "the clone must not write the other repository")
 	require.False(t, result.IsError, resultText(t, result))
 	assert.Contains(t, resultText(t, result), "Cloned")
-	assert.FileExists(t, filepath.Join(input.Dest, "README"))
-	assert.Equal(t, tm.firstCommit, gitOut(t, "-C", input.Dest, "rev-parse", "HEAD"))
+	assert.FileExists(t, filepath.Join(checkout, "README"))
+	assert.Equal(t, tm.firstCommit, headOf(t, checkout))
 
 	pushRemoteCommit(t, bare)
 
@@ -3016,37 +3948,47 @@ func TestHandleCloneSkipsRepositoryVariables(t *testing.T) { //nolint:parallelte
 	unset()
 
 	require.NoError(t, err)
-	assert.Equal(t, before, readTree(t, other), "the pull must not write the other repository")
+	assert.Equal(t, before, readTree(t, other), "the fetch must not write the other repository")
 	require.False(t, result.IsError, resultText(t, result))
-	assert.Contains(t, resultText(t, result), "Pulled")
-	assert.FileExists(t, filepath.Join(input.Dest, remoteFile))
-	assert.Equal(t, tm.remoteCommit, gitOut(t, "-C", input.Dest, "rev-parse", "HEAD"))
+	assert.Contains(t, resultText(t, result), "Fetched")
+	assert.FileExists(t, filepath.Join(checkout, remoteFile))
+	assert.Equal(t, tm.remoteCommit, headOf(t, checkout))
 }
 
-// A second git_clone call pulls into the existing checkout, and the
-// caller can write the git config of that checkout.
-func TestHandleClonePullRefusesConfigCommands(t *testing.T) {
+// The caller can write the git config of the shared clone, which every
+// checkout reads. git_clone must refuse a filter there before it adds a
+// checkout or moves one.
+func TestHandleCloneRefusesConfigCommands(t *testing.T) {
 	t.Parallel()
 
-	bare := initBareRepo(t)
-	h := &handler{allowFileURLs: true}
+	tcs := map[string]struct {
+		checkout string
+	}{
+		"call that moves a checkout": {checkout: "a"},
+		"call that adds a checkout":  {checkout: "b"},
+	}
 
-	input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned")}
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	result, _, err := h.handleClone(t.Context(), nil, input)
-	require.NoError(t, err)
-	require.False(t, result.IsError, resultText(t, result))
+			bare := initBareRepo(t)
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{URL: bare, Dest: filepath.Join(t.TempDir(), "cloned"), Checkout: "a"}
 
-	script, marker := markerScript(t)
+			cloneOK(t, h, input)
 
-	setConfig(t, input.Dest, "filter.x.smudge", script)
+			script, marker := markerScript(t)
 
-	result, _, err = h.handleClone(t.Context(), nil, input)
-	require.NoError(t, err)
-	require.True(t, result.IsError, "the pull must refuse the checkout")
-	assert.Contains(t, resultText(t, result), ErrDeniedConfig.Error()+": the repository sets filter.x.smudge.")
+			setConfig(t, input.Dest, "filter.x.smudge", script)
 
-	requireNotRun(t, marker)
+			input.Checkout = tc.checkout
+
+			assert.Contains(t, cloneFails(t, h, input),
+				ErrDeniedConfig.Error()+": the repository sets filter.x.smudge.")
+			requireNotRun(t, marker)
+		})
+	}
 }
 
 const (
@@ -3085,9 +4027,9 @@ func TestHandleCloneCorruptDest(t *testing.T) {
 		// replaces. It defaults to config.
 		file string
 
-		// sparsePaths, when set, makes the clone a sparse clone of
-		// these paths.
-		sparsePaths []string
+		// worktreeConfig makes git read config.worktree of the .git
+		// directory, which config then replaces.
+		worktreeConfig bool
 	}{
 		"missing HEAD and config":      {remove: []string{"HEAD", "config"}},
 		"missing HEAD":                 {remove: []string{"HEAD"}},
@@ -3107,12 +4049,12 @@ func TestHandleCloneCorruptDest(t *testing.T) {
 		// without a value.
 		"config with a key that has no value": {config: missingValueConfig},
 
-		// A sparse clone keeps its sparse checkout in config.worktree,
-		// a second config file of the .git directory.
-		"config.worktree of a sparse clone that holds only NUL bytes": {
-			config:      string(make([]byte, 64)),
-			file:        "config.worktree",
-			sparsePaths: []string{"docs"},
+		// git reads config.worktree, a second config file of the .git
+		// directory, when extensions.worktreeConfig is set.
+		"config.worktree that holds only NUL bytes": {
+			config:         string(make([]byte, 64)),
+			file:           "config.worktree",
+			worktreeConfig: true,
 		},
 	}
 
@@ -3128,23 +4070,14 @@ func TestHandleCloneCorruptDest(t *testing.T) {
 			parent := t.TempDir()
 			initRepoAt(t, parent)
 
-			input := CloneInput{URL: bare, Dest: filepath.Join(parent, "cloned"), SparsePaths: tc.sparsePaths}
+			input := CloneInput{URL: bare, Dest: filepath.Join(parent, "cloned")}
 			dest := input.Dest
 
-			// git ignores --filter in a clone from a local path, so a
-			// sparse clone reads the bare repository through a file://
-			// URL. Only git_clone makes a sparse clone, so every other
-			// case starts from a copy of a clone.
-			if len(tc.sparsePaths) > 0 {
-				setConfig(t, bare, "uploadpack.allowFilter", "true")
+			initCloneAt(t, bare, dest)
 
-				input.URL = "file://" + bare
-
-				result, _, err := h.handleClone(t.Context(), nil, input)
-				require.NoError(t, err)
-				require.False(t, result.IsError, resultText(t, result))
-			} else {
-				initCloneAt(t, bare, dest)
+			if tc.worktreeConfig {
+				setConfig(t, dest, "extensions.worktreeConfig", "true")
+				require.NoError(t, os.WriteFile(filepath.Join(dest, ".git", "config.worktree"), nil, 0o644))
 			}
 
 			for _, f := range tc.remove {
@@ -3162,25 +4095,23 @@ func TestHandleCloneCorruptDest(t *testing.T) {
 
 			require.NoError(t, os.WriteFile(filepath.Join(dest, "local.txt"), []byte("keep"), 0o644))
 
-			result, _, err := h.handleClone(t.Context(), nil, input)
-			require.NoError(t, err)
-			require.False(t, result.IsError, resultText(t, result))
-			assert.Contains(t, resultText(t, result), "Cloned")
+			reply := cloneOK(t, h, input)
+			assert.Contains(t, reply.head, "Cloned")
 
 			asides, err := filepath.Glob(dest + ".corrupt-*")
 			require.NoError(t, err)
 			require.Len(t, asides, 1)
-			assert.Contains(t, resultText(t, result), asides[0])
+			assert.Contains(t, reply.head, asides[0])
 
 			kept, err := os.ReadFile(filepath.Join(asides[0], "local.txt"))
 			require.NoError(t, err)
 			assert.Equal(t, "keep", string(kept))
 
-			// The new checkout is a working repository again. git_clone
-			// pulls into a destination that passes this check, and
-			// [TestHandleClone] covers that pull.
+			// The new clone is a working repository again. git_clone
+			// fetches into a destination that passes this check, and
+			// [TestHandleClone] covers that fetch.
 			require.NoError(t, checkGitDir(t.Context(), filepath.Join(dest, ".git")))
-			assert.FileExists(t, filepath.Join(dest, "README"))
+			assert.FileExists(t, filepath.Join(reply.path, "README"))
 		})
 	}
 }
@@ -3211,7 +4142,7 @@ func TestHandleCloneCorruptDestCloneFails(t *testing.T) {
 		// so the clone succeeds and the sparse checkout then fails.
 		"sparse checkout fails after the clone": {
 			sparsePaths: []string{"do*cs"},
-			want:        "setting sparse checkout: running git: exit status 128: ",
+			want:        "filling the checkout ",
 		},
 	}
 
@@ -3246,7 +4177,12 @@ func TestHandleCloneCorruptDestCloneFails(t *testing.T) {
 			// The path ends the text, so that no other text follows
 			// it.
 			text := resultText(t, result)
-			note := "\n\nThe previous checkout had a corrupt .git directory and moved to " + asides[0]
+			note := "\n\nThe previous clone had a corrupt .git directory and moved to " + asides[0]
+
+			if len(tc.sparsePaths) > 0 {
+				assert.Contains(t, text, ": setting the sparse checkout: running git: exit status 128: ")
+				assert.Contains(t, text, "git_clone removed the checkout")
+			}
 
 			assert.True(t, strings.HasPrefix(text, tc.want), text)
 			assert.True(t, strings.HasSuffix(text, note), text)
@@ -3279,7 +4215,7 @@ func TestCloneFailureNamesAside(t *testing.T) {
 		"no checkout moved aside": {want: failure},
 		"checkout moved aside": {
 			aside: aside,
-			want:  failure + "\n\nThe previous checkout had a corrupt .git directory and moved to " + aside,
+			want:  failure + "\n\nThe previous clone had a corrupt .git directory and moved to " + aside,
 		},
 	}
 
@@ -3927,7 +4863,7 @@ func TestHandleCloneTimeout(t *testing.T) {
 	assert.Contains(t, resultText(t, result), "timed out")
 }
 
-func TestHandleClonePullTimeout(t *testing.T) {
+func TestHandleCloneFetchTimeout(t *testing.T) {
 	t.Parallel()
 
 	bare := initBareRepo(t)
@@ -3943,10 +4879,10 @@ func TestHandleClonePullTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.IsError, resultText(t, result))
 
-	// Second call takes the pull branch and trips the timeout.
-	pullH := &handler{allowFileURLs: true, timeout: time.Nanosecond}
+	// Second call takes the fetch branch and trips the timeout.
+	fetchH := &handler{allowFileURLs: true, timeout: time.Nanosecond}
 
-	result, _, err = pullH.handleClone(t.Context(), nil, CloneInput{
+	result, _, err = fetchH.handleClone(t.Context(), nil, CloneInput{
 		URL:  bare,
 		Dest: dest,
 	})

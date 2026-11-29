@@ -152,10 +152,13 @@ The dependency moved from <old version or rev> to <new version or rev>.
 Upstream is <repo URL>. <compare URL, if any>
 
 1. Clone upstream with mcp__git__git_clone into the directory that your
-   instructions name for clones. If that tool is unavailable, run plain
+   instructions name for clones. Its result names your checkout, and <clone>
+   below is the path of that checkout. If that tool is unavailable, run plain
    `git clone` into a temporary directory. Then list the range:
    git -C <clone> log --oneline --no-merges <old>..<new>
-   Versions map to tags; try both `v1.2.3` and `1.2.3` forms.
+   Versions map to tags; try both `v1.2.3` and `1.2.3` forms. When the clone
+   lacks a tag or a commit of the range, call mcp__git__git_fetch on <clone>
+   with `tags` set.
    If most commits in the range bump versions of other packages, this
    dependency is a carrier. Do not summarize those bumps as its changelog.
    List every bumped package this project consumes under CARRIED, with old
@@ -213,7 +216,7 @@ project ports code from that submodule, append this paragraph as well:
 ```
 Upstream pins <submodule repo URL> as the submodule <path>, and this project
 ports code from it. Diff that range too. Run `git ls-tree <old> <path>` and
-`git ls-tree <new> <path>` in the upstream clone to find the two submodule
+`git ls-tree <new> <path>` in the upstream checkout to find the two submodule
 commits, clone the submodule repository, and judge its log between those
 commits the same way.
 ```

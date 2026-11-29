@@ -92,9 +92,9 @@
 # a lock on it. A git_clone call holds a flock on the file <clone>.lock
 # beside the clone. A fetch, pull, push, worktree add, or worktree
 # remove holds a flock on mcp-git.lock in the git directory of the
-# clone. A git_clone call that pulls an existing clone takes that lock
-# too. mcp-git creates each lock file when it takes the lock and
-# removes the file when it releases the lock.
+# clone. A git_clone call takes that lock too, when it fetches and when
+# it writes a checkout. mcp-git creates each lock file when it takes
+# the lock and removes the file when it releases the lock.
 # The tool also keeps a clone when a call that takes mcp-git.lock starts
 # and ends while the tool reads the clone. A lock file that a stopped
 # mcp-git left behind carries no flock, so it keeps no clone. A
@@ -384,7 +384,7 @@ let
       # a call of mcp-git holds. The first test of the mount points
       # skips the walk of a clone that holds a mount point. A git_clone
       # call can take its lock while find reads the clone, and it writes
-      # nothing to the clone before it pulls. So expire tests the locks
+      # nothing to the clone before it fetches. So expire tests the locks
       # and reads the mount points again right before the removal. A
       # call that takes its lock after that test and before the rename
       # still loses the clone. A directory moves onto an empty directory

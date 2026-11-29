@@ -279,6 +279,10 @@ func TestBuildWorktreeAddArgs(t *testing.T) {
 			input: WorktreeAddInput{Start: "v1.0"},
 			want:  []string{"worktree", "add", "--detach", "--", target, "v1.0"},
 		},
+		"detached HEAD without a checkout": {
+			input: WorktreeAddInput{Start: "v1.0", noCheckout: true},
+			want:  []string{"worktree", "add", "--no-checkout", "--detach", "--", target, "v1.0"},
+		},
 		// The start commit comes after "--", so git never reads it as
 		// an option.
 		"start that looks like an option": {

@@ -1249,8 +1249,9 @@ let
   '';
 
   # Agents clone other repositories under this directory and read them
-  # there. The git tool bundle takes the directory from this value for
-  # its instructions, for the git MCP server, and for the sandbox.
+  # there, each in a checkout of its own under .worktrees of the clone.
+  # The git tool bundle takes the directory from this value for its
+  # instructions, for the git MCP server, and for the sandbox.
   #
   # A Linux host clones into /tmp/git. On a NixOS host,
   # hosts/nixos/clones.nix keeps the daily cleanup of /tmp out of that
@@ -3665,27 +3666,28 @@ in
           {
             host = "raw\\.githubusercontent\\.com";
             except = [ { path = ".*\\.md"; } ];
-            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files locally instead of fetching raw GitHub files.";
+            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files from the checkout that the result names instead of fetching raw GitHub files.";
           }
           {
             host = "github\\.com";
             path = "/[^/]+/[^/]+/(blob|tree)(/.*)?";
-            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files locally instead of fetching GitHub file pages.";
+            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files from the checkout that the result names instead of fetching GitHub file pages.";
           }
           {
             host = "gitlab\\.com";
             path = "/.+/-/(blob|tree)(/.*)?";
-            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files locally instead of fetching GitLab file pages.";
+            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files from the checkout that the result names instead of fetching GitLab file pages.";
           }
           {
             host = "codeberg\\.org";
             path = "/[^/]+/[^/]+/src/(branch|commit|tag)/.*";
-            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files locally instead of fetching Codeberg file pages.";
+            reason = "Use mcp__git__git_clone to clone the repo to ${cloneRoot}/<owner>/<repo> and read files from the checkout that the result names instead of fetching Codeberg file pages.";
           }
         ];
         instructions = {
           items = [
-            "Use `mcp__git__git_clone` to clone repositories into `${cloneRoot}/<owner>/<repo>` and read from there."
+            "Use `mcp__git__git_clone` to clone repositories, with `${cloneRoot}/<owner>/<repo>` as `dest`. Each call gives you a checkout of your own in that shared clone, so read from the path that the result names, not from `dest`. Omit `checkout` on your first call, and pass the name that the result returns on each later call in the same job."
+            "To move your checkout to another branch or tag, call git_clone again with `ref` (or `branch`) and your checkout name. Do not run git checkout or git switch in Bash. Never check out a ref in the main checkout at `dest`. When you are done, remove your checkout with `mcp__git__git_worktree_remove`."
             "Use `mcp__git__git_fetch`, `mcp__git__git_pull`, and `mcp__git__git_push` for git operations that contact a remote; plain `git` in Bash handles local work (add, commit, branch, rebase)."
             "Use `mcp__git__git_worktree_add` and `mcp__git__git_worktree_remove` to add and remove a linked worktree in `.worktrees/` or `.claude/worktrees/` of a main checkout. Both tools skip the hooks of the repository, so run in Bash the steps of each hook that a result names. `mcp__git__git_worktree_remove` keeps the branch of the worktree."
             "`mcp__git__git_push` runs without a prompt when the pushed branch is named `<type>/<name>` and the call does not set `tags`. `<type>` is one of ${conventionalBranchTypeList}. Every other push prompts, so give each branch that you create for a push a name of that form, such as `fix/retry-timeout`."

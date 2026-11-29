@@ -44,7 +44,7 @@ var (
 	// worktrees of a repository, relative to its main checkout.
 	// workmux creates its worktrees in .worktrees, and Claude Code
 	// creates its worktrees in .claude/worktrees.
-	worktreeDirs = []string{".worktrees", filepath.Join(".claude", "worktrees")}
+	worktreeDirs = []string{checkoutDir, filepath.Join(".claude", "worktrees")}
 
 	// addHookEvents names each hook event that git worktree add
 	// fires. The checkout of the new worktree writes its index and
@@ -72,6 +72,11 @@ type WorktreeAddInput struct {
 	TimeoutSeconds int `json:"timeout_seconds,omitzero" jsonschema:"Override the default per-operation timeout in seconds; 0 means use the server default"`
 
 	CreateBranch bool `json:"create_branch,omitzero" jsonschema:"Create branch at start, or at the HEAD of repo when start is empty. Fails when the branch exists"`
+
+	// noCheckout makes the worktree without a checkout of files. Only
+	// git_clone sets it, and the git_worktree_add tool does not take
+	// it.
+	noCheckout bool
 }
 
 // WorktreeRemoveInput is the JSON input schema for the
@@ -240,11 +245,17 @@ func checkWorktreeTarget(input WorktreeAddInput) error {
 //
 // The path and the commit come after "--", so git reads neither as an
 // option. -b never moves a branch that exists, and the list never
-// holds -B or --force.
+// holds -B or --force. With noCheckout, git does not write any file
+// into the new worktree.
 func buildWorktreeAddArgs(target string, input WorktreeAddInput) []string {
+	args := []string{"worktree", "add"}
+	if input.noCheckout {
+		args = append(args, "--no-checkout")
+	}
+
 	switch {
 	case input.CreateBranch:
-		args := []string{"worktree", "add", "-b", input.Branch, "--", target}
+		args = append(args, "-b", input.Branch, "--", target)
 		if input.Start != "" {
 			args = append(args, input.Start)
 		}
@@ -252,9 +263,9 @@ func buildWorktreeAddArgs(target string, input WorktreeAddInput) []string {
 		return args
 
 	case input.Branch != "":
-		return []string{"worktree", "add", "--", target, input.Branch}
+		return append(args, "--", target, input.Branch)
 	default:
-		return []string{"worktree", "add", "--detach", "--", target, input.Start}
+		return append(args, "--detach", "--", target, input.Start)
 	}
 }
 
@@ -299,6 +310,8 @@ func buildWorktreeRemoveArgs(target string, input WorktreeRemoveInput) []string 
 // and the commands of the fixed keys. git passes those options on to
 // each git command that git worktree add starts, such as the checkout
 // of the new worktree.
+//
+// git_clone also adds and removes its checkouts with runWorktree.
 func (h *handler) runWorktree(ctx context.Context, op worktreeOp) (string, string, error) {
 	if d := h.effectiveTimeout(op.timeout); d > 0 {
 		var cancel context.CancelFunc

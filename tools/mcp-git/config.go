@@ -237,7 +237,8 @@ func (c repoConfig) check(worktree bool) error {
 // checkWorktree returns an error that wraps [ErrDeniedConfig] when the
 // config files of the repository set a key of remoteCommandPattern,
 // connectionPattern, worktreePattern, or includePattern.
-// git_worktree_add and git_worktree_remove refuse each of these keys.
+// git_worktree_add and git_worktree_remove refuse each of these keys,
+// and so does git_clone for its checkouts.
 //
 // A git worktree add checks out the files of the new worktree, and git
 // then runs each filter of the git config. git-lfs is such a filter,

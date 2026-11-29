@@ -2,26 +2,30 @@
 // operations that contact a remote, and tools that add and remove
 // linked worktrees.
 //
-// git_clone clones a repository if the destination does not already
-// exist, or pulls (fast-forward only) if it does, holding a flock on
-// <dest>.lock beside the destination. It makes the dest input absolute
-// first, as [filepath.Abs] does. Every spelling of one path, such as a
-// relative path or a path with a trailing slash, therefore names the
-// same destination and the same lock file.
+// git_clone keeps one shared clone of a repository at the destination
+// that the dest input names, and it gives each caller a checkout of
+// its own in that clone. It clones the repository if the destination
+// does not already exist, and it fetches on each call, holding a flock
+// on <dest>.lock beside the destination. It makes the dest input
+// absolute first, as [filepath.Abs] does. Every spelling of one path,
+// such as a relative path or a path with a trailing slash, therefore
+// names the same destination and the same lock file. The Checkouts
+// section describes the checkouts.
 //
-// git_clone names the remote of a new clone origin, and it pulls an
-// existing destination from origin. clone.defaultRemoteName of the git
-// config does not change that name.
+// git_clone names the remote of a new clone origin, and it fetches
+// into an existing destination from origin. clone.defaultRemoteName of
+// the git config does not change that name.
 //
 // When the destination holds a corrupt .git directory, git_clone
 // renames the destination to <dest>.corrupt-<timestamp> and clones
-// again. A .git directory is corrupt when git reports that it is not a
-// git repository, such as a directory without HEAD. It is also corrupt
+// again. The checkouts of the old clone move with it. A .git
+// directory is corrupt when git reports that it is not a git
+// repository, such as a directory without HEAD. It is also corrupt
 // when it has no config file, or when git cannot parse a line or a
 // value of a config file of the directory. The config files of the
-// directory are config, and config.worktree for a sparse clone. A
-// crash can cut such a file short, such as inside the boolean of
-// core.filemode.
+// directory are config, and config.worktree when
+// extensions.worktreeConfig is set. A crash can cut such a file
+// short, such as inside the boolean of core.filemode.
 //
 // A cut inside the name of an extension in the config file leaves the
 // name of an extension that git does not know. git_clone therefore
@@ -29,16 +33,16 @@
 // corrupt. A repository that a later git made with a new extension
 // moves aside too.
 //
-// The result of git_clone names the path that the old checkout moved
-// to. When the clone after the move fails, the error ends with that
-// path, because the destination then does not hold the old checkout.
+// The result of git_clone names the path that the old clone moved to.
+// When the call fails after the move, the error ends with that path,
+// because the destination then does not hold the old clone.
 //
 // git can also fail for another reason when git_clone checks the .git
 // directory. For example, the server cannot start git, a signal kills
 // git, or git cannot parse another config file than those of the .git
 // directory. Examples of such files are the global or system config
-// and a file that an include directive names. The checkout can then
-// be healthy, so git_clone leaves the destination in place. The error
+// and a file that an include directive names. The clone can then be
+// healthy, so git_clone leaves the destination in place. The error
 // says that git_clone could not open the repository. It names the
 // .git directory, and it ends with the cause.
 //
@@ -58,7 +62,7 @@
 // that git_clone refuses as the url input, and the error says so. An
 // http URL is such a URL when the server runs without
 // --allow-insecure, and so are a local path and a file:// URL.
-// git_clone checks the URL after the rewrites. It does not pull from
+// git_clone checks the URL after the rewrites. It does not fetch from
 // such a URL, whatever the url input holds, so the error does not
 // name the URL. The error tells the caller to choose another dest, or
 // to delete the directory and retry.
@@ -142,7 +146,9 @@
 // config, and the config of the command line define. It disables each
 // hook by its name. A git clone does not read the config of a
 // repository that holds the working directory of the server, so the
-// list leaves that config out.
+// list leaves that config out. Each later command of git_clone
+// disables the hooks that the config of its repository or checkout
+// lists.
 //
 // A pre-push hook is repository policy, so git_push reports the
 // pre-push hooks that it skips. The result of a successful push names
@@ -224,6 +230,10 @@
 //     command of a filter. git_worktree_remove reads the config in the
 //     worktree that it removes, which adds the worktree config of that
 //     worktree.
+//   - git_clone refuses in its fetch each key that git_fetch refuses.
+//     It refuses each key that git_worktree_add refuses before it adds
+//     a checkout. It also refuses those keys in the config of a
+//     checkout, before it runs a git command there.
 //   - git_worktree_add and git_worktree_remove also refuse each
 //     includeIf.<condition>.path key. git reads the file of such a key
 //     only where its condition holds, such as in the git directory or
@@ -236,21 +246,21 @@
 // these three can set the same keys. For a repository that git_pull
 // alone refuses, the caller runs git_fetch, and then it merges or
 // rebases inside its sandbox. The sandbox keeps git in Bash from
-// writing the worktrees of a repository. The error of a worktree tool
-// therefore tells the caller only to remove each key or to move it to
-// the global config.
+// writing the worktrees of a repository. The error of a worktree tool,
+// and of a git_clone checkout, therefore tells the caller only to
+// remove each key or to move it to the global config.
 //
 // # Remotes
 //
 // The tools reach a remote over https and ssh. With --allow-insecure,
 // they also reach it over http and the git protocol. git_fetch,
 // git_pull, and git_push check each URL of the remote that the call
-// uses, as git_clone checks its url input. The git config can rewrite
-// a URL, and it can name the transport of a remote. The tools
-// therefore set GIT_ALLOW_PROTOCOL, and git refuses every other
-// transport for each URL that it resolves. The ext transport, which
-// runs a command from the URL, is one of the transports that git
-// refuses.
+// uses, as git_clone checks its url input and the remote of its
+// fetch. The git config can rewrite a URL, and it can name the
+// transport of a remote. The tools therefore set GIT_ALLOW_PROTOCOL,
+// and git refuses every other transport for each URL that it
+// resolves. The ext transport, which runs a command from the URL, is
+// one of the transports that git refuses.
 //
 // The tools also refuse a remote on the local file system, such as a
 // path or a file:// URL. Git reaches such a repository by starting
@@ -326,11 +336,11 @@
 // tools also refuse a working tree that is a git directory with
 // another name, such as a bare repository, or that lies inside one.
 //
-// git_clone sets the paths of a sparse checkout with a second git
-// command after the clone. The caller can write the git config of the
-// new clone before that command runs. git_clone therefore passes the
-// destination to git with --work-tree, and git writes the files of the
-// sparse checkout in the destination.
+// git_clone runs each command in a checkout with --work-tree set to
+// that checkout. The caller can write the config.worktree file of its
+// checkout, and core.worktree in that file names another directory.
+// git then writes the files of the remote into the checkout all the
+// same.
 //
 // # Pushed Refs
 //
@@ -369,6 +379,12 @@
 // command of its own, and that command reads the git config of the
 // submodule. The caller fetches a submodule with a git_fetch call of
 // its own.
+//
+// git_clone never fetches or updates a submodule either. When it moves
+// a checkout, it reads the status without the changes inside each
+// submodule, and it runs git checkout quietly. Otherwise git runs git
+// in each populated submodule, with the git config of the submodule,
+// which git_clone does not read.
 //
 // git_push never pushes a submodule, and it never checks one. It sets
 // push.recurseSubmodules to no, which also wins over
@@ -420,6 +436,74 @@
 // Both tools take the flock on mcp-git.lock in the common git
 // directory, as git_fetch does.
 //
+// # Checkouts
+//
+// The main checkout of the shared clone is the destination itself. A
+// new clone takes --no-checkout, so its main checkout does not hold a
+// file of the repository. git_clone never writes the files of the main
+// checkout of an existing clone, so files that it holds stay as they
+// are. A sparse call without a depth makes a partial clone with
+// --filter=blob:none.
+//
+// A clone of an empty repository does not hold a commit, so git_clone
+// does not make a checkout. The call succeeds, and the result says
+// that the repository is empty. A later call on that destination fails at the
+// fetch until the repository holds a commit.
+//
+// Each call fetches from origin the branch or the tag that it names,
+// or the HEAD of the remote when it names neither, into
+// refs/mcp-git/fetched. The fetch takes --no-prune, because git
+// otherwise deletes that ref when fetch.prune is set. The call reads
+// the commit from that ref, and it peels an annotated tag. Only
+// git_clone writes the ref, under the flock of the destination.
+// FETCH_HEAD does not serve, because git_fetch and git in Bash write
+// it too. A call takes its depth only when the clone is shallow, so
+// it does not make a full clone shallow for the other callers. After
+// the fetch, the call runs git worktree prune, so a checkout
+// directory that someone deleted does not block its name.
+//
+// The checkout of a caller is a linked worktree at
+// <dest>/.worktrees/<checkout>. The checkout input names it, and it
+// must be one path segment that does not start with '-' or '.'. A call
+// that omits the input gets a new checkout with a random name of
+// lowercase letters and digits. The server makes the name because one
+// server serves every agent of a session and cannot tell them apart.
+// The result names the checkout, its absolute path, and its commit. A
+// caller passes the name on a later call to move that checkout. No
+// call moves a checkout of another name. A caller removes a checkout
+// that it no longer needs with git_worktree_remove.
+//
+// A call refuses a sparse path that names a file or a submodule of the
+// fetched commit, before it adds or moves a checkout. git
+// sparse-checkout set refuses such a path only when the index holds
+// it, and the index of a new checkout is empty.
+//
+// git_clone adds a missing checkout with git worktree add
+// --no-checkout --detach, with the checks of git_worktree_add. It then
+// runs git sparse-checkout set for a call with sparse or sparse_paths.
+// For any other call, it runs git sparse-checkout disable, because git
+// worktree add copies the sparse settings of the main checkout. Last,
+// it writes the files with git reset --hard. When a step after the
+// worktree add fails, git_clone removes the checkout, and the error
+// says so. When the removal fails too, the error says that the
+// checkout is left.
+//
+// git_clone moves an existing checkout to the commit on a detached
+// HEAD. It refuses a checkout whose tracked files hold uncommitted
+// changes. It also refuses a directory that is not the linked
+// worktree of the clone at that path. In a plain directory, or in a
+// copy of another checkout, git acts on another HEAD. A call with
+// sparse or sparse_paths then sets the sparse checkout, and any other
+// call keeps the settings of the checkout. When git cannot set the
+// sparse checkout, the checkout stays at the new commit, and the error
+// says so.
+//
+// Each of these commands takes the credential helper of GH_TOKEN and
+// the options that turn off hooks and config commands. Before the
+// first command in a checkout, git_clone reads the config there and
+// refuses the keys that the Config Commands section lists. The
+// commands of a checkout run under the flock on mcp-git.lock.
+//
 // # Limits
 //
 // The tools read the git config before git reads it. A caller that
@@ -449,12 +533,14 @@
 // hook for the new clone alone, and git runs that hook.
 //
 // A caller that writes the git config of the destination during the
-// clone can also define a hook, or set a key that git_pull refuses.
-// Git then runs the command, or it applies the key. A key under http
-// can point the connection that carries the token of GH_TOKEN at
-// another server. The working tree of a sparse checkout still holds,
-// because git_clone names it on the command line. When the
-// destination exists, git_clone pulls with the limits of git_pull.
+// clone can also define a hook, or set a key that git_clone refuses
+// later. Git then runs the command, or it applies the key. A key under
+// http can point the connection that carries the token of GH_TOKEN at
+// another server. git_clone reads the config of a checkout one time
+// for all of its commands there, so a change to the config between
+// those commands has the same effect. The working tree of each command
+// in a checkout still holds, because git_clone passes --work-tree. The
+// fetch of git_clone has the limits of git_fetch.
 //
 // A filter program of the global config reads keys of its own from
 // the config of the repository. The server cannot know the keys of
@@ -516,9 +602,9 @@
 //     connection to github.com after git applies the URL rewrites of
 //     the git config. For a push, those connections include the
 //     connection to each push URL of the remote that names github.com
-//     over https. For a sparse clone without a depth, they include the
-//     fetch of the files of the sparse paths. The credential helpers
-//     of the config files still answer for every other host.
+//     over https. They include the fetches of the blobs that a checkout
+//     of a partial clone lacks. The credential helpers of the config
+//     files still answer for every other host.
 //   - GIT_DIR, GIT_WORK_TREE, and the other variables that point git
 //     at one repository: the server removes them from the environment
 //     of its git commands. With GIT_DIR set, git acts on the

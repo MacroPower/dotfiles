@@ -18,7 +18,7 @@ buildGoModule {
   __darwinAllowLocalNetworking = true;
 
   meta = {
-    description = "MCP server exposing idempotent git operations";
+    description = "MCP server exposing git operations";
     homepage = "https://github.com/MacroPower/dotfiles/tree/main/tools/mcp-git";
     license = lib.licenses.asl20;
     mainProgram = "mcp-git";

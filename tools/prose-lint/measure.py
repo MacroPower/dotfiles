@@ -13,9 +13,11 @@ file that has a path part matching one of its globs.
 fetch sparse-clones each source at its pinned commit into
 $XDG_CACHE_HOME/prose-corpus, or ~/.cache/prose-corpus when the
 variable is unset. --root names a directory that already holds the
-clones as <owner>/<repo>, such as /tmp/git, and run reads from the
-same place. run warns when a clone sits at another commit, because its
-counts then differ from the ones a rule comment cites.
+clones as <owner>/<repo>, and run reads from the same place. run reads
+the files in the main checkout of each clone. A clone that the
+git_clone tool makes does not hold any file there, so do not point
+--root at such clones. run warns when a clone sits at another commit,
+because its counts then differ from the ones a rule comment cites.
 
 run lints each file of the corpus with `prose-lint --only RULES
 --json` and reads the hits from its output. PROSE_LINT names the

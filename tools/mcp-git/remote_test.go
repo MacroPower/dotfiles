@@ -651,8 +651,9 @@ func recordGit(t *testing.T) func() []string {
 // order of the list. The last command does the work of the tool, and
 // every command before it is a check. A change that adds a check to a
 // call adds its command to the list of the tool. A git_clone call into
-// a clone of its URL pulls, and it runs the checks of git_clone before
-// the checks of git_pull.
+// a clone of its URL fetches, and it runs the checks of git_clone
+// before the checks of git_fetch. It then adds a checkout and writes
+// its files.
 func TestRemoteToolsGitCommands(t *testing.T) { //nolint:paralleltest // t.Setenv
 	wants := map[string][]string{
 		"fetch":            {"rev-parse", "remote", "config", "fetch"},
@@ -679,21 +680,32 @@ func TestRemoteToolsGitCommands(t *testing.T) { //nolint:paralleltest // t.Seten
 		})
 	}
 
-	t.Run("clone that pulls", func(t *testing.T) {
-		rt := remoteTools()["pull"]
-		bare, work := rt.repos(t)
+	t.Run("clone into an existing clone", func(t *testing.T) {
+		rt := remoteTools()["fetch"]
+		_, work := rt.repos(t)
+		bare := gitOut(t, "-C", work, "remote", "get-url", "origin")
 		started := recordGit(t)
 
 		h := &handler{allowFileURLs: true}
 
-		result, _, err := h.handleClone(t.Context(), nil, CloneInput{URL: bare, Dest: work})
+		result, _, err := h.handleClone(t.Context(), nil, CloneInput{URL: bare, Dest: work, Checkout: "a"})
 		require.NoError(t, err)
 		require.False(t, result.IsError, resultText(t, result))
-		assert.Contains(t, resultText(t, result), "Pulled latest changes in "+work)
+		assert.Contains(t, resultText(t, result), "Fetched "+bare+" into "+work)
 
-		want := []string{"rev-parse", "remote", "ls-remote", "rev-parse", "remote", "config", "pull"}
+		want := []string{
+			// The checks of the destination.
+			"rev-parse", "remote", "ls-remote",
+			// The fetch.
+			"rev-parse", "remote", "config", "fetch",
+			// The paths of the clone, the commit, and the prune.
+			"rev-parse", "rev-parse", "config", "worktree",
+			// The worktree add.
+			"rev-parse", "config", "worktree",
+			// The files of the new checkout.
+			"config", "sparse-checkout", "reset",
+		}
 		assert.Equal(t, want, started())
-		rt.requireLanded(t, bare, work)
 	})
 }
 

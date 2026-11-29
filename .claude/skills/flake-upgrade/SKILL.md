@@ -150,8 +150,11 @@ The input was bumped from <old_rev> (<old_date>) to <new_rev> (<new_date>).
 Upstream is <repo> (compare view: <compare_url>).
 
 1. Clone upstream with mcp__git__git_clone into the directory that your
-   instructions name for clones, then run:
+   instructions name for clones. Its result names your checkout, and <clone>
+   below is the path of that checkout. Then run:
    git -C <clone> log --oneline --no-merges <old_rev>..<new_rev>
+   When the clone lacks a revision of the range, such as one on another
+   branch, call mcp__git__git_fetch on <clone> with `tags` set.
    If most commits in the range bump versions of other packages, this input is
    a package carrier. Do not summarize those bumps as its changelog. List
    every bumped package this repo installs under CARRIED, with old and new
