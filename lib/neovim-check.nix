@@ -35,6 +35,19 @@
 #   covers a terminal, a buffer with no name, and a nofile buffer whose
 #   name is not a path. Inside a mini.files explorer, the key does not go
 #   to the parent directory.
+# - The neo-tree sidebar does not open 32 columns wide at the left edge
+#   with mini.indentscope off, or does not list dotfiles and put the
+#   cursor on the current file. <leader>E does not open and close it.
+#   vim-illuminate finds references in the tree. A session saved with the
+#   tree open restores a window for the tree. nvim . does not open the
+#   tree to the left of an empty window, or also opens mini.files. :e
+#   <dir> in a file window opens netrw instead of the tree. Quitting the
+#   last file window does not also close the tree and exit.
+# - In the neo-tree sidebar, the dash key does not open mini.files at the
+#   entry under the cursor. It raises an error on a node whose id is not
+#   a path, such as a terminal in the buffers source. A file that the
+#   explorer opens from there does not open in the file window, or quits
+#   nvim.
 #
 # The check runs the nvim of the configuration with its init.lua and its
 # plugins. nvim exits 0 when init.lua fails, so no run relies on the exit
@@ -48,7 +61,9 @@
 # register "0 after each case. The run that covers the tabline reads
 # the string that mini.tabline draws and the highlight groups of the
 # current tab. The runs that cover the dash key read the result of its
-# callback and the directories of the explorer.
+# callback and the directories of the explorer. The runs that cover
+# neo-tree read the windows, the lines of the tree, the session file, and
+# the references that vim-illuminate stores.
 #
 # The check needs script of util-linux to give nvim a terminal, so it
 # builds only on Linux.
@@ -374,6 +389,264 @@ pkgs.runCommand "neovim-headless-check"
     case=enew ok=true err=nil ft=minifiles branch=<cwd> focus=<cwd> entry=sub
     case=nofile ok=true err=nil ft=minifiles branch=<cwd> focus=<cwd> entry=sub
     case=explorer ok=true err=nil ft=minifiles branch=<cwd>,<cwd>/sub,<cwd>/sub/f.txt focus=<cwd> entry=sub
+    EOF
+
+    # tree.lua runs one case of the neo-tree sidebar and writes its lines
+    # to "treed" next to the tree directory. It names that file with an
+    # absolute path, because neo-tree changes the cwd in the edit case.
+    # Each case runs in an nvim of its own. The sidebar draws its entries
+    # after Neotree returns, so each case waits until the tree lists f.txt.
+    # The tree of nvim . leaves sub closed, so the dir case waits for f.md
+    # instead.
+    #
+    # Each window line holds the filetype, the width, the column, and
+    # miniindentscope_disable of a window, in the order of the columns.
+    # The entries line names each entry below the root, and the entry
+    # under the cursor. The dash case presses - in the tree and reads the
+    # explorer as dash.lua does. The global map opens the cwd there, so
+    # only the map of the tree opens the selected entry.
+    #
+    # The illuminate case puts the cursor on the f of f.txt, which f.md
+    # also holds. neo-tree draws the tree again after Neotree focus, and
+    # vim-illuminate drops the references when the buffer changes before
+    # its timer runs. So the case tries more than once, and refs=0 holds
+    # only when vim-illuminate skips the tree. The write case saves a
+    # session with the tree open. The read case restores the session in a
+    # new nvim and names the buffer of each window. The window lines skip
+    # floating windows, so the dir case also names the filetype of the
+    # current window and whether a mini.files explorer is open.
+    #
+    # The edit case runs :edit sub in the file window, as a user does after
+    # startup. netrw defines its FileExplorer autocmds after init.lua, and
+    # nvim runs the -c commands before VimEnter. So the case runs tree.lua
+    # from a callback that a VimEnter autocmd schedules. The tree then
+    # opens to the left of the file window, and netrw does not open. The
+    # dashopen case presses - in the tree and opens the file under the
+    # cursor from the explorer. The file opens in the file window, and nvim
+    # stays open until the case quits, so the VimLeavePre line comes last.
+    #
+    # The buffers case opens a terminal and shows the buffers source of
+    # neo-tree, which lists the terminal under a TERMINALS header. The id
+    # of the terminal node is its term:// name, which is not a path. The
+    # case presses - on that node, and the map of the tree falls back to
+    # the root of the tree. The close case quits the file window with the
+    # tree open. neo-tree then closes the tree, so nvim exits before the
+    # case writes its alive line, and only the VimLeavePre line reaches
+    # treed.
+    mkdir -p tree/sub
+    touch tree/sub/f.txt tree/.hidden tree/f.md
+    cat >tree.lua <<'EOF'
+    local case = vim.env.CASE
+    local cwd = vim.fn.getcwd()
+    local out = vim.fs.dirname(cwd) .. "/treed"
+    local seen = {}
+    local function rel(p) return (p:gsub(vim.pesc(cwd), "<cwd>")) end
+    local function wins()
+      local t = {}
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        if vim.api.nvim_win_get_config(w).relative == "" then table.insert(t, w) end
+      end
+      table.sort(t, function(a, b) return vim.fn.win_screenpos(a)[2] < vim.fn.win_screenpos(b)[2] end)
+      return t
+    end
+    local function tree()
+      for _, w in ipairs(wins()) do
+        if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "neo-tree" then return w end
+      end
+    end
+    local function names(w)
+      local t = {}
+      for _, l in ipairs(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 1, -1, false)) do
+        table.insert(t, l:match("(%S+)%s*$") or "")
+      end
+      return table.concat(t, ",")
+    end
+    local function shown(name)
+      return vim.wait(5000, function()
+        local w = tree()
+        return w ~= nil and names(w):find(name or "f.txt", 1, true) ~= nil
+      end, 20)
+    end
+    local function cursor_name(w)
+      local b = vim.api.nvim_win_get_buf(w)
+      local l = vim.api.nvim_buf_get_lines(b, vim.api.nvim_win_get_cursor(w)[1] - 1, -1, false)[1]
+      return l:match("(%S+)%s*$")
+    end
+    local function count() return tree() and 1 or 0 end
+
+    if case == "window" then
+      vim.cmd("Neotree show")
+      shown()
+      for _, w in ipairs(wins()) do
+        local b = vim.api.nvim_win_get_buf(w)
+        table.insert(seen, ("%s %d %d %s"):format(vim.bo[b].filetype, vim.api.nvim_win_get_width(w),
+          vim.fn.win_screenpos(w)[2], tostring(vim.b[b].miniindentscope_disable)))
+      end
+      table.insert(seen, "entries=" .. names(tree()) .. " cursor=" .. cursor_name(tree()))
+    elseif case == "toggle" then
+      vim.api.nvim_feedkeys(vim.keycode("<leader>E"), "x", false)
+      shown()
+      table.insert(seen, "trees=" .. count() .. " ft=" .. vim.bo.filetype)
+      vim.api.nvim_feedkeys(vim.keycode("<leader>E"), "x", false)
+      vim.wait(2000, function() return tree() == nil end, 20)
+      table.insert(seen, "trees=" .. count() .. " ft=" .. vim.bo.filetype)
+    elseif case == "dash" then
+      vim.cmd("Neotree show")
+      shown()
+      vim.cmd("Neotree focus")
+      local selected = cursor_name(tree())
+      local ok, err = pcall(vim.cmd, "normal -")
+      local st = MiniFiles.get_explorer_state()
+      local branch, focus, entry = "nil", "nil", "nil"
+      if st then
+        branch = table.concat(vim.tbl_map(rel, st.branch), ",")
+        focus = rel(st.branch[st.depth_focus])
+        local e = MiniFiles.get_fs_entry()
+        entry = e and e.name or "nil"
+      end
+      table.insert(seen, ("selected=%s ok=%s err=%s ft=%s branch=%s focus=%s entry=%s"):format(
+        selected, tostring(ok), tostring(err), vim.bo.filetype, branch, focus, entry))
+    elseif case == "illuminate" then
+      vim.cmd("Neotree show")
+      shown()
+      vim.cmd("Neotree focus")
+      local w = tree()
+      local b = vim.api.nvim_win_get_buf(w)
+      local refs = require("illuminate.reference")
+      for _ = 1, 10 do
+        for i, l in ipairs(vim.api.nvim_buf_get_lines(b, 0, -1, false)) do
+          local col = l:find("f%.txt")
+          if col then vim.api.nvim_win_set_cursor(w, { i, col - 1 }) end
+        end
+        require("illuminate.engine").refresh_references(b, w)
+        if vim.wait(300, function() return #refs.buf_get_references(b) > 0 end, 20) then break end
+      end
+      table.insert(seen, "word=" .. vim.fn.expand("<cword>") .. " refs=" .. #refs.buf_get_references(b))
+    elseif case == "write" then
+      vim.cmd("Neotree show")
+      shown()
+      MiniSessions.write("tree")
+      local n = 0
+      for _, l in ipairs(vim.fn.readfile(vim.fn.stdpath("data") .. "/session/tree")) do
+        if l:find("neo-tree", 1, true) then n = n + 1 end
+      end
+      table.insert(seen, "trees=" .. count() .. " session-lines=" .. n)
+    elseif case == "read" then
+      MiniSessions.read("tree")
+      for _, w in ipairs(wins()) do
+        table.insert(seen, "buffer=" .. rel(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))))
+      end
+    elseif case == "dir" then
+      shown("f.md")
+      for _, w in ipairs(wins()) do
+        local b = vim.api.nvim_win_get_buf(w)
+        table.insert(seen, ("ft=%s col=%d"):format(vim.bo[b].filetype, vim.fn.win_screenpos(w)[2]))
+      end
+      table.insert(seen, "cur=" .. vim.bo.filetype .. " explorer=" .. tostring(MiniFiles.get_explorer_state() ~= nil))
+    elseif case == "edit" then
+      vim.cmd("edit sub")
+      shown()
+      for _, w in ipairs(wins()) do
+        local b = vim.api.nvim_win_get_buf(w)
+        table.insert(seen, ("ft=%s col=%d"):format(vim.bo[b].filetype, vim.fn.win_screenpos(w)[2]))
+      end
+      table.insert(seen, "cur=" .. vim.bo.filetype)
+    elseif case == "dashopen" then
+      vim.cmd("Neotree show")
+      shown()
+      vim.api.nvim_create_autocmd("VimLeavePre", {
+        callback = function() vim.fn.writefile({ "dashopen: left" }, out, "a") end,
+      })
+      vim.cmd("Neotree focus")
+      pcall(vim.cmd, "normal -")
+      local ok, err = pcall(MiniFiles.go_in, { close_on_file = true })
+      vim.wait(500, function() return false end, 50)
+      for _, w in ipairs(wins()) do
+        local b = vim.api.nvim_win_get_buf(w)
+        table.insert(seen, ("%s %d %d %s"):format(vim.bo[b].filetype, vim.api.nvim_win_get_width(w),
+          vim.fn.win_screenpos(w)[2], tostring(vim.b[b].miniindentscope_disable)))
+      end
+      table.insert(seen, ("ok=%s err=%s cur=%s"):format(tostring(ok), tostring(err), rel(vim.api.nvim_buf_get_name(0))))
+    elseif case == "buffers" then
+      vim.cmd("terminal")
+      vim.cmd("edit sub/f.txt")
+      vim.cmd("Neotree buffers show")
+      vim.wait(5000, function()
+        local w = tree()
+        if not w then return false end
+        for _, l in ipairs(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false)) do
+          if l:find("TERMINALS", 1, true) then return true end
+        end
+        return false
+      end, 20)
+      vim.cmd("Neotree buffers focus")
+      local state = require("neo-tree.sources.manager").get_state("buffers")
+      local node = nil
+      vim.wait(5000, function()
+        local w = tree()
+        if not (w and state.tree) then return false end
+        for i = 1, vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(w)) do
+          vim.api.nvim_win_set_cursor(w, { i, 0 })
+          local n = state.tree:get_node()
+          if n and n:get_id():find("^term://") then
+            node = n
+            return true
+          end
+        end
+        return false
+      end, 50)
+      local ok, err = pcall(vim.cmd, "normal -")
+      local st = MiniFiles.get_explorer_state()
+      table.insert(seen, ("node=%s ok=%s err=%s ft=%s focus=%s"):format(node and node.type or "nil",
+        tostring(ok), tostring(err), vim.bo.filetype, st and rel(st.branch[st.depth_focus]) or "nil"))
+    elseif case == "close" then
+      vim.cmd("Neotree show")
+      shown()
+      vim.api.nvim_create_autocmd("VimLeavePre", {
+        callback = function() vim.fn.writefile({ "close: left" }, out, "a") end,
+      })
+      vim.cmd("quit")
+      vim.wait(1500, function() return false end, 50)
+      table.insert(seen, "alive ft=" .. vim.bo.filetype)
+    end
+    -- writefile turns a newline inside a line into a NUL byte, and diff
+    -- then reports only that the files differ. So an error message with a
+    -- traceback goes on one line.
+    for i, l in ipairs(seen) do seen[i] = case .. ": " .. (l:gsub("\n", " ")) end
+    vim.fn.writefile(seen, out, "a")
+    EOF
+    for c in "window sub/f.txt" "toggle sub/f.txt" "dash sub/f.txt" "illuminate sub/f.txt" \
+      "write sub/f.txt" read "dir ." "edit sub/f.txt" "dashopen sub/f.txt" "buffers sub/f.txt" \
+      "close sub/f.txt"; do
+      set -- $c
+      cmds=(-c 'luafile ../tree.lua' -c 'qa!')
+      if [ "$1" = edit ]; then
+        cmds=(-c 'autocmd VimEnter * ++once lua vim.schedule(function() pcall(vim.cmd, "luafile ../tree.lua") vim.cmd("qa!") end)')
+      fi
+      (cd tree && CASE=$1 timeout 60 nvim -i NONE -u $initLua --headless ''${2:-} "''${cmds[@]}" </dev/null >/dev/null)
+    done
+    diff -u --label want --label got - treed <<'EOF'
+    window: neo-tree 32 1 true
+    window: text 47 34 nil
+    window: entries=sub,f.txt,.hidden,f.md cursor=f.txt
+    toggle: trees=1 ft=neo-tree
+    toggle: trees=0 ft=text
+    dash: selected=f.txt ok=true err= ft=minifiles branch=<cwd>/sub,<cwd>/sub/f.txt focus=<cwd>/sub entry=f.txt
+    illuminate: word=f refs=0
+    write: trees=1 session-lines=0
+    read: buffer=<cwd>/sub/f.txt
+    dir: ft=neo-tree col=1
+    dir: ft= col=34
+    dir: cur=neo-tree explorer=false
+    edit: ft=neo-tree col=1
+    edit: ft=text col=34
+    edit: cur=neo-tree
+    dashopen: neo-tree 32 1 true
+    dashopen: text 47 34 nil
+    dashopen: ok=true err=nil cur=<cwd>/sub/f.txt
+    dashopen: left
+    buffers: node=terminal ok=true err= ft=minifiles focus=<cwd>
+    close: left
     EOF
 
     touch "$out"

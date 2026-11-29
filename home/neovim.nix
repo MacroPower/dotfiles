@@ -108,8 +108,18 @@ in
               hex_color = hi.gen_highlighter.hex_color({ style = "inline" }),
             },
           })
-          require("mini.files").setup({ windows = { preview = true } })
+          -- neo-tree opens directory buffers in its sidebar, so mini.files
+          -- must not also open an explorer on them. The - map calls
+          -- MiniFiles.open itself, so it works without that option.
+          require("mini.files").setup({
+            windows = { preview = true },
+            options = { use_as_default_explorer = false },
+          })
           require("mini.sessions").setup({ autoread = false, autowrite = true })
+          -- With blank in sessionoptions, :mksession saves the windows of
+          -- nofile buffers, such as the neo-tree sidebar. The session then
+          -- restores each of them as an empty file buffer.
+          vim.opt.sessionoptions:remove("blank")
 
           local starter = require("mini.starter")
           starter.setup({
@@ -183,7 +193,7 @@ in
           vim.keymap.set("n", "<leader>gb", "<cmd>Git blame -- %<cr>", { desc = "blame" })
 
           vim.api.nvim_create_autocmd("FileType", {
-            pattern = { "help", "lazy", "mason", "notify", "Trouble", "trouble", "minifiles", "starter", "TelescopePrompt" },
+            pattern = { "help", "lazy", "mason", "notify", "Trouble", "trouble", "minifiles", "neo-tree", "starter", "TelescopePrompt" },
             callback = function() vim.b.miniindentscope_disable = true end,
           })
         '';
@@ -233,6 +243,65 @@ in
           vim.keymap.set("n", "<leader>f", builtin.live_grep, { desc = "ripgrep" })
           vim.keymap.set("n", "<leader>b", builtin.buffers, { desc = "buffers" })
           vim.keymap.set("n", "<leader>r", builtin.resume, { desc = "resume picker" })
+        '';
+      }
+      # With the default hijack_netrw_behavior, open_default, nvim . and
+      # :e <dir> open the tree in its sidebar. neo-tree disables netrw with
+      # autocmd! FileExplorer *, but init.lua runs before netrwPlugin.vim
+      # defines that group, so the command does not find it. The VimEnter
+      # autocmd removes the group after netrw has defined it.
+      {
+        plugin = neo-tree-nvim;
+        type = "lua";
+        config = ''
+          vim.api.nvim_create_autocmd("VimEnter", { once = true, command = "silent! autocmd! FileExplorer *" })
+          require("neo-tree").setup({
+            close_if_last_window = true,
+            window = {
+              width = 32,
+              mappings = {
+                -- The global - map opens the cwd here, because the name of
+                -- the tree buffer is not a path. The id of a filesystem node
+                -- is its path, so this map opens mini.files at the entry
+                -- under the cursor.
+                --
+                -- mini.files opens a file in the window that it was opened
+                -- from, which is the tree here. neo-tree then moves the file
+                -- out of the tree and deletes its buffer. The delete closes
+                -- the file window that shows the same buffer, and
+                -- close_if_last_window quits nvim. So the map makes
+                -- mini.files open files in the previous file window.
+                ["-"] = function(state)
+                  local node = state.tree:get_node()
+                  local path = node and node:get_id()
+                  if not (path and vim.uv.fs_stat(path)) then path = state.path end
+                  local function file_win(w)
+                    return w ~= 0 and vim.api.nvim_win_is_valid(w)
+                      and vim.api.nvim_win_get_config(w).relative == ""
+                      and vim.bo[vim.api.nvim_win_get_buf(w)].filetype ~= "neo-tree"
+                  end
+                  local target = vim.fn.win_getid(vim.fn.winnr("#"))
+                  if not file_win(target) then
+                    target = nil
+                    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+                      if file_win(w) then
+                        target = w
+                        break
+                      end
+                    end
+                  end
+                  MiniFiles.open(path)
+                  if target then MiniFiles.set_target_window(target) end
+                end,
+              },
+            },
+            filesystem = {
+              follow_current_file = { enabled = true },
+              use_libuv_file_watcher = true,
+              filtered_items = { hide_dotfiles = false },
+            },
+          })
+          vim.keymap.set("n", "<leader>E", "<cmd>Neotree toggle<cr>", { desc = "file tree" })
         '';
       }
       smart-splits-backend-tmux
@@ -433,7 +502,7 @@ in
             providers = { "lsp", "treesitter", "regex" },
             delay = 100,
             filetypes_denylist = {
-              "minifiles", "starter", "TelescopePrompt", "trouble", "Trouble",
+              "minifiles", "neo-tree", "starter", "TelescopePrompt", "trouble", "Trouble",
               "lazy", "mason", "notify", "help",
             },
             under_cursor = false,
