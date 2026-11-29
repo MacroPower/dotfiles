@@ -93,7 +93,8 @@ For each task:
 
 1. Generate a short, descriptive worktree name (2-4 words, kebab-case).
 2. Write the prompt to a temp file.
-3. Run `workmux add <worktree-name> -b -P <temp-file>`.
+3. Run `workmux add <worktree-name> -b -P <temp-file>`, or hand it to the
+   user, as "Session Paths" says.
 
 Use relative paths for files inside the repository, since each worktree has
 its own root. Keep user-provided attachment paths verbatim, including absolute
@@ -101,6 +102,9 @@ paths to screenshots or other files outside the repository, and tell the agent
 to inspect them.
 
 ## Flags
+
+On the VM path, a command with `--agent` is host-only, and `--fork` does not
+work (see "Host-Only Flags").
 
 **`-a <model>` / `--agent <model>`**: Select the agent for the worktree. Remove
 this flag and its value from the task description, and pass them to every
@@ -127,7 +131,8 @@ task.
 **`--fork`**: When passed, add `--fork` to the `workmux add` command. This copies
 the current conversation into the new worktree so the agent resumes with full
 context of what was discussed. Useful when the current conversation has built up
-context that the new worktree agent needs.
+context that the new worktree agent needs. On the VM path, do not add it, and
+follow "Host-Only Flags" instead.
 
 ## Workflow
 
@@ -135,12 +140,59 @@ Write ALL temp files first, THEN run all workmux commands.
 
 **IMPORTANT:** Run `workmux add` from the CURRENT directory. Do NOT `cd` to the
 main repo or any other directory. The new worktree branches from whatever branch
-is checked out in the current directory.
+is checked out in the current directory. The one exception is the
+`(cd <pwd> && ...)` group of a command that you hand to the user. It runs the
+command in the same directory.
 
 If `workmux add` reports that it cannot determine the tmux session for window
 placement (tool invocations can run without `$TMUX_PANE`), retry with
 `--parent-session <session>`, using the session already known from this
-conversation. If no session is known, ask the user instead of guessing.
+conversation. If no session is known, ask the user instead of guessing. This
+retry is host-only, because a VM guest rejects `--parent-session`. On the macOS
+path, hand the command over again with the flag.
+
+### Session Paths
+
+Check where the session runs before you write any prompt file:
+
+```bash
+printenv WM_SANDBOX_GUEST || echo unset; uname -s
+```
+
+- **VM path** (`WM_SANDBOX_GUEST` is set): workmux started this session in a
+  sandbox VM. Run `workmux add` yourself. It reaches the host over the workmux
+  RPC.
+- **macOS path** (unset, and `Darwin`): the Claude Code sandbox stops
+  `workmux add` from creating a worktree. Hand each command to the user (see
+  "Handover").
+- **Linux path** (unset, and `Linux`): run `workmux add` yourself. If it fails
+  with "tmux is not running.", tell the user to start this session with workmux
+  or to use the macOS host.
+
+### Host-Only Flags
+
+In a VM guest, `workmux add` rejects flags such as `--agent`, `--fork`,
+`--parent-session`, `--name`, `--base`, and `--continue`. On the VM path, never
+run a command with one of them.
+
+Do not hand over `--fork` either. The guest keeps its transcript in the VM, so
+`--fork` on the host copies a different conversation or fails. Tell the user
+that the new agent cannot resume this conversation. Then dispatch without
+`--fork`, and summarize the conversation in the prompt.
+
+Hand a command with any other rejected flag to the user to type in a host
+terminal (see "Handover"). The host cannot read the guest's temporary files, so
+write the prompt file of such a command into the git common directory:
+
+```bash
+tmpfile=$(mktemp -p "$(git rev-parse --path-format=absolute --git-common-dir)" wm-prompt-XXXXXX.md)
+cat > "$tmpfile" << 'EOF'
+[Prompt content]
+EOF
+echo "$tmpfile"
+```
+
+### Steps
 
 Step 1 - Write all prompt files (in parallel):
 
@@ -152,14 +204,59 @@ EOF
 echo "$tmpfile"
 ```
 
-Step 2 - After ALL files are written, run workmux commands (in parallel):
+Step 2 - After ALL files are written, dispatch them as "Session Paths" says. On
+the VM and Linux paths, run the workmux commands (in parallel), except the
+host-only commands of the VM path:
 
 ```bash
 workmux add feature-x -b -P /tmp/tmp.abc123.md
 workmux add feature-y -b -P /tmp/tmp.def456.md
 ```
 
+On the macOS path, do not run them. Hand them to the user (see "Handover").
+
 After creating the worktrees, inform the user which branches were created.
 
-**Remember:** Your task is COMPLETE once worktrees are created. Do NOT implement
-anything yourself.
+**Remember:** Your task is COMPLETE when you have reported the created
+worktrees. Do NOT implement anything yourself.
+
+### Handover
+
+Give each command as its own `(cd <pwd> && workmux add ...)` group, where
+`<pwd>` is the absolute directory that `pwd` prints in this session. Quote a
+path that holds a space. Join several groups with `;` into one line, so that one
+response follows. On the macOS path, put `!` before the line:
+
+```
+!(cd /path/to/repo && workmux add feature-x -b -P /tmp/tmp.abc123.md); (cd /path/to/repo && workmux add feature-y -b -P /tmp/tmp.def456.md)
+```
+
+Print each command once, with one sentence that says where to type it:
+
+- macOS path: "Type this at the `!` shell-mode prompt, or, in a
+  background session (agent view), in a bash or zsh host terminal without the
+  `!`."
+- VM path: "Type this in a host terminal that runs bash or zsh."
+
+fish rejects the parentheses, so a fish user starts `bash` first.
+
+Put this warning next to the commands, with the path of the project file in
+place of `<file>`:
+
+> Before you type this, read all of `<file>`. `workmux add` applies the project
+> `.workmux.yaml` or `.workmux.yml` on the host: its hooks, its `panes` and
+> `windows` commands, its `worktree_dir`, which can put the new worktree at any
+> host path, and its `sandbox` keys. A `git diff` check is not enough, because a
+> sandboxed command can also commit a change to the file.
+
+workmux reads the nearest such file, walking up from `<pwd>` to the root of the
+worktree. In a linked worktree without one, it reads the file at the root of the
+main checkout, which `git worktree list` prints first. When you do not find a
+file, say so in the warning, and still ask the user to look.
+
+After you print the commands on the macOS path, end your turn. Claude Code runs
+a `!` command only after the turn ends, and the `respondToBashCommands` setting
+makes you respond to its output. Report the created branches from that output,
+in that turn. Do not report them in the turn that hands the command over. A
+command that the user types in a host terminal does not put its output here, so
+wait for the user's next message.

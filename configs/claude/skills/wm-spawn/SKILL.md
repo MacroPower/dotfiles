@@ -10,10 +10,10 @@ disable-model-invocation: true
 # wm-spawn
 
 You are a thin dispatcher. You spawn worktree agents in sibling repos under
-`@reposDir@` and exit. You **never** implement, monitor, capture output,
-send follow-ups, or merge. Use when Claude is running in `@reposDir@`
-itself and needs to fan work out to sibling projects without changing
-directories.
+`@reposDir@`, or hand the user the commands that do, and exit. You **never**
+implement, monitor, capture output, send follow-ups, or merge. Use when Claude
+is running in `@reposDir@` itself and needs to fan work out to sibling projects
+without changing directories.
 
 ## Modes
 
@@ -31,12 +31,14 @@ Pick one per invocation. The key question is **who picks the targets**:
 
 ## Hard rules
 
-1. **The one allowed user-facing pause is `AskUserQuestion`**: used only
-   to disambiguate target repos. That is not exploration.
-2. **Write all prompt files first, then dispatch all tmux commands.** Keeps
+1. **Pause only for `AskUserQuestion` and the macOS handover**: use
+   `AskUserQuestion` only to disambiguate target repos. That is not
+   exploration. The handover of §6 ends the turn.
+2. **Write all prompt files first, then print all dispatch commands.** Keeps
    filesystem state consistent before any worktree agent starts reading its
    prompt. Issue the prompt-file `Write` calls as parallel tool calls in a
-   single turn, then issue the §6 `Bash` dispatches the same way.
+   single turn, then follow §6 for every target. On the Linux path, §6 runs
+   each dispatch command after it prints them.
 3. **Use the catalog at `@reposDir@/CLAUDE.md`** as the source of
    truth for what repos exist. Refresh it (see §2) before any target
    selection.
@@ -54,7 +56,23 @@ Pick one per invocation. The key question is **who picks the targets**:
 
 ## 1. Preflight
 
-Resolve both paths through symlinks before comparing:
+Check where the session runs:
+
+```bash
+printenv WM_SANDBOX_GUEST || echo unset; uname -s
+```
+
+- **VM guest** (`WM_SANDBOX_GUEST` is set): this skill does not run in a VM
+  guest, because a guest starts agents only in the repository of its own pane
+  and rejects `--parent-session`. Tell the user to start wm-spawn on the macOS
+  host, and stop.
+- **macOS path** (unset, and `Darwin`): the Claude Code sandbox stops
+  `workmux add` from creating a worktree, so §6 hands each dispatch to the user.
+- **Linux path** (unset, and `Linux`): §6 runs each dispatch. If one fails with
+  "tmux is not running.", tell the user to start this session with workmux or
+  to use the macOS host.
+
+Then resolve both paths through symlinks before comparing:
 
 ```bash
 REPOS_ROOT="@reposDir@"
@@ -223,8 +241,8 @@ paths plus repo names is enough. The agent can read them on demand.
 
 ### M.3 Dispatch
 
-Follow hard rule 2: all prompt-file `Write` calls in one turn, then all
-§6 `Bash` dispatches in one turn.
+Follow hard rule 2: all prompt-file `Write` calls in one turn, then §6 for
+every target.
 
 ## 6. Dispatch
 
@@ -237,6 +255,7 @@ session the user already has open on that path, and avoids hijacking an
 unrelated session that merely shares the repo's name.
 
 ```bash
+REPOS_ROOT="@reposDir@"
 PROJECT_PATH="$REPOS_ROOT/$TARGET_REPO"
 
 SESSION=$(tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null \
@@ -251,19 +270,57 @@ if [ -z "$SESSION" ]; then
   done
 fi
 
-(cd "$PROJECT_PATH" && \
-  workmux add "$BRANCH" -b -P "$PROMPT_FILE" --parent-session "$SESSION")
+printf '%s\t%s\n' "$PROJECT_PATH" "$SESSION"
+```
+
+Build each dispatch command from the values that this prints, because neither a
+later Bash call nor the user's shell holds the variables:
+
+```
+(cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "<session>")
 ```
 
 `-b` keeps workmux from switching panes: the dispatcher session stays put.
 
-On macOS, start wm-spawn in a session that Claude Code does not sandbox,
-such as a session in the terrarium VM. `workmux add` does not take a flag
-that names the repository, so the dispatch runs it after a `cd` to the
-target project. Claude Code keeps every Bash call that holds a `cd` inside
-the sandbox. Claude Code 2.1.323 and later make the `.git/worktrees`
-directory of a repository read-only to sandboxed commands. In a sandboxed
-session, `workmux add` then cannot create the worktree.
+On the Linux path, print each command, then run it in a Bash call of its own,
+with the calls in parallel.
+
+### macOS Handover
+
+Claude Code runs what the user types at the `!` shell-mode prompt outside the
+sandbox. Do not run the dispatch. Print it once with `!` before it. Join several
+dispatches with `;` into one line, so that one response follows:
+
+```
+!(cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "<session>"); (cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "<session>")
+```
+
+Say where to type it with this sentence:
+
+> Type this at the `!` shell-mode prompt, or, in a background session (agent
+> view), in a bash or zsh host terminal without the `!`.
+
+fish rejects the parentheses, so a fish user starts `bash` first.
+
+Put this warning next to the line. Name the project file of each target
+project, not the file of the repository of this session:
+
+> Before you type this, read all of `<project path>/.workmux.yaml` or
+> `<project path>/.workmux.yml`. `workmux add` applies that file on the host: its
+> hooks, its `panes` and `windows` commands, its `worktree_dir`, which can put
+> the new worktree at any host path, and its `sandbox` keys. A `git diff` check
+> is not enough, because a sandboxed command can also commit a change to the
+> file.
+
+workmux finds the project config from the directory where the typed command
+runs. When `<project path>` is a linked worktree without one, it reads the file
+at the root of the main checkout, so name that file instead. When you do not
+find a file, say so in the warning, and still ask the user to look.
+
+After you print the line, end your turn. Claude Code runs a `!` command only
+after the turn ends, and the `respondToBashCommands` setting makes you respond
+to its output. Report per §7 in that turn. If the user types the command in a
+host terminal, its output does not land here, so report at their next message.
 
 ## 7. Report
 
@@ -273,6 +330,7 @@ A single line back to the user per task:
 Dispatched `<branch>` to `<repo>` (tmux session `<session>`).
 ```
 
-In mode 2, emit one line per dispatched repo, then a one-line summary
-("Fan-out: N dispatches on branch `<handle>`."). Do NOT monitor, capture,
-or wait.
+On the macOS path, report each dispatch from the `!` output, and give the error
+of each dispatch that failed. In mode 2, emit one line per dispatched repo, then
+a one-line summary ("Fan-out: N dispatches on branch `<handle>`."). Do NOT
+monitor, capture, or wait.

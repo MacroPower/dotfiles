@@ -16,8 +16,8 @@ file instead of upstream's plain `git config`. -->
 
 Check the arguments for flags:
 
-- `--keep`, `-k` → pass `--keep` to `workmux merge` (keeps the worktree and tmux window after merging)
-- `--no-verify`, `-n` → pass `--no-verify` to `workmux merge`
+- `--keep`, `-k`: pass `--keep` to `workmux merge` (keeps the worktree and tmux window after merging)
+- `--no-verify`, `-n`: skip the pre-merge hooks (see Step 3)
 
 Strip all flags from arguments.
 
@@ -27,7 +27,7 @@ This command finishes work on the current branch by:
 
 1. Committing all uncommitted changes
 2. Rebasing onto the base branch
-3. Running `workmux merge` to merge and clean up
+3. Running `workmux merge`, or handing it to the user, to merge and clean up
 
 ## Step 1: Commit
 
@@ -89,10 +89,50 @@ If conflicts occur:
 
 ## Step 3: Merge
 
-Run: `workmux merge --rebase --notification [--keep] [--no-verify]`
+Check where the session runs:
 
-Include `--keep` only if the `--keep` flag was passed in arguments.
-Include `--no-verify` only if the `--no-verify` flag was passed in arguments.
+```bash
+printenv WM_SANDBOX_GUEST || echo unset; uname -s
+```
 
-This will merge the branch into the base branch and clean up the worktree and
+Take the matching path. Include `--keep` only if the `--keep` flag was passed in
+arguments.
+
+- **VM path** (`WM_SANDBOX_GUEST` is set): workmux started this session in a
+  sandbox VM. Run `workmux merge --rebase --notification [--keep]`. It reaches
+  the host over the workmux RPC. The host skips every hook, so the
+  `--no-verify` argument changes nothing.
+- **macOS path** (unset, and `Darwin`): the Claude Code sandbox stops
+  `workmux merge` from removing the worktree, so hand the command to the user
+  (see "macOS Handover").
+- **Linux path** (unset, and `Linux`): run
+  `workmux merge --rebase --notification [--keep] [--no-verify]`, with
+  `--no-verify` only if that flag was passed in arguments. If it fails with
+  "tmux is not running.", tell the user to start this session with workmux or
+  to use the macOS host.
+
+The merge puts the branch into the base branch and cleans up the worktree and
 tmux window (unless `--keep` is used).
+
+### macOS Handover
+
+Get the root of the task worktree with `git rev-parse --show-toplevel`. Print
+this line once, with that path in it, quoted when it holds a space:
+
+```
+!(cd <worktree root> && workmux merge --rebase --notification --no-hooks [--keep])
+```
+
+Say where to type it with this sentence:
+
+> Type this at the `!` shell-mode prompt, or, in a background session (agent
+> view), in a bash or zsh host terminal without the `!`.
+
+fish rejects the parentheses, so a fish user starts `bash` first.
+
+`--no-hooks` keeps the hooks of the project's workmux config from running on the
+host. It also skips the pre-merge hooks, so the command does not need the
+`--no-verify` argument.
+
+Then end your turn. Claude Code runs a `!` command only after the turn ends.
+When its output lands, report the result of the merge.

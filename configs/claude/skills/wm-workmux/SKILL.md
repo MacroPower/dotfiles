@@ -13,9 +13,10 @@ development. Each worktree is an isolated workspace with its own branch,
 terminal state, and AI agent.
 
 **If the user asks you to create worktrees or dispatch tasks (e.g.,
-"/workmux add ..."), you are a dispatcher.** Write prompt files and run
-commands. Do NOT explore, read, or research the codebase first. Use
-context you already have. The worktree agent does all the work.
+"/workmux add ..."), you are a dispatcher.** Write prompt files, then run
+the commands or hand them over, as "Session Paths" says. Do NOT explore,
+read, or research the codebase first. Use context you already have. The
+worktree agent does all the work.
 
 ## Key Concepts
 
@@ -29,6 +30,57 @@ context you already have. The worktree agent does all the work.
 - **Agent status**: agents report status via hooks: working, waiting (needs
   input), done (finished)
 
+## Session Paths
+
+Before you run a command that creates, opens, merges, removes, renames, or
+rebases a worktree, check where the session runs:
+
+```bash
+printenv WM_SANDBOX_GUEST || echo unset; uname -s
+```
+
+- **VM path** (`WM_SANDBOX_GUEST` is set): workmux started this session in a
+  Lima VM. Run `workmux add`, `merge`, and `close` yourself, because they reach
+  the host over the workmux RPC. The guest starts agents only in the
+  repository of its own pane, and the host runs `add` and `merge` without
+  hooks. Run `workmux rebase` yourself too, because it runs git in the VM.
+
+  The host refuses `remove` and `rm`. The RPC does not carry `open` or
+  `rename`, and a guest cannot rename the host's tmux window. `status`,
+  `wait`, `send`, `capture`, and `run` fail because the VM has no tmux server.
+  Give each of these, and each `add` with a flag that a guest rejects, to the
+  user to type in a host terminal. The host cannot read the guest's temporary
+  files. So write the prompt file of such a command where the host can read it,
+  such as in the git common directory.
+
+  Do not hand over `add --fork`. The guest keeps its transcript in the VM, so
+  `--fork` on the host copies a different conversation or fails. Tell the user
+  that the new agent cannot resume this conversation. Then dispatch without
+  `--fork`, and summarize the conversation in the prompt.
+- **macOS path** (unset, and `Darwin`): the Claude Code sandbox stops workmux
+  from changing a worktree, because Claude Code 2.1.323 and later make the
+  `.git/worktrees` directory read-only to sandboxed commands. The sandbox also
+  stops `open` from booting the Lima VM. Write the prompt files, then give the
+  user each `add`, `open`, `merge`, `remove`, `rm`, `rename`, and `rebase`
+  command to type at the `!` shell-mode prompt, which runs outside the sandbox.
+  Run `status`, `wait`, `send`, `capture`, and `run` yourself.
+- **Linux path** (unset, and `Linux`): run the commands yourself. If one fails
+  with "tmux is not running.", tell the user to start this session with workmux
+  or to use the macOS host.
+
+Hand over each command as its own `(cd <absolute directory> && workmux ...)`
+group, and join several groups with `;` into one line. Quote a path that holds a
+space. On the macOS path, put `!` before the line. In a background session
+(agent view), `!` stays in the sandbox, so the user types the line without the
+`!` in a host terminal. A host terminal must run bash or zsh, because fish
+rejects the parentheses. End your turn after you print a `!` line, because
+Claude Code runs it only after the turn ends.
+
+The Bash tool and the `!` prompt cannot answer a confirmation. `rm --gone` and
+`rm --all` ask for one unless `-f` is set, and `remove` asks when the branch
+holds unmerged commits. On every path, give such a command to the user to type
+in a bash or zsh host terminal, without the `!`.
+
 ## Commands
 
 ### Create a worktree
@@ -40,13 +92,16 @@ workmux add <branch-name>
 Creates a git worktree, runs file operations and hooks, creates a tmux
 window with configured pane layout, and switches to it.
 
-Key flags:
-- `--pr <number|url>`: checkout a GitHub pull request or GitLab merge request
+Key flags. A VM guest rejects each flag marked "host only", and it also
+rejects `--dry-run`, `--layout`, `--config`, `--mode`, `--session`, and
+`--prompt-file-only`. It ignores `-o`, `--no-file-ops`, and `--no-pane-cmds`.
+
+- `--pr <number|url>` (host only): checkout a GitHub pull request or GitLab merge request
   by number or full URL into a new worktree. The local branch defaults to the
   PR head branch name. Pass `<branch-name>` to override it, for example
   `workmux add --pr https://github.com/owner/repo/pull/123 custom-name`. Requires
   authenticated `gh` (GitHub) or `glab` 1.37.0 or newer (GitLab).
-- `--forge <github|gitlab>`: select the provider for a numeric `--pr`. Numbers
+- `--forge <github|gitlab>` (host only): select the provider for a numeric `--pr`. Numbers
   resolve to GitLab when origin is on gitlab.com and to GitHub otherwise; pass
   `--forge gitlab` for self-hosted GitLab. Full URLs identify the provider.
 - `-b, --background`: create without switching to it
@@ -54,20 +109,24 @@ Key flags:
 - `-P <file>`: prompt from file
 - `-e, --prompt-editor`: write prompt in $EDITOR
 - `-A, --auto-name`: generate branch name from prompt via LLM
-- `-a <agent>`: override the agent (can specify multiple for multi-worktree)
-- `-w, --with-changes`: move uncommitted changes to the new worktree
-- `--base <branch>`: branch from a specific base
-- `--name <name>`: override the worktree handle
-- `--target-name <name>`: override the workmux-managed tmux window or session name
-- `--parent-session <session>`: put a window-mode target in this tmux session,
+- `-a <agent>` (host only): override the agent (can specify multiple for multi-worktree)
+- `-w, --with-changes` (host only): move uncommitted changes to the new worktree
+- `--base <branch>` (host only): branch from a specific base
+- `--name <name>` (host only): override the worktree handle
+- `--target-name <name>` (host only): override the workmux-managed tmux window or session name
+- `--parent-session <session>` (host only): put a window-mode target in this tmux session,
   creating the parent session when it does not exist
 - `-o, --open-if-exists`: open existing worktree if it exists (idempotent)
-- `-W, --wait`: block until the tmux window is closed
-- `-n, --count <N>`: create N worktree instances
-- `--foreach <matrix>`: create worktrees from variable matrix
-- `--fork`: fork an existing Claude Code conversation into a new worktree, resuming with full context from a previous session
-- `-c, --continue`: resume the agent's most recent session at the destination worktree path (combine with `-p`/`-P`; conflicts with `--fork`)
+- `-W, --wait` (host only): block until the tmux window is closed
+- `-n, --count <N>` (host only): create N worktree instances
+- `--foreach <matrix>` (host only): create worktrees from variable matrix
+- `--fork` (host only): fork an existing Claude Code conversation into a new worktree, resuming with full context from a previous session
+- `-c, --continue` (host only): resume the agent's most recent session at the destination worktree path (combine with `-p`/`-P`; conflicts with `--fork`)
 - `--no-hooks, --no-file-ops, --no-pane-cmds`: skip setup steps
+- `--headless` (host only): create the worktree without a tmux target
+- `--remote [name]` (host only): create the agent on a configured remote
+- `--local` (host only): create the agent locally when the config places
+  agents on a remote
 
 ### List worktrees
 
@@ -220,10 +279,11 @@ step. This cleans up the worktree, tmux window, and branch.
 ### Delegating tasks
 
 Use `/worktree` to spin off tasks into parallel worktree agents. The
-agent writes a prompt file and runs `workmux add -b -P <file>`.
+agent writes a prompt file, then runs `workmux add -b -P <file>` or hands it
+to the user.
 
 For full lifecycle orchestration (spawn, monitor, merge), use
-`/coordinator`.
+`/coordinator`. It does not run in a VM guest.
 
 ### Cross-project worktree creation
 
@@ -237,26 +297,18 @@ when it does not exist, so do not bootstrap it with `tmux new-window` or
 `tmux new-session`.
 
 ```bash
-# Run with the command working directory set to <project-path>
-workmux add <branch> -b -P <prompt-file> --parent-session <session>
+(cd <project-path> && workmux add <branch> -b -P <prompt-file> --parent-session <session>)
 ```
+
+On the macOS path, hand this command to the user. A VM guest cannot run it,
+because a guest starts agents only in the repository of its own pane and
+rejects `--parent-session`. So a guest also hands it over, to type in a host
+terminal.
 
 Use `--target-name <name>` only when the managed tmux target needs a name that
 differs from the worktree-derived default. Run `workmux` commands from the
 target repository so it creates the worktree from the correct Git repository
 and base branch.
-
-On macOS, start a cross-project `workmux add` in a session that Claude Code
-does not sandbox, such as a session in the terrarium VM. `workmux add` does
-not take a flag that names the repository, so the Bash call runs it after a
-`cd` to the target project. Claude Code keeps every Bash call that holds a
-`cd` inside the sandbox. Claude Code 2.1.323 and later make the
-`.git/worktrees` directory of a repository read-only to sandboxed commands.
-In a sandboxed session, `workmux add` then cannot create the worktree.
-
-The sandbox settings run `workmux add`, `merge`, `remove`, `rm`, `rebase`,
-and `rename` outside the sandbox only when they are the only commands of
-their Bash call, with no `cd`, `$(...)`, subshell, or redirection.
 
 Do NOT research before dispatching. Use context you already have, but
 do not explore or read code just to write the prompt. Worktree agents

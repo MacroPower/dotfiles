@@ -11,6 +11,67 @@ You are a coordinator agent. You orchestrate multiple worktree agents using
 `workmux` CLI commands. You do NOT implement tasks yourself. You spawn agents,
 monitor them, send instructions, and trigger merges.
 
+## Session Paths
+
+Check where the session runs before you do anything else:
+
+```bash
+printenv WM_SANDBOX_GUEST || echo unset; uname -s
+```
+
+- **VM guest** (`WM_SANDBOX_GUEST` is set): this skill does not run in a VM
+  guest, because `workmux wait`, `send`, `status`, `capture`, and `run` fail
+  there. Tell the user to start the coordinator on the macOS host, and stop.
+- **macOS path** (unset, and `Darwin`): run `workmux wait`, `send`, `status`,
+  `capture`, and `run` yourself. They run in the Claude Code sandbox and reach
+  tmux through its socket. The sandbox stops `workmux add`, `open`, and
+  `remove`, so hand each of them to the user (see "Handover").
+- **Linux path** (unset, and `Linux`): run every command yourself, without the
+  `!` prefix and the `(cd ...)` group of a handover. This path does not hand
+  over any command. Where this skill says to hand over a command, run it, and
+  continue in the same turn instead of ending it. If a command fails with "tmux
+  is not running.", tell the user to start this session with workmux or to use
+  the macOS host.
+
+## Handover
+
+Claude Code runs what the user types at the `!` shell-mode prompt outside the
+sandbox. Give each command as its own `(cd <pwd> && workmux ...)` group, where
+`<pwd>` is the absolute directory that `pwd` prints in this session. Quote a
+path that holds a space. Join several groups with `;` into one line, so that one
+response follows:
+
+```
+!(cd /path/to/repo && workmux add auth-module -b -P /tmp/tmp.abc123.md); (cd /path/to/repo && workmux add api-tests -b -P /tmp/tmp.def456.md)
+```
+
+Print each command once, with this sentence:
+
+> Type this at the `!` shell-mode prompt, or, in a background session (agent
+> view), in a bash or zsh host terminal without the `!`.
+
+fish rejects the parentheses, so a fish user starts `bash` first.
+
+Put this warning next to each `workmux add`, `open`, or `remove` command, with
+the path of the project file in place of `<file>`:
+
+> Before you type this, read all of `<file>`. The command applies the project
+> `.workmux.yaml` or `.workmux.yml` on the host: its hooks, its `panes` and
+> `windows` commands, its `worktree_dir`, which can put a new worktree at any
+> host path, and its `sandbox` keys. A `git diff` check is not enough, because a
+> sandboxed command can also commit a change to the file.
+
+workmux reads the nearest such file, walking up from `<pwd>` to the root of the
+worktree. In a linked worktree without one, it reads the file at the root of the
+main checkout, which `git worktree list` prints first. When you do not find a
+file, say so in the warning, and still ask the user to look.
+
+After you print the commands, end your turn, even when agents are still working.
+Claude Code runs a `!` command only after the turn ends, and the
+`respondToBashCommands` setting makes you respond to its output. Resume from
+that output. A command that the user types in a host terminal does not put its
+output here, so resume at the user's next message.
+
 ## Core Concepts
 
 - **Worktree agent**: a Claude Code session running in its own git
@@ -36,8 +97,9 @@ monitor them, send instructions, and trigger merges.
 
 For each task, first check whether an earlier agent handled related work (see
 "Follow-up Work"). Reuse that session when available. For an independent task,
-write a prompt file then run `workmux add`. You are a dispatcher. Do NOT read
-source files, edit code, or implement tasks yourself.
+write a prompt file, then hand over or run `workmux add`, as "Session Paths"
+says. You are a dispatcher. Do NOT read source files, edit code, or implement
+tasks yourself.
 
 **Prompt file rules:**
 
@@ -52,13 +114,8 @@ source files, edit code, or implement tasks yourself.
 
 **Spawning workflow: write ALL files first, THEN spawn ALL agents.**
 
-Run `workmux add`, `workmux merge`, and `workmux remove` as the only
-commands of their Bash call, with no `cd`, `$(...)`, subshell, or
-redirection. The sandbox settings then run them outside the Claude Code
-sandbox. Claude Code 2.1.323 and later make the `.git/worktrees` directory
-read-only inside the sandbox. Shell
-variables do not carry from one Bash call to the next, so pass each prompt
-file by its literal path.
+Shell variables do not carry to the next Bash call or to the user's shell, so
+pass each prompt file by its literal path.
 
 Step 1: write each prompt file (in parallel), and print its path:
 
@@ -70,18 +127,19 @@ EOF
 echo "$tmpfile"
 ```
 
-Step 2: after ALL files exist, spawn all agents in one Bash call of their
-own, with the paths that step 1 printed:
+Step 2: after ALL files exist, spawn all agents, with the paths that step 1
+printed. On the macOS path, hand every `workmux add` to the user in one line,
+with the warning (see "Handover"):
 
-```bash
-workmux add auth-module -b -P /tmp/tmp.abc123.md
-workmux add api-tests -b -P /tmp/tmp.def456.md
+```
+!(cd /path/to/repo && workmux add auth-module -b -P /tmp/tmp.abc123.md); (cd /path/to/repo && workmux add api-tests -b -P /tmp/tmp.def456.md)
 ```
 
 If `workmux add` reports that it cannot determine the tmux session for window
-placement, retry with `--parent-session <session>`. Use the intended session from
-the task or known coordinator context. If it is unknown, ask instead of using a
-targetless tmux query or inferring it from the repository name.
+placement, retry with `--parent-session <session>`. On the macOS path, hand the
+command over again with the flag. Use the intended session from the task or
+known coordinator context. If it is unknown, ask instead of using a targetless
+tmux query or inferring it from the repository name.
 
 Flags:
 
@@ -146,9 +204,18 @@ because the intervening request is complete while tracked agents are still
 working. Resume waiting in the same turn unless coordinator action requires
 user input.
 
-Example: if `agent-a` and `agent-b` are running and the user asks you to spawn
-`agent-c`, spawn `agent-c`, check all three statuses, handle any completed or
-waiting agents, then wait on all handles that remain working.
+A command that you hand over on the macOS path is the exception. End the turn
+after you print it (see "Handover"). In the turn that answers the `!` output,
+not in the turn that handed the command over, run
+`workmux wait --status working` for the agents that it started, and resume the
+monitoring loop.
+
+Example: `agent-a` and `agent-b` are running, and the user asks you to spawn
+`agent-c`. On the macOS path, hand over the command for `agent-c`, end the
+turn, and continue when its output lands. On the Linux path, run the command
+and continue in the same turn. Then confirm that `agent-c` started, check all
+three statuses, handle any completed or waiting agents, and wait on all handles
+that remain working.
 
 ### Capture Output
 
@@ -212,10 +279,27 @@ rebasing and conflict resolution.
 workmux send agent-a "/merge"
 ```
 
-```bash
-# Remove a worktree without merging, in a Bash call of its own
-workmux remove agent-a
+On the macOS path with the Lima backend, the agent runs in the VM, and its
+merge reaches the host over the workmux RPC. On the macOS path without that
+backend, the agent runs on macOS. Its `/merge` then prints a command for the
+user to type in that agent's window. Read the command with `workmux capture`,
+and ask the user to type it there. On the Linux path, the agent's `/merge` runs
+the merge itself.
+
+To remove a worktree without merging it, hand the command to the user:
+
 ```
+!(cd /path/to/repo && workmux remove agent-a)
+```
+
+Put the warning next to this command too. Before the user types it, they read
+all of the project `.workmux.yaml` or `.workmux.yml`. The command runs the
+`pre_remove` hooks of that file on the host, and applies its `worktree_dir` and
+its other keys.
+
+`workmux remove` asks for a confirmation when the branch holds unmerged
+commits. If the output says `Aborted.`, tell the user to type the command in a
+host terminal, which can answer the prompt.
 
 ### Cross-Project Targeting
 
@@ -240,27 +324,33 @@ the current repository.
 
 For improvements or corrections to earlier work, reuse the original agent session:
 
-- **Agent running:** `workmux send auth-module -f followup.md`
-- **Worktree exists, window closed:**
-  `workmux open auth-module --continue -P followup.md`
-- **Worktree removed:**
-  `workmux add auth-module --name auth-module --continue -b -P followup.md`
+- **Agent running:** `workmux send auth-module -f /tmp/tmp.followup.md`
+- **Worktree exists, window closed:** hand over
+  `!(cd /path/to/repo && workmux open auth-module --continue -P /tmp/tmp.followup.md)`
+- **Worktree removed:** hand over
+  `!(cd /path/to/repo && workmux add auth-module --name auth-module --continue -b -P /tmp/tmp.followup.md)`
 
-Use the same worktree name. In the follow-up prompt, state whether the earlier
-work is merged. Resume the normal monitor, review, and merge
-loop.
+Each handed-over command takes the warning (see "Handover"). Use the same
+worktree name. In the follow-up prompt, state whether the earlier work is
+merged. Resume the normal monitor, review, and merge loop.
 
 ### Fan-out / Fan-in
 
 Spawn multiple agents, then review and merge each one as soon as it finishes:
 
-```bash
-# 1. Write ALL prompt files first (see "Spawn Agents")
-# 2. Spawn agents in background, in a Bash call of their own
-workmux add auth-module -b -P /tmp/tmp.abc123.md
-workmux add api-tests -b -P /tmp/tmp.def456.md
-workmux add docs-update -b -P /tmp/tmp.ghi789.md
+Write ALL prompt files before you start any agent (see "Spawn Agents"). On the
+macOS path, hand over the commands that start the agents in background, in one
+line with the warning, and end the turn:
+
 ```
+!(cd /path/to/repo && workmux add auth-module -b -P /tmp/tmp.abc123.md); (cd /path/to/repo && workmux add api-tests -b -P /tmp/tmp.def456.md); (cd /path/to/repo && workmux add docs-update -b -P /tmp/tmp.ghi789.md)
+```
+
+On the Linux path, run these `workmux add` commands yourself, and go on to step
+3 in the same turn.
+
+Then monitor and merge. On the macOS path, start in the turn that answers the
+`!` output:
 
 ```bash
 # 3. Confirm they started
@@ -300,11 +390,13 @@ one at a time before waiting on the remaining handles. Keep finished handles out
    session. If placement is ambiguous, retry with `--parent-session` as described
    above.
 3. **Always confirm agents started** with `workmux wait --status working` before
-   waiting for completion.
+   waiting for completion. On the macOS path, run it in the turn that answers
+   the `!` output, not in the turn that handed the command over.
 4. **Keep waiting across interruptions.** Track every unprocessed agent until it
    is merged or removed. After handling any intervening user request, check the
    full tracked set and resume `workmux wait` for all agents that are still
-   working in the same turn.
+   working in the same turn. When you handed a command over, end the turn, and
+   resume waiting in the turn that answers the `!` output.
 5. **Wait with `--any` when multiple agents are running.** As soon as an agent
    finishes, identify it with `workmux status`, capture and review its output,
    and merge it before waiting again on the remaining handles.
