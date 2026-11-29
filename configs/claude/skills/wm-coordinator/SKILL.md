@@ -22,10 +22,26 @@ printenv WM_SANDBOX_GUEST || echo unset; uname -s
 - **VM guest** (`WM_SANDBOX_GUEST` is set): this skill does not run in a VM
   guest, because `workmux wait`, `send`, `status`, `capture`, and `run` fail
   there. Tell the user to start the coordinator on the macOS host, and stop.
-- **macOS path** (unset, and `Darwin`): run `workmux wait`, `send`, `status`,
-  `capture`, and `run` yourself. They run in the Claude Code sandbox and reach
-  tmux through its socket. The sandbox stops `workmux add`, `open`, and
-  `remove`, so hand each of them to the user (see "Handover").
+- **macOS path** (unset, and `Darwin`): the Claude Code sandbox does not admit
+  the tmux socket. So each workmux command that talks to tmux fails in a
+  sandboxed session. This skill runs only in a session that the user starts
+  without the sandbox. Before your first workmux command, run
+  `printenv DOTFILES_CLAUDE_UNSANDBOXED` and `tmux display-message -p ok`, each
+  in a Bash call of its own. When the first does not print `1` or the second
+  does not print `ok`, stop and give the user this message:
+
+  > Start the coordinator in a new terminal with
+  > `DOTFILES_CLAUDE_UNSANDBOXED=1 claude`. Every command of that
+  > session runs without the sandbox. Claude Code prompts before every Bash
+  > command other than `workmux status`, `wait`, `capture`, `list` without
+  > `--pr`, `tmux display-message -p ok`, and
+  > `printenv DOTFILES_CLAUDE_UNSANDBOXED`. The prompt covers `workmux send`,
+  > `workmux run`, `git`, `aven`, `gh`, and read-only commands such as `cat`
+  > and `ls`.
+
+  In that session, run `workmux wait`, `send`, `status`, `capture`, and `run`
+  yourself. Hand each `workmux add`, `open`, and `remove` to the user (see
+  "Handover").
 - **Linux path** (unset, and `Linux`): run every command yourself, without the
   `!` prefix and the `(cd ...)` group of a handover. This path does not hand
   over any command. Where this skill says to hand over a command, run it, and

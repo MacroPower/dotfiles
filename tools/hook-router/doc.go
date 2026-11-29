@@ -13,7 +13,11 @@
 //     the commit message or pull request text a `git commit` or `gh pr
 //     create` carries through --message-lint-config and denies with the
 //     findings. It rewrites read-only grep and find into rg and bfs,
-//     and rewrites kubectl with KUBECONFIG.
+//     and rewrites kubectl with KUBECONFIG. When the
+//     DOTFILES_CLAUDE_UNSANDBOXED environment variable is not empty,
+//     it ignores --auto-allow. It then asks before each command that
+//     its deny checks pass, except a plain monitoring call of
+//     wm-coordinator, such as `workmux status`.
 //   - PreToolUse:MCP evaluates MCP tool allow, ask, and deny lists from
 //     --mcp-rules JSON. "MCP" is a routing sentinel, and the tool name
 //     comes from the payload. A conditional rule in the same JSON

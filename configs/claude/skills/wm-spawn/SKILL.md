@@ -254,6 +254,11 @@ Resolve the session by **project path** first, not by name. This reuses a
 session the user already has open on that path, and avoids hijacking an
 unrelated session that merely shares the repo's name.
 
+On the Linux path, run this lookup in a Bash call. On the macOS path, do not run
+it. The sandbox does not admit the tmux socket, so a sandboxed `tmux` command
+fails, and the lookup falls back to the repository name without an error. The
+dispatch command of "macOS Handover" runs the lookup instead.
+
 ```bash
 REPOS_ROOT="@reposDir@"
 PROJECT_PATH="$REPOS_ROOT/$TARGET_REPO"
@@ -273,8 +278,8 @@ fi
 printf '%s\t%s\n' "$PROJECT_PATH" "$SESSION"
 ```
 
-Build each dispatch command from the values that this prints, because neither a
-later Bash call nor the user's shell holds the variables:
+On the Linux path, build each dispatch command from the values that this
+prints, because a later Bash call does not hold the variables:
 
 ```
 (cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "<session>")
@@ -288,11 +293,15 @@ with the calls in parallel.
 ### macOS Handover
 
 Claude Code runs what the user types at the `!` shell-mode prompt outside the
-sandbox. Do not run the dispatch. Print it once with `!` before it. Join several
-dispatches with `;` into one line, so that one response follows:
+sandbox, where `tmux` reaches the tmux server. Do not run the dispatch. Print
+it once with `!` before it. Each dispatch runs the session lookup of "Dispatch"
+first, then the `cd` and the `workmux add`, and prints the session that it
+picked. Replace `<project path>` with the absolute path of the target project
+and `<repo>` with its repository name. Join several dispatches with `;` into one
+line, so that one response follows:
 
 ```
-!(cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "<session>"); (cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "<session>")
+!(s=$(tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null | awk -v p="<project path>" '$2 == p { print $1; exit }'); if [ -z "$s" ]; then s="<repo>"; i=2; while tmux has-session -t "$s" 2>/dev/null; do s="<repo>-$i"; i=$((i+1)); done; fi; echo "tmux session: $s"; cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "$s"); (s=$(tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null | awk -v p="<project path>" '$2 == p { print $1; exit }'); if [ -z "$s" ]; then s="<repo>"; i=2; while tmux has-session -t "$s" 2>/dev/null; do s="<repo>-$i"; i=$((i+1)); done; fi; echo "tmux session: $s"; cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "$s")
 ```
 
 Say where to type it with this sentence:
@@ -330,7 +339,7 @@ A single line back to the user per task:
 Dispatched `<branch>` to `<repo>` (tmux session `<session>`).
 ```
 
-On the macOS path, report each dispatch from the `!` output, and give the error
-of each dispatch that failed. In mode 2, emit one line per dispatched repo, then
+On the macOS path, report each dispatch from the `!` output, with the session
+from its `tmux session:` line, and give the error of each dispatch that failed. In mode 2, emit one line per dispatched repo, then
 a one-line summary ("Fan-out: N dispatches on branch `<handle>`."). Do NOT
 monitor, capture, or wait.

@@ -63,8 +63,17 @@ printenv WM_SANDBOX_GUEST || echo unset; uname -s
   stops `open` from booting the Lima VM. Write the prompt files, then give the
   user each `add`, `open`, `merge`, `remove`, `rm`, `rename`, and `rebase`
   command to type at the `!` shell-mode prompt, which runs outside the sandbox
-  (see "Project config warning"). Run `status`, `wait`, `send`, `capture`, and
-  `run` yourself.
+  (see "Project config warning").
+
+  The sandbox does not admit the tmux socket. So each workmux command that
+  talks to tmux, such as `list`, `status`, `wait`, `capture`, `send`, `run`,
+  `open`, `close`, and `dashboard`, fails in a sandboxed session. Give the user
+  each such command to type at the `!` prompt too, except `dashboard` and
+  `wait`. The `!` prompt runs a command without a terminal, so `dashboard`
+  cannot draw its interface there, and a `wait` holds the prompt until it ends.
+  Give the user each `dashboard` and `wait` to type in a bash or zsh host
+  terminal, without the `!`. To monitor and steer agents, the user starts the
+  coordinator skill in a session without the sandbox, as that skill describes.
 
   Append `--no-hooks` to each `workmux merge` that you give the user, as in
   `workmux merge <branch> --rebase --notification --no-hooks`. The flag keeps

@@ -94,6 +94,13 @@ func handleBash(input []byte, stdout io.Writer, cfg config, logger *slog.Logger)
 // A command that matches an ask rule gets its ask through [writeAsk].
 // Under cfg.promptGuard, a Workflow agent's command therefore gets a
 // deny that carries the reason of the rule.
+//
+// Under cfg.unsandboxed, every command that passes the deny checks gets
+// an ask through [writeAsk], also when it does not parse. The ask
+// forces a prompt even for a command that a settings allow rule or
+// Claude Code's built-in read-only set lets run without one. A plain
+// call of a monitoring command (see [monitoringOnly]) is the exception,
+// and the handler writes nothing for it.
 func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
@@ -122,6 +129,10 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 			slog.String("command", command),
 			slog.Any("error", err),
 		)
+
+		if cfg.unsandboxed {
+			return askUnsandboxed(stdout, h, command, cfg, logger)
+		}
 
 		return nil
 	}
@@ -241,11 +252,32 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 			slog.String("command", command),
 		)
 
+		if cfg.unsandboxed {
+			return askUnsandboxed(stdout, h, command, cfg, logger)
+		}
+
 		if cfg.autoAllow {
 			return writeDecision(stdout, hook.Allow("sandbox auto-allow (kubectl)"))
 		}
 
 		return nil
+	}
+
+	// In an unsandboxed session, ask before every command that the
+	// deny checks passed. Then neither the search rewrite nor a
+	// settings allow rule runs it outside the sandbox without a prompt.
+	if cfg.unsandboxed {
+		if monitoringOnly(prog) {
+			logger.Info(
+				"pass",
+				slog.String("rule", "unsandboxed-monitoring"),
+				slog.String("command", command),
+			)
+
+			return nil
+		}
+
+		return askUnsandboxed(stdout, h, command, cfg, logger)
 	}
 
 	// Transparently rewrite grep->rg and find->bfs. A rewrite is only

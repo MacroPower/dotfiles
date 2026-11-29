@@ -88,6 +88,15 @@ let
   # prompting for commands when bypassPermissions is in the mode cycle.
   # Plan mode then approves file-tool writes too, so hook-router's
   # --write-guard asks before one lands outside the sandbox write paths.
+  #
+  # A session that the user starts with DOTFILES_CLAUDE_UNSANDBOXED=1
+  # runs every command without the sandbox and keeps the prompts. The
+  # wrapper then passes `--settings` with sandbox.enabled false in place
+  # of the skip flag (see unsandboxedFlags). hook-router drops
+  # --auto-allow and asks before each command other than the monitoring
+  # commands of wm-coordinator (see tools/hook-router/unsandboxed.go).
+  # The skill runs in such a session on macOS, because the sandbox does
+  # not admit the tmux socket.
   autoAllowEnabled = sandboxEnabled || config.dotfiles.hostname == "terrarium";
 
   # Returns the sops secret path when sops is enabled, or a nonexistent
@@ -1418,6 +1427,18 @@ let
     else
       "export CLAUDE_KUBECTX_DIR=${lib.escapeShellArg kubectxSessionParent}/claude-kubectx.$$";
 
+  # The wrapper command that picks the permission flags of a session
+  # where autoAllowEnabled holds. A non-empty
+  # DOTFILES_CLAUDE_UNSANDBOXED, the same test as hook-router's
+  # configFromEnv, turns the sandbox off for the session and leaves the
+  # skip flag out. The flag comes after the wrapper's own flags, so it
+  # wins over an earlier `--settings`. A later `--settings` of the
+  # caller replaces it, and the session then prompts, because the skip
+  # flag and hook-router's auto-allow stay off.
+  unsandboxedFlags = ''if [ -n "''${DOTFILES_CLAUDE_UNSANDBOXED-}" ]; then set -- --settings ${
+    lib.escapeShellArg (builtins.toJSON { sandbox.enabled = false; })
+  } "$@"; else set -- --allow-dangerously-skip-permissions "$@"; fi'';
+
   # Wrap claude with its invocation-time env so vars survive boundaries that
   # do not propagate the shell env (lima VMs, ssh without SendEnv, etc.).
   #
@@ -1459,9 +1480,10 @@ let
         --set TF_CLI_CONFIG_FILE "${config.xdg.configHome}/opentofu/tofurc" \
         --set PLUGIN_UNIX_SOCKET_DIR "${config.home.homeDirectory}/.terraform.versions" \
         ${lib.optionalString skipPerms "--set IS_SANDBOX 1"} \
+        ${lib.optionalString skipPerms "--add-flags --allow-dangerously-skip-permissions"} \
         ${lib.optionalString (
-          skipPerms || autoAllowEnabled
-        ) "--add-flags --allow-dangerously-skip-permissions"}
+          autoAllowEnabled && !skipPerms
+        ) "--run ${lib.escapeShellArg unsandboxedFlags}"}
     '';
   };
 
@@ -1830,12 +1852,6 @@ let
     # daemon ignores restricted settings, such as post-build-hook, that
     # these commands pass.
     "/nix/var/nix/daemon-socket/socket"
-    (
-      if config.dotfiles.tmux.socketPath != null then
-        config.dotfiles.tmux.socketPath
-      else
-        "/private/tmp/tmux-501/default"
-    )
   ]
   ++ bundledSockets;
 
@@ -3437,7 +3453,26 @@ in
     };
 
     dotfiles.claude.permissions = {
-      allow = defaultRules bundledAllow;
+      # The monitoring commands of wm-coordinator read the state of the
+      # agents and do not start commands. A coordinator runs tens of
+      # them in each run, so they run without a prompt. In a session
+      # with DOTFILES_CLAUDE_UNSANDBOXED, hook-router asks before every
+      # other command, and before `workmux list --pr`, which runs gh.
+      # `workmux send` and `workmux run` start commands, so they keep
+      # the prompt.
+      allow = defaultRules (
+        bundledAllow
+        ++ [
+          "Bash(workmux status)"
+          "Bash(workmux status *)"
+          "Bash(workmux wait *)"
+          "Bash(workmux capture *)"
+          "Bash(workmux list)"
+          "Bash(workmux list *)"
+          "Bash(tmux display-message -p ok)"
+          "Bash(printenv DOTFILES_CLAUDE_UNSANDBOXED)"
+        ]
+      );
       deny = defaultRules defaultDenyPermissions;
       ask = defaultRules bundledAsk;
     };

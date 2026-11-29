@@ -84,7 +84,17 @@ import (
 // decision on the fall-through paths (after the deny/ask checks),
 // suppressing Claude Code's static Bash analyzer prompt for shell
 // expansions. Only safe when a sandbox is enforcing the actual
-// containment.
+// containment. [configFlags.parse] keeps it false when the
+// DOTFILES_CLAUDE_UNSANDBOXED environment variable is not empty,
+// because the claude wrapper of home/claude.nix then turns the sandbox
+// off.
+//
+// unsandboxed is true when DOTFILES_CLAUDE_UNSANDBOXED is not empty.
+// The hook inherits the variable from the Claude Code process, and a
+// sandboxed command cannot change that environment. Each command of
+// such a session runs outside the sandbox. So [handleBash] asks before
+// every command that its deny checks pass, except a plain call of a
+// monitoring command (see [monitoringOnly]).
 //
 // claudePID is the Claude Code window PID this hook subprocess was
 // forked from. It scopes `pending_plans` to one window so two windows
@@ -162,10 +172,15 @@ type config struct {
 	kubeconfigPath string
 	claudePID      string
 	autoAllow      bool
+	unsandboxed    bool
 	rmGuard        bool
 	skipPlanReview bool
 	promptGuard    bool
 }
+
+// unsandboxedEnv names the environment variable that marks a Claude
+// Code session that runs its commands without the sandbox.
+const unsandboxedEnv = "DOTFILES_CLAUDE_UNSANDBOXED"
 
 func configFromEnv() config {
 	var cfg config
@@ -181,6 +196,8 @@ func configFromEnv() config {
 	// return signals "a context is selected" to the bash handler;
 	// "" denies kubectl with the actionable select-first message.
 	cfg.kubeconfigPath = kubectx.Selected()
+
+	cfg.unsandboxed = os.Getenv(unsandboxedEnv) != ""
 
 	return cfg
 }
@@ -270,7 +287,7 @@ func main() {
 	searchRewriteConfig := flag.String("search-rewrite-config", "", "JSON object configuring PreToolUse:Bash search rewriting ({grep, find, findExcludes})")
 	sleepGuardConfig := flag.String("sleep-guard-config", "", "JSON object configuring the PreToolUse:Bash foreground-sleep guard ({enable, maxSeconds})")
 	messageLintConfig := flag.String("message-lint-config", "", "JSON object configuring the PreToolUse:Bash commit-message and pull-request lint ({command, timeout}); the message arrives on the command's stdin")
-	autoAllow := flag.Bool("auto-allow", false, "emit PreToolUse \"allow\" on fall-through (use only when a sandbox is enforcing containment)")
+	autoAllow := flag.Bool("auto-allow", false, "emit PreToolUse \"allow\" on fall-through (use only when a sandbox is enforcing containment; ignored when $DOTFILES_CLAUDE_UNSANDBOXED is not empty)")
 	skipPlanReview := flag.Bool("skip-plan-review", false, "skip the first-call ExitPlanMode deny that forces plan-reviewer (plan-guard bookkeeping still runs)")
 	rmGuard := flag.Bool("rm-guard", false, "deny a PreToolUse:Bash rm or rmdir whose target Claude Code would stop on a permission prompt (variable-leading or statically unresolvable)")
 	agentScope := flag.String("agent-scope", "", "handle only payloads from the main conversation (\"main\", no agent_id) or only payloads from a subagent (\"subagent\", agent_id set); \"\" handles every payload")
@@ -578,7 +595,7 @@ func (f configFlags) parse(
 	cfg.sleepGuard = sleepGuard
 	cfg.escapeRestore = escapes
 	cfg.messageLint = messageLint
-	cfg.autoAllow = f.autoAllow
+	cfg.autoAllow = f.autoAllow && !cfg.unsandboxed
 	cfg.rmGuard = f.rmGuard
 
 	if f.writeGuard {
