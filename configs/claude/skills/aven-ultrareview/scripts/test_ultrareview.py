@@ -892,6 +892,22 @@ class ResultTest(Case):
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertIn("two launches in a row", self.aven("APP-0001")["notes"][0])
 
+    def test_two_errors_note_a_fix_that_no_launch_applied(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "error")
+        self.result(
+            "APP-0002",
+            "approved",
+            fixes=[{"ref": "APP-0001", "problem": "The title is stale.", "fix": "Retitle it."}],
+        )
+        self.launch()
+        self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        notes = self.aven("APP-0001")["notes"]
+        self.assertEqual(len(notes), 2, notes)
+        self.assertIn("two launches in a row", notes[0])
+        self.assertIn("Apply this fix: Retitle it.", notes[1])
+
     def test_an_error_after_a_result_counts_from_zero(self):
         self.started("APP-0001")
         self.result("APP-0001", "error")
@@ -1388,6 +1404,138 @@ class AskTest(Case):
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertEqual(self.asks(), [])
         self.assertEqual(self.aven("APP-0001")["notes"], ["the user dropped the review"])
+
+    # The note of the fix that the review of APP-0002 hands to APP-0001.
+    FIX_NOTE = (
+        "The review of APP-0002 found a fault in the text of this task: The"
+        " title is stale.\n\nApply this fix: Retitle it."
+    )
+
+    def fixed(self, *questions, **fields):
+        """A run in which APP-0001 holds a fix from APP-0002 that no launch applied.
+
+        APP-0001 ends with the given result before APP-0002 hands it the
+        fix, so it waits for the user when the result asks questions.
+        """
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=list(questions or [QUESTION]), **fields)
+        out = self.result(
+            "APP-0002",
+            "approved",
+            fixes=[{"ref": "APP-0001", "problem": "The title is stale.", "fix": "Retitle it."}],
+        )
+        self.assertIn("FIX APP-0001 gets the fix from APP-0002 in its next launch", out)
+
+    def test_defer_notes_a_fix_that_no_launch_applied(self):
+        self.fixed()
+        out = self.cmd("defer")
+        self.assertIn("noted APP-0001", out)
+        self.assertIn("The run has ended", out)
+        notes = self.aven("APP-0001")["notes"]
+        self.assertEqual(len(notes), 2, notes)
+        self.assertIn("Should the client retry?", notes[0])
+        self.assertEqual(notes[1], self.FIX_NOTE)
+
+    def test_defer_does_not_note_an_answer_of_the_user_again(self):
+        other = {**QUESTION, "question": "Which timeout?"}
+        self.fixed(QUESTION, other)
+        self.cmd("answer", "A1", "Retry")
+        self.cmd("defer")
+        notes = self.aven("APP-0001")["notes"]
+        self.assertEqual(len(notes), 3, notes)
+        self.assertIn("The user answered: Retry", notes[0])
+        self.assertIn("Which timeout?", notes[1])
+        self.assertEqual(notes[2], self.FIX_NOTE)
+        # A later launch of the task still applies each answer.
+        self.cmd("add", "APP-0001")
+        (o,) = self.launch()
+        self.assertEqual(
+            [x["answer"] for x in o["task"]["resume"]["answers"]],
+            ["Apply this fix: Retitle it.", "Retry"],
+        )
+
+    def test_defer_notes_an_issue_sent_to_a_waiting_task(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0002", "needs-user", questions=[QUESTION])
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("answer", "A2", "Create and review")
+        self.cmd("add", "APP-0002", "--issue", "A2")
+        self.cmd("defer")
+        self.assertEqual(self.states()["APP-0002"], "noted")
+        notes = self.aven("APP-0002")["notes"]
+        self.assertIn("Docs name a removed flag", notes[-1])
+        self.assertIn("The user sent this issue to this task", notes[-1])
+
+    def test_set_noted_notes_a_fix_that_no_launch_applied(self):
+        self.fixed()
+        self.cmd("set", "APP-0001", "noted", "--note", "the user dropped the review")
+        self.assertEqual(
+            self.aven("APP-0001")["notes"], ["the user dropped the review", self.FIX_NOTE]
+        )
+
+    def test_close_notes_a_fix_that_no_launch_applied(self):
+        self.started("APP-0001", "APP-0002")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "fixed", "evidence": "Commit abc fixed it.", "duplicate_of": ""},
+        )
+        self.result(
+            "APP-0002",
+            "approved",
+            fixes=[{"ref": "APP-0001", "problem": "The title is stale.", "fix": "Retitle it."}],
+        )
+        self.cmd("answer", "A1", "Close")
+        self.assertEqual(self.states()["APP-0001"], "closed")
+        self.assertEqual(self.aven("APP-0001")["notes"][-1], self.FIX_NOTE)
+
+    def test_a_project_move_notes_a_fix_before_the_ref_changes(self):
+        self.fixed(proposal={"status": "", "priority": "", "project": "other", "reason": "r"})
+        self.cmd("answer", "A2", "Apply")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertIn(self.FIX_NOTE, self.aven("OTH-0001")["notes"])
+
+    def test_a_task_closed_outside_the_run_keeps_its_fix_as_a_note(self):
+        self.fixed()
+        self.change("APP-0001", status="done")
+        self.cmd("next")
+        self.assertEqual(self.states()["APP-0001"], "closed")
+        self.assertEqual(self.aven("APP-0001")["notes"], [self.FIX_NOTE])
+
+    def test_a_deleted_task_gets_no_note_of_its_fix(self):
+        self.fixed()
+        self.change("APP-0001", deleted=True)
+        self.cmd("next")
+        self.assertEqual(self.states()["APP-0001"], "closed")
+        self.assertEqual(self.aven("APP-0001")["notes"], [])
+
+    def test_a_task_that_aven_no_longer_shows_closes_without_a_note(self):
+        self.fixed()
+        db = self.db()
+        db["tasks"]["APP-0009"] = db["tasks"].pop("APP-0001")
+        self.db_path.write_text(json.dumps(db))
+        self.cmd("next")
+        self.assertEqual(self.states()["APP-0001"], "closed")
+        self.assertEqual(self.aven("APP-0009")["notes"], [])
+
+    def test_keep_open_does_not_note_its_decision_again(self):
+        self.started("APP-0001", "APP-0002")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "invalid", "evidence": "No fault.", "duplicate_of": ""},
+        )
+        self.result(
+            "APP-0002",
+            "approved",
+            fixes=[{"ref": "APP-0001", "problem": "The title is stale.", "fix": "Retitle it."}],
+        )
+        self.cmd("answer", "A1", "Keep open")
+        self.cmd("set", "APP-0001", "noted", "--note", "x")
+        notes = self.aven("APP-0001")["notes"]
+        self.assertEqual(len(notes), 3, notes)
+        self.assertIn("The user answered: Keep open", notes[0])
+        self.assertEqual(notes[1:], ["x", self.FIX_NOTE])
 
 
 class EndTest(Case):

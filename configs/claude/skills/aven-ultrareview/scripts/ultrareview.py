@@ -34,7 +34,10 @@ the directory of its task, and the result command applies it. Each
 decision that belongs to the user becomes an ask. The asks command
 prints the open asks as the questions of one AskUserQuestion call, and
 the answer command applies each answer. The defer command ends asks
-without an answer and writes each one into its task as a note. After the
+without an answer and writes each one into its task as a note. Each
+command that settles a task without a launch also writes into the task
+each answer that no launch applied. A fix that the review of another
+task handed to the task is such an answer. After the
 asks command prints a batch, the user is answering until no ask is open,
 and each action leads back to the asks command.
 
@@ -497,11 +500,17 @@ def new_task(title, priority):
 
 
 def sync_closed(st):
-    """Close each waiting or pending task that someone closed outside the run."""
+    """Close each waiting or pending task that someone closed outside the run.
+
+    A closed task that aven still shows gets a note for each answer that
+    no launch applied.
+    """
     cfg = st["config"]
     for ref in in_state(st, "pending", "waiting"):
         full = shown(cfg["repo"], ref)
         if full is None or not is_open(full):
+            if full is not None and not full["task"]["deleted"]:
+                note_answers(st, cfg["repo"], ref)
             st["tasks"][ref]["state"] = "closed"
             for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
                 settle(ask, "the task closed outside the run")
@@ -663,8 +672,10 @@ def hand_fix(st, repo, ref, fix):
     takes an edit of that task, not a task of its own. So the user does
     not get a question about it. A task of the run gets the fix as an
     answer, and the reviser of its next launch applies that answer. A
-    settled task goes back to pending for that launch. A closed task, or a task
-    outside the run, gets the fix as a note.
+    settled task goes back to pending for that launch. When the task
+    settles before a launch applies the fix, note_answers writes the fix
+    into the task as a note. A closed task, or a task outside the run,
+    gets the fix as a note at once.
     """
     target_ref = fix["ref"].strip().upper()
     question = f"The review of {ref} found a fault in the text of this task: {fix['problem']}"
@@ -682,6 +693,23 @@ def hand_fix(st, repo, ref, fix):
         return
     aven_note(repo, target_ref, f"{question}\n\n{answer}")
     print(f"FIX {target_ref} got the fix from {ref} as a note")
+
+
+def note_answers(st, repo, ref):
+    """Write into a task, as notes, each of its answers that no note records.
+
+    Each command that settles a task without a launch calls this
+    function before it settles the task. The answer command writes each
+    answer of the user into a note when the user gives it. The other
+    answers, such as a fix that the review of another task handed to
+    this task, exist only in the run until a launch applies them. So
+    without this note, a task that settles first loses them. Each answer
+    stays in the run, so a later launch of the task still applies it.
+    """
+    for answer in st["tasks"][ref]["answers"]:
+        if not answer.get("noted"):
+            aven_note(repo, ref, f"{answer['question']}\n\n{answer['answer']}")
+            answer["noted"] = True
 
 
 def leave(st, ref, how):
@@ -1426,6 +1454,7 @@ def cmd_result(a):
                         f" without a result. {notes}".strip(),
                     ),
                 )
+                note_answers(st, repo, ref)
             t["errors"] += 1
             # The launch did not apply an answer, so the next launch passes
             # each answer again.
@@ -1614,7 +1643,9 @@ def cmd_answer(a):
                 ref,
                 decision(f"the review asked: {d['question']} The user answered: {text}"),
             )
-            t["answers"].append({"question": d["question"], "answer": text})
+            t["answers"].append(
+                {"question": d["question"], "answer": text, "noted": True}
+            )
             settle(ask, text)
             release(st, ref)
         elif ask["kind"] == "close":
@@ -1636,6 +1667,7 @@ def cmd_answer(a):
                         f"the user closed this task as {d['kind']}. {d['evidence']}"
                     ),
                 )
+                note_answers(st, repo, ref)
                 sh(
                     "aven", "edit", ref, "--status", CLOSE_STATUS[d["kind"]], cwd=repo
                 )
@@ -1657,6 +1689,7 @@ def cmd_answer(a):
                         "question": f"The review proposed to close this task as"
                         f" {d['kind']}. {d['evidence']}",
                         "answer": text,
+                        "noted": True,
                     }
                 )
                 settle(ask, text)
@@ -1669,8 +1702,13 @@ def cmd_answer(a):
                 for field in ("status", "priority", "project"):
                     if d.get(field):
                         flags += [f"--{field}", d[field]]
+                moved = d.get("project") and t["state"] not in SETTLED
+                if moved:
+                    # The ref changes with the project, so the notes go
+                    # to the task before the move.
+                    note_answers(st, repo, ref)
                 sh("aven", "edit", ref, *flags, cwd=repo)
-                if d.get("project") and t["state"] not in SETTLED:
+                if moved:
                     # The task left the project of the run, and its ref
                     # changed with the project.
                     t["state"] = "noted"
@@ -1760,6 +1798,7 @@ def cmd_defer(a):
             print(f"deferred {ask['id']}")
         for ref in in_state(st, "waiting"):
             if not asks_of(st, ref, kinds=OWN):
+                note_answers(st, repo, ref)
                 st["tasks"][ref]["state"] = "noted"
                 print(f"noted {ref}")
         print(f"ACTION {batch_action(st)}")
@@ -1774,6 +1813,7 @@ def cmd_set(a):
         if t["state"] in SETTLED:
             die(f"{ref} is already {t['state']}")
         aven_note(repo, ref, a.note)
+        note_answers(st, repo, ref)
         leave(st, ref, "the caller noted the task")
         t["state"] = "noted"
         drop_worktree(repo, worktree(run, ref))

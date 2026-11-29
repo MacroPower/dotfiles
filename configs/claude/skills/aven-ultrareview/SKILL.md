@@ -245,7 +245,9 @@ same turn.
 When the user dismisses the dialog or asks to stop, run
 `ultrareview.py defer`. It ends every open question without an answer and
 writes each one into its task as a note, so a later run or a later reader
-finds it. `defer <id>...` ends only the named questions.
+finds it. A task that waited only for those questions ends its review.
+It also gets a note for each answer that no launch applied, such as a
+fix from the review of another task. `defer <id>...` ends only the named questions.
 
 The script asks four kinds of question:
 
@@ -278,6 +280,8 @@ to the task that it names and prints a `FIX` line:
 
 - Tasks of the run get the fix as an answer, and the reviser of the next
   launch applies it. Settled tasks go back to pending for that launch.
+  When the task settles before that launch, such as after `defer`, the
+  script writes the fix into the task as a note.
 - Closed tasks and tasks outside the run get the fix as a note.
 
 When a question about an issue still names a fault in the text of another
