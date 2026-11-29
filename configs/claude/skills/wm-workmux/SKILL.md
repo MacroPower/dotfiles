@@ -64,6 +64,41 @@ printenv WM_SANDBOX_GUEST || echo unset; uname -s
   user each `add`, `open`, `merge`, `remove`, `rm`, `rename`, and `rebase`
   command to type at the `!` shell-mode prompt, which runs outside the sandbox.
   Run `status`, `wait`, `send`, `capture`, and `run` yourself.
+
+  Append `--no-hooks` to each `workmux merge` that you give the user, as in
+  `workmux merge <branch> --rebase --notification --no-hooks`. The flag keeps
+  the hooks of the project config from running on the host.
+
+  Put this warning next to each `workmux add`, `open`, `remove`, or `rm`
+  command that you give the user, whether for the `!` prompt or for a host
+  terminal. That includes every such form under "Commands", the `add` of
+  "Delegating tasks" and of "Cross-project worktree creation", and the
+  `rm --gone` cleanup of "Finishing work: PR-based". Replace `<file>` with the
+  path of the project file:
+
+  > Before you type this, read all of `<file>`. The command applies the project
+  > `.workmux.yaml` or `.workmux.yml` on the host: its `post_create`,
+  > `pre_merge`, and `pre_remove` hooks, its `agent`, `panes`, and `windows`
+  > commands, its `worktree_dir`, which can put a new worktree at any host
+  > path, and its `sandbox` keys, such as `sandbox.enabled` and
+  > `sandbox.target`. A `git diff` check is not enough, because a sandboxed
+  > command can also commit a change to the file.
+
+  workmux reads the nearest such file, walking up from the directory where the
+  typed command runs, the `<absolute directory>` of its group, to the root of
+  that worktree. In a linked worktree without one, it reads the file at the
+  root of the main checkout, which `git -C <absolute directory> worktree list`
+  prints first. `rm --gone`, `rm --all`, and a `remove` or `rm` with several
+  names can remove several worktrees. Such a command moves to the root of the
+  main checkout during its first removal, and loads the config again for each
+  later one. So for these forms, also name the file at the root of the main
+  checkout.
+
+  The cross-project `workmux add` runs in `<project-path>`, so name the config
+  file of the target project, not the file of the repository of this session.
+  When one line holds commands for several directories, name the file of each.
+  When you do not find a file, say so in the warning, and still ask the user to
+  look.
 - **Linux path** (unset, and `Linux`): run the commands yourself. If one fails
   with "tmux is not running.", tell the user to start this session with workmux
   or to use the macOS host.
