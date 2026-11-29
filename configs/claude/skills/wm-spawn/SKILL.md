@@ -259,12 +259,17 @@ it. The sandbox does not admit the tmux socket, so a sandboxed `tmux` command
 fails, and the lookup falls back to the repository name without an error. The
 dispatch command of "macOS Handover" runs the lookup instead.
 
+The lookup puts a tab between the session name and the session path. It
+compares all of the line after the first tab with the project path, so a space
+in either value keeps the match whole. awk reads the project path from the
+environment, because `awk -v` turns each backslash in a value into an escape.
+
 ```bash
 REPOS_ROOT="@reposDir@"
 PROJECT_PATH="$REPOS_ROOT/$TARGET_REPO"
 
-SESSION=$(tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null \
-          | awk -v p="$PROJECT_PATH" '$2 == p { print $1; exit }')
+SESSION=$(tmux list-sessions -F $'#{session_name}\t#{session_path}' 2>/dev/null \
+          | P="$PROJECT_PATH" awk '{ i = index($0, "\t") } substr($0, i + 1) == ENVIRON["P"] { print substr($0, 1, i - 1); exit }')
 
 if [ -z "$SESSION" ]; then
   SESSION="$TARGET_REPO"
@@ -301,7 +306,7 @@ and `<repo>` with its repository name. Join several dispatches with `;` into one
 line, so that one response follows:
 
 ```
-!(s=$(tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null | awk -v p="<project path>" '$2 == p { print $1; exit }'); if [ -z "$s" ]; then s="<repo>"; i=2; while tmux has-session -t "$s" 2>/dev/null; do s="<repo>-$i"; i=$((i+1)); done; fi; echo "tmux session: $s"; cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "$s"); (s=$(tmux list-sessions -F '#{session_name} #{session_path}' 2>/dev/null | awk -v p="<project path>" '$2 == p { print $1; exit }'); if [ -z "$s" ]; then s="<repo>"; i=2; while tmux has-session -t "$s" 2>/dev/null; do s="<repo>-$i"; i=$((i+1)); done; fi; echo "tmux session: $s"; cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "$s")
+!(s=$(tmux list-sessions -F $'#{session_name}\t#{session_path}' 2>/dev/null | P="<project path>" awk '{ i = index($0, "\t") } substr($0, i + 1) == ENVIRON["P"] { print substr($0, 1, i - 1); exit }'); if [ -z "$s" ]; then s="<repo>"; i=2; while tmux has-session -t "$s" 2>/dev/null; do s="<repo>-$i"; i=$((i+1)); done; fi; echo "tmux session: $s"; cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "$s"); (s=$(tmux list-sessions -F $'#{session_name}\t#{session_path}' 2>/dev/null | P="<project path>" awk '{ i = index($0, "\t") } substr($0, i + 1) == ENVIRON["P"] { print substr($0, 1, i - 1); exit }'); if [ -z "$s" ]; then s="<repo>"; i=2; while tmux has-session -t "$s" 2>/dev/null; do s="<repo>-$i"; i=$((i+1)); done; fi; echo "tmux session: $s"; cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "$s")
 ```
 
 Say where to type it with this sentence:
