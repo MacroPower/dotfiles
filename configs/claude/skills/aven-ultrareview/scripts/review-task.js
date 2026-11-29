@@ -1,6 +1,6 @@
 export const meta = {
   name: 'review-task',
-  description: 'Review one aven task adversarially, then loop review and revision until a reviewer has no findings or the task reaches its cap',
+  description: 'Review one aven task adversarially, then loop review and revision until a reviewer has only minor findings or none, or the task reaches its cap',
   phases: [
     { title: 'Review', detail: 'a fresh adversarial reviewer per round' },
     { title: 'Challenge', detail: 'a fresh agent tries to refute a proposed close' },
@@ -402,8 +402,9 @@ const attempt = async (prompt, { role, ...opts }) => {
 }
 
 // The fields of the result after action, ref, and status. The result
-// holds the findings only of a task that did not converge. history.md
-// holds every other finding.
+// holds the open findings of a task that did not converge, and the minor
+// findings of a final review that settled the task. history.md holds
+// every other finding.
 const out = { title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], fixes: [], findings: [] }
 
 // The action of every result. `ultrareview.py result` maps the status to
@@ -469,8 +470,12 @@ const revised = r => {
 const closes = r => r.verdict === 'close' && Boolean(r.close && r.close.kind && r.close.evidence && (r.close.kind !== 'duplicate' || r.close.duplicate_of))
 const UNPROVEN = 'A reviewer proposed to close the task and gave no complete proof.'
 
-// The end of a review without findings.
-const settled = () => done(out.questions.length ? 'needs-user' : 'approved')
+// The end of a review whose findings are all minor or none.
+const settled = extra => done(out.questions.length ? 'needs-user' : 'approved', extra)
+
+// The findings that buy another round. Minor findings are faults of
+// form, so they do not buy a round of their own.
+const serious = findings => findings.filter(f => f.severity !== 'minor')
 
 // Ask a challenger to refute the close that a reviewer proposes. The
 // result is null when the challenger returned nothing.
@@ -512,8 +517,12 @@ for (let round = FIRST; ; round++) {
     continue
   }
   log(`${T.ref}: round ${round} has ${rev.findings.length} findings`)
+  // A round with only minor findings settles after its reviser applies
+  // their exact fixes. A refuted close keeps the loop, because the task
+  // still lacks a review as a task that stays open.
+  const minorOnly = !refuted && serious(rev.findings).length === 0
 
-  const rvs = await attempt(revisePrompt(round, rev.findings, capped, out), { role: 'reviser', label: `revise ${T.ref} r${round}`, phase: capped ? 'Final' : 'Revise', schema: REVISE_SCHEMA })
+  const rvs = await attempt(revisePrompt(round, rev.findings, capped || minorOnly, out), { role: 'reviser', label: `revise ${T.ref} r${round}`, phase: capped ? 'Final' : 'Revise', schema: REVISE_SCHEMA })
   if (!rvs) return failed(`the reviser of round ${round}`, 'reviser')
   revised(rvs)
   if (rvs.gave_up) return done('unconverged', { notes: rvs.notes, findings: rev.findings })
@@ -521,6 +530,7 @@ for (let round = FIRST; ; round++) {
     const r = rvs.responses.find(x => x.finding === i + 1)
     if (r && r.action === 'rebutted') rebutted.push(`- ${f.location}: ${f.problem}\n  Rebuttal: ${r.detail}`)
   })
+  if (minorOnly) return settled()
   if (!capped) continue
 
   // The cap: one bounded review of the exact fixes, then settle or note.
@@ -535,6 +545,6 @@ for (let round = FIRST; ; round++) {
     if (ch && ch.upheld) return done('close', { close: fin.close })
     return done('unconverged', { notes: `The final reviewer proposed to close the task as ${fin.close.kind}: ${fin.close.evidence} ${ch ? `A challenger refuted the proposal: ${ch.evidence}` : 'The challenger returned nothing.'}`, findings: fin.findings })
   }
-  if (fin.findings.length === 0) return settled()
+  if (serious(fin.findings).length === 0) return settled({ findings: fin.findings })
   return done('unconverged', { findings: fin.findings })
 }

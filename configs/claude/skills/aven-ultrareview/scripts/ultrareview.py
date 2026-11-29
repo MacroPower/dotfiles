@@ -1530,12 +1530,15 @@ def cmd_result(a):
                         "aven", "edit", ref, "--metadata", f"{MARKER}={count}", cwd=repo
                     ),
                 )
-                step(
-                    "note",
-                    lambda: aven_note(
-                        repo, ref, f"Review {count} passed. {summary}".strip()
-                    ),
-                )
+                # A final review can settle the task with minor findings,
+                # and no reviser applies them, so the note keeps them.
+                passed = f"Review {count} passed. {summary}".strip()
+                if res.get("findings"):
+                    passed += (
+                        "\n\nThe final review left these minor findings open:"
+                        f"\n\n{findings_text(res)}"
+                    )
+                step("note", lambda: aven_note(repo, ref, passed))
             else:
                 step("unmark", unmark)
             if status == "unconverged" and not again:

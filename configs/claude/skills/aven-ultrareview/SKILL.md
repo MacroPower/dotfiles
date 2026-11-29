@@ -197,7 +197,7 @@ Repeat until `ultrareview.py status` prints an `ended` line:
 
 | Status | State | What `result` writes to the aven task |
 | --- | --- | --- |
-| `approved` | `reviewed` | The marker with the count from before the run plus 1, and a note with the summary |
+| `approved` | `reviewed` | The marker with the count from before the run plus 1, and a note with the summary and each minor finding of the final review |
 | `needs-user` | `waiting` | Nothing. It stores each question for the user. |
 | `close` | `waiting` | Nothing. It stores the proposal to close the task. |
 | `unconverged` | `waiting` with a question, and `noted` without one | A note with the open findings. It stores each question for the user. |
@@ -322,10 +322,19 @@ lists each such issue as `accepted`.
 The Workflow caps each launch at 2 review rounds, and the `--rounds` flag
 of `init` or `config` changes the cap. At the cap, a reviser applies only
 the exact fixes of the open findings, and a reviewer checks only those
-fixes. A task with open findings then ends `unconverged`, and its findings
-go into a note. When the result holds a question, the task waits for the
-answer of the user, and the run then launches the task again. Otherwise
-the task waits for a later run.
+fixes. Tasks with a `blocker` or a `major` finding then end
+`unconverged`, and their findings go into a note. Tasks with only `minor`
+findings then settle, and the note of each approved task lists them.
+
+Only `blocker` and `major` findings buy another round. When a round has
+findings, all of them `minor`, its reviser applies only their exact
+fixes. The launch then settles without another review. A round whose
+reviewer proposed a close that did not hold still goes on to the next
+round.
+
+When the result holds a question, the task waits for the answer of the
+user, and the run then launches the task again. Otherwise the task waits
+for a later run.
 
 Agents must not learn the cap, because an agent that knows it rushes or
 softens its work near it. Keep the cap out of everything that agents

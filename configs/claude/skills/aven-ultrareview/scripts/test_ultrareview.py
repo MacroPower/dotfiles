@@ -372,6 +372,7 @@ FINDING = {
     "evidence": "e",
     "fix": "f",
 }
+MINOR = {**FINDING, "severity": "minor"}
 
 
 class InitTest(Case):
@@ -915,6 +916,16 @@ class ResultTest(Case):
         self.started("APP-0001")
         self.result("APP-0001", "needs-user", questions=[QUESTION])
         self.assertEqual(self.ran("edit"), [])
+
+    def test_an_approval_with_minor_findings_keeps_them_in_its_note(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        self.result("APP-0001", "approved", summary="The fix holds.", findings=[MINOR])
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertTrue(note.startswith("Review 2 passed. The fix holds."), note)
+        self.assertIn("1. [minor] Proposed solution: p", note)
+        self.assertEqual(self.aven("APP-0001")["metadata"]["review"], "2")
 
     def test_an_unconverged_task_gets_its_findings_as_a_note(self):
         self.task("APP-0001", metadata={"review": "1"})
@@ -1682,6 +1693,7 @@ REF = "APP-0001"
 NO_CLOSE = {"kind": "", "evidence": "", "duplicate_of": ""}
 APPROVE = {"verdict": "approve", "findings": [], "close": NO_CLOSE, "issues": []}
 CHANGES = {**APPROVE, "verdict": "changes", "findings": [FINDING]}
+NITS = {**APPROVE, "verdict": "changes", "findings": [MINOR]}
 CLOSE = {
     **APPROVE,
     "verdict": "close",
@@ -1856,6 +1868,59 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(result["status"], "unconverged")
         self.assertEqual(result["findings"], [FINDING])
+
+    def test_a_round_with_only_minor_findings_settles_after_its_reviser(self):
+        result, calls = self.run_workflow({"review r1": NITS, "revise r1": revised(1)})
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["rounds"], 1)
+        self.assertEqual(result["findings"], [])
+        self.assertIn("Keep this pass minimal", calls["revise r1"]["prompt"])
+        self.assertIn("1. [minor] Proposed solution", calls["revise r1"]["prompt"])
+        self.assertEqual(calls["revise r1"]["phase"], "Revise")
+
+    def test_a_capped_round_with_only_minor_findings_skips_the_final_review(self):
+        result, calls = self.run_workflow(
+            {"review r1": NITS, "revise r1": revised(1)}, rounds=1
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["rounds"], 1)
+        self.assertIn("Keep this pass minimal", calls["revise r1"]["prompt"])
+        self.assertEqual(calls["revise r1"]["phase"], "Final")
+
+    def test_a_minor_only_round_with_a_question_needs_the_user(self):
+        result, _ = self.run_workflow(
+            {"review r1": NITS, "revise r1": revised(1, questions=[QUESTION])}
+        )
+        self.assertEqual(result["status"], "needs-user")
+
+    def test_a_major_finding_beside_a_minor_one_buys_another_round(self):
+        both = {**CHANGES, "findings": [FINDING, MINOR]}
+        _, calls = self.run_workflow(
+            {"review r1": both, "revise r1": revised(1), "review r2": APPROVE}
+        )
+        self.assertNotIn("Keep this pass minimal", calls["revise r1"]["prompt"])
+        self.assertIn("2. [minor] Proposed solution", calls["revise r1"]["prompt"])
+
+    def test_minor_findings_at_the_final_review_settle_the_task(self):
+        result, _ = self.run_workflow(
+            {"review r1": CHANGES, "revise r1": revised(1), "review final": NITS},
+            rounds=1,
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertEqual(result["rounds"], 2)
+        self.assertEqual(result["findings"], [MINOR])
+
+    def test_a_refuted_close_with_minor_findings_gets_another_round(self):
+        result, calls = self.run_workflow(
+            {
+                "review r1": {**CLOSE, "findings": [MINOR]},
+                "challenge r1": {"upheld": False, "evidence": "e"},
+                "revise r1": revised(1),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertNotIn("Keep this pass minimal", calls["revise r1"]["prompt"])
 
     def test_a_close_at_the_cap_needs_a_challenger(self):
         agents = {"review r1": CHANGES, "revise r1": revised(1), "review final": CLOSE}
