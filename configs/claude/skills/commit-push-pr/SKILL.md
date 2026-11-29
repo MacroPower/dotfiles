@@ -16,9 +16,10 @@ allowed-tools:
 ## Context
 
 - Current git status: !`git status`
-- Current git diff (staged and unstaged changes): !`git diff HEAD`
+- Staged changes: !`git diff --cached`
+- Unstaged changes: !`git diff`
 - Current branch: !`git branch --show-current`
-- Recent commits: !`git log --oneline -10`
+- Recent commits: !`git log --oneline -10 2>/dev/null || true`
 - Remotes: !`git remote -v`
 - Default branch of origin: !`git branch --remotes --list origin/HEAD origin/main origin/master`
 
