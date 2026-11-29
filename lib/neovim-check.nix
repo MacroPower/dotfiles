@@ -29,6 +29,12 @@
 #   and the last tab.
 # - The current tab does not take the colors of the Normal group, or the
 #   current tab with unsaved changes does not take its background.
+# - The dash key raises an error, or does not open mini.files at the
+#   nearest existing directory of the buffer name. The check covers the
+#   buffers of a file on disk and of two files missing from disk. It also
+#   covers a terminal, a buffer with no name, and a nofile buffer whose
+#   name is not a path. Inside a mini.files explorer, the key does not go
+#   to the parent directory.
 #
 # The check runs the nvim of the configuration with its init.lua and its
 # plugins. nvim exits 0 when init.lua fails, so no run relies on the exit
@@ -41,7 +47,8 @@
 # keys the way a person does and reads the buffer, the cursor, and
 # register "0 after each case. The run that covers the tabline reads
 # the string that mini.tabline draws and the highlight groups of the
-# current tab.
+# current tab. The runs that cover the dash key read the result of its
+# callback and the directories of the explorer.
 #
 # The check needs script of util-linux to give nvim a terminal, so it
 # builds only on Linux.
@@ -319,6 +326,54 @@ pkgs.runCommand "neovim-headless-check"
     TelescopePrompt Hidden:a.txt Visible:b.lua Hidden:c.md
     MiniTablineCurrent fg=true bg=true bold=true
     MiniTablineModifiedCurrent fg=false bg=true bold=true
+    EOF
+
+    # dash.lua opens the buffer of one case and calls the callback of the
+    # dash map. Then it writes one line to "dashed" with the result of the
+    # call and the explorer that mini.files shows. branch lists the
+    # directories of the explorer, focus names the focused one, and entry
+    # names the entry under the cursor. Each case runs in an nvim of its
+    # own, because mini.files reopens the latest branch of a directory that
+    # it showed before. The explorer of the explorer case shows <cwd>/sub
+    # before the call, so its line shows that the map added <cwd> and
+    # focused it.
+    mkdir -p proj/sub
+    touch proj/sub/f.txt
+    cat >dash.lua <<'EOF'
+    local case = vim.env.CASE
+    local cwd = vim.fn.getcwd()
+    if case == "term" then vim.cmd("terminal")
+    elseif case == "enew" then vim.cmd("enew")
+    elseif case == "nofile" then
+      vim.cmd("enew | setlocal buftype=nofile")
+      vim.api.nvim_buf_set_name(0, cwd .. "/scratch [1]")
+    elseif case == "explorer" then MiniFiles.open(cwd .. "/sub/f.txt")
+    end
+    local ok, err = pcall(vim.fn.maparg("-", "n", false, true).callback)
+    local st = MiniFiles.get_explorer_state()
+    local function rel(p) return (p:gsub(vim.pesc(cwd), "<cwd>")) end
+    local branch, focus, entry = "nil", "nil", "nil"
+    if st then
+      branch = table.concat(vim.tbl_map(rel, st.branch), ",")
+      focus = rel(st.branch[st.depth_focus])
+      local e = MiniFiles.get_fs_entry()
+      entry = e and e.name or "nil"
+    end
+    vim.fn.writefile({ ("case=%s ok=%s err=%s ft=%s branch=%s focus=%s entry=%s"):format(
+      case, tostring(ok), tostring(err), vim.bo.filetype, branch, focus, entry) }, "../dashed", "a")
+    EOF
+    for c in "file sub/f.txt" "new sub/new.txt" "newdir newdir/x.txt" term enew nofile "explorer"; do
+      set -- $c
+      (cd proj && CASE=$1 timeout 60 nvim -i NONE -u $initLua --headless $2 -c 'luafile ../dash.lua' -c 'qa!' </dev/null)
+    done
+    diff -u --label want --label got - dashed <<'EOF'
+    case=file ok=true err=nil ft=minifiles branch=<cwd>/sub,<cwd>/sub/f.txt focus=<cwd>/sub entry=f.txt
+    case=new ok=true err=nil ft=minifiles branch=<cwd>/sub focus=<cwd>/sub entry=f.txt
+    case=newdir ok=true err=nil ft=minifiles branch=<cwd> focus=<cwd> entry=sub
+    case=term ok=true err=nil ft=minifiles branch=<cwd> focus=<cwd> entry=sub
+    case=enew ok=true err=nil ft=minifiles branch=<cwd> focus=<cwd> entry=sub
+    case=nofile ok=true err=nil ft=minifiles branch=<cwd> focus=<cwd> entry=sub
+    case=explorer ok=true err=nil ft=minifiles branch=<cwd>,<cwd>/sub,<cwd>/sub/f.txt focus=<cwd> entry=sub
     EOF
 
     touch "$out"

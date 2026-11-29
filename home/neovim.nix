@@ -136,8 +136,21 @@ in
             },
           })
 
+          -- mini.files does not map - in its own buffers, so - inside an
+          -- explorer runs this map and goes to the parent directory, as h
+          -- does. MiniFiles.open raises an error on a name that is not an
+          -- existing path, such as a term:// URI or a file that is not
+          -- written yet. So the map walks up to the nearest existing
+          -- directory, and an empty or URI name falls back to the cwd.
           vim.keymap.set("n", "-", function()
-            MiniFiles.open(vim.api.nvim_buf_get_name(0))
+            if vim.bo.filetype == "minifiles" then return MiniFiles.go_out() end
+            local path = vim.api.nvim_buf_get_name(0)
+            if path == "" or path:match("^%a[%w+.-]*://") then path = nil end
+            while path and not vim.uv.fs_stat(path) do
+              local parent = vim.fs.dirname(path)
+              path = parent ~= path and parent or nil
+            end
+            MiniFiles.open(path)
           end, { desc = "open parent dir" })
 
           vim.keymap.set("n", "<leader>qs", function() MiniSessions.read() end,
