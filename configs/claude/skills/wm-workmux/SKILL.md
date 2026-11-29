@@ -49,9 +49,9 @@ printenv WM_SANDBOX_GUEST || echo unset; uname -s
   `rename`, and a guest cannot rename the host's tmux window. `status`,
   `wait`, `send`, `capture`, and `run` fail because the VM has no tmux server.
   Give each of these, and each `add` with a flag that a guest rejects, to the
-  user to type in a host terminal. The host cannot read the guest's temporary
-  files. So write the prompt file of such a command where the host can read it,
-  such as in the git common directory.
+  user to type in a host terminal (see "Project config warning"). The host
+  cannot read the guest's temporary files. So write the prompt file of such a
+  command where the host can read it, such as in the git common directory.
 
   Do not hand over `add --fork`. The guest keeps its transcript in the VM, so
   `--fork` on the host copies a different conversation or fails. Tell the user
@@ -62,43 +62,13 @@ printenv WM_SANDBOX_GUEST || echo unset; uname -s
   `.git/worktrees` directory read-only to sandboxed commands. The sandbox also
   stops `open` from booting the Lima VM. Write the prompt files, then give the
   user each `add`, `open`, `merge`, `remove`, `rm`, `rename`, and `rebase`
-  command to type at the `!` shell-mode prompt, which runs outside the sandbox.
-  Run `status`, `wait`, `send`, `capture`, and `run` yourself.
+  command to type at the `!` shell-mode prompt, which runs outside the sandbox
+  (see "Project config warning"). Run `status`, `wait`, `send`, `capture`, and
+  `run` yourself.
 
   Append `--no-hooks` to each `workmux merge` that you give the user, as in
   `workmux merge <branch> --rebase --notification --no-hooks`. The flag keeps
   the hooks of the project config from running on the host.
-
-  Put this warning next to each `workmux add`, `open`, `remove`, or `rm`
-  command that you give the user, whether for the `!` prompt or for a host
-  terminal. That includes every such form under "Commands", the `add` of
-  "Delegating tasks" and of "Cross-project worktree creation", and the
-  `rm --gone` cleanup of "Finishing work: PR-based". Replace `<file>` with the
-  path of the project file:
-
-  > Before you type this, read all of `<file>`. The command applies the project
-  > `.workmux.yaml` or `.workmux.yml` on the host: its `post_create`,
-  > `pre_merge`, and `pre_remove` hooks, its `agent`, `panes`, and `windows`
-  > commands, its `worktree_dir`, which can put a new worktree at any host
-  > path, and its `sandbox` keys, such as `sandbox.enabled` and
-  > `sandbox.target`. A `git diff` check is not enough, because a sandboxed
-  > command can also commit a change to the file.
-
-  workmux reads the nearest such file, walking up from the directory where the
-  typed command runs, the `<absolute directory>` of its group, to the root of
-  that worktree. In a linked worktree without one, it reads the file at the
-  root of the main checkout, which `git -C <absolute directory> worktree list`
-  prints first. `rm --gone`, `rm --all`, and a `remove` or `rm` with several
-  names can remove several worktrees. Such a command moves to the root of the
-  main checkout during its first removal, and loads the config again for each
-  later one. So for these forms, also name the file at the root of the main
-  checkout.
-
-  The cross-project `workmux add` runs in `<project-path>`, so name the config
-  file of the target project, not the file of the repository of this session.
-  When one line holds commands for several directories, name the file of each.
-  When you do not find a file, say so in the warning, and still ask the user to
-  look.
 - **Linux path** (unset, and `Linux`): run the commands yourself. If one fails
   with "tmux is not running.", tell the user to start this session with workmux
   or to use the macOS host.
@@ -115,6 +85,39 @@ The Bash tool and the `!` prompt cannot answer a confirmation. `rm --gone` and
 `rm --all` ask for one unless `-f` is set, and `remove` asks when the branch
 holds unmerged commits. On every path, give such a command to the user to type
 in a bash or zsh host terminal, without the `!`.
+
+### Project config warning
+
+On the VM path and the macOS path, put this warning next to each `workmux add`,
+`open`, `remove`, or `rm` command that you give the user, whether for the `!`
+prompt or for a host terminal. That includes every such form under "Commands"
+and each removal that asks for a confirmation. It also includes the `add` of
+"Delegating tasks" and of "Cross-project worktree creation", and the
+`rm --gone` cleanup of "Finishing work: PR-based". Replace `<file>` with the
+path of the project file:
+
+> Before you type this, read all of `<file>`. The command applies the project
+> `.workmux.yaml` or `.workmux.yml` on the host: its `post_create`,
+> `pre_merge`, and `pre_remove` hooks, its `agent`, `panes`, and `windows`
+> commands, its `worktree_dir`, which can put a new worktree at any host path,
+> and its `sandbox` keys, such as `sandbox.enabled` and `sandbox.target`. A
+> `git diff` check is not enough, because a sandboxed command can also commit a
+> change to the file.
+
+workmux reads the nearest such file, walking up from the directory where the
+typed command runs, the `<absolute directory>` of its group, to the root of
+that worktree. In a linked worktree without one, it reads the file at the root
+of the main checkout, which `git -C <absolute directory> worktree list` prints
+first. `rm --gone`, `rm --all`, and a `remove` or `rm` with several names can
+remove several worktrees. Such a command moves to the root of the main checkout
+during its first removal, and loads the config again for each later one. So for
+these forms, also name the file at the root of the main checkout.
+
+The cross-project `workmux add` runs in `<project-path>`, so name the config
+file of the target project, not the file of the repository of this session.
+When one line holds commands for several directories, name the file of each.
+When you do not find a file, say so in the warning, and still ask the user to
+look.
 
 ## Commands
 
