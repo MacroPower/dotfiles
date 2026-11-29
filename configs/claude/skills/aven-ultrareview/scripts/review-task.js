@@ -353,7 +353,7 @@ Steps:
    Keep this pass minimal. Apply only the exact fix of each finding. Do not rewrite other parts of the task.` : ''}
 3. When a finding asks for a root cause or a solution, do the investigation. Find the root cause in the code, prove it, compare the solutions, and write the best one with its acceptance criteria. Each acceptance criterion must be a check that an implementer can run.
 4. Read the whole task again as its implementer. Check that it agrees with itself, with each decision of the user, and with the summary so far.
-5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Round ${round}\`. List each finding with its location and problem, followed by your answer: fixed, rebutted, or asked, and the detail.
+5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Round ${round}\`. List each finding by its number, its severity in brackets, and its location, as the list of findings above starts it, such as \`1. [minor] Title\`. Follow it with the problem and your answer: fixed, rebutted, or asked, and the detail.
 6. Return one response per finding.
 7. Return the summary of the whole task as you leave it, not of this round alone: what the task now says, and what the review verified.
 8. Return in questions every question that is still open for the user. Drop a question that a fix settled.

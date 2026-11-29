@@ -1526,6 +1526,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["findings"], [])
         self.assertIn("1. [major] Proposed solution", calls["revise r1"]["prompt"])
         self.assertIn("## Round 1", calls["revise r1"]["prompt"])
+        # Each history.md entry keeps the severity, so the file shows how
+        # severity changed from round to round.
+        self.assertIn("its severity in brackets", calls["revise r1"]["prompt"])
+        self.assertIn("such as `1. [minor] Title`", calls["revise r1"]["prompt"])
         self.assertIn("review the whole task afresh", calls["review r2"]["prompt"])
         self.assertIn("summary by reviser 1", calls["review r2"]["prompt"])
 
