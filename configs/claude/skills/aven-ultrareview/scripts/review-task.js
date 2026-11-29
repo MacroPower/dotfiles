@@ -401,21 +401,28 @@ const attempt = async (prompt, { role, ...opts }) => {
   return null
 }
 
-// The result. It stays small, because the orchestrator writes it to
-// result.json verbatim. So it holds the findings only of a task that
-// did not converge. history.md holds every other finding.
-const out = { ref: T.ref, title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], fixes: [], findings: [] }
+// The fields of the result after action, ref, and status. The result
+// holds the findings only of a task that did not converge. history.md
+// holds every other finding.
+const out = { title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], fixes: [], findings: [] }
 
 // The action of every result. `ultrareview.py result` maps the status to
 // the state of the task and to the aven writes, and it prints what the
 // orchestrator does next. So the orchestrator does not map a status to
 // its commands from the text of the skill. A long run can drop that text
 // from its context.
-const ACTION = `Write this result verbatim, as JSON, to ${T.dir}/result.json. Then run \`ultrareview.py result ${T.ref}\`, and take the action that it prints.`
+//
+// The Workflow notification shows only the start of a long result, so
+// the result opens with action, ref, and status. The script does not
+// know the path of its output file, so the action names the tag of the
+// notification that holds the path.
+const ACTION = `Run \`ultrareview.py result ${T.ref} <output-file>\`, with the path that the <output-file> tag of the Workflow notification names, and take the action that it prints.`
 const modelCheck = role => MODELS[role]
   ? ` The run names the model ${MODELS[role]} for the ${role} role. When the next launch ends in error as well, check that Workflow can run that model, and correct it with the --model flag of \`ultrareview.py config\`.`
   : ''
-const done = (status, extra) => ({ ...out, status, action: ACTION, ...extra })
+// A key that a later spread sets keeps its first position, so extra can
+// replace the action and keep it first.
+const done = (status, extra) => ({ action: ACTION, ref: T.ref, status, ...out, ...extra })
 const failed = (who, role) => done('error', { notes: `${who} returned nothing`, action: ACTION + modelCheck(role) })
 
 // Add the issues of one agent to the result. The prompts ask for new

@@ -324,12 +324,20 @@ class Case(unittest.TestCase):
 
     def result(self, ref, status, **fields):
         """Write the result of one Workflow, and apply it."""
-        self.write_result(ref, status, **fields)
-        return self.cmd("result", ref)
+        return self.cmd("result", ref, str(self.write_result(ref, status, **fields)))
 
     def write_result(self, ref, status, **fields):
+        """Write the output file of one Workflow, and return its path."""
         res = {"ref": ref, "status": status, "rounds": 1, "summary": "s", **fields}
-        (self.run / "tasks" / ref / "result.json").write_text(json.dumps(res))
+        return self.write_output(json.dumps({**WRAPPER, "result": res}))
+
+    def write_output(self, text):
+        """Write an output file outside the run, as Claude Code does, and return its path."""
+        outputs = self.tmp / "outputs"
+        outputs.mkdir(exist_ok=True)
+        path = outputs / f"w{len(list(outputs.iterdir())) + 1}.output"
+        path.write_text(text)
+        return path
 
     def started(self, *refs, flags=()):
         """A run that holds the given tasks as inflight."""
@@ -339,6 +347,15 @@ class Case(unittest.TestCase):
         self.launch()
 
 
+# The fields of the output file of a Workflow beside its result.
+WRAPPER = {
+    "agentCount": 2,
+    "logs": [],
+    "summary": "Dynamic workflow completed",
+    "totalTokens": 1000,
+    "totalToolCalls": 10,
+    "workflowProgress": [],
+}
 QUESTION = {
     "header": "Retry",
     "question": "Should the client retry?",
@@ -729,15 +746,19 @@ class ResultTest(Case):
         self.task("APP-0001", metadata={"review": "1"})
         self.init("--pass", "2")
         self.launch()
-        out = self.result("APP-0001", "approved", summary="The fix holds.")
+        output = self.write_result("APP-0001", "approved", summary="The fix holds.")
+        out = self.cmd("result", "APP-0001", str(output))
         self.assertIn("RESULT APP-0001 reviewed review=2", out)
         task = self.aven("APP-0001")
         self.assertEqual(task["metadata"]["review"], "2")
         self.assertEqual(task["notes"], ["Review 2 passed. The fix holds."])
         self.assertEqual(task["status"], "todo")
         d = self.run / "tasks" / "APP-0001"
-        self.assertFalse((d / "result.json").exists())
-        self.assertTrue((d / "result-1.json").is_file())
+        self.assertEqual(
+            json.loads((d / "result-1.json").read_text()),
+            json.loads(output.read_text())["result"],
+        )
+        self.assertTrue(output.is_file())
         self.assertFalse((d / "review-APP-0001").exists())
         self.assertIn("ended:", self.cmd("status"))
 
@@ -778,35 +799,95 @@ class ResultTest(Case):
     def test_result_takes_a_task_one_time(self):
         self.started("APP-0001")
         self.result("APP-0001", "approved")
-        self.write_result("APP-0001", "approved")
-        self.assertIn("takes only an inflight task", self.refused("result", "APP-0001"))
+        output = self.write_result("APP-0001", "approved")
+        self.assertIn(
+            "takes only an inflight task", self.refused("result", "APP-0001", str(output))
+        )
         self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
 
     def test_result_refuses_the_file_of_another_task(self):
         self.started("APP-0001", "APP-0002")
-        self.write_result("APP-0001", "approved")
-        shutil.copy(
-            self.run / "tasks" / "APP-0001" / "result.json",
-            self.run / "tasks" / "APP-0002" / "result.json",
-        )
-        self.assertIn("not of APP-0002", self.refused("result", "APP-0002"))
+        output = self.write_result("APP-0001", "approved")
+        self.assertIn("not of APP-0002", self.refused("result", "APP-0002", str(output)))
         self.assertEqual(self.states()["APP-0002"], "inflight")
 
     def test_result_refuses_a_missing_file_and_a_bad_status(self):
         self.started("APP-0001")
-        self.assertIn("does not exist", self.refused("result", "APP-0001"))
-        self.write_result("APP-0001", "landed")
-        self.assertIn("status is one of", self.refused("result", "APP-0001"))
-        self.write_result("APP-0001", "needs-user")
-        self.assertIn("no question", self.refused("result", "APP-0001"))
+        missing = self.tmp / "missing.output"
+        err = self.refused("result", "APP-0001", str(missing))
+        self.assertIn(f"{missing} does not exist", err)
+        self.assertIn("<output-file> tag", err)
+        output = self.write_result("APP-0001", "landed")
+        self.assertIn("status is one of", self.refused("result", "APP-0001", str(output)))
+        output = self.write_result("APP-0001", "needs-user")
+        self.assertIn("no question", self.refused("result", "APP-0001", str(output)))
+        self.assertEqual(self.states()["APP-0001"], "inflight")
+
+    def test_result_refuses_a_file_without_json(self):
+        self.started("APP-0001")
+        output = self.write_output('{"result": ')
+        self.assertIn(
+            f"{output} does not hold JSON", self.refused("result", "APP-0001", str(output))
+        )
+        self.assertEqual(self.states()["APP-0001"], "inflight")
+        self.assertFalse((self.run / "tasks" / "APP-0001" / "result-1.json").exists())
+
+    def test_an_output_file_without_a_result_counts_as_an_error(self):
+        # A Workflow that fails leaves its output file empty, and a
+        # Workflow that returns nothing writes a wrapper without a result.
+        self.started("APP-0001")
+        empty = self.write_output("")
+        p = self.call("result", "APP-0001", str(empty))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"{empty} does not hold a result", p.stderr)
+        self.assertIn("RESULT APP-0001 pending, for one relaunch", p.stdout)
+        self.assertIn("ACTION", p.stdout)
+        self.assertEqual(self.aven("APP-0001")["notes"], [])
+        d = self.run / "tasks" / "APP-0001"
+        self.assertEqual(json.loads((d / "result-1.json").read_text())["status"], "error")
+        self.assertFalse((d / "review-APP-0001").exists())
+        self.launch()
+        bare = self.write_output(json.dumps(WRAPPER))
+        out = self.cmd("result", "APP-0001", str(bare))
+        self.assertIn("RESULT APP-0001 noted", out)
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertIn("two launches in a row ended without a result", note)
+
+    def test_an_output_file_whose_result_is_no_object_counts_as_an_error(self):
+        # JSON that is not an object, and a result that is not an object,
+        # do not hold a result either.
+        self.started("APP-0001", "APP-0002")
+        for ref, text in (
+            ("APP-0001", "[]"),
+            ("APP-0002", json.dumps({**WRAPPER, "result": "x"})),
+        ):
+            output = self.write_output(text)
+            p = self.call("result", ref, str(output))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f"{output} does not hold a result", p.stderr)
+            self.assertIn(f"RESULT {ref} pending, for one relaunch", p.stdout)
+        self.launch()
+        output = self.write_output(json.dumps({**WRAPPER, "result": None}))
+        p = self.call("result", "APP-0001", str(output))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(f"{output} does not hold a result", p.stderr)
+        self.assertIn("RESULT APP-0001 noted", p.stdout)
+        self.assertEqual(self.states()["APP-0001"], "noted")
+
+    def test_the_help_of_result_names_the_output_file(self):
+        p = self.call("result", "--help")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertRegex(p.stdout, r"usage: .* result \[-h\] ref output-file")
+        self.assertNotIn("--file", p.stdout)
 
     def test_a_second_call_after_a_failed_write_repeats_no_write(self):
         self.started("APP-0001")
-        self.write_result("APP-0001", "approved")
+        output = self.write_result("APP-0001", "approved")
         self.fail_file.write_text("note")
-        self.assertIn("aven note", self.refused("result", "APP-0001"))
+        self.assertIn("aven note", self.refused("result", "APP-0001", str(output)))
         self.assertEqual(self.states()["APP-0001"], "inflight")
-        self.cmd("result", "APP-0001")
+        self.cmd("result", "APP-0001", str(output))
         marker = [argv for argv in self.ran("edit") if "--metadata" in argv]
         self.assertEqual(len(marker), 1)
         self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
@@ -968,12 +1049,14 @@ class ResultTest(Case):
 
     def test_a_failed_worktree_removal_does_not_fail_the_result(self):
         self.started("APP-0001")
-        d = self.run / "tasks" / "APP-0001"
-        (d / "issues").mkdir()
-        outside = self.tmp / "result.json"
-        outside.write_text(json.dumps({"ref": "APP-0001", "status": "approved"}))
-        os.chmod(d, stat.S_IRUSR | stat.S_IXUSR)
-        p = self.call("result", "APP-0001", "--file", str(outside))
+        # A read-only directory in the worktree holds a file, so neither
+        # git nor the script can remove the worktree.
+        stuck = self.run / "tasks" / "APP-0001" / "review-APP-0001" / "stuck"
+        stuck.mkdir()
+        (stuck / "f").write_text("x\n")
+        os.chmod(stuck, stat.S_IRUSR | stat.S_IXUSR)
+        output = self.write_result("APP-0001", "approved")
+        p = self.call("result", "APP-0001", str(output))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("cannot remove the worktree", p.stderr)
         self.assertEqual(self.states()["APP-0001"], "reviewed")
@@ -1363,8 +1446,13 @@ class AskTest(Case):
 
     def test_a_fix_without_its_change_is_refused(self):
         self.started("APP-0001")
-        self.write_result("APP-0001", "approved", fixes=[{"ref": "APP-0002", "problem": "p"}])
-        self.assertIn("must hold a ref, a problem, and a fix", self.refused("result", "APP-0001"))
+        output = self.write_result(
+            "APP-0001", "approved", fixes=[{"ref": "APP-0002", "problem": "p"}]
+        )
+        self.assertIn(
+            "must hold a ref, a problem, and a fix",
+            self.refused("result", "APP-0001", str(output)),
+        )
 
     def test_skip_records_the_issue_in_a_note(self):
         self.started("APP-0001")
@@ -1660,8 +1748,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["status"], "approved")
         self.assertEqual(result["rounds"], 1)
         self.assertEqual(result["findings"], [])
-        self.assertIn(f"/run/tasks/{REF}/result.json", result["action"])
-        self.assertIn(f"ultrareview.py result {REF}", result["action"])
+        self.assertIn(f"ultrareview.py result {REF} <output-file>", result["action"])
+        self.assertIn("<output-file> tag of the Workflow notification", result["action"])
         self.assertEqual(calls["review r1"]["phase"], "Review")
 
     def test_findings_go_to_a_reviser_and_then_to_a_new_reviewer(self):
@@ -1824,6 +1912,28 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertIn("the reviewer of round 1 returned nothing", result["notes"])
         self.assertIn("names the model m1", result["action"])
+        self.assertEqual(list(result)[:3], ["action", "ref", "status"])
+
+    def test_a_long_result_opens_with_its_action_ref_and_status(self):
+        # The Workflow notification shows the first 8000 characters of a
+        # result, and the orchestrator needs these fields to apply it.
+        findings = [{**FINDING, "evidence": "e" * 3000}] * 4
+        result, _ = self.run_workflow(
+            {
+                "review r1": {**CHANGES, "findings": findings},
+                "revise r1": revised(1, gave_up=True, notes="why"),
+            }
+        )
+        self.assertEqual(result["status"], "unconverged")
+        self.assertEqual(list(result)[:3], ["action", "ref", "status"])
+        text = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
+        self.assertGreater(len(text), 8000)
+        head = json.dumps(
+            {k: result[k] for k in ("action", "ref", "status")},
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        self.assertTrue(text.startswith(head[:-1] + ","), text[:300])
 
     def test_a_resume_applies_the_answers_first(self):
         resume = {

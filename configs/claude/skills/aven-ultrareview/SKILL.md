@@ -182,12 +182,16 @@ Repeat until `ultrareview.py status` prints an `ended` line:
 2. Launch one Workflow per object:
    `Workflow({scriptPath: <script>, args: <object>})`. For `<script>`,
    pass the `script` field of the object. Do not set a model in the call.
-3. End the turn. Each Workflow completion wakes you with a result. When
-   the `ACTION` line of `next` says to run `asks` instead, follow the
-   Questions section.
-4. For each result, write the result verbatim, as JSON, to the
-   `result.json` file that its `action` field names. Then run
-   `ultrareview.py result <ref>`, and take the action that it prints.
+3. End the turn. Each Workflow completion wakes you with a notification.
+   When the `ACTION` line of `next` says to run `asks` instead, follow
+   the Questions section.
+4. For each completion notification of a task, run
+   `ultrareview.py result <ref> <output-file>` with the path that the
+   `<output-file>` tag of the notification names. Then take the action
+   that it prints. A notification with the status `failed` does not hold
+   a `<result>`, and you run the same command for it. The notification
+   shows only the start of a long result, so never copy a result out of
+   it. `result` reads the whole result from the output file.
 
 `result` maps the status of each result to a state of the task:
 
@@ -197,7 +201,7 @@ Repeat until `ultrareview.py status` prints an `ended` line:
 | `needs-user` | `waiting` | Nothing. It stores each question for the user. |
 | `close` | `waiting` | Nothing. It stores the proposal to close the task. |
 | `unconverged` | `waiting` with a question, and `noted` without one | A note with the open findings. It stores each question for the user. |
-| `error` | `pending`, and `noted` after a second error | A note after the second error |
+| `error`, or an output file without a result | `pending`, and `noted` after a second error | A note after the second error |
 
 Each status other than `approved` also removes the marker of the task.
 `result` takes each task one time per launch, and a second call changes

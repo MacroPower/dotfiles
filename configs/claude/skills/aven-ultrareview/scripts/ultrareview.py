@@ -29,15 +29,15 @@ the path in the script field of each input object to the Workflow tool
 as scriptPath. The tool refuses the script in the skill directory after
 Nix store optimisation hard-links it.
 
-The orchestrator writes the result of each Workflow to result.json in
-the directory of its task, and the result command applies it. Each
-decision that belongs to the user becomes an ask. The asks command
-prints the open asks as the questions of one AskUserQuestion call, and
-the answer command applies each answer. The defer command ends asks
-without an answer and writes each one into its task as a note. Each
-command that settles a task without a launch also writes into the task
-each answer that no launch applied. A fix that the review of another
-task handed to the task is such an answer. After the
+The result command reads the result of each Workflow from the output
+file that the completion notification of the Workflow names. It applies
+the result. Each decision that belongs to the user becomes an ask. The
+asks command prints the open asks as the questions of one
+AskUserQuestion call, and the answer command applies each answer. The
+defer command ends asks without an answer and writes each one into its
+task as a note. Each command that settles a task without a launch also
+writes into the task each answer that no launch applied. A fix that the
+review of another task handed to the task is such an answer. After the
 asks command prints a batch, the user is answering until no ask is open,
 and each action leads back to the asks command.
 
@@ -1008,7 +1008,8 @@ def action(st):
     if inflight and not answering(st):
         return (
             f"End the turn. {len(inflight)} Workflow"
-            f"{'s run' if len(inflight) > 1 else ' runs'}, and each result wakes you."
+            f"{'s run' if len(inflight) > 1 else ' runs'}, and the notification of"
+            " each Workflow wakes you."
         )
     if asks_of(st):
         return (
@@ -1340,18 +1341,30 @@ def cmd_args(a):
 
 
 def load_result(path, ref):
-    """Read and check the Workflow result that the orchestrator wrote."""
+    """Read and check the result in the output file of a Workflow.
+
+    Claude Code writes the output file when a Workflow completes, and the
+    file holds the result under the result key of a wrapper object. A
+    Workflow that fails or that someone stops leaves the file empty.
+    Return None when the file does not hold a result.
+    """
     if not path.is_file():
         die(
-            f"{path} does not exist. Write the result of the Workflow to that file"
-            " verbatim, and run the command again"
+            f"{path} does not exist. Pass the path that the <output-file> tag"
+            " of the Workflow notification names"
         )
+    text = path.read_text()
+    if not text.strip():
+        return None
     try:
-        res = json.loads(path.read_text())
+        wrapper = json.loads(text)
     except json.JSONDecodeError as e:
         die(f"{path} does not hold JSON: {e}")
-    if not isinstance(res, dict) or res.get("status") not in RESULTS:
-        die(f"{path} must hold an object whose status is one of {', '.join(RESULTS)}")
+    res = wrapper.get("result") if isinstance(wrapper, dict) else None
+    if not isinstance(res, dict):
+        return None
+    if res.get("status") not in RESULTS:
+        die(f"{path} must hold a result whose status is one of {', '.join(RESULTS)}")
     if str(res.get("ref", "")).lower() != ref.lower():
         die(f"{path} holds the result of {res.get('ref')}, not of {ref}")
     status = res["status"]
@@ -1426,8 +1439,19 @@ def cmd_result(a):
                 " An earlier result command already applied the result of its"
                 " last launch"
             )
-        path = Path(a.file) if a.file else d / "result.json"
+        path = Path(a.output_file)
         res = load_result(path, ref)
+        if res is None:
+            # The error counter bounds the relaunches of a Workflow that
+            # fails every time, so the launch counts as an error.
+            warn(
+                f"{path} does not hold a result, so the launch of {ref} counts"
+                " as an error"
+            )
+            res = {"ref": ref, "status": "error"}
+        # The output file lies in the directory of another session, so the
+        # run keeps a copy of the result of each launch.
+        (d / f"result-{t['launches']}.json").write_text(json.dumps(res, indent=1) + "\n")
         status = res["status"]
         summary = (res.get("summary") or "").strip()
         notes = (res.get("notes") or "").strip()
@@ -1581,8 +1605,6 @@ def cmd_result(a):
             else:
                 t["state"], outcome = "waiting", "waiting for the user"
         t["applied"] = []
-        if path == d / "result.json":
-            path.replace(d / f"result-{t['launches']}.json")
         drop_worktree(repo, worktree(run, ref))
         print(f"RESULT {ref} {outcome}")
         print_action(st)
@@ -1931,10 +1953,10 @@ def main():
     s = sub.add_parser("result", help="apply the Workflow result of one task")
     s.add_argument("ref")
     s.add_argument(
-        "--file",
-        metavar="PATH",
-        help="the file of the result. The default is result.json in the"
-        " directory of the task",
+        "output_file",
+        metavar="output-file",
+        help="the output file that the <output-file> tag of the Workflow"
+        " notification names",
     )
     s.set_defaults(fn=cmd_result)
 
