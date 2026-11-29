@@ -733,6 +733,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import statistics
 import subprocess
 import sys
@@ -1005,6 +1006,54 @@ def aven_note(repo, ref, text):
         die(f"{shlex.join(cmd)} failed in {repo}:\n{p.stdout}{p.stderr}")
 
 
+def mount_points(mountinfo="/proc/self/mountinfo"):
+    """The mount points in the mount namespace of this process.
+
+    Field 5 of each line of the mountinfo file names one mount point.
+    The kernel writes each space, tab, newline, and backslash in that
+    field as an octal escape such as \\040. The set holds each path with
+    its escapes decoded. The set is empty when open() fails on the file,
+    such as on Darwin, which does not have the file.
+    """
+    try:
+        with open(mountinfo, "rb") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return set()
+    points = set()
+    for line in lines:
+        fields = line.split(b" ")
+        if len(fields) > 4:
+            raw = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), fields[4])
+            points.add(os.fsdecode(raw))
+    return points
+
+
+def sandbox_stub(path, mounts):
+    """Whether a path is a mount point that the Linux sandbox of Claude Code made.
+
+    bubblewrap needs a path to mount on. For each missing path that a
+    sandboxed command must not write, the sandbox creates an empty file
+    and mounts /dev/null over it. The path then reads as /dev/null, a
+    character device with device number 1,3. When a sandbox starts while
+    another sandboxed command holds such a file, the new sandbox finds
+    the empty file and mounts it over itself. The path then reads as an
+    empty regular file whose real path is in the set of mount points
+    that mounts holds.
+    """
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if stat.S_ISCHR(st.st_mode):
+        return st.st_rdev == os.makedev(1, 3)
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_size == 0
+        and os.path.realpath(path) in mounts
+    )
+
+
 def uncommitted(cwd):
     """The uncommitted changes of a checkout, as git status --porcelain prints them.
 
@@ -1012,8 +1061,49 @@ def uncommitted(cwd):
     status columns of its file. Git prints a space in the first column
     for a change that is not staged, so the text keeps the leading space
     of its first line.
+
+    The text leaves out each untracked path that is a mount point of the
+    Linux sandbox of Claude Code, as sandbox_stub() says. git lists such
+    a path as untracked, and git clean fails on it. The text also leaves
+    out an untracked directory that holds only such paths and ignored
+    files. An untracked directory that holds another file keeps the one
+    line that git status prints for it.
+
+    git quotes a path that holds a double quote, a backslash, a control
+    character, or a byte outside ASCII. The sandbox mounts only on plain
+    ASCII names, so each line of a quoted path stays in the text.
     """
-    return sh("git", "status", "--porcelain", cwd=cwd).stdout.rstrip("\n")
+    text = sh("git", "status", "--porcelain", cwd=cwd).stdout.rstrip("\n")
+    lines = text.splitlines()
+    if not any(line.startswith("?? ") for line in lines):
+        return text
+    # git folds an untracked directory into one line, so the default
+    # listing does not show whether a stub is all that the directory
+    # holds. The listing of every untracked file does.
+    mounts = mount_points()
+    listed = sh(
+        "git", "status", "--porcelain", "--untracked-files=all", cwd=cwd
+    ).stdout.splitlines()
+    real = [
+        line[3:]
+        for line in listed
+        if line.startswith("?? ")
+        and not sandbox_stub(os.path.join(cwd, line[3:]), mounts)
+    ]
+
+    def kept(line):
+        if not line.startswith("?? "):
+            return True
+        p = line[3:]
+        if p.startswith('"') or p in real:
+            return True
+        # git quotes a whole path. So a quoted file below the unquoted
+        # directory p starts with a double quote and then p.
+        return p.endswith("/") and any(
+            r.startswith(p) or r.startswith(f'"{p}') for r in real
+        )
+
+    return "\n".join(line for line in lines if kept(line))
 
 
 def main_checkout():
@@ -5330,8 +5420,10 @@ def cmd_land(a):
             git clean also fails on a directory that it cannot remove,
             such as an empty directory that the sandbox of a Claude Code
             session protects in the main checkout. git status does not
-            list an empty directory. So a failed git clean ends the command only
-            when git status still lists a change.
+            list an empty directory. git clean also fails on each mount
+            point of the Linux sandbox, which uncommitted() leaves out.
+            So a failed git clean ends the command only when
+            uncommitted() still lists a change.
             """
             sh("git", "update-ref", "-d", landing_ref, cwd=repo, check=False)
             reset = ("git", "reset", "-q", "--hard", head)

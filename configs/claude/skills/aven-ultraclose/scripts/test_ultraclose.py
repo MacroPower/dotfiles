@@ -972,6 +972,204 @@ class FailedCommandTest(unittest.TestCase):
             self.assertTrue(Path(parent, "d").is_dir())
 
 
+# The script that a test runs in a mount namespace of its own. It mounts
+# over paths of the repository in its working directory the way that the
+# Linux sandbox of Claude Code does. /dev/null covers .bashrc and
+# .claude/hooks, and the empty .mcp.json covers itself, read-only. The
+# arguments of the script form a command that prints the result of
+# uncommitted(). The script runs that command, runs git clean, prints
+# the exit status of git clean, and runs the command again. Last, it adds
+# a real untracked file and runs the command a third time.
+SANDBOX_MOUNTS = """\
+mount --bind /dev/null .bashrc
+mount --bind /dev/null .claude/hooks
+mount --bind .mcp.json .mcp.json
+mount -o remount,bind,ro .mcp.json
+"$@"
+git clean -qfd 2>/dev/null && echo clean=0 || echo "clean=$?"
+"$@"
+echo note >notes.txt
+"$@"
+"""
+# The Python program that prints the result of uncommitted() for the
+# working directory. The path of ultraclose.py follows the program.
+PRINT_UNCOMMITTED = """\
+import importlib.util, json, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("ultraclose_script", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(json.dumps(module.uncommitted(".")))
+"""
+
+
+class SandboxStubTest(unittest.TestCase):
+    """uncommitted() leaves out the mount points of the Linux sandbox.
+
+    The sandbox of Claude Code on Linux mounts /dev/null over each
+    missing path that a sandboxed command must not write. A sandbox that
+    starts while another sandboxed command holds such a path mounts the
+    empty file over itself instead. git lists both as untracked files,
+    and a clean checkout must not count them as changes.
+    """
+
+    def repo(self, tmp):
+        repo = Path(os.path.realpath(tmp), "r")
+        env = clean_env()
+        git("init", "-q", str(repo), cwd=tmp, env=env)
+        return repo, env
+
+    def test_uncommitted_drops_stub_lines(self):
+        script = load_script()
+        real_stub = script.sandbox_stub
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.repo(tmp)
+            Path(repo, "a.txt").write_text("a\n")
+            git("add", "a.txt", cwd=repo, env=env)
+            git(*IDENTITY, "commit", "-qm", "a", cwd=repo, env=env)
+            Path(repo, "a.txt").write_text("b\n")
+            Path(repo, ".git/info/exclude").write_text("settings.local.json\n")
+            files = {
+                # The fake check below reads each path named hooks or
+                # .bashrc as /dev/null.
+                ".bashrc": "",
+                ".claude/hooks": "",
+                ".claude/settings.local.json": "{}",
+                # The mount set holds .mcp.json but not empty.txt.
+                ".mcp.json": "",
+                "empty.txt": "",
+                "notes.txt": "note",
+                "build/a": "a",
+                "build/b": "b",
+                "build/c": "c",
+                "tools/hooks": "",
+                "tools/real.txt": "real",
+                "t\N{LATIN SMALL LETTER E WITH DIAERESIS}st/x": "x",
+                "data/\N{LATIN SMALL LETTER N WITH TILDE}": "n",
+            }
+            for name, text in files.items():
+                Path(repo, name).parent.mkdir(parents=True, exist_ok=True)
+                Path(repo, name).write_text(text)
+            mounts = {str(repo / ".mcp.json")}
+
+            def fake_stub(path, given):
+                self.assertEqual(given, mounts)
+                if Path(path).name in (".bashrc", "hooks"):
+                    return True
+                return real_stub(path, given)
+
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(script, "mount_points", return_value=mounts),
+                mock.patch.object(script, "sandbox_stub", side_effect=fake_stub),
+            ):
+                default = git("status", "--porcelain", cwd=repo, env=env)
+                self.assertIn("?? .claude/", default.splitlines())
+                self.assertEqual(
+                    script.uncommitted(repo),
+                    "\n".join(
+                        [
+                            " M a.txt",
+                            "?? build/",
+                            "?? data/",
+                            "?? empty.txt",
+                            "?? notes.txt",
+                            "?? tools/",
+                            '?? "t\\303\\253st/"',
+                        ]
+                    ),
+                )
+                for name in ("a.txt", "notes.txt", "empty.txt"):
+                    Path(repo, name).unlink()
+                for name in (
+                    "build",
+                    "data",
+                    "tools",
+                    "t\N{LATIN SMALL LETTER E WITH DIAERESIS}st",
+                ):
+                    shutil.rmtree(repo / name)
+                git("checkout", "-q", "a.txt", cwd=repo, env=env)
+                self.assertEqual(script.uncommitted(repo), "")
+
+    def test_mount_points_decode_octal_escapes(self):
+        script = load_script()
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(os.path.realpath(tmp), "a b")
+            stub.touch()
+            escaped = str(stub).replace(" ", "\\040")
+            mountinfo = Path(tmp, "mountinfo")
+            mountinfo.write_text(
+                "1 0 254:2 / / rw - ext4 /dev/vda2 rw\n"
+                f"2907 2825 254:2 {escaped} {escaped} ro - ext4 /dev/vda2 rw\n"
+            )
+            mounts = script.mount_points(mountinfo)
+            self.assertEqual(mounts, {"/", str(stub)})
+            self.assertTrue(script.sandbox_stub(stub, mounts))
+            self.assertEqual(script.mount_points(Path(tmp, "missing")), set())
+
+    def test_sandbox_stub_needs_null_device_or_empty_mount_point(self):
+        script = load_script()
+        null = os.stat(os.devnull)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(os.path.realpath(tmp))
+            empty, full = tmp / "empty", tmp / "full"
+            empty.touch()
+            full.write_text("x")
+            link = tmp / "link"
+            link.symlink_to(os.devnull)
+            mounts = {str(full)}
+            # name: (the path, the mount set, whether it is a stub)
+            cases = {
+                "an empty file in the mount set": (empty, {str(empty)}, True),
+                "an empty file outside the mount set": (empty, mounts, False),
+                "a file with content in the mount set": (full, mounts, False),
+                "a symbolic link to the null device": (link, mounts, False),
+                "a missing path": (tmp / "missing", mounts, False),
+            }
+            if null.st_rdev == os.makedev(1, 3):
+                cases["the null device"] = (Path(os.devnull), set(), True)
+            for name, (path, given, stub) in cases.items():
+                with self.subTest(name):
+                    self.assertEqual(script.sandbox_stub(path, given), stub)
+
+    def test_uncommitted_ignores_real_mounts(self):
+        # The test needs a mount namespace that an unprivileged user can
+        # make, as on Linux.
+        probe = (
+            subprocess.run(["unshare", "-rm", "true"], capture_output=True, check=False)
+            if shutil.which("unshare")
+            else None
+        )
+        if not probe or probe.returncode:
+            self.skipTest("unshare -rm does not work on this host")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.repo(tmp)
+            empty_commit(repo, env, "init")
+            Path(repo, ".git/info/exclude").write_text("settings.local.json\n")
+            Path(repo, ".claude").mkdir()
+            Path(repo, ".claude/settings.local.json").write_text("{}")
+            for name in (".bashrc", ".claude/hooks", ".mcp.json"):
+                Path(repo, name).touch()
+            program = Path(tmp, "print.py")
+            program.write_text(PRINT_UNCOMMITTED)
+            p = subprocess.run(
+                ["unshare", "-rm", "sh", "-ec", SANDBOX_MOUNTS, "sh"]
+                + [sys.executable, str(program), str(SCRIPT)],
+                cwd=repo,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            # git clean fails on each mount point, and uncommitted()
+            # still counts the checkout as clean.
+            first, clean, after, noted = p.stdout.splitlines()
+            self.assertEqual(
+                [json.loads(first), clean, json.loads(after), json.loads(noted)],
+                ["", "clean=1", "", "?? notes.txt"],
+            )
+
+
 class InitTest(unittest.TestCase):
     def test_records_run_outside_git_config(self):
         # A sandboxed command cannot write the git config of the
