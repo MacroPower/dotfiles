@@ -13274,6 +13274,27 @@ class WorkflowRegressionTest(WorkflowCase):
                     self.assertIn(sentence, field)
 
 
+class WorkflowHistoryTest(WorkflowCase):
+    """What a fixer records in history.md."""
+
+    def test_fixers_learn_how_to_start_each_entry(self):
+        _, calls = self.run_workflow(
+            {
+                "impl": IMPLEMENTED,
+                "review r1": CHANGES,
+                "fix r1": fixed(1),
+                "review r2": APPROVE,
+            }
+        )
+        prompt = calls["fix r1"]["prompt"]
+        # `ultraclose.py args` counts these headings to find the next round.
+        self.assertIn("Head it `## Round 1`.", prompt)
+        # Each entry keeps the severity, so the file shows how severity
+        # changed from round to round.
+        self.assertIn("its severity in brackets", prompt)
+        self.assertIn("such as `1. [minor] a.py:1`", prompt)
+
+
 class WorkflowReviewScopeTest(WorkflowCase):
     """How much of the change each reviewer reviews.
 

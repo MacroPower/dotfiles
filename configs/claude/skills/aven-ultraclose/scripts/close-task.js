@@ -408,7 +408,7 @@ Steps:
    Keep this pass minimal. Apply only the exact fix of each finding. Do not refactor, and do not widen the change.` : ''}
 3. Make the full check pass in the worktree.
 4. ${SEVERAL ? 'Update the message of each repository so that it describes the whole diff of that repository against its base branch.' : `Update ${MSG} so that it describes the whole diff against ${base}.`}
-5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Round ${round}\`. List each finding with its location and problem, followed by your answer: fixed or rebutted, and the detail.
+5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Round ${round}\`. List each finding by its number, its severity in brackets, and its location, as the list of findings above starts it, such as \`1. [minor] a.py:1\`. Follow it with the problem and your answer: fixed or rebutted, and the detail.
 6. Write summary and notes that describe the whole change as you leave it, not this round alone. Start from the summary and the notes so far, and check each of their statements against the worktree and the findings. Keep each statement that still holds. Correct each statement that a finding or a fix made false, and remove each caveat that a fix resolved. Add each caveat that this round found. When the summary so far is "none", write it from the diff. ${storeStep}
 7. Commit the work in progress.
 8. Return one response per finding.
