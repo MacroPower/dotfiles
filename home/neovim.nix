@@ -255,7 +255,50 @@ in
           })
           pcall(require("telescope").load_extension, "yank_history")
 
+          -- The y mapping of yanky saves the cursor, and the next
+          -- TextYankPost puts the cursor back there. A cancelled yank does
+          -- not fire TextYankPost, and Neovim does not fire TextYankPost
+          -- for a yank to the black hole register. In both cases the saved
+          -- cursor outlives the yank, and the next delete moves the cursor
+          -- there before it removes the text. So drop the saved cursor when
+          -- Neovim waits for the next command. SafeState does not fire
+          -- while an operator is pending or a mapping runs, so a textobject
+          -- of mini.ai or of treesitter, which leaves Operator-pending mode
+          -- for Visual mode, keeps the saved cursor for its yank. A search
+          -- motion waits for input in Command-line mode before the yank
+          -- runs, so the callback skips a SafeState in that mode.
+          local preserve = require("yanky.preserve_cursor")
+          vim.api.nvim_create_autocmd("SafeState", {
+            group = vim.api.nvim_create_augroup("YankyDropSavedCursor", { clear = true }),
+            callback = function()
+              if vim.fn.mode() ~= "c" then
+                preserve.state = {}
+              end
+            end,
+          })
+          -- A macro or a :normal command runs its keys without a wait for
+          -- input, so SafeState does not fire between the yank and the
+          -- delete. The y mapping always starts the y operator, so the
+          -- TextYankPost of any other operator drops the saved cursor
+          -- before yanky restores it. The default Y in Normal mode also
+          -- starts the y operator, but without yanky, so the Normal-mode
+          -- Y mapping goes through yanky to save the cursor afresh.
+          -- Visual-mode Y and :yank also yank without yanky and keep the
+          -- saved cursor. So in a macro or a :normal command, a
+          -- Visual-mode Y or a :yank after a cancelled yank or a yank to
+          -- the black hole register still moves the cursor to where that
+          -- earlier yank started.
+          local yanky = require("yanky")
+          local on_yank = yanky.on_yank
+          yanky.on_yank = function(...)
+            if vim.v.event.operator ~= "y" then
+              preserve.state = {}
+            end
+            return on_yank(...)
+          end
+
           vim.keymap.set({ "n", "x" }, "y", "<Plug>(YankyYank)",      { desc = "yank" })
+          vim.keymap.set("n", "Y", "<Plug>(YankyYank)$", { remap = true, desc = "yank to end of line" })
           vim.keymap.set({ "n", "x" }, "p", "<Plug>(YankyPutAfter)",  { desc = "put after" })
           vim.keymap.set({ "n", "x" }, "P", "<Plug>(YankyPutBefore)", { desc = "put before" })
           -- ]p / [p are yanky's documented defaults; avoids clobbering <c-p>/<c-n>

@@ -1,14 +1,27 @@
 # This function builds a check of the Neovim config of a home-manager
-# configuration. The check fails when a run of nvim with no UI attached
-# loads the kitty backend of image.nvim or loads diagram.nvim, or prints
-# to stdout or stderr. It also fails when the TUI does not load both, or
-# when init.lua stops before the last plugin block. It also fails when
-# Alt with h, j, k, or l does not move the current line in Normal mode or
-# the selection in Visual mode. A move by one of these keys that changes
-# register "1 fails the check too. It also fails when a move that raises
-# an error leaves eventignore changed or hides the error. It also fails
-# when, after the moves, a yank to register z leaves the cursor on another
-# line or makes a later delete jump there.
+# configuration. The check fails in each of these cases:
+#
+# - A run of nvim with no UI attached loads the kitty backend of image.nvim
+#   or loads diagram.nvim, or prints to stdout or stderr.
+# - The TUI does not load both the kitty backend and diagram.nvim, or
+#   init.lua stops before the last plugin block.
+# - Alt with h, j, k, or l does not move the current line in Normal mode or
+#   the selection in Visual mode, or a move by one of these keys changes
+#   register "1.
+# - A move that raises an error leaves eventignore changed or hides the
+#   error.
+# - After the moves, a yank to register z leaves the cursor on another line
+#   or makes a later delete jump there.
+# - A delete, x, or Normal-mode Y moves the cursor to where an earlier yank
+#   started. The earlier yank is a cancelled yank, a yank that :normal
+#   leaves incomplete, or a yank to the black hole register. The check
+#   types the keys one group at a time. It also runs the yank and the
+#   delete in a single :normal command, and in the recording and the
+#   replay of a macro. It does not test Visual-mode Y or :yank, which
+#   still move the cursor there in a macro or a :normal command.
+# - A yank with a motion by line, a search motion, or a textobject of
+#   mini.ai or of treesitter moves the cursor away from where the yank
+#   started.
 #
 # The check runs the nvim of the configuration with its init.lua and its
 # plugins. nvim exits 0 when init.lua fails, so no run relies on the exit
@@ -17,7 +30,9 @@
 # the output. The run that covers the Alt keys reads the buffer after
 # each key and register "1 after the last one. It also reads the result
 # of a move that raises an error, and the cursor line and the buffer
-# around the yank to z.
+# around the yank to z. The run that covers the other yanks types its
+# keys the way a person does and reads the buffer, the cursor, and
+# register "0 after each case.
 #
 # The check needs script of util-linux to give nvim a terminal, so it
 # builds only on Linux.
@@ -141,6 +156,102 @@ pkgs.runCommand "neovim-headless-check"
     failed=true eventignore=
     line=2
     ab,cd
+    EOF
+
+    # yank.lua types the keys of each case into a fresh buffer and writes
+    # one line to "yanked" with the buffer, the cursor, and register "0
+    # after it. The y mapping of yanky saves the cursor, and the next
+    # TextYankPost puts the cursor back there. home/neovim.nix drops the
+    # saved cursor on SafeState, which fires only when Neovim waits for
+    # typed input. So yank.lua sends each group of keys with nvim_input
+    # and waits on a timer before the next group, the way a person types.
+    # home/neovim.nix also drops the saved cursor on the TextYankPost of
+    # an operator other than y. It maps Normal-mode Y through yanky, so
+    # each such Y saves the cursor afresh. No case types Y in Visual mode
+    # or runs :yank.
+    #
+    # The first eleven cases leave the saved cursor behind with a
+    # cancelled yank, a yank by :normal, or a yank to the black hole
+    # register. The delete or the Y after it must act on the cursor line
+    # and leave the cursor there. Four of these cases send the yank and
+    # the delete or the Y in one group, so SafeState does not fire
+    # between them. Two of the four run a :normal command. The other two
+    # replay the macro that the case before each records in register q or
+    # register w. The remaining cases yank with a motion and must leave
+    # the cursor where it was before the yank. They cover a motion by
+    # line, a search motion, which waits for input in Command-line mode,
+    # and textobjects of mini.ai and of treesitter, which go through
+    # Visual mode.
+    cat >yank.lua <<'EOF'
+    local five = { "1", "2", "3", "4", "5" }
+    local cases = {
+      { keys = { "gg", "y", "<Esc>", "G", "dd" } },
+      { keys = { "gg", ":normal y<CR>", "G", "dd" } },
+      { keys = { "gg", '"_yy', "G", "x" } },
+      { keys = { "gg", 'V"_y', "G", "dd" } },
+      { keys = { "gg", "y", "<Esc>", "G", "Y" } },
+      { keys = { ':normal gg"_yyGx<CR>' } },
+      { keys = { "qq", "gg", "y", "<Esc>", "G", "dd", "q" } },
+      { keys = { "@q" } },
+      { keys = { ':normal gg"_yyGY<CR>' } },
+      { keys = { "qw", "gg", "y", "<Esc>", "G", "Y", "q" } },
+      { keys = { "@w" } },
+      { keys = { "G", "y", "k" } },
+      { keys = { "G", "y", "?", "3", "<CR>" } },
+      { lines = { "foo(bar,", "  baz) x" }, keys = { "G$hh", "y", "i", "(" } },
+      {
+        lines = { "local function f()", "  return 1", "end" },
+        ft = "lua",
+        keys = { "G$", "y", "af" },
+      },
+    }
+    local seen, steps = {}, {}
+    for _, case in ipairs(cases) do
+      table.insert(steps, function()
+        vim.cmd("enew!")
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, case.lines or five)
+        if case.ft then vim.bo.filetype = case.ft end
+        vim.fn.setreg("0", "")
+      end)
+      for _, keys in ipairs(case.keys) do
+        table.insert(steps, function() vim.api.nvim_input(keys) end)
+      end
+      table.insert(steps, function()
+        local pos = vim.api.nvim_win_get_cursor(0)
+        local yanked = vim.fn.getreg("0"):gsub("\n", "|")
+        table.insert(seen, table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), ",")
+          .. " cursor=" .. pos[1] .. ":" .. pos[2] .. " yanked=" .. yanked)
+      end)
+    end
+    table.insert(steps, function()
+      vim.fn.writefile(seen, "yanked")
+      vim.cmd("qa!")
+    end)
+    local step = 0
+    local function run()
+      step = step + 1
+      steps[step]()
+      if step < #steps then vim.defer_fn(run, 30) end
+    end
+    vim.schedule(run)
+    EOF
+    timeout 60 nvim -i NONE -u $initLua --headless -c 'luafile yank.lua' </dev/null
+    diff -u --label want --label got - yanked <<'EOF'
+    1,2,3,4 cursor=4:0 yanked=
+    1,2,3,4 cursor=4:0 yanked=
+    1,2,3,4, cursor=5:0 yanked=
+    1,2,3,4 cursor=4:0 yanked=
+    1,2,3,4,5 cursor=5:0 yanked=5
+    1,2,3,4, cursor=5:0 yanked=
+    1,2,3,4 cursor=4:0 yanked=
+    1,2,3,4 cursor=4:0 yanked=
+    1,2,3,4,5 cursor=5:0 yanked=5
+    1,2,3,4,5 cursor=5:0 yanked=5
+    1,2,3,4,5 cursor=5:0 yanked=5
+    1,2,3,4,5 cursor=5:0 yanked=4|5|
+    1,2,3,4,5 cursor=5:0 yanked=3|4|
+    foo(bar,,  baz) x cursor=2:5 yanked=bar,|  baz
+    local function f(),  return 1,end cursor=3:2 yanked=local function f()|  return 1|end
     EOF
 
     touch "$out"
