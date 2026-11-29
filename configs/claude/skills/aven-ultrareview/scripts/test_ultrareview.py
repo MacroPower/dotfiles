@@ -128,6 +128,14 @@ elif cmd == "show":
         "metadata": t["metadata"],
         "notes": [{"body": n} for n in t["notes"]],
         "related": t["related"],
+        "dependencies": {
+            "depends_on": [{"ref": r} for r in t.get("depends_on", [])],
+            "blocks": [
+                {"ref": r}
+                for r, o in db["tasks"].items()
+                if ref in o.get("depends_on", [])
+            ],
+        },
     }))
 elif cmd == "context":
     ref = find(argv[1])
@@ -547,6 +555,89 @@ class QueueTest(Case):
         self.assertEqual(self.states()["APP-0001"], "closed")
         self.assertEqual(self.asks(), [])
         self.assertIn("ended:", self.cmd("status"))
+
+
+class DependencyTest(Case):
+    """The stub records each dependency in the depends_on list of a task."""
+
+    def refs(self, objects):
+        return [o["task"]["ref"] for o in objects]
+
+    def test_a_dependent_task_starts_after_its_dependency_settles(self):
+        self.task("APP-0001", priority="low")
+        self.task("APP-0002", priority="urgent", depends_on=["APP-0001"])
+        self.task("APP-0003")
+        self.init("--limit", "5")
+        # APP-0002 comes first by priority, and it waits for APP-0001.
+        self.assertEqual(self.refs(self.launch()), ["APP-0001", "APP-0003"])
+        self.assertEqual(self.states()["APP-0002"], "pending")
+        self.assertIn(
+            'pending APP-0002 "title of APP-0002" (waits for APP-0001)',
+            self.cmd("status"),
+        )
+        objects, action = self.objects(self.cmd("next"))
+        self.assertEqual(objects, [])
+        self.assertIn("End the turn. 2 Workflows run", action)
+        self.result("APP-0003", "approved")
+        self.assertIn("End the turn. 1 Workflow runs", self.cmd("status"))
+        self.assertIn("ultrareview.py next", self.result("APP-0001", "approved"))
+        self.assertEqual(self.refs(self.launch()), ["APP-0002"])
+
+    def test_a_held_task_leaves_its_slot_to_a_task_of_lower_priority(self):
+        self.task("APP-0001", priority="low")
+        self.task("APP-0002", priority="urgent", depends_on=["APP-0001"])
+        self.init("--limit", "1")
+        # APP-0002 comes first by priority, so the one slot goes to
+        # APP-0001 only when next skips the held task before it counts.
+        self.assertEqual(self.refs(self.launch()), ["APP-0001"])
+        self.assertIn("End the turn. 1 Workflow runs", self.cmd("status"))
+
+    def test_a_dependency_that_waits_for_the_user_holds_back_its_dependent(self):
+        self.task("APP-0001")
+        self.task("APP-0002", depends_on=["APP-0001"])
+        self.init()
+        self.assertEqual(self.refs(self.launch()), ["APP-0001"])
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        objects, action = self.objects(self.cmd("next"))
+        self.assertEqual(objects, [])
+        self.assertTrue(action.startswith("ask:"), action)
+        self.cmd("asks")
+        self.assertIn("ultrareview.py next", self.cmd("answer", "A1", "Retry"))
+        # The answer sends APP-0001 back to pending, and it starts first.
+        self.assertEqual(self.refs(self.launch()), ["APP-0001"])
+        self.result("APP-0001", "approved")
+        self.assertEqual(self.refs(self.launch()), ["APP-0002"])
+
+    def test_a_task_waits_while_a_task_that_depends_on_it_is_inflight(self):
+        self.task("APP-0001")
+        self.task("APP-0002")
+        self.init("--manual")
+        self.cmd("add", "APP-0002")
+        self.assertEqual(self.refs(self.launch()), ["APP-0002"])
+        # A reviser of APP-0002 links it to APP-0001.
+        self.change("APP-0002", depends_on=["APP-0001"])
+        self.cmd("add", "APP-0001")
+        objects, action = self.objects(self.cmd("next"))
+        self.assertEqual(objects, [])
+        self.assertIn("End the turn", action)
+        self.result("APP-0002", "approved")
+        self.assertEqual(self.refs(self.launch()), ["APP-0001"])
+
+    def test_a_dependency_outside_the_run_does_not_hold_a_task_back(self):
+        self.task("APP-0001", status="active")
+        self.task("APP-0002", depends_on=["APP-0001"])
+        self.init()
+        self.assertEqual(self.refs(self.launch()), ["APP-0002"])
+
+    def test_a_settled_dependency_does_not_hold_a_task_back(self):
+        self.task("APP-0001")
+        self.task("APP-0002", depends_on=["APP-0001"])
+        self.init("--manual")
+        self.cmd("add", "APP-0001")
+        self.launch()
+        self.result("APP-0001", "approved")
+        self.cmd("add", "APP-0002")
+        self.assertEqual(self.refs(self.launch()), ["APP-0002"])
 
 
 class AddTest(Case):

@@ -173,8 +173,12 @@ of them reaches the user as a question, as the Questions section says.
 
 Repeat until `ultrareview.py status` prints an `ended` line:
 
-1. Run `ultrareview.py next`. It starts one task per free slot, and it
-   prints a JSON list with one input object per started task.
+1. Run `ultrareview.py next`. It starts at most one task per free slot,
+   and it prints a JSON list with one input object per started task. The
+   reviewers of a task read each task that it links with `aven dep`. So
+   `next` holds a task back while a task that depends on it is inflight.
+   It also holds a task back until each task of the run that it depends
+   on settles. `status` names the task that each held task waits for.
 2. Launch one Workflow per object:
    `Workflow({scriptPath: <script>, args: <object>})`. For `<script>`,
    pass the `script` field of the object. Do not set a model in the call.

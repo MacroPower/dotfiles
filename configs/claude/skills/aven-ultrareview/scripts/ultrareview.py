@@ -370,6 +370,62 @@ def order(st, refs):
     return sorted(refs, key=lambda r: (PRIORITY.get(st["tasks"][r]["priority"], 4), r))
 
 
+def links(repo, ref):
+    """The dependencies of a task, as `aven show` names them.
+
+    Return the refs of the tasks that the task depends on and the refs
+    of the tasks that depend on it. Both lists are empty when aven does
+    not know the ref.
+    """
+    deps = (shown(repo, ref) or {}).get("dependencies") or {}
+    return (
+        [d["ref"] for d in deps.get("depends_on") or ()],
+        [d["ref"] for d in deps.get("blocks") or ()],
+    )
+
+
+def blocker(st, ref):
+    """The task of the run that keeps a pending task from starting.
+
+    The reviewers of a task read each task that it links with a
+    dependency. So a task waits while a task that depends on it is
+    inflight, and while a task that it depends on is unsettled. A task
+    that it depends on settles first, so its reviewers read the settled
+    text. The result is None when the task can start.
+
+    aven refuses a cycle of dependencies. So each chain of waits ends at
+    a task that can start, at an inflight task, or at a waiting task.
+    """
+    unsettled = {
+        r.lower(): r
+        for r, t in st["tasks"].items()
+        if r != ref and t["state"] in ("pending", "inflight", "waiting")
+    }
+    if not unsettled:
+        return None
+    after, before = links(st["config"]["repo"], ref)
+    for dep in after:
+        if found := unsettled.get(dep.lower()):
+            return found
+    for dep in before:
+        found = unsettled.get(dep.lower())
+        if found and st["tasks"][found]["state"] == "inflight":
+            return found
+    return None
+
+
+def startable(st):
+    """Yield each pending task that can start, highest priority first.
+
+    The generator checks each task against the state at the moment that
+    it reaches the task. So a caller that starts each task that it takes
+    keeps a later task from starting beside a linked task.
+    """
+    for ref in order(st, in_state(st, "pending")):
+        if st["tasks"][ref]["state"] == "pending" and blocker(st, ref) is None:
+            yield ref
+
+
 # Queue
 
 
@@ -916,7 +972,7 @@ def action(st):
     cfg = st["config"]
     inflight = in_state(st, "inflight")
     free = cfg["limit"] - len(inflight)
-    if free > 0 and (in_state(st, "pending") or unheld(st)):
+    if free > 0 and (next(startable(st), None) or unheld(st)):
         return (
             "Run `ultrareview.py next`, and launch one Workflow per object that"
             f" it prints.{ask_again(st)}"
@@ -1113,7 +1169,9 @@ def print_status(run, st):
         for ref in order(st, in_state(st, state)):
             t = st["tasks"][ref]
             ran = f" {span(now - t['startedAt'])}" if state == "inflight" else ""
-            print(f"{state} {ref}{ran} {json.dumps(t['title'])}")
+            after = blocker(st, ref) if state == "pending" else None
+            wait = f" (waits for {after})" if after else ""
+            print(f"{state} {ref}{ran} {json.dumps(t['title'])}{wait}")
     for ask in asks_of(st, states=("open", "accepted")):
         d = ask["data"]
         if ask["kind"] == "issue":
@@ -1220,8 +1278,11 @@ def cmd_next(a):
             st["tasks"][row["ref"]] = new_task(row["title"], row["priority"])
         free = cfg["limit"] - len(in_state(st, "inflight"))
         launched = []
-        for ref in order(st, in_state(st, "pending"))[: max(free, 0)]:
-            launched.append(start(st, run, ref))
+        if free > 0:
+            for ref in startable(st):
+                launched.append(start(st, run, ref))
+                if len(launched) == free:
+                    break
         print(json.dumps(launched, indent=1))
         if launched:
             then = ask_again(st) or " Then end the turn."
@@ -1820,7 +1881,7 @@ def main():
     )
     s.set_defaults(fn=cmd_add)
 
-    s = sub.add_parser("next", help="start one task per free slot")
+    s = sub.add_parser("next", help="start at most one task per free slot")
     s.set_defaults(fn=cmd_next)
 
     s = sub.add_parser("args", help="print the Workflow input of one relaunch")
