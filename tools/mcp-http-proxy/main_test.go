@@ -394,3 +394,71 @@ func TestRunRequiresURL(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--url")
 }
+
+// TestForwardDropsSessionMeta verifies that a forwarded tools/call does not
+// carry the local client's session keys in _meta to the upstream, and keeps
+// the other keys that the local client set.
+func TestForwardDropsSessionMeta(t *testing.T) {
+	t.Parallel()
+
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
+	upstream.AddTool(&mcp.Tool{
+		Name:        "noop",
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil)
+
+	var callMeta atomic.Value // map[string]any
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var msg struct {
+				Method string `json:"method"`
+				Params struct {
+					Meta map[string]any `json:"_meta"`
+				} `json:"params"`
+			}
+			if json.Unmarshal(body, &msg) == nil && msg.Method == "tools/call" {
+				callMeta.Store(msg.Params.Meta)
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+
+	localCli, localSrv := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = run(ctx, []string{"--url", ts.URL}, localSrv)
+	}()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "local-meta-client", Version: "v0.0.1"}, nil)
+	cs, err := client.Connect(ctx, localCli, nil)
+	require.NoError(t, err)
+
+	_, err = cs.CallTool(ctx, &mcp.CallToolParams{
+		Meta:      mcp.Meta{"example.com/custom": "kept"},
+		Name:      "noop",
+		Arguments: map[string]any{},
+	})
+	require.NoError(t, err)
+
+	meta, ok := callMeta.Load().(map[string]any)
+	require.True(t, ok, "upstream did not see a tools/call with _meta")
+	assert.Equal(t, "kept", meta["example.com/custom"])
+	raw, err := json.Marshal(meta)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "local-meta-client", "upstream _meta must not carry the local client's info")
+
+	_ = cs.Close()
+	cancel()
+	wg.Wait()
+}

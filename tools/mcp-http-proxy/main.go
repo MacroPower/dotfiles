@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -36,7 +38,13 @@ func (m *multiFlag) Set(v string) error {
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, os.Args[1:], &mcp.StdioTransport{}); err != nil {
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "login" {
+		err = login(ctx, os.Args[2:], loginOptions{stderr: os.Stderr})
+	} else {
+		err = run(ctx, os.Args[1:], &mcp.StdioTransport{})
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
@@ -54,6 +62,8 @@ func run(ctx context.Context, args []string, localTransport mcp.Transport) error
 	fs.Var(&headers, "header", "HTTP header K=V (repeatable; values are expanded with os.ExpandEnv)")
 	fs.Var(&allowTools, "allow-tool", "upstream tool name to forward (repeatable; if any are set, only matching tools pass tools/list)")
 	fs.Var(&denyTools, "deny-tool", "upstream tool name to drop from tools/list (repeatable; takes precedence over --allow-tool)")
+	var of oauthFlags
+	of.register(fs)
 
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parsing flags: %w", err)
@@ -68,6 +78,24 @@ func run(ctx context.Context, args []string, localTransport mcp.Transport) error
 		return fmt.Errorf("parsing headers: %w", err)
 	}
 
+	oc, oauthOn, err := of.resolve(fs)
+	if err != nil {
+		return err
+	}
+	var oauthHandler auth.OAuthHandler
+	if oauthOn {
+		// headerTransport writes its headers after the SDK sets the bearer
+		// token, so an Authorization header replaces the OAuth token.
+		if _, ok := parsedHeaders["Authorization"]; ok {
+			return errAuthHeader
+		}
+		h, err := newServeHandler(oc)
+		if err != nil {
+			return err
+		}
+		oauthHandler = h
+	}
+
 	logger, closeLog, err := openLogger(*logFile)
 	if err != nil {
 		return err
@@ -79,8 +107,9 @@ func run(ctx context.Context, args []string, localTransport mcp.Transport) error
 	}
 
 	upstreamTransport := &mcp.StreamableClientTransport{
-		Endpoint:   *url,
-		HTTPClient: httpClient,
+		Endpoint:     *url,
+		HTTPClient:   httpClient,
+		OAuthHandler: oauthHandler,
 	}
 
 	client := mcp.NewClient(
@@ -151,18 +180,18 @@ func newProxyServer(cs *mcp.ClientSession, init *mcp.InitializeResult, logger *s
 	if opts.Capabilities != nil && opts.Capabilities.Completions != nil {
 		opts.CompletionHandler = func(ctx context.Context, req *mcp.CompleteRequest) (res *mcp.CompleteResult, err error) {
 			defer logForward(logger, "completion/complete", time.Now(), &err)
-			return cs.Complete(ctx, req.Params)
+			return cs.Complete(ctx, withoutSessionMeta(req.Params))
 		}
 	}
 
 	if opts.Capabilities != nil && opts.Capabilities.Resources != nil && opts.Capabilities.Resources.Subscribe {
 		opts.SubscribeHandler = func(ctx context.Context, req *mcp.SubscribeRequest) (err error) {
 			defer logForward(logger, "resources/subscribe", time.Now(), &err)
-			return cs.Subscribe(ctx, req.Params)
+			return cs.Subscribe(ctx, withoutSessionMeta(req.Params))
 		}
 		opts.UnsubscribeHandler = func(ctx context.Context, req *mcp.UnsubscribeRequest) (err error) {
 			defer logForward(logger, "resources/unsubscribe", time.Now(), &err)
-			return cs.Unsubscribe(ctx, req.Params)
+			return cs.Unsubscribe(ctx, withoutSessionMeta(req.Params))
 		}
 	}
 
@@ -238,7 +267,9 @@ func filterTools(tools []*mcp.Tool, f *toolFilter, logger *slog.Logger) []*mcp.T
 
 // forwardingMiddleware replaces the server's default receiving handler for
 // the MCP methods we proxy. Unknown methods (ping, initialize, notifications)
-// fall through to next so the SDK's default handling runs.
+// fall through to next so the SDK's default handling runs. Each forwarded
+// request drops the per-request session keys from its _meta (see
+// [withoutSessionMeta]) and keeps every other _meta key.
 func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *toolFilter) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
@@ -246,7 +277,7 @@ func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *to
 			case "tools/list":
 				defer logForward(logger, method, time.Now(), &err)
 				var list *mcp.ListToolsResult
-				list, err = cs.ListTools(ctx, req.GetParams().(*mcp.ListToolsParams))
+				list, err = cs.ListTools(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListToolsParams)))
 				if err != nil || !filter.active() {
 					return list, err
 				}
@@ -262,30 +293,73 @@ func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *to
 				// json.RawMessage.MarshalJSON returns itself.
 				raw := req.GetParams().(*mcp.CallToolParamsRaw)
 				return cs.CallTool(ctx, &mcp.CallToolParams{
-					Meta:      raw.Meta,
+					Meta:      sessionMetaRemoved(raw.Meta),
 					Name:      raw.Name,
 					Arguments: raw.Arguments,
 				})
 			case "resources/list":
 				defer logForward(logger, method, time.Now(), &err)
-				return cs.ListResources(ctx, req.GetParams().(*mcp.ListResourcesParams))
+				return cs.ListResources(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListResourcesParams)))
 			case "resources/read":
 				defer logForward(logger, method, time.Now(), &err)
-				return cs.ReadResource(ctx, req.GetParams().(*mcp.ReadResourceParams))
+				return cs.ReadResource(ctx, withoutSessionMeta(req.GetParams().(*mcp.ReadResourceParams)))
 			case "resources/templates/list":
 				defer logForward(logger, method, time.Now(), &err)
-				return cs.ListResourceTemplates(ctx, req.GetParams().(*mcp.ListResourceTemplatesParams))
+				return cs.ListResourceTemplates(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListResourceTemplatesParams)))
 			case "prompts/list":
 				defer logForward(logger, method, time.Now(), &err)
-				return cs.ListPrompts(ctx, req.GetParams().(*mcp.ListPromptsParams))
+				return cs.ListPrompts(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListPromptsParams)))
 			case "prompts/get":
 				defer logForward(logger, method, time.Now(), &err)
-				return cs.GetPrompt(ctx, req.GetParams().(*mcp.GetPromptParams))
+				return cs.GetPrompt(ctx, withoutSessionMeta(req.GetParams().(*mcp.GetPromptParams)))
 			default:
 				return next(ctx, method, req)
 			}
 		}
 	}
+}
+
+// sessionMetaKeys are the _meta keys that an SDK client session adds to each
+// request after it negotiates protocol 2026-07-28 or later (SEP-2575). They
+// describe the local client's session, not the proxy's upstream session.
+var sessionMetaKeys = []string{
+	mcp.MetaKeyProtocolVersion,
+	mcp.MetaKeyClientInfo,
+	mcp.MetaKeyClientCapabilities,
+}
+
+// withoutSessionMeta returns a copy of p whose _meta does not hold
+// [sessionMetaKeys]. The upstream session then adds its own protocol
+// version, client info, and capabilities. Forwarding the local client's
+// values instead would make a stateful upstream reject every request,
+// because a stateful Streamable HTTP server refuses a request whose _meta
+// carries a protocol version.
+func withoutSessionMeta[T any, P interface {
+	*T
+	mcp.Params
+}](p P) P {
+	if p == nil {
+		return p
+	}
+	c := *p
+	cp := P(&c)
+	cp.SetMeta(sessionMetaRemoved(cp.GetMeta()))
+	return cp
+}
+
+// sessionMetaRemoved returns a copy of meta without [sessionMetaKeys], or
+// nil when no other key remains.
+func sessionMetaRemoved(meta map[string]any) map[string]any {
+	out := make(map[string]any, len(meta))
+	for k, v := range meta {
+		if !slices.Contains(sessionMetaKeys, k) {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // logForward emits one JSON line per proxied call with its method, duration,

@@ -16,6 +16,54 @@
 //   - --deny-tool: repeatable; tool names dropped from tools/list responses
 //     (takes precedence over --allow-tool)
 //   - --log-file: path to JSON log file (append); logs forwarded methods
+//   - --oauth-client-id: pre-registered OAuth client ID. Passing the flag
+//     turns OAuth on, and the proxy then sends the token from
+//     --oauth-token-file as a bearer token. The proxy expands the value with
+//     os.ExpandEnv and rejects an empty result.
+//   - --oauth-client-secret: secret of that client. The proxy expands the
+//     value with os.ExpandEnv and rejects an empty result.
+//   - --oauth-token-file: path of the saved token (required with
+//     --oauth-client-id)
+//   - --oauth-scope: repeatable scope to request. When you pass any, the
+//     proxy requests exactly these scopes in place of the scopes that the
+//     upstream advertises. Otherwise it requests the advertised scopes.
+//
+// An Authorization --header conflicts with --oauth-client-id, because the
+// header replaces the OAuth token.
+//
+// # OAuth
+//
+// For an upstream that requires OAuth, run the login subcommand once in a
+// terminal. It takes --url and the --oauth-* flags:
+//
+//	mcp-http-proxy login --url URL --oauth-client-id '$ID' \
+//	  --oauth-client-secret '$SECRET' --oauth-token-file FILE
+//
+// Login prints an authorization URL to stderr and waits for the browser to
+// return to a listener on a loopback port. The OAuth client must accept a
+// loopback redirect on any port, as a Google Desktop app client does. Login
+// asks for a refresh token in two ways. The URL carries access_type=offline
+// and prompt=consent, which Google reads. Login also requests the
+// offline_access scope when the authorization server advertises it. Login
+// then writes the token file and exits.
+//
+// The token file holds JSON with the client ID, the token endpoint, and the
+// token. The proxy writes it with mode 0600, and it creates the directory
+// with mode 0700. Each write goes to a temporary file that the proxy renames
+// over the token file, so several proxies can share one file.
+//
+// Serve mode, the run without a subcommand, reads the token file and
+// refreshes the access token when it expires. It then writes the new token
+// to the file. It never signs in, because it runs without a terminal. A
+// request that needs the token then fails with an error that names the
+// login subcommand. The request fails this way when the file does not hold a
+// usable token, or when the upstream or the authorization server rejects the
+// token.
+//
+// Before each request, a running proxy checks whether the token file
+// changed, and it switches to the token of a later login. So the login takes
+// effect without a restart. The proxy does not write a refresh of its older
+// token over the token of that login.
 //
 // # Forwarding scope
 //
@@ -24,6 +72,11 @@
 // resources/templates/list, prompts/list, prompts/get. Subscribe, unsubscribe,
 // and completion/complete are forwarded when the upstream advertises the
 // matching capability.
+//
+// The proxy removes the protocol version, client info, and client
+// capabilities that the local client puts in the _meta of each request. The
+// proxy's upstream session adds its own values, and the other _meta keys,
+// such as progressToken, reach the upstream unchanged.
 //
 // tools/list responses are filtered by the --allow-tool/--deny-tool lists
 // before being returned, so tools the operator has classified as unused or

@@ -8,7 +8,7 @@ buildGoModule {
   version = "0.1.0";
 
   src = ./.;
-  vendorHash = "sha256-gmgdLG5cwtuEj0dW5SnRfKrauC0lxDQuOOzQSngz5jo=";
+  vendorHash = "sha256-Q2kCwN0s9OBl2AYVXMafobV4rjQoR/xpdpdJMfml5ic=";
 
   # Several tests use httptest.NewServer, which binds to loopback. The Darwin
   # sandbox blocks all network access by default; this flag whitelists loopback.
