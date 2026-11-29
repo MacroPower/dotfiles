@@ -1,14 +1,10 @@
 {
   pkgs,
   lib,
-  config,
   ...
 }:
 {
-  nix.settings = import ./settings.nix {
-    inherit pkgs;
-    inherit (config.dotfiles.system) username;
-  };
+  nix.settings = import ./settings.nix { inherit pkgs; };
 
   # Lix 2.95 removed builtins.fetchClosure, which stock devbox needs.
   # devboxOverlay in lib/default.nix patches devbox to run without it.

@@ -1819,6 +1819,15 @@ let
   ];
 
   defaultUnixSockets = [
+    # Sandboxed commands run Nix through this socket. The daemon runs
+    # each build as a _nixbld user outside the Claude Code sandbox. So a
+    # sandboxed command can run any code outside the sandbox through a
+    # build. That code can reach any host and every path that the Unix
+    # permissions of _nixbld allow. A fixed-output derivation keeps
+    # network access even with the Nix sandbox on. The user is not a
+    # trusted Nix user (trusted-users in hosts/settings.nix). So the
+    # daemon ignores restricted settings, such as post-build-hook, that
+    # these commands pass.
     "/nix/var/nix/daemon-socket/socket"
     (
       if config.dotfiles.tmux.socketPath != null then
@@ -3300,6 +3309,30 @@ in
           each binary that names the loader, such as the Python of uv,
           fails to start. Add "/${pkgs.stdenv.hostPlatform.libDir}" to
           the read paths.
+        '';
+      }
+      {
+        # On a Darwin host, sandboxed commands reach the Nix daemon
+        # through its socket. A trusted client can set post-build-hook,
+        # which the root daemon runs. This assertion fails the evaluation
+        # of a Darwin host whose daemon trusts a user other than root
+        # while the socket stays in the sandbox socket paths. osConfig
+        # holds nix.settings only when home-manager runs as a host
+        # module.
+        assertion =
+          !(
+            pkgs.stdenv.hostPlatform.isDarwin
+            && osConfig ? nix.settings.trusted-users
+            && lib.elem "/nix/var/nix/daemon-socket/socket" sandboxNetwork.allowUnixSockets
+          )
+          || lib.all (user: user == "root") osConfig.nix.settings.trusted-users;
+        message = ''
+          dotfiles.claude: sandboxed commands on this Darwin host reach
+          the Nix daemon socket, and nix.settings.trusted-users holds
+          ${builtins.toJSON osConfig.nix.settings.trusted-users}.
+          A trusted client can set post-build-hook, which the root
+          daemon runs, so every sandboxed command gets root. Set
+          trusted-users in hosts/settings.nix to root only.
         '';
       }
       {

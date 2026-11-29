@@ -17,10 +17,7 @@ in
   home.homeDirectory = config.dotfiles.homeDirectory;
 
   nix.package = pkgs.lixPackageSets.stable.lix;
-  nix.settings = import ../settings.nix {
-    inherit pkgs;
-    inherit (config.dotfiles) username;
-  };
+  nix.settings = import ../settings.nix { inherit pkgs; };
 
   # The default glibcLocales is a single ~225 MB archive of every locale.
   # Nothing in the container reads anything but en_US.UTF-8.
