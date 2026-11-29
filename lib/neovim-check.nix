@@ -29,6 +29,12 @@
 #   and the last tab.
 # - The current tab does not take the colors of the Normal group, or the
 #   current tab with unsaved changes does not take its background.
+# - In one window of a split, <leader>d does not unlist the buffer of the
+#   window, or the tab page does not keep both windows. On a modified
+#   buffer, the key does not ask to confirm, the answer No does not keep
+#   the buffer, or the answer Yes does not close it and keep both windows.
+#   On the last listed buffer, the window does not stay with an empty
+#   listed buffer.
 # - The dash key raises an error, or does not open mini.files at the
 #   nearest existing directory of the buffer name. The check covers the
 #   buffers of a file on disk and of two files missing from disk. It also
@@ -60,10 +66,11 @@
 # keys the way a person does and reads the buffer, the cursor, and
 # register "0 after each case. The run that covers the tabline reads
 # the string that mini.tabline draws and the highlight groups of the
-# current tab. The runs that cover the dash key read the result of its
-# callback and the directories of the explorer. The runs that cover
-# neo-tree read the windows, the lines of the tree, the session file, and
-# the references that vim-illuminate stores.
+# current tab. The run that covers <leader>d reads the windows and the
+# listed buffers after each press. The runs that cover the dash key read
+# the result of its callback and the directories of the explorer. The
+# runs that cover neo-tree read the windows, the lines of the tree, the
+# session file, and the references that vim-illuminate stores.
 #
 # The check needs script of util-linux to give nvim a terminal, so it
 # builds only on Linux.
@@ -341,6 +348,60 @@ pkgs.runCommand "neovim-headless-check"
     TelescopePrompt Hidden:a.txt Visible:b.lua Hidden:c.md
     MiniTablineCurrent fg=true bg=true bold=true
     MiniTablineModifiedCurrent fg=false bg=true bold=true
+    EOF
+
+    # bufremove.lua presses <leader>d in each case and writes one line to
+    # "removed" with the windows of the tab page and the buffer that it
+    # closed. The split cases show a.txt and b.txt in two windows and press
+    # the key in the window of a.txt. Each window line names the buffer of
+    # each window. A headless nvim cannot show the prompt for a modified
+    # buffer. So the modified cases replace vim.fn.confirm with a stub that
+    # records the message and answers No, and then Yes. The last case
+    # closes the only listed buffer, and its window then shows an empty
+    # listed buffer.
+    cat >bufremove.lua <<'EOF'
+    local seen = {}
+    local function wins()
+      local t = {}
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        table.insert(t, vim.fn.fnamemodify(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)), ":t"))
+      end
+      return #t .. " " .. table.concat(t, ",")
+    end
+    local function split()
+      vim.cmd("silent! %bwipeout! | only | edit a.txt | vsplit b.txt | wincmd p")
+    end
+    local function close() vim.api.nvim_feedkeys(vim.keycode("<leader>d"), "x", false) end
+    local function listed(name) return vim.fn.buflisted(vim.fn.bufnr(name)) end
+    split()
+    close()
+    table.insert(seen, "split: " .. wins() .. " a.txt listed=" .. listed("a.txt"))
+    local confirm = vim.fn.confirm
+    for answer, label in ipairs({ "no", "yes" }) do
+      split()
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "changed" })
+      local asked = "none"
+      vim.fn.confirm = function(msg)
+        asked = msg:gsub("%d+", "N")
+        return answer
+      end
+      close()
+      vim.fn.confirm = confirm
+      table.insert(seen, ("modified %s: %s a.txt listed=%d asked=%s"):format(label, wins(),
+        listed("a.txt"), asked))
+    end
+    vim.cmd("silent! %bwipeout! | only | edit a.txt")
+    close()
+    table.insert(seen, ("last: %s name=%q listed=%d a.txt listed=%d"):format(wins(),
+      vim.api.nvim_buf_get_name(0), listed("%"), listed("a.txt")))
+    vim.fn.writefile(seen, "removed")
+    EOF
+    timeout 60 nvim -i NONE -u $initLua --headless -c 'luafile bufremove.lua' -c 'qa!' </dev/null
+    diff -u --label want --label got - removed <<'EOF'
+    split: 2 b.txt,b.txt a.txt listed=0
+    modified no: 2 a.txt,b.txt a.txt listed=1 asked=Buffer N has unsaved changes. Do you want to force delete?
+    modified yes: 2 b.txt,b.txt a.txt listed=0 asked=Buffer N has unsaved changes. Do you want to force delete?
+    last: 1  name="" listed=1 a.txt listed=0
     EOF
 
     # dash.lua opens the buffer of one case and calls the callback of the

@@ -101,6 +101,12 @@ in
           require("mini.bracketed").setup({})
           require("mini.tabline").setup({})
           require("mini.splitjoin").setup({})
+          -- :bdelete closes every window that shows the buffer. MiniBufremove
+          -- shows another buffer in each of those windows instead, so the
+          -- layout stays.
+          require("mini.bufremove").setup({})
+          vim.keymap.set("n", "<leader>d", function() MiniBufremove.delete() end,
+            { desc = "close buffer, keep window" })
 
           local hi = require("mini.hipatterns")
           hi.setup({
