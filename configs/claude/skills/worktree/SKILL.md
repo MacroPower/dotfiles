@@ -104,7 +104,8 @@ to inspect them.
 ## Flags
 
 On the VM path, a command with `--agent` is host-only, and `--fork` does not
-work (see "Host-Only Flags").
+work (see "Host-Only Flags"). `--fork` also does not work when workmux starts
+the new agent in a Lima VM (see "Lima Agents").
 
 **`-a <model>` / `--agent <model>`**: Select the agent for the worktree. Remove
 this flag and its value from the task description, and pass them to every
@@ -132,7 +133,8 @@ task.
 the current conversation into the new worktree so the agent resumes with full
 context of what was discussed. Useful when the current conversation has built up
 context that the new worktree agent needs. On the VM path, do not add it, and
-follow "Host-Only Flags" instead.
+follow "Host-Only Flags" instead. On the other paths, check the sandbox of
+workmux first (see "Lima Agents").
 
 ## Workflow
 
@@ -195,6 +197,23 @@ cat > "$tmpfile" << 'EOF'
 EOF
 echo "$tmpfile"
 ```
+
+### Lima Agents
+
+`--fork` copies the transcript of this session into the `~/.claude` directory
+of the host. When workmux starts the new agent in a Lima VM, the agent reads the
+`~/.claude` directory of the VM, so it does not find the copy. Before you add
+`--fork` on the macOS or Linux path, print the sandbox keys of the global
+workmux config:
+
+```bash
+yq '.sandbox | {"enabled": .enabled, "backend": .backend}' "$(workmux config path)"
+```
+
+The project `.workmux.yaml` or `.workmux.yml` can set the same keys, and its
+values win. When `enabled` is `true` and `backend` is `lima`, do not add
+`--fork`. Tell the user that the new agent cannot resume this conversation.
+Then dispatch without `--fork`, and summarize the conversation in the prompt.
 
 ### Steps
 

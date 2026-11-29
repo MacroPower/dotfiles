@@ -158,13 +158,30 @@ rejects `--dry-run`, `--layout`, `--config`, `--mode`, `--session`, and
 - `-W, --wait` (host only): block until the tmux window is closed
 - `-n, --count <N>` (host only): create N worktree instances
 - `--foreach <matrix>` (host only): create worktrees from variable matrix
-- `--fork` (host only): fork an existing Claude Code conversation into a new worktree, resuming with full context from a previous session
+- `--fork` (host only): fork an existing Claude Code conversation into a new worktree, resuming with full context from a previous session (not with the Lima sandbox, see "Forks and Lima")
 - `-c, --continue` (host only): resume the agent's most recent session at the destination worktree path (combine with `-p`/`-P`; conflicts with `--fork`)
 - `--no-hooks, --no-file-ops, --no-pane-cmds`: skip setup steps
 - `--headless` (host only): create the worktree without a tmux target
 - `--remote [name]` (host only): create the agent on a configured remote
 - `--local` (host only): create the agent locally when the config places
   agents on a remote
+
+#### Forks and Lima
+
+`--fork` copies the transcript into the `~/.claude` directory of the host. When
+workmux starts the new agent in a Lima VM, the agent reads the `~/.claude`
+directory of the VM, so it does not find the copy. Before you run or hand over
+`add --fork` on the macOS or Linux path, print the sandbox keys of the global
+workmux config:
+
+```bash
+yq '.sandbox | {"enabled": .enabled, "backend": .backend}' "$(workmux config path)"
+```
+
+The project `.workmux.yaml` or `.workmux.yml` can set the same keys, and its
+values win. When `enabled` is `true` and `backend` is `lima`, do not pass
+`--fork`. Tell the user that the new agent cannot resume this conversation.
+Then dispatch without `--fork`, and summarize the conversation in the prompt.
 
 ### List worktrees
 

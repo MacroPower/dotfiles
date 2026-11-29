@@ -153,6 +153,20 @@ Flags:
 - `--parent-session <session>`: tmux session that receives the agent window
 - `--fork`: fork an existing Claude Code conversation into a new worktree with full prior context
 
+`--fork` copies the transcript into the `~/.claude` directory of the host. When
+workmux starts the new agent in a Lima VM, the agent reads the `~/.claude`
+directory of the VM, so it does not find the copy. Before you pass `--fork`,
+print the sandbox keys of the global workmux config:
+
+```bash
+yq '.sandbox | {"enabled": .enabled, "backend": .backend}' "$(workmux config path)"
+```
+
+The project `.workmux.yaml` or `.workmux.yml` can set the same keys, and its
+values win. When `enabled` is `true` and `backend` is `lima`, do not pass
+`--fork`. Tell the user that the new agent cannot resume the conversation, and
+put the context that it needs in the prompt file.
+
 ### Monitor Status
 
 ```bash
