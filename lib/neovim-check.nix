@@ -12,16 +12,17 @@
 #   error.
 # - After the moves, a yank to register z leaves the cursor on another line
 #   or makes a later delete jump there.
-# - A delete, x, or Normal-mode Y moves the cursor to where an earlier yank
-#   started. The earlier yank is a cancelled yank, a yank that :normal
-#   leaves incomplete, or a yank to the black hole register. The check
-#   types the keys one group at a time. It also runs the yank and the
-#   delete in a single :normal command, and in the recording and the
-#   replay of a macro. It does not test Visual-mode Y or :yank, which
-#   still move the cursor there in a macro or a :normal command.
+# - A delete, x, Y in Normal mode or in Visual mode, zy, or :yank moves
+#   the cursor to where an earlier yank started. The earlier yank is a
+#   cancelled yank, a yank that :normal leaves incomplete, or a yank to
+#   the black hole register. The check types the keys one group at a
+#   time. It also runs the yank and the delete in a single :normal
+#   command, and in the recording and the replay of a macro. It does not
+#   test a yank by :normal!, which still moves the cursor there in a
+#   macro or a :normal command.
 # - A yank with a motion by line, a search motion, or a textobject of
 #   mini.ai or of treesitter moves the cursor away from where the yank
-#   started.
+#   started. A y in Visual mode does the same.
 # - The tabline does not show one tab for each listed buffer, or marks
 #   another tab than the current buffer as current. It shows a tab for
 #   the buffer of the starter, of mini.files, or of Telescope. The keys
@@ -204,22 +205,24 @@ pkgs.runCommand "neovim-headless-check"
     # typed input. So yank.lua sends each group of keys with nvim_input
     # and waits on a timer before the next group, the way a person types.
     # home/neovim.nix also drops the saved cursor on the TextYankPost of
-    # an operator other than y. It maps Normal-mode Y through yanky, so
-    # each such Y saves the cursor afresh. No case types Y in Visual mode
-    # or runs :yank.
+    # an operator other than y and on the TextYankPost of a :yank. It
+    # maps Normal-mode Y through yanky, so each such Y saves the cursor
+    # afresh. It drops the saved cursor on each Y in Visual mode and on
+    # each zy.
     #
-    # The first eleven cases leave the saved cursor behind with a
+    # The first nineteen cases leave the saved cursor behind with a
     # cancelled yank, a yank by :normal, or a yank to the black hole
-    # register. The delete or the Y after it must act on the cursor line
-    # and leave the cursor there. Four of these cases send the yank and
-    # the delete or the Y in one group, so SafeState does not fire
-    # between them. Two of the four run a :normal command. The other two
-    # replay the macro that the case before each records in register q or
-    # register w. The remaining cases yank with a motion and must leave
-    # the cursor where it was before the yank. They cover a motion by
-    # line, a search motion, which waits for input in Command-line mode,
-    # and textobjects of mini.ai and of treesitter, which go through
-    # Visual mode.
+    # register. The delete, the Y, the :yank, or the zy after it must act
+    # on the cursor line and leave the cursor there. Ten of these cases
+    # send the yank and the command after it in one group, so SafeState
+    # does not fire between them. Six of the ten run a :normal command.
+    # The other four replay the macro that the case before each records
+    # in register q, w, e, or r. The remaining cases yank with a motion
+    # or from Visual mode and must leave the cursor where it was before
+    # the yank. They cover a motion by line, a search motion, textobjects
+    # of mini.ai and of treesitter, and a y in Visual mode. The search
+    # motion waits for input in Command-line mode, and the textobjects go
+    # through Visual mode.
     cat >yank.lua <<'EOF'
     local five = { "1", "2", "3", "4", "5" }
     local cases = {
@@ -234,6 +237,14 @@ pkgs.runCommand "neovim-headless-check"
       { keys = { ':normal gg"_yyGY<CR>' } },
       { keys = { "qw", "gg", "y", "<Esc>", "G", "Y", "q" } },
       { keys = { "@w" } },
+      { keys = { ':normal gg"_yyGVY<CR>' } },
+      { keys = { "qe", "gg", '"_yy', "G", "V", "Y", "q" } },
+      { keys = { "@e" } },
+      { keys = { [[:exe "normal gg\"_yyG:yank\r"<CR>]] } },
+      { keys = { "qr", "gg", '"_yy', "G", ":yank<CR>", "q" } },
+      { keys = { "@r" } },
+      { keys = { ':normal gg"_yyGzyy<CR>' } },
+      { keys = { ':normal gg"_yyGVzy<CR>' } },
       { keys = { "G", "y", "k" } },
       { keys = { "G", "y", "?", "3", "<CR>" } },
       { lines = { "foo(bar,", "  baz) x" }, keys = { "G$hh", "y", "i", "(" } },
@@ -242,6 +253,7 @@ pkgs.runCommand "neovim-headless-check"
         ft = "lua",
         keys = { "G$", "y", "af" },
       },
+      { lines = { "aaa", "bbb", "ccc" }, keys = { "gg", "l", "V", "j", "y" } },
     }
     local seen, steps = {}, {}
     for _, case in ipairs(cases) do
@@ -286,10 +298,19 @@ pkgs.runCommand "neovim-headless-check"
     1,2,3,4,5 cursor=5:0 yanked=5
     1,2,3,4,5 cursor=5:0 yanked=5
     1,2,3,4,5 cursor=5:0 yanked=5
+    1,2,3,4,5 cursor=5:0 yanked=5|
+    1,2,3,4,5 cursor=5:0 yanked=5|
+    1,2,3,4,5 cursor=5:0 yanked=5|
+    1,2,3,4,5 cursor=5:0 yanked=5|
+    1,2,3,4,5 cursor=5:0 yanked=5|
+    1,2,3,4,5 cursor=5:0 yanked=5|
+    1,2,3,4,5 cursor=5:0 yanked=5|
+    1,2,3,4,5 cursor=5:0 yanked=5|
     1,2,3,4,5 cursor=5:0 yanked=4|5|
     1,2,3,4,5 cursor=5:0 yanked=3|4|
     foo(bar,,  baz) x cursor=2:5 yanked=bar,|  baz
     local function f(),  return 1,end cursor=3:2 yanked=local function f()|  return 1|end
+    aaa,bbb,ccc cursor=2:1 yanked=aaa|bbb|
     EOF
 
     # tabline.lua writes one line to "tabs" for each state of the tabline:

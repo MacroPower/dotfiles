@@ -373,18 +373,26 @@ in
           -- input, so SafeState does not fire between the yank and the
           -- delete. The y mapping always starts the y operator, so the
           -- TextYankPost of any other operator drops the saved cursor
-          -- before yanky restores it. The default Y in Normal mode also
-          -- starts the y operator, but without yanky, so the Normal-mode
-          -- Y mapping goes through yanky to save the cursor afresh.
-          -- Visual-mode Y and :yank also yank without yanky and keep the
-          -- saved cursor. So in a macro or a :normal command, a
-          -- Visual-mode Y or a :yank after a cancelled yank or a yank to
-          -- the black hole register still moves the cursor to where that
-          -- earlier yank started.
+          -- before yanky restores it. The default Y in Normal mode and in
+          -- Visual mode also starts the y operator, but without yanky, and
+          -- so does zy. So the Normal-mode Y mapping goes through yanky to
+          -- save the cursor afresh. The mappings of Visual-mode Y and of
+          -- zy drop the saved cursor before the built-in command runs. The
+          -- ex command :yank also yanks without yanky. Every yank of the y
+          -- mapping runs in Operator-pending mode or comes from Visual
+          -- mode, and a :yank does neither. So the TextYankPost of a :yank
+          -- also drops the saved cursor. A yank by :normal! skips the
+          -- mappings and runs the y operator without yanky, and it keeps
+          -- the saved cursor. So in a macro or a :normal command, a yank
+          -- by :normal! after a cancelled yank or a yank to the black hole
+          -- register still moves the cursor to where that earlier yank
+          -- started.
           local yanky = require("yanky")
           local on_yank = yanky.on_yank
           yanky.on_yank = function(...)
-            if vim.v.event.operator ~= "y" then
+            local event = vim.v.event
+            local pending = vim.fn.mode(1):sub(1, 2) == "no"
+            if event.operator ~= "y" or not (event.visual or pending) then
               preserve.state = {}
             end
             return on_yank(...)
@@ -392,6 +400,14 @@ in
 
           vim.keymap.set({ "n", "x" }, "y", "<Plug>(YankyYank)",      { desc = "yank" })
           vim.keymap.set("n", "Y", "<Plug>(YankyYank)$", { remap = true, desc = "yank to end of line" })
+          vim.keymap.set("x", "Y", function()
+            preserve.state = {}
+            return "Y"
+          end, { expr = true, desc = "yank lines" })
+          vim.keymap.set({ "n", "x" }, "zy", function()
+            preserve.state = {}
+            return "zy"
+          end, { expr = true, desc = "yank without trailing spaces" })
           vim.keymap.set({ "n", "x" }, "p", "<Plug>(YankyPutAfter)",  { desc = "put after" })
           vim.keymap.set({ "n", "x" }, "P", "<Plug>(YankyPutBefore)", { desc = "put before" })
           -- ]p / [p are yanky's documented defaults; avoids clobbering <c-p>/<c-n>
