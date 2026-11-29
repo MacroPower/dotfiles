@@ -449,38 +449,48 @@ in
           -- processor = "magick_rock" pairs with extraLuaPackages = [ ps.magick ]
           -- on programs.neovim; switching back to magick_cli means dropping the
           -- rock from that list.
-          require("image").setup({
-            backend = "kitty",
-            processor = "magick_rock",
-            integrations = {
-              markdown = { enabled = false },
-              neorg    = { enabled = false },
-            },
-            max_height_window_percentage = math.huge,
-            max_width_window_percentage  = math.huge,
-            window_overlap_clear_enabled = true,
-            window_overlap_clear_ft_ignore = {
-              "cmp_menu", "cmp_docs", "snacks_notif", "scrollview", "scrollview_sign",
-            },
-          })
+
+          -- The kitty backend writes to stdout, and its setup aborts init.lua
+          -- when stdout is a file. So the config skips image.nvim when no UI
+          -- is attached, such as under nvim --headless.
+          if #vim.api.nvim_list_uis() > 0 then
+            require("image").setup({
+              backend = "kitty",
+              processor = "magick_rock",
+              integrations = {
+                markdown = { enabled = false },
+                neorg    = { enabled = false },
+              },
+              max_height_window_percentage = math.huge,
+              max_width_window_percentage  = math.huge,
+              window_overlap_clear_enabled = true,
+              window_overlap_clear_ft_ignore = {
+                "cmp_menu", "cmp_docs", "snacks_notif", "scrollview", "scrollview_sign",
+              },
+            })
+          end
         '';
       }
       {
         plugin = diagram-nvim;
         type = "lua";
         config = ''
-          require("diagram").setup({
-            integrations = {
-              require("diagram.integrations.markdown"),
-            },
-            renderer_options = {
-              mermaid = {
-                background = "transparent",
-                theme      = "dark",
-                scale      = 2,
+          -- diagram.nvim renders through image.nvim, which the config sets up
+          -- only when a UI is attached.
+          if #vim.api.nvim_list_uis() > 0 then
+            require("diagram").setup({
+              integrations = {
+                require("diagram.integrations.markdown"),
               },
-            },
-          })
+              renderer_options = {
+                mermaid = {
+                  background = "transparent",
+                  theme      = "dark",
+                  scale      = 2,
+                },
+              },
+            })
+          end
         '';
       }
 

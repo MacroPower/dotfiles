@@ -157,6 +157,17 @@
               (lib.mapAttrs (_: cfg: cfg.config.system.build.toplevel) (
                 filterSystem (self.darwinConfigurations // self.nixosConfigurations)
               ))
+              (lib.optionalAttrs (lib.hasSuffix "-linux" system) {
+                neovim-headless =
+                  let
+                    arch = builtins.head (lib.splitString "-" system);
+                    host = self.nixosConfigurations."terrarium-${arch}";
+                  in
+                  import ./lib/neovim-check.nix {
+                    inherit (host) pkgs;
+                    home = host.config.home-manager.users.${host.config.dotfiles.system.username};
+                  };
+              })
             ];
 
           packages =
