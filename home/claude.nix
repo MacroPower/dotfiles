@@ -4997,18 +4997,14 @@ in
               # through the normal permission flow unless this is set.
               autoAllowBashIfSandboxed = true;
               failIfUnavailable = true;
+              # This block does not set excludedCommands. An entry matches
+              # the text of a call, so a sandboxed command can plant code
+              # that the excluded command then runs unsandboxed. Claude Code
+              # 2.1.323 and later make .git/worktrees read-only to sandboxed
+              # commands, apart from the worktrees of the session itself. So
+              # create and remove worktrees with the mcp-git worktree tools,
+              # or type the command at the ! prompt.
               allowUnsandboxedCommands = false;
-              # Claude Code 2.1.323 and later make the .git/worktrees
-              # directory of a repository read-only to sandboxed commands,
-              # apart from the worktrees of the session itself. git
-              # worktree add, move, and remove then fail. This entry runs
-              # git worktree commands outside the sandbox. Claude Code
-              # still keeps a git worktree add or move inside the sandbox
-              # when its path is absolute, starts with ~, or has a ..
-              # segment. It also keeps a Bash call inside the sandbox when
-              # the call holds a cd, a command substitution, a subshell, a
-              # redirection, or a command that no entry matches.
-              excludedCommands = [ "git worktree *" ];
               # Allow access to the system TLS trust service.
               enableWeakerNetworkIsolation = true;
               network = {
