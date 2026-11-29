@@ -4953,17 +4953,14 @@ in
       };
 
       claude-ai-integrations = {
-        # Claude.ai web-app integration auth tools with no configured server here.
-        # Denied defensively in case such a server gets wired up by accident.
+        # On a claude.ai subscription login, Claude Code connects to each
+        # connector on the claude.ai account. These rules keep the model
+        # from starting the sign-in flow of the Asana connector. The
+        # deniedMcpServers setting in programs.claude-code.settings blocks
+        # the Google connectors, so they do not expose any tools to deny here.
         permissions.deny = [
           "mcp__claude_ai_Asana__authenticate"
           "mcp__claude_ai_Asana__complete_authentication"
-          "mcp__claude_ai_Gmail__authenticate"
-          "mcp__claude_ai_Gmail__complete_authentication"
-          "mcp__claude_ai_Google_Calendar__authenticate"
-          "mcp__claude_ai_Google_Calendar__complete_authentication"
-          "mcp__claude_ai_Google_Drive__authenticate"
-          "mcp__claude_ai_Google_Drive__complete_authentication"
         ];
       };
     };
@@ -5488,6 +5485,19 @@ in
             # skills/.trash at the next launch. Only false is honored.
             syncClaudeAiSkills = false;
             syncClaudeAiPlugins = false;
+            # Block the claude.ai Google connectors in Claude Code. On a
+            # claude.ai subscription login, Claude Code fetches every
+            # connector on the account and connects to it. A server
+            # that matches an entry never connects, so its tools never
+            # reach the model. The entries match the display names that
+            # `claude mcp list` prints. They do not disconnect the
+            # connectors on the claude.ai account. Claude Code still
+            # loads the other claude.ai connectors, such as Claude Docs.
+            deniedMcpServers = [
+              { serverName = "claude.ai Gmail"; }
+              { serverName = "claude.ai Google Calendar"; }
+              { serverName = "claude.ai Google Drive"; }
+            ];
             # Straight-ASCII prompt input: no :shortcode: emoji expansion,
             # matching the plain-ASCII policy.
             emojiCompletionEnabled = false;
