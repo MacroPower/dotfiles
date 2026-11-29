@@ -149,7 +149,7 @@ Flags:
 - `--name <handle>`: explicit handle name (otherwise derived from branch)
 - `-c, --continue`: resume the agent's most recent session at the destination
   worktree path; can be combined with `-p` or `-P`, but not `--fork`
-- `--base <branch>`: base branch to branch from (default: current)
+- `--base <branch>`: base branch to branch from (default: the repository's main branch, from `base_branch = "auto"`, unless the project `.workmux.yaml` sets another `base_branch`)
 - `--parent-session <session>`: tmux session that receives the agent window
 - `--fork`: fork an existing Claude Code conversation into a new worktree with full prior context
 

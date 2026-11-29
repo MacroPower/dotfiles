@@ -139,10 +139,14 @@ follow "Host-Only Flags" instead.
 Write ALL temp files first, THEN run all workmux commands.
 
 **IMPORTANT:** Run `workmux add` from the CURRENT directory. Do NOT `cd` to the
-main repo or any other directory. The new worktree branches from whatever branch
-is checked out in the current directory. The one exception is the
-`(cd <pwd> && ...)` group of a command that you hand to the user. It runs the
-command in the same directory.
+main repo or any other directory. The current directory picks the repository
+and its `.workmux.yaml`, and inside a sandbox guest the guest's own worktree
+does. The new worktree branches from that repository's main branch, not from
+the branch checked out here. A `base_branch` in that `.workmux.yaml` overrides
+this default.
+
+The one exception to the `cd` rule is the `(cd <pwd> && ...)` group of a command
+that you hand to the user. It runs the command in the same directory.
 
 If `workmux add` reports that it cannot determine the tmux session for window
 placement (tool invocations can run without `$TMUX_PANE`), retry with
