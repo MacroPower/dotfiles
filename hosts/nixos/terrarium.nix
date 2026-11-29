@@ -368,13 +368,32 @@ in
       systemd.services.coredns.serviceConfig.DynamicUser = lib.mkForce false;
       networking.nameservers = [ dnsForwarder ];
 
-      # This check fails the system build when the Corefile stops
+      # The DHCP server of gvisor-tap-vsock hands the VM the search
+      # domains of /etc/resolv.conf on the Mac. Lima reads them one time,
+      # when the VM starts, and the VM keeps them after the Mac moves to
+      # another network. The resolver of the VM then tries each short
+      # name under the domain of that earlier network too. openresolv
+      # keeps the search line of dhcpcd beside the static 127.0.0.53
+      # entry. So dhcpcd drops the domain-search and domain-name options
+      # of each lease, and /etc/resolv.conf does not carry a search line.
+      # These lines come after the option lines of the NixOS module,
+      # because each option line takes its options off the nooption list.
+      networking.dhcpcd.extraConfig = ''
+        nooption domain_search, domain_name
+      '';
+
+      # The first check fails the system build when the Corefile stops
       # answering AAAA queries itself or stops forwarding A queries. It
       # also fails when CoreDNS listens on 127.0.0.1, the address of the
       # DNS proxy of terrarium. The build sandbox cannot reach
       # 192.168.5.2, so each forwarded query fails with SERVFAIL there.
       # The sandbox does not allow a bind to port 53, so the check runs
       # CoreDNS on port 5353.
+      #
+      # The second check fails the system build when dhcpcd passes the
+      # search domain of a lease to its hooks. It dumps a lease that
+      # carries a domain-search option and a domain-name option with the
+      # config file that the dhcpcd service runs with.
       system.checks = [
         (pkgs.runCommand "coredns-answers-aaaa"
           {
@@ -412,6 +431,42 @@ in
             fi
             if query 127.0.0.1 A >/dev/null; then
               echo "CoreDNS answered on 127.0.0.1, where the DNS proxy of terrarium listens." >&2
+              exit 1
+            fi
+            touch "$out"
+          ''
+        )
+        (pkgs.runCommand "dhcpcd-drops-search-domain"
+          {
+            nativeBuildInputs = [ pkgs.dhcpcd ];
+            dhcpcdConf = lib.last (
+              lib.splitString " --config " config.systemd.services.dhcpcd.serviceConfig.ExecStart
+            );
+          }
+          ''
+            # A DHCP ACK that offers 192.168.5.15 and carries a DNS
+            # server, the domain name old.example, and the search domain
+            # old.example. The zeros fill the fixed fields of the message
+            # that the lease leaves empty.
+            {
+              printf '\x02\x01\x06\x00'
+              head -c 12 /dev/zero
+              printf '\xc0\xa8\x05\x0f'
+              head -c 216 /dev/zero
+              printf '\x63\x82\x53\x63'
+              printf '\x35\x01\x05'
+              printf '\x06\x04\xc0\xa8\x05\x02'
+              printf '\x0f\x0bold.example'
+              printf '\x77\x0d\x03old\x07example\x00'
+              printf '\xff'
+            } >lease
+            dump=$(dhcpcd --config "$dhcpcdConf" -4 --dumplease - <lease)
+            if ! grep -qx 'domain_name_servers=${limaDNS}' <<<"$dump"; then
+              printf 'dhcpcd did not dump the DNS server of the lease:\n%s\n' "$dump" >&2
+              exit 1
+            fi
+            if grep -qE '^(domain_search|domain_name)=' <<<"$dump"; then
+              printf 'dhcpcd passed the search domain of the lease to its hooks:\n%s\n' "$dump" >&2
               exit 1
             fi
             touch "$out"
