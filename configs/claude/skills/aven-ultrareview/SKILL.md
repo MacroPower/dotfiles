@@ -156,6 +156,14 @@ of them reaches the user as a question, as the Questions section says.
      `Local Conventions` of the session-start aven context and the
      `track-issue` skill state the form of a title, the scope, and the
      epic.
+   - The template of the description for each type of title. Copy the
+     templates of the Filing section of the `track-issue` skill, and add
+     the sections that the review fills. Every `fix` template gets Root
+     cause, Proposed solution, Alternatives, and Acceptance criteria
+     after its last section. Every other template gets Proposed
+     solution, Alternatives, and Acceptance criteria before its Open
+     questions section. The reviewers report each task that drifts from
+     its template, and the revisers rewrite it to the template.
    - A limit of one build or test command per agent, when the memory of
      the machine cannot hold two of them for each task that the limit
      allows. Lower the limit with `ultrareview.py config --limit <N>`
