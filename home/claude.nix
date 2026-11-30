@@ -1238,7 +1238,7 @@ let
       *) exit 0 ;;
       esac
       echo "aven tracks tasks for this project. Load the \`aven\` skill before running \`aven\` commands."
-      echo "When you notice a bug outside the current task, or the user defers one, file it with the \`track-issue\` skill instead of fixing it or dropping it."
+      echo "When you notice a bug outside the current task, or the user defers a bug or a feature, file it with the \`track-issue\` skill instead of fixing it or dropping it."
       echo
       # The backticks of the conventions are Markdown, not commands.
       # shellcheck disable=SC2016
