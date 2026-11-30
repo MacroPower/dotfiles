@@ -2,8 +2,9 @@
 name: track-issue
 description: >-
   Load when you notice a bug or issue outside the current task, when the user
-  defers one, or when you hit a notable issue with Claude Code or its config,
-  to file it as an aven task.
+  defers one, when the user asks to file or defers a feature or another
+  change, or when you hit a notable issue with Claude Code or its config, to
+  file it as an aven task.
 ---
 
 # Track Issue
@@ -13,8 +14,10 @@ return to the task. The task keeps the issue on record, so the session can
 stay narrow.
 
 Track defects, failing tests, wrong docs, and issues that the user defers.
-Skip issues that the current task fixes, and skip style preferences. Record
-what you already saw, and do not investigate further or design a fix.
+Also track features, refactors, and other changes that the user asks you to
+file or defers. Skip issues that the current task fixes, and skip style
+preferences. Record what you already saw, and do not investigate further or
+design the change.
 
 ## Project
 
@@ -52,8 +55,16 @@ refile, and mention its ref.
 
 ## Filing
 
+Pick the template by the type of the title, as the Title section says.
+Every `fix` task takes the defect template, and every task of another type
+takes the change template.
+
+The defect template records what went wrong:
+
 ```sh
 aven add --project <key> "<title>" --description-stdin <<'EOF'
+<a summary of one to four lines: the symptom and where it shows>
+
 ## Observed
 <what happened, how often, and where: a file and line, a command, or a page>
 
@@ -67,6 +78,37 @@ aven add --project <key> "<title>" --description-stdin <<'EOF'
 <verbatim errors, output, code, or the user's words, with secrets redacted>
 EOF
 ```
+
+The change template records what the change adds and why:
+
+```sh
+aven add --project <key> "<title>" --description-stdin <<'EOF'
+<a summary of one to four lines: the change and what it enables>
+
+## Goal
+<the capability or the change, and what it lets the user or the system do>
+
+## Current state
+<what happens now: the gap, the workaround, or the manual step>
+
+## Motivation
+<why the change matters, with the user's words when the user asked for it>
+
+## References
+<files and lines, docs, links, and related tasks that the work starts from>
+
+## Open questions
+<the choices that the user or the implementer must make first>
+EOF
+```
+
+Open each description with the summary, as plain lines before the first
+heading, so a reader learns the task without reading the sections. Leave
+out the Open questions section when no choice is open. Fill every other
+section of both templates, so the task stands alone after the session
+ends.
+
+## Title
 
 Title the task as a Conventional Commits subject in lowercase,
 `<type>(<scope>): <summary>`, as in
