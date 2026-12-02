@@ -74,7 +74,7 @@ A module that `home/default.nix` imports must not read an option of a module tha
 
 Claude Code config lives in this repo and is symlinked into `~/.claude/` by `home/claude.nix`. When asked to edit Claude skills, agents, settings, hooks, slash commands, status line, or anything else under `~/.claude/`, edit the source in this repo, not the symlink target.
 
-- **Skills**: `configs/claude/skills/<name>/` (each skill is a directory with `SKILL.md` plus assets).
+- **Skills**: `configs/claude/skills/<name>/` (each skill is a directory with `SKILL.md` plus assets). Claude Code prompts before the Skill tool loads a skill whose `SKILL.md` sets `allowed-tools` or another field outside the safe set of the Skill tool, such as `hooks` or `shell`. hook-router denies that prompt to a Workflow agent. So each skill that `commitSkills` in `home/claude.nix` names and that the model can load, such as `commit`, must have a `Skill(<name>)` entry in `dotfiles.claude.permissions.allow` when it sets such a field. A new skill that covers committing belongs in `commitSkills`. An assertion in `home/claude.nix` fails the evaluation of a host that lacks the entry.
 - **Agents**: `configs/claude/agents/<name>.md`.
 - **Settings, hooks, slash commands, status line, MCP servers, env**: defined in `home/claude.nix` (the home-manager module that generates `settings.json` and writes files into `~/.claude/`).
 - **Global instructions (`~/.claude/CLAUDE.md`)**: also rendered by `home/claude.nix`.

@@ -1004,6 +1004,8 @@ let
   # name of the wm-merge skill (see configs/claude/skills/wm-merge/
   # SKILL.md `name: merge`). Other wm-* skills (rebase, coordinator,
   # workmux) are not wrap-up actions and are intentionally excluded.
+  # The assertion on commitSkillsWithoutAllow also reads this list, so
+  # a new skill that covers committing belongs here.
   commitSkills = [
     "commit"
     "commit-push-pr"
@@ -2066,6 +2068,81 @@ let
       ) rule.conditions
     )
   ) bundledConditionalRules;
+
+  # The frontmatter fields of a skill that decide whether Claude Code
+  # prompts before the Skill tool loads it, or null when the source is
+  # not a file that evaluation can read. needsAllow is true when the
+  # skill sets a field outside the safe set of the Skill tool in Claude
+  # Code 2.1.330, such as allowed-tools, hooks, or shell. Evaluation
+  # reads a source in the Nix store, such as the aven skill, only after
+  # a build, so such a source gets null.
+  skillFrontmatter =
+    source:
+    let
+      text =
+        if builtins.isPath source then
+          builtins.readFile (if lib.pathIsDirectory source then source + "/SKILL.md" else source)
+        else if
+          builtins.isString source && !(builtins.hasContext source) && !(lib.hasPrefix "/" source)
+        then
+          source
+        else
+          null;
+      lines = lib.splitString "\n" text;
+      closing = lib.findFirst (i: builtins.elemAt lines i == "---") null (
+        lib.range 1 (builtins.length lines - 1)
+      );
+      fields = lib.sublist 1 (closing - 1) lines;
+      value =
+        key:
+        let
+          line = lib.findFirst (lib.hasPrefix "${key}:") null fields;
+        in
+        if line == null then null else lib.trim (lib.removePrefix "${key}:" line);
+    in
+    if text == null || builtins.head lines != "---" || closing == null then
+      null
+    else
+      {
+        name = value "name";
+        needsAllow = lib.any (k: value k != null) [
+          "allowed-tools"
+          "disallowed-tools"
+          "disallowedTools"
+          "hooks"
+          "shell"
+        ];
+        modelInvocable = value "disable-model-invocation" != "true";
+      };
+
+  # Claude Code prompts before the Skill tool loads a skill whose
+  # SKILL.md sets allowed-tools or another field outside the safe set
+  # of the Skill tool, such as hooks or shell. A Skill(<name>) allow
+  # rule removes that prompt. No one answers the prompts of a Workflow
+  # agent, so hook-router answers that prompt with a deny
+  # (tools/hook-router/promptguard.go). The prompts of the
+  # aven-ultraclose Workflow send each agent to the skills that cover
+  # committing, which are the commitSkills. The assertion in `config`
+  # fails evaluation on each such skill that the model can load and
+  # that lacks the allow rule.
+  commitSkillsWithoutAllow = lib.filter (name: name != null) (
+    lib.mapAttrsToList (
+      _: skill:
+      let
+        fm = skillFrontmatter skill.source;
+      in
+      if
+        fm != null
+        && lib.elem fm.name commitSkills
+        && fm.needsAllow
+        && fm.modelInvocable
+        && !(lib.elem "Skill(${fm.name})" (enabledRules cfg.permissions.allow))
+      then
+        fm.name
+      else
+        null
+    ) (lib.filterAttrs (_: s: s.enable) cfg.skills)
+  );
 
   sandboxFilesystem = lib.mapAttrs (_: enabledRules) cfg.sandbox.filesystem;
   sandboxNetwork = lib.mapAttrs (_: enabledRules) cfg.sandbox.network;
@@ -3345,6 +3422,19 @@ in
           ${lib.concatMapStrings (fault: "  - ${fault}\n") conditionalRuleOperandFaults}'';
       }
       {
+        assertion = commitSkillsWithoutAllow == [ ];
+        message = ''
+          dotfiles.claude: Claude Code prompts before the Skill tool
+          loads a skill whose SKILL.md sets allowed-tools or another
+          field outside the safe set of the Skill tool, such as hooks
+          or shell. hook-router denies that prompt to a Workflow agent,
+          so the agents of aven-ultraclose commit without the skill.
+          Add a Skill(<name>) entry to dotfiles.claude.permissions.allow
+          for each of these skills, or remove those fields from its
+          SKILL.md:
+          ${lib.concatMapStrings (name: "  - ${name}\n") commitSkillsWithoutAllow}'';
+      }
+      {
         # On a Linux host, the git bundle tells agents to clone into
         # /tmp/git. A NixOS host cleans /tmp every day, and the cleanup
         # deletes single files of those clones. The tmpfiles rule of
@@ -3584,9 +3674,17 @@ in
       # other command, and before `workmux list --pr`, which runs gh.
       # `workmux send` and `workmux run` start commands, so they keep
       # the prompt.
+      #
+      # The commit skill sets allowed-tools, so Claude Code prompts
+      # before the Skill tool loads it. hook-router denies that prompt
+      # to a Workflow agent. The allow rule lets the agents of
+      # aven-ultraclose load the skill. The comment on
+      # commitSkillsWithoutAllow describes the assertion that checks
+      # the rule.
       allow = defaultRules (
         bundledAllow
         ++ [
+          "Skill(commit)"
           "Bash(workmux status)"
           "Bash(workmux status *)"
           "Bash(workmux wait *)"
