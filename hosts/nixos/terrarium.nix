@@ -135,6 +135,7 @@ in
             name: !lib.hasInfix "\nexport ${name}=" userHome.sessionVariablesPackage.text
           ) sessionVariableNames;
           corednsService = config.systemd.services.coredns.serviceConfig;
+          terrariumService = config.systemd.services.terrarium;
         in
         [
           {
@@ -168,6 +169,22 @@ in
               terrarium: CoreDNS does not run as root, so the terrarium
               daemon sends its UDP replies through TPROXY, and clients
               that read from an unconnected socket never get them.
+            '';
+          }
+          {
+            # The comment on systemd.services.terrarium says why the
+            # daemon wants network-local-commands and restarts when the
+            # nameservers change.
+            assertion =
+              lib.elem "network-local-commands.service" terrariumService.after
+              && lib.elem "network-local-commands.service" terrariumService.wants
+              && lib.all (ns: lib.elem ns terrariumService.restartTriggers) config.networking.nameservers;
+            message = ''
+              terrarium: the daemon might read /etc/resolv.conf before
+              network-local-commands writes the nameservers to it, or
+              keep the old nameservers after a switch that changes them.
+              The DNS proxy then forwards each query to the old
+              nameserver.
             '';
           }
         ];
@@ -499,10 +516,19 @@ in
 
       # Terrarium VM-wide network filter daemon. network-local-commands
       # adds the static 127.0.0.53 entry to /etc/resolv.conf, and the
-      # daemon reads that file when it starts. A switch starts both
-      # units again in one transaction, and the targets that order them
-      # at boot do not take part in that transaction. So the daemon
-      # orders itself after network-local-commands directly.
+      # daemon reads that file when it starts.
+      #
+      # A switch that changes both units stops both. It then asks
+      # systemd to start each unit in a job of its own, in no fixed
+      # order. After= orders two jobs only while both wait in the queue.
+      # So the daemon might start before systemd gets the job of
+      # network-local-commands, and its DNS proxy then forwards to the
+      # old nameserver. The daemon wants network-local-commands, so that
+      # its own job also starts network-local-commands and waits for it.
+      #
+      # A switch that changes networking.nameservers restarts
+      # network-local-commands, which rewrites /etc/resolv.conf. The
+      # restart triggers restart the daemon in that switch too.
       systemd.services.terrarium = {
         description = "Terrarium VM-wide network filter daemon";
         after = [
@@ -513,8 +539,10 @@ in
         ];
         wants = [
           "network-online.target"
+          "network-local-commands.service"
           "coredns.service"
         ];
+        restartTriggers = config.networking.nameservers;
         partOf = [ "nftables.service" ];
         wantedBy = [
           "multi-user.target"
