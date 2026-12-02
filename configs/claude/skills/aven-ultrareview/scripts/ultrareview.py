@@ -489,7 +489,11 @@ def new_task(title, priority):
         "full": False,
         "launches": 0,
         "errors": 0,
-        # The answers of the user that a launch has not yet applied.
+        # The answers of the user that a launch has not yet applied, and
+        # the fixes that the reviews of other tasks handed to the task.
+        # Each fix holds a from field with the ref of the task whose
+        # review found it. workflow_args passes each fix apart from the
+        # answers of the user.
         "answers": [],
         # The questions and the issues of the earlier launches. The
         # agents of a later launch do not raise them again.
@@ -673,8 +677,9 @@ def hand_fix(st, repo, ref, fix):
 
     A fault in the text of a task, such as a wrong claim or a stale title,
     takes an edit of that task, not a task of its own. So the user does
-    not get a question about it. A task of the run gets the fix as an
-    answer, and the reviser of its next launch applies that answer. A
+    not get a question about it. A task of the run gets the fix in its
+    list of answers, tagged with the ref of the review that found it.
+    The reviser of its next launch applies the fix. A
     settled task goes back to pending for that launch. When the task
     settles before a launch applies the fix, note_answers writes the fix
     into the task as a note. A closed task, or a task outside the run,
@@ -685,7 +690,15 @@ def hand_fix(st, repo, ref, fix):
     answer = f"Apply this fix: {fix['fix']}"
     target = st["tasks"].get(target_ref)
     if target is not None and target["state"] != "closed":
-        target["answers"].append({"question": question, "answer": answer})
+        target["answers"].append(
+            {
+                "question": question,
+                "answer": answer,
+                "from": ref,
+                "problem": fix["problem"],
+                "fix": fix["fix"],
+            }
+        )
         if target["state"] in SETTLED:
             target["state"] = "pending"
             target["errors"] = 0
@@ -942,13 +955,27 @@ def launch_rounds(cfg, t):
 
 
 def workflow_args(st, run, ref, wt):
+    """The Workflow input of the next launch of a task.
+
+    The resume object passes the answers of the user and the routed
+    fixes of the task in two lists. In one list, the agents read each
+    fix as an answer and credit the user with it. Later reviews then
+    quote that claim as a decision of the user.
+    """
     cfg, t = st["config"], st["tasks"][ref]
     task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref), "wt": str(wt)}
     if t["round"] > 1 or t["answers"] or t["asked"] or t["reported"]:
         task["resume"] = {
             "round": t["round"],
             "answers": [
-                {"question": x["question"], "answer": x["answer"]} for x in t["answers"]
+                {"question": x["question"], "answer": x["answer"]}
+                for x in t["answers"]
+                if not x.get("from")
+            ],
+            "fixes": [
+                {"from": x["from"], "problem": x["problem"], "fix": x["fix"]}
+                for x in t["answers"]
+                if x.get("from")
             ],
             "asked": t["asked"],
             "reported": t["reported"],

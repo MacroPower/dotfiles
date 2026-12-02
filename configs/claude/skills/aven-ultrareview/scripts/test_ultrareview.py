@@ -959,6 +959,7 @@ class ResultTest(Case):
             {
                 "round": 2,
                 "answers": [{"question": "Should the client retry?", "answer": "Retry"}],
+                "fixes": [],
                 "asked": ["Should the client retry?"],
                 "reported": [],
             },
@@ -976,8 +977,12 @@ class ResultTest(Case):
         self.cmd("answer", "A1", "Retry")
         (o,) = self.launch()
         self.assertEqual(
-            [a["answer"] for a in o["task"]["resume"]["answers"]],
-            ["Apply this fix: Retitle it.", "Retry"],
+            o["task"]["resume"]["answers"],
+            [{"question": "Should the client retry?", "answer": "Retry"}],
+        )
+        self.assertEqual(
+            o["task"]["resume"]["fixes"],
+            [{"from": "APP-0002", "problem": "The title is stale.", "fix": "Retitle it."}],
         )
 
     def test_one_error_relaunches_and_two_errors_note_the_task(self):
@@ -1132,6 +1137,7 @@ class AskTest(Case):
                     {"question": "Should the client retry?", "answer": "retry"},
                     {"question": "Which timeout?", "answer": "thirty seconds"},
                 ],
+                "fixes": [],
                 "asked": ["Should the client retry?", "Which timeout?"],
                 "reported": [],
             },
@@ -1448,6 +1454,14 @@ class AskTest(Case):
         self.assertIn("APP-0001", answer["question"])
         self.assertIn("The title names the fix.", answer["question"])
         self.assertEqual(answer["answer"], "Apply this fix: Retitle it.")
+        # The launch passes the fix apart from the answers of the user,
+        # so its agents do not credit the user with it.
+        (o,) = self.launch()
+        self.assertEqual(o["task"]["resume"]["answers"], [])
+        self.assertEqual(
+            o["task"]["resume"]["fixes"],
+            [{"from": "APP-0001", "problem": "The title names the fix.", "fix": "Retitle it."}],
+        )
 
     def test_a_fix_to_a_task_outside_the_run_becomes_a_note(self):
         self.started("APP-0001")
@@ -1555,8 +1569,10 @@ class AskTest(Case):
         self.cmd("add", "APP-0001")
         (o,) = self.launch()
         self.assertEqual(
-            [x["answer"] for x in o["task"]["resume"]["answers"]],
-            ["Apply this fix: Retitle it.", "Retry"],
+            [x["answer"] for x in o["task"]["resume"]["answers"]], ["Retry"]
+        )
+        self.assertEqual(
+            [x["fix"] for x in o["task"]["resume"]["fixes"]], ["Retitle it."]
         )
 
     def test_defer_notes_an_issue_sent_to_a_waiting_task(self):
@@ -1760,7 +1776,8 @@ class LaunchRoundsTest(Case):
         # The fix stays in the run, so the launch after add applies it.
         self.cmd("add", "APP-0001")
         (o,) = self.launch()
-        self.assertEqual(len(o["task"]["resume"]["answers"]), 1)
+        self.assertEqual(o["task"]["resume"]["answers"], [])
+        self.assertEqual(len(o["task"]["resume"]["fixes"]), 1)
         self.assertEqual(o["rounds"], 2)
         # The launch after that one only applies answers.
         self.result("APP-0001", "needs-user", questions=[QUESTION])
@@ -1945,6 +1962,15 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["close"]["kind"], "fixed")
         self.assertEqual(calls["challenge r1"]["phase"], "Challenge")
         self.assertIn("Commit abc.", calls["challenge r1"]["prompt"])
+
+    def test_the_challenger_credits_the_user_only_with_decisions(self):
+        # The challenger writes into the history, so it follows the same
+        # rule as the reviewers and the revisers.
+        _, calls = self.run_workflow(
+            {"review r1": CLOSE, "challenge r1": {"upheld": True, "evidence": "e"}}
+        )
+        self.assertIn("Credit the user only with", calls["challenge r1"]["prompt"])
+        self.assertIn("Never write that the user decided", calls["challenge r1"]["prompt"])
 
     def test_a_refuted_close_without_findings_gets_another_round(self):
         result, calls = self.run_workflow(
@@ -2155,6 +2181,61 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("Answer: Twice", calls[short]["prompt"])
         self.assertIn("## Answers before round 4", calls["answers"]["prompt"])
         self.assertIn("- Docs name a removed flag", calls["review r4"]["prompt"])
+
+    def test_a_resume_with_only_fixes_applies_them_apart_from_the_answers(self):
+        resume = {
+            "round": 3,
+            "answers": [],
+            "fixes": [{"from": "APP-0002", "problem": "The title is stale.", "fix": "Retitle it."}],
+            "asked": [],
+            "reported": [],
+        }
+        result, calls = self.run_workflow(
+            {"answers": revised(0, responses=[]), "review r3": APPROVE},
+            resume=resume,
+        )
+        self.assertEqual(result["status"], "approved")
+        prompt = calls["answers"]["prompt"]
+        self.assertIn("From the review of APP-0002: The title is stale.", prompt)
+        self.assertIn("Change: Retitle it.", prompt)
+        self.assertIn("These fixes are not decisions of the user.", prompt)
+        self.assertNotIn("The user answered these questions", prompt)
+        self.assertNotIn("the answers of the user to one", prompt)
+        self.assertIn("Never write that the user decided", calls["review r3"]["prompt"])
+        # An answer that a launch applied leaves the answers of later
+        # launches, and an answer that names a new task does not leave a
+        # note.
+        # So the history that lists it also backs a credit to the user.
+        self.assertIn(
+            f"the answers of the user that the `## Answers before round` sections"
+            f" of /run/tasks/{REF}/history.md list",
+            calls["review r3"]["prompt"],
+        )
+        self.assertIn("carry each fix that holds.", prompt)
+
+    def test_a_resume_lists_the_answers_and_the_fixes_apart(self):
+        resume = {
+            "round": 2,
+            "answers": [{"question": "Should the client retry?", "answer": "Twice"}],
+            "fixes": [{"from": "APP-0002", "problem": "The title is stale.", "fix": "Retitle it."}],
+            "asked": ["Should the client retry?"],
+            "reported": [],
+        }
+        _, calls = self.run_workflow(
+            {"answers": revised(0, responses=[]), "review r2": APPROVE},
+            resume=resume,
+        )
+        prompt = calls["answers"]["prompt"]
+        self.assertIn(
+            "You apply the answers of the user and the fixes that the reviews of"
+            " other tasks found to one tracked task.",
+            prompt,
+        )
+        answers, _, fixes = prompt.partition("The reviews of other tasks found these faults")
+        self.assertIn("Answer: Twice", answers)
+        self.assertNotIn("Retitle it.", answers)
+        self.assertIn("Change: Retitle it.", fixes)
+        self.assertNotIn("Answer: Twice", fixes)
 
     def test_the_cap_counts_from_the_first_round_of_the_launch(self):
         _, calls = self.run_workflow(
