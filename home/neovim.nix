@@ -114,13 +114,6 @@ in
               hex_color = hi.gen_highlighter.hex_color({ style = "inline" }),
             },
           })
-          -- neo-tree opens directory buffers in its sidebar, so mini.files
-          -- must not also open an explorer on them. The - map calls
-          -- MiniFiles.open itself, so it works without that option.
-          require("mini.files").setup({
-            windows = { preview = true },
-            options = { use_as_default_explorer = false },
-          })
           require("mini.sessions").setup({ autoread = false, autowrite = true })
           -- With blank in sessionoptions, :mksession saves the windows of
           -- nofile buffers, such as the neo-tree sidebar. The session then
@@ -152,23 +145,6 @@ in
             },
           })
 
-          -- mini.files does not map - in its own buffers, so - inside an
-          -- explorer runs this map and goes to the parent directory, as h
-          -- does. MiniFiles.open raises an error on a name that is not an
-          -- existing path, such as a term:// URI or a file that is not
-          -- written yet. So the map walks up to the nearest existing
-          -- directory, and an empty or URI name falls back to the cwd.
-          vim.keymap.set("n", "-", function()
-            if vim.bo.filetype == "minifiles" then return MiniFiles.go_out() end
-            local path = vim.api.nvim_buf_get_name(0)
-            if path == "" or path:match("^%a[%w+.-]*://") then path = nil end
-            while path and not vim.uv.fs_stat(path) do
-              local parent = vim.fs.dirname(path)
-              path = parent ~= path and parent or nil
-            end
-            MiniFiles.open(path)
-          end, { desc = "open parent dir" })
-
           vim.keymap.set("n", "<leader>qs", function() MiniSessions.read() end,
             { desc = "restore session" })
           vim.keymap.set("n", "<leader>ql", function()
@@ -199,7 +175,7 @@ in
           vim.keymap.set("n", "<leader>gb", "<cmd>Git blame -- %<cr>", { desc = "blame" })
 
           vim.api.nvim_create_autocmd("FileType", {
-            pattern = { "help", "lazy", "mason", "notify", "Trouble", "trouble", "minifiles", "neo-tree", "starter", "TelescopePrompt" },
+            pattern = { "help", "lazy", "mason", "notify", "Trouble", "trouble", "neo-tree", "starter", "TelescopePrompt" },
             callback = function() vim.b.miniindentscope_disable = true end,
           })
         '';
@@ -266,39 +242,7 @@ in
             window = {
               width = 32,
               mappings = {
-                -- The global - map opens the cwd here, because the name of
-                -- the tree buffer is not a path. The id of a filesystem node
-                -- is its path, so this map opens mini.files at the entry
-                -- under the cursor.
-                --
-                -- mini.files opens a file in the window that it was opened
-                -- from, which is the tree here. neo-tree then moves the file
-                -- out of the tree and deletes its buffer. The delete closes
-                -- the file window that shows the same buffer, and
-                -- close_if_last_window quits nvim. So the map makes
-                -- mini.files open files in the previous file window.
-                ["-"] = function(state)
-                  local node = state.tree:get_node()
-                  local path = node and node:get_id()
-                  if not (path and vim.uv.fs_stat(path)) then path = state.path end
-                  local function file_win(w)
-                    return w ~= 0 and vim.api.nvim_win_is_valid(w)
-                      and vim.api.nvim_win_get_config(w).relative == ""
-                      and vim.bo[vim.api.nvim_win_get_buf(w)].filetype ~= "neo-tree"
-                  end
-                  local target = vim.fn.win_getid(vim.fn.winnr("#"))
-                  if not file_win(target) then
-                    target = nil
-                    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-                      if file_win(w) then
-                        target = w
-                        break
-                      end
-                    end
-                  end
-                  MiniFiles.open(path)
-                  if target then MiniFiles.set_target_window(target) end
-                end,
+                ["-"] = "close_window",
               },
             },
             filesystem = {
@@ -308,6 +252,59 @@ in
             },
           })
           vim.keymap.set("n", "<leader>E", "<cmd>Neotree toggle<cr>", { desc = "file tree" })
+          -- - opens the filesystem tree in the left sidebar, or focuses
+          -- the sidebar when it is open, with the cursor on the file of the
+          -- buffer. A buffer name that is not an existing path, such as a
+          -- file that is not written yet, reveals the nearest existing
+          -- directory instead. A term:// URI or an empty name reveals
+          -- nothing, so the tree shows the cwd. Inside the tree, the map
+          -- of the tree closes it.
+          --
+          -- For a path outside the root of the tree, such as a help page,
+          -- the map asks whether to change the cwd to the directory of the
+          -- path. Yes roots the tree there and reveals the path, and No
+          -- shows the tree at the cwd. The filesystem root has no parent
+          -- directory, so for the root the map offers the root itself. The
+          -- map asks itself, because the prompt of neo-tree 3.42 for such
+          -- a path draws the tree twice at once, and both draws fail. It
+          -- passes the new root as dir, because reveal_force_cwd roots the
+          -- tree at the parent of the path, which the root does not have.
+          --
+          -- focus enters the tree only when it opens a new window. So the
+          -- map closes the other sources of the sidebar, such as buffers,
+          -- before it opens the filesystem source.
+          vim.keymap.set("n", "-", function()
+            local path = vim.api.nvim_buf_get_name(0)
+            if path == "" or path:match("^%a[%w+.-]*://") then path = nil end
+            while path and not vim.uv.fs_stat(path) do
+              local parent = vim.fs.dirname(path)
+              path = parent ~= path and parent or nil
+            end
+            local manager = require("neo-tree.sources.manager")
+            local utils = require("neo-tree.utils")
+            local state = manager.get_state("filesystem")
+            local dir
+            if path and not utils.is_subpath(state.path or manager.get_cwd(state), path) then
+              local parent = utils.split_path(utils.normalize_path(path)) or path
+              if vim.fn.confirm("File not in cwd. Change cwd to " .. parent .. "?",
+                "&Yes\n&No", 2) == 1 then
+                dir = parent
+              else
+                path = nil
+              end
+            end
+            manager.close_all_except("filesystem")
+            -- With reveal false, follow_current_file does not reveal the
+            -- buffer name, which is not a path here.
+            require("neo-tree.command").execute({
+              action = "focus",
+              source = "filesystem",
+              position = "left",
+              reveal = path ~= nil,
+              reveal_file = path,
+              dir = dir,
+            })
+          end, { desc = "file tree at buffer" })
         '';
       }
       smart-splits-backend-tmux
@@ -321,7 +318,7 @@ in
             resize = { amount = 3 },
             swap = { move_cursor = true },
             ignored_buftypes = { "nofile", "quickfix", "prompt" },
-            ignored_filetypes = { "minifiles", "TelescopePrompt", "trouble", "Trouble" },
+            ignored_filetypes = { "TelescopePrompt", "trouble", "Trouble" },
           })
 
           local ss = require("smart-splits")
@@ -524,7 +521,7 @@ in
             providers = { "lsp", "treesitter", "regex" },
             delay = 100,
             filetypes_denylist = {
-              "minifiles", "neo-tree", "starter", "TelescopePrompt", "trouble", "Trouble",
+              "neo-tree", "starter", "TelescopePrompt", "trouble", "Trouble",
               "lazy", "mason", "notify", "help",
             },
             under_cursor = false,
