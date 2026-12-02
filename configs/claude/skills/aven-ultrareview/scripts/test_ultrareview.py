@@ -2375,6 +2375,37 @@ class SkillTest(unittest.TestCase):
         ).group(1)
         self.assertEqual((python, js, skill), ("2", "2", "2"))
 
+    def test_tools_section_tells_a_headless_run_to_allow_workflow(self):
+        # Workflow asks the user to review each script before it runs it.
+        # Nobody answers that review in a headless session, so each launch
+        # fails there unless the command line allows Workflow. The flag
+        # takes each later word as a tool name, so the example puts the
+        # prompt before the flag.
+        _, tools = SKILL.read_text().split("\n## Tools\n")
+        tools = tools.split("\n## ", 1)[0]
+        self.assertIn(
+            "`Review dynamic workflow before running`", " ".join(tools.split())
+        )
+        self.assertRegex(
+            tools, r'claude -p "/aven-ultrareview[^"]*" --allowedTools Workflow\n'
+        )
+
+    def test_tools_section_tells_how_to_go_on_after_a_refused_launch(self):
+        # A refused launch leaves its task inflight with no Workflow. The
+        # resumed session keeps its id, so the session line of status does
+        # not send the orchestrator to the Interrupted run entry. So the
+        # Tools section gives the resume command, with the prompt before the
+        # flag, and says how to launch each task whose launch failed.
+        _, tools = SKILL.read_text().split("\n## Tools\n")
+        tools = tools.split("\n## ", 1)[0]
+        self.assertRegex(
+            tools, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
+        )
+        prose = " ".join(tools.split())
+        self.assertIn("`session` line of `ultrareview.py status`", prose)
+        self.assertIn("launch each object whose launch failed again", prose)
+        self.assertIn("run `ultrareview.py args <ref>` for the task", prose)
+
     def test_the_skill_tells_the_orchestrator_to_take_each_action(self):
         skill = SKILL.read_text()
         self.assertIn("`ACTION`", skill)

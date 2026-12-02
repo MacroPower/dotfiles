@@ -103,6 +103,40 @@ refuses a script file that has more than one hard link. The skill directory
 holds symlinks into the Nix store. Store optimisation can add a hard link
 to a store file in the middle of a run.
 
+Workflow asks the user to review each script before it runs it.
+Interactive sessions show that review for each launch. In a headless
+session, such as one that `claude -p` starts, nobody can answer the
+review. So each launch there fails at once with the error `Review dynamic
+workflow before running`.
+
+Start a headless run with `--allowedTools Workflow` after the prompt. The
+flag takes each word after it as a tool name, so the prompt must come
+before it:
+
+```sh
+claude -p "/aven-ultraclose 3" --allowedTools Workflow
+```
+
+When a launch fails with that error, stop launching Workflows. Tell the
+user to resume the session with the flag after the prompt:
+
+```sh
+claude -p --resume <session> "continue the run" --allowedTools Workflow
+```
+
+For `<session>`, give the session id that the `session` line of
+`ultraclose.py status` names. The resumed session keeps that id, so its
+`status` does not send it to the Interrupted run entry of the Hazards
+section. Each task whose launch failed is still inflight, and no Workflow
+runs it.
+
+After the resume, launch each object whose launch failed again, from its
+`script` field. When your context no longer holds the object of such a
+task, run `ultraclose.py args <ref>` for the task, and launch the object
+that it prints. The background commands of the headless session that
+failed stopped when it ended. So start `ultraclose.py watch` again in a
+background Bash call, as step 3 of the Loop section says.
+
 ## Scope
 
 The queue is every open task that is not an epic and that passes the

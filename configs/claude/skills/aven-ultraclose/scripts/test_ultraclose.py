@@ -12540,6 +12540,36 @@ class SkillTest(unittest.TestCase):
         named = set(re.findall(r"`set <ref> ([a-z]+)`", loop_step_one()))
         self.assertEqual(freeing - named, set())
 
+    def test_tools_section_tells_a_headless_run_to_allow_workflow(self):
+        # Workflow asks the user to review each script before it runs it.
+        # Nobody answers that review in a headless session, so each launch
+        # fails there unless the command line allows Workflow. The flag
+        # takes each later word as a tool name, so the example puts the
+        # prompt before the flag.
+        tools = skill_section("Tools")
+        self.assertIn(
+            "`Review dynamic workflow before running`", " ".join(tools.split())
+        )
+        self.assertRegex(
+            tools, r'claude -p "/aven-ultraclose[^"]*" --allowedTools Workflow\n'
+        )
+
+    def test_tools_section_tells_how_to_go_on_after_a_refused_launch(self):
+        # A refused launch leaves its task inflight with no Workflow. The
+        # resumed session keeps its id, so the session line of status does
+        # not send the orchestrator to the Interrupted run entry. So the
+        # Tools section gives the resume command, with the prompt before the
+        # flag, and says how to launch each task whose launch failed.
+        tools = skill_section("Tools")
+        self.assertRegex(
+            tools, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
+        )
+        prose = " ".join(tools.split())
+        self.assertIn("`session` line of `ultraclose.py status`", prose)
+        self.assertIn("launch each object whose launch failed again", prose)
+        self.assertIn("run `ultraclose.py args <ref>` for the task", prose)
+        self.assertIn("start `ultraclose.py watch` again", prose)
+
     def test_filters_section_names_each_filter_flag(self):
         # The orchestrator maps the arguments of the skill to the filter
         # flags of init and config, so the Filters section names each one.
