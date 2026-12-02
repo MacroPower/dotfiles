@@ -983,7 +983,7 @@ that you run:
 | Status | Action |
 | --- | --- |
 | `approved` | Land the task. |
-| `landable` | File each entry of `followups` as a task in the epic of the task, or in the `Miscellaneous` epic when the task has no epic, and land the task. |
+| `landable` | File each entry of `followups` as a task with its type as the label, in the epic of the task, or in the `Miscellaneous` epic when the task has no epic, and land the task. |
 | `obsolete` | Close the task. |
 | `abandoned`, `rejected`, `unconverged` | Note the task. Do not force the task through. |
 | `error` | Relaunch the task one time, and note the task after a second error. |
@@ -1041,11 +1041,14 @@ until an agent revises it. When the `summary` of a result is empty, read
 File each defect that a result reports as a task of its own. A defect is a
 fault that an agent found outside its task and left unfixed, such as a
 wrong fact in a doc or a bug in nearby code. Every result lists its
-defects in `defects`, whatever its status. Each entry holds a `title` and
-a `description`. The title is a Conventional Commits subject in lowercase,
-`<type>(<scope>): <summary>`, whose summary names the symptom. The
-description is Markdown with the sections Observed, Expected,
-Reproduction, and Evidence.
+defects in `defects`, whatever its status. Each entry holds a `title`, a
+`type`, and a `description`.
+
+The title is a plain subject in sentence case that names the symptom. The
+type is the Conventional Commits type of the change that closes the task,
+such as `fix`, and the new task carries it as its label. The description
+is Markdown with the sections Observed, Expected, Reproduction, and
+Evidence.
 
 When a result arrives, file its defects in the same turn. Act on its status
 first, so that its landing or its relaunch runs in the background while you

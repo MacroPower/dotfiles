@@ -186,7 +186,16 @@ of them reaches the user as a question, as the Questions section says.
      `Local Conventions` of the session-start aven context and the
      `track-issue` skill state the form of a title, the scope, and the
      epic.
-   - The template of the description for each type of title. Copy the
+   - The type of a task: the label that names its Conventional Commits
+     type. A task without such a label takes the type that opens its
+     title.
+   - The old form of a task. State that a task with a Conventional
+     Commits title and no type label keeps its old form, and that the
+     review accepts that form. Reviewers do not report its title or its
+     missing type label as a finding, and revisers do not retitle or
+     relabel it. Only a task that carries a type label, or that the run
+     files, takes the plain title of the conventions.
+   - The template of the description for each type of task. Copy the
      templates of the Filing section of the `track-issue` skill, and add
      the sections that the review fills. Every `fix` template gets Root
      cause, Proposed solution, Alternatives, and Acceptance criteria
@@ -335,15 +344,16 @@ no Workflow runs for it, or pass that task to `add --issue` so that its
 next reviser applies the fix.
 
 After the answer `Create and review`, the `ACTION` line gives the title
-of the issue and the file that holds its description. Take these steps:
+of the issue, its type, and the file that holds its description. Take
+these steps:
 
 1. Search the skills that your session lists for each skill that covers
    filing a task, and load each one that you find. Search the open tasks
    for a duplicate before you file.
-2. File the task in the project of the run, with the title and with the
-   description file of the `ACTION` line, such as with
-   `aven add --project <key> "<title>" --description-file <file>`. Leave
-   its status and its priority at their defaults.
+2. File the task in the project of the run, with the title, the type as
+   its label, and the description file of the `ACTION` line, such as with
+   `aven add --project <key> "<title>" --label <type> --description-file <file>`.
+   Leave its status and its priority at their defaults.
 3. Link the new task to the reviewed task with
    `aven related add <new-ref> <ref>`.
 4. Run `ultrareview.py add <new-ref> --issue <id>`. The run then reviews

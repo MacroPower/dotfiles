@@ -55,14 +55,14 @@ refile, and mention its ref.
 
 ## Filing
 
-Pick the template by the type of the title, as the Title section says.
+Pick the template by the type of the task, as the Title section says.
 Every `fix` task takes the defect template, and every task of another type
 takes the change template.
 
 The defect template records what went wrong:
 
 ```sh
-aven add --project <key> "<title>" --description-stdin <<'EOF'
+aven add --project <key> "<title>" --label fix --description-stdin <<'EOF'
 <a summary of one to four lines: the symptom and where it shows>
 
 ## Observed
@@ -82,7 +82,7 @@ EOF
 The change template records what the change adds and why:
 
 ```sh
-aven add --project <key> "<title>" --description-stdin <<'EOF'
+aven add --project <key> "<title>" --label <type> --description-stdin <<'EOF'
 <a summary of one to four lines: the change and what it enables>
 
 ## Goal
@@ -110,14 +110,20 @@ ends.
 
 ## Title
 
-Title the task as a Conventional Commits subject in lowercase,
-`<type>(<scope>): <summary>`, as in
-`fix(mcp-git): retry loop ignores the context deadline`. Pick the type
-from `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, and
-`chore`: `fix` for a defect, and `feat` for a missing capability. The
-scope names the tool or the domain that the change touches. The summary
-names the symptom or the goal, not the fix. The commit or the pull request
-that closes the task takes a title of its own.
+Title the task as a plain subject in sentence case, as in
+`Retry loop ignores the context deadline`. The title names the symptom or
+the goal, not the fix. It does not take a Conventional Commits type or
+scope. The commit or the pull request that closes the task takes a title
+of its own.
+
+Give the task one label that names the Conventional Commits type of the
+change that closes it. Pick the type from `feat`, `fix`, `docs`,
+`refactor`, `perf`, `test`, `build`, `ci`, and `chore`: `fix` for a
+defect, and `feat` for a missing capability. The label holds the type
+alone, never a scope. Pass it to `aven add` with `--label <type>`, next to
+any other label such as `self-improve`. When `aven add` fails with
+`unknown-label`, create the label with `aven label create <type>`, then
+file the task again.
 
 Leave the status and priority at their defaults for the user to triage.
 
@@ -137,8 +143,9 @@ Every task belongs to one epic. Pick the epic in this order:
    `aven add --project <key> "Miscellaneous" --epic`. When it is done or
    canceled, reopen it with `aven edit <ref> --status inbox`.
 
-Title a new epic as you title a task. The `Miscellaneous` epic keeps that
-exact title, so that every agent finds the same epic.
+Title a new epic as you title a task, and leave the type label off, because
+each child carries its own. The `Miscellaneous` epic keeps that exact
+title, so that every agent finds the same epic.
 
 After you file the task, add it to the epic with
 `aven epic add <ref> <epic-ref>`.

@@ -85,15 +85,18 @@ const QUESTION = {
 }
 
 // One issue outside the task. The user decides whether it becomes a task
-// of its own.
+// of its own, and the orchestrator files that task with the type as its
+// label. The type enum holds the same types as TYPES in ultrareview.py,
+// so update both together.
 const ISSUE = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'Conventional Commits subject `<type>(<scope>): <summary>` in lowercase, whose summary names the symptom, not the fix' },
-    description: { type: 'string', description: 'Markdown that follows the description template of rules.md for the type of the title' },
+    title: { type: 'string', description: 'Plain subject in sentence case that names the symptom or the goal, not the fix, without a Conventional Commits type or scope' },
+    type: { type: 'string', enum: ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'build', 'ci', 'chore'], description: 'Conventional Commits type of the change that closes the issue: fix for a defect, feat for a missing capability' },
+    description: { type: 'string', description: 'Markdown that follows the description template of rules.md for the type' },
     split: { type: 'boolean', description: 'true when the issue is a second change that this task holds, false for a fault outside the task' },
   },
-  required: ['title', 'description', 'split'],
+  required: ['title', 'type', 'description', 'split'],
 }
 
 const issuesField = which => ({
@@ -284,7 +287,7 @@ The proposal for the status, the priority, and the project so far: ${current.pro
 
 // The rule for each agent whose result carries issues.
 const issuesRule = `
-Issues outside the task: you might find a fault that the task does not cover, such as a wrong fact in a doc or a bug in code that you only read. Do not widen the task to cover it. Return it as one entry of issues with split set to false, and the user decides whether it becomes a task. The task can also hold a second change that an implementer cannot land together with the first one. Return that change as one entry of issues with split set to true, and leave its content in the task. Write each entry so that it stands alone for a reader who never saw this task, and follow the description template of rules.md for the type of its title. Do not return an issue that the list of reported issues already holds.
+Issues outside the task: you might find a fault that the task does not cover, such as a wrong fact in a doc or a bug in code that you only read. Do not widen the task to cover it. Return it as one entry of issues with split set to false, and the user decides whether it becomes a task. The task can also hold a second change that an implementer cannot land together with the first one. Return that change as one entry of issues with split set to true, and leave its content in the task. Write each entry so that it stands alone for a reader who never saw this task, and follow the description template of rules.md for its type. Do not return an issue that the list of reported issues already holds.
 
 Faults in other tasks: an issue is a fault that takes a change to code, config, or documentation in a repository. A fault in the text of another aven task is not an issue, because a task whose only work is to edit another task is never worth filing. Such faults include a wrong claim in its description, a stale title or scope, an epic description that misses a child, and a wrong link. Do not edit that task yourself. Return the fault as one entry of fixes, with the ref of that task, the fault and its proof, and the exact change.`
 
@@ -298,7 +301,7 @@ Review steps:
 1. Observations. Read the task, each note, and each task that it links to. Check each claim of fact against ${base} and against the real system: each file and line, each quoted error or output, each version, and each statement about what the code does. Run the reproduction where you can. A claim that you did not check is not verified, so say what you ran or read.
 2. Whether the task should stay open. Find out whether a commit already resolved the fault, whether another open task covers the same work (\`aven search\` finds candidates, and it covers closed tasks too), and whether the task describes a fault or a change worth making at all. If one of these holds, return the verdict "close" with the proof.
 3. Root cause and solution. The task must name one proposed solution with acceptance criteria, and a task of the type fix must also name the root cause. Report a missing one as a finding. Check each present one: prove that the root cause explains each observation, and that the solution removes the fault or reaches the goal without a regression. Prototype the solution when a prototype is cheap. Compare it with the alternatives, such as a simpler change, a fix or an option that upstream already offers, a config change, or the removal of the feature. Read upstream docs and source for each fact about a dependency, and do not answer from memory. Report a finding when another solution is better, and name it.
-4. Form. Check the title against the conventions of rules.md. Check the description against the template that rules.md gives for the type of the title: the summary before the first heading, and each section of the template under its heading and in its order. Report a missing summary, a missing, renamed, or misplaced section, and content under the wrong section. Check that the description stands alone: it must not depend on a session, a scratch path, a branch that no longer exists, or a note that contradicts it. Check the labels against \`aven label list\`, each dependency in both directions, each related link, and the epic. Check for a secret. A wrong status, priority, or project is a finding whose fix is a proposal, because the user decides those fields.
+4. Form. Check the title against the conventions of rules.md. Check the description against the template that rules.md gives for the type of the task: the summary before the first heading, and each section of the template under its heading and in its order. Report a missing summary, a missing, renamed, or misplaced section, and content under the wrong section. Check that the description stands alone: it must not depend on a session, a scratch path, a branch that no longer exists, or a note that contradicts it. Check the labels against \`aven label list\`, each dependency in both directions, each related link, and the epic. Check for a secret. A wrong status, priority, or project is a finding whose fix is a proposal, because the user decides those fields.
 5. Open questions. List each decision that the task leaves to its implementer, stated or implied. The code, the docs, or the rules of the project answer most of them, and each such answer belongs in the task. Report a finding for each open question that those sources can answer, including a question that this review asks the user. Report a finding for each decision that only the user can make and that the open questions do not list yet.
 
 Report only findings that require a change to the task, each with its location, the proof, and the exact fix. Leave out praise, restatements, and wording preferences. Severity: blocker for a wrong observation or a solution that does not work, major for a missing root cause, a missing or weaker solution, an unanswered question, or a wrong link, and minor for a fault of form.
@@ -353,7 +356,7 @@ How to change the task:
 - Edit the description through a file. Run \`cd ${repo} && aven text get ${T.ref} description --output ${SCRATCH}/description.md\`, which prints the hash of the text. Edit that file. Then run \`cd ${repo} && aven text set ${T.ref} description --file ${SCRATCH}/description.md --if-sha256 <hash>\`. When aven refuses the hash, another edit changed the text, so read it again and repeat.
 - Set the title with \`aven edit ${T.ref} --title\`. Add a label with \`--label\` and remove one with \`--remove-label\`. Use only labels that \`aven label list\` prints.
 - Change links with \`aven dep add|remove\`, \`aven related add|remove\`, and \`aven epic add|remove\`. These commands are the only ones with which you touch another task.
-- The description is the source of truth. Give it the summary and the sections of the template that rules.md gives for the type of the title, in that order. When the title changes to another type, rewrite the description for the template of that type. Under Alternatives, name each solution that you rejected and why it loses. Keep verbatim evidence, such as an error, an output, or the words of the user, unless you prove it wrong.
+- The description is the source of truth. Give it the summary and the sections of the template that rules.md gives for the type of the task, in that order. When the task changes to another type, rewrite the description for the template of that type. Under Alternatives, name each solution that you rejected and why it loses. Keep verbatim evidence, such as an error, an output, or the words of the user, unless you prove it wrong.
 - You cannot edit a note. When a note states something that is false or out of date, say so in the description, and name the fact that replaces it.
 - Never write a path of ${T.dir} or of ${WT} into the task, because those directories do not outlive this review. Put the evidence itself into the task.`
 

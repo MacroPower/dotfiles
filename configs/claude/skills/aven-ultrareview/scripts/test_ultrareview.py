@@ -9,6 +9,7 @@ Run with: python3 test_ultrareview.py. The review-task.js tests run the
 script under Node, and they skip when node is not on PATH.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -364,7 +365,12 @@ QUESTION = {
         {"label": "Fail", "description": "Fail at once."},
     ],
 }
-ISSUE = {"title": "Docs name a removed flag", "description": "## Observed\nx", "split": False}
+ISSUE = {
+    "title": "Docs name a removed flag",
+    "type": "docs",
+    "description": "## Observed\nx",
+    "split": False,
+}
 FINDING = {
     "severity": "major",
     "location": "Proposed solution",
@@ -1407,16 +1413,39 @@ class AskTest(Case):
         self.result("APP-0001", "approved", issues=[ISSUE])
         out = self.cmd("answer", "A1", "Create and review")
         self.assertIn("add <new-ref> --issue A1", out)
+        self.assertIn(f'File the issue "{ISSUE["title"]}" as a new task', out)
+        self.assertIn("with the label docs and the description in", out)
         self.assertIn("Then: File the task of each accepted issue ask", out)
         self.assertEqual([a["id"] for a in self.asks("accepted")], ["A1"])
         status = self.cmd("status")
         self.assertNotIn("ended:", status)
         self.assertIn("File the task of each accepted issue ask (A1)", status)
+        self.assertIn(f'{json.dumps(ISSUE["title"])} type=docs description=', status)
         self.task("APP-0002")
         self.cmd("add", "APP-0002", "--issue", "A1")
         self.assertEqual(self.asks("open", "accepted"), [])
         self.assertEqual(self.states()["APP-0002"], "pending")
         self.assertEqual(self.states()["APP-0001"], "reviewed")
+
+    def test_an_issue_stored_without_a_type_still_reaches_its_task(self):
+        # A run that stored its issues before issues carried a type
+        # holds asks without one.
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        st = self.state()
+        for ask in st["asks"]:
+            del ask["data"]["type"]
+        (self.run / "state.json").write_text(json.dumps(st))
+        status = self.cmd("status")
+        self.assertIn(f'{json.dumps(ISSUE["title"])} description=', status)
+        self.assertNotIn("type=", status)
+        out = self.cmd("answer", "A1", "Create and review")
+        self.assertIn(
+            "with the label that names its Conventional Commits type and the"
+            " description in",
+            out,
+        )
+        self.assertIn(f'{json.dumps(ISSUE["title"])} description=', self.cmd("status"))
 
     def test_a_split_returns_the_first_task_to_pending(self):
         self.started("APP-0001")
@@ -1484,6 +1513,21 @@ class AskTest(Case):
             "must hold a ref, a problem, and a fix",
             self.refused("result", "APP-0001", str(output)),
         )
+
+    def test_an_issue_without_a_commit_type_is_refused(self):
+        self.started("APP-0001")
+        for issue in (
+            {k: v for k, v in ISSUE.items() if k != "type"},
+            {**ISSUE, "type": "docs(claude)"},
+        ):
+            with self.subTest(issue=issue):
+                output = self.write_result("APP-0001", "approved", issues=[issue])
+                self.assertIn(
+                    "must hold a type out of feat, fix, docs, refactor, perf,"
+                    " test, build, ci, chore",
+                    self.refused("result", "APP-0001", str(output)),
+                )
+        self.assertEqual(self.asks(), [])
 
     def test_skip_records_the_issue_in_a_note(self):
         self.started("APP-0001")
@@ -2333,6 +2377,15 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(schema["type"], "object")
             self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
 
+    def test_each_issue_names_a_type_that_the_script_accepts(self):
+        spec = importlib.util.spec_from_file_location("ultrareview_script", SCRIPT)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        _, calls = self.run_workflow({"review r1": APPROVE})
+        issue = calls["review r1"]["schema"]["properties"]["issues"]["items"]
+        self.assertEqual(issue["properties"]["type"]["enum"], list(script.TYPES))
+        self.assertNotIn("Conventional Commits subject", issue["properties"]["title"]["description"])
+
 
 class SkillTest(unittest.TestCase):
     """SKILL.md and the two scripts agree."""
@@ -2405,6 +2458,24 @@ class SkillTest(unittest.TestCase):
         self.assertIn("`session` line of `ultrareview.py status`", prose)
         self.assertIn("launch each object whose launch failed again", prose)
         self.assertIn("run `ultrareview.py args <ref>` for the task", prose)
+
+    def test_rules_keep_the_old_title_form_of_existing_tasks(self):
+        # Tasks filed before plain titles keep their Conventional Commits
+        # titles and do not carry a type label. rules.md must exempt them, or
+        # every review reports their titles and the reviser retitles and
+        # relabels them.
+        _, setup = SKILL.read_text().split("\n## Setup\n")
+        setup = " ".join(setup.split("\n## ", 1)[0].split())
+        self.assertIn(
+            "a task with a Conventional Commits title and no type label"
+            " keeps its old form",
+            setup,
+        )
+        self.assertIn(
+            "Reviewers do not report its title or its missing type label as a"
+            " finding, and revisers do not retitle or relabel it.",
+            setup,
+        )
 
     def test_the_skill_tells_the_orchestrator_to_take_each_action(self):
         skill = SKILL.read_text()

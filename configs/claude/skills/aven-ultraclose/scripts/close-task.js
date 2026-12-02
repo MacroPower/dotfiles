@@ -83,14 +83,15 @@ const othersRule = SEVERAL ? `
   - ${o.wt}, on branch ${o.branch}, which was cut from ${o.base} of ${o.repo}.`).join('')}
   Each rule about the worktree ${T.wt} holds for these worktrees too, and the base branch of a repository takes the place of ${base} in its worktree. Work only in the worktrees of the task, use absolute paths under them, and start every shell command that acts on one of them with a \`cd\` to that worktree. Never change files or git state in the main checkout of any of these repositories. The task is one change across the worktrees, so implement, test, and commit it in each worktree that it touches. rules.md gives the rules of each repository.` : ''
 
-// One task that the orchestrator files.
+// One task that the orchestrator files, with the type as its label.
 const NEW_TASK = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'Conventional Commits subject `<type>(<scope>): <summary>` in lowercase, whose summary names the symptom, not the fix' },
+    title: { type: 'string', description: 'Plain subject in sentence case that names the symptom, not the fix, without a Conventional Commits type or scope' },
+    type: { type: 'string', enum: ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'build', 'ci', 'chore'], description: 'Conventional Commits type of the change that closes the task: fix for a defect, feat for a missing capability' },
     description: { type: 'string', description: 'Markdown with the sections Observed, Expected, Reproduction, and Evidence' },
   },
-  required: ['title', 'description'],
+  required: ['title', 'type', 'description'],
 }
 
 // A defect is a fault outside the task that an agent found and left
@@ -391,7 +392,7 @@ ${notes || 'none'}
 // list.
 const defectsNote = defects => `
 The defects outside the task that the change reports so far:
-${defects.length ? defects.map((d, i) => `${i + 1}. ${d.title}\n${d.description.replace(/^/gm, '   ')}`).join('\n') : 'none'}
+${defects.length ? defects.map((d, i) => `${i + 1}. ${d.title} (${d.type})\n${d.description.replace(/^/gm, '   ')}`).join('\n') : 'none'}
 `
 
 const fixPrompt = (round, findings, exact, current) => `You repair a change after an adversarial review. A different agent implemented task ${T.ref}: "${T.title}", and a reviewer reported the findings below.
@@ -536,7 +537,7 @@ const BOUNDED = ' The last review covered only the final fixes, so record the ta
 const sentence = text => text[0].toUpperCase() + text.slice(1)
 const ACTIONS = {
   approved: sentence(LAND),
-  landable: `File each entry of followups as an aven task with \`aven add\`. Add each new task to an epic with \`aven epic add <new-ref> <epic-ref>\`: the epic that the \`epic_parent\` line of \`aven context ${T.ref}\` names, or the \`Miscellaneous\` epic of the project when that line is missing. When the project has no \`Miscellaneous\` epic, file it with \`aven add --project <key> "Miscellaneous" --epic\`. Link each new task with \`aven related add <new-ref> ${T.ref}\`. Then ${LAND}`,
+  landable: `File each entry of followups as an aven task with \`aven add\`, with its type as the label. Add each new task to an epic with \`aven epic add <new-ref> <epic-ref>\`: the epic that the \`epic_parent\` line of \`aven context ${T.ref}\` names, or the \`Miscellaneous\` epic of the project when that line is missing. When the project has no \`Miscellaneous\` epic, file it with \`aven add --project <key> "Miscellaneous" --epic\`. Link each new task with \`aven related add <new-ref> ${T.ref}\`. Then ${LAND}`,
   obsolete: PRS.length ? `Close the ${PR_TEXT} with mcp__github__update_pull_request when ${PRS.length > 1 ? 'each is' : 'it is'} open, and record ${PR_IT} in notes.md. Then ${CLOSE}` : sentence(CLOSE),
   abandoned: NOTE,
   rejected: NOTE,

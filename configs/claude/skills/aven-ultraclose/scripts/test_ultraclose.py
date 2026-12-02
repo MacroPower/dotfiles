@@ -12654,6 +12654,7 @@ def defect(author):
     """The defect outside the task that one agent reports."""
     return {
         "title": f"defect by {author}",
+        "type": "fix",
         "description": f"## Observed\nthe fault that {author} found",
     }
 
@@ -12665,7 +12666,7 @@ def listed(*authors):
     if not authors:
         return head + "none\n"
     return head + "".join(
-        f"{n}. defect by {author}\n"
+        f"{n}. defect by {author} (fix)\n"
         f"   ## Observed\n   the fault that {author} found\n"
         for n, author in enumerate(authors, 1)
     )
@@ -12683,7 +12684,7 @@ SYNCED = {
     "defects": [defect("the sync agent")],
 }
 NARROWED = {
-    "followups": [{"title": "t", "description": "d"}],
+    "followups": [{"title": "t", "type": "fix", "description": "d"}],
     **described("the narrowing agent"),
     "defects": [defect("the narrowing agent")],
 }
@@ -12819,6 +12820,35 @@ class WorkflowCase(unittest.TestCase):
 
 class WorkflowRulesTest(WorkflowCase):
     """The ground rules that the prompt of every agent carries."""
+
+    def test_every_new_task_names_a_type_out_of_the_track_issue_types(self):
+        # The orchestrator files each defect and each followup with the
+        # track-issue skill, which labels the task with its type.
+        skill = Path(__file__).parents[2] / "track-issue" / "SKILL.md"
+        title = skill.read_text().split("\n## Title\n", 1)[1].split("\n## ", 1)[0]
+        listed = title.split("Pick the type from", 1)[1].split(":", 1)[0]
+        types = re.findall(r"`([a-z]+)`", listed)
+        self.assertIn("fix", types)
+        calls = self.every_agent()
+        fields = 0
+        for label, call in calls.items():
+            for field in ("defects", "followups"):
+                item = call["schema"]["properties"].get(field, {}).get("items")
+                if item is None:
+                    continue
+                fields += 1
+                with self.subTest(label=label, field=field):
+                    self.assertEqual(
+                        sorted(item["required"]), ["description", "title", "type"]
+                    )
+                    self.assertEqual(item["properties"]["type"]["enum"], types)
+                    self.assertNotIn(
+                        "Conventional Commits subject",
+                        item["properties"]["title"]["description"],
+                    )
+        # The defects of the implementer, the sync agent, the fixer, and the
+        # narrowing agent, and the followups of the narrowing agent.
+        self.assertEqual(fields, 5)
 
     def test_every_agent_learns_who_handles_user_messages(self):
         calls = self.every_agent()
@@ -13259,7 +13289,8 @@ class WorkflowActionTest(WorkflowCase):
         " Bash call."
     )
     FILE = (
-        "File each entry of followups as an aven task with `aven add`. Add each"
+        "File each entry of followups as an aven task with `aven add`, with its"
+        " type as the label. Add each"
         " new task to an epic with `aven epic add <new-ref> <epic-ref>`: the"
         f" epic that the `epic_parent` line of `aven context {REF}` names, or the"
         " `Miscellaneous` epic of the project when that line is missing. When the"
@@ -14332,7 +14363,7 @@ class WorkflowResultTest(WorkflowCase):
                 if fields:
                     self.assertEqual(
                         schema["properties"]["defects"]["items"]["required"],
-                        ["title", "description"],
+                        ["title", "type", "description"],
                     )
 
     def test_agents_after_relaunch_learn_what_exists(self):

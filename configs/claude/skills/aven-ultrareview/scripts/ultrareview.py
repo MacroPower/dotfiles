@@ -112,6 +112,11 @@ CLOSE = "Close"
 KEEP_OPEN = "Keep open"
 APPLY = "Apply"
 KEEP = "Keep"
+# The Conventional Commits types that can label a task. Each issue names
+# one, and the orchestrator files the task of the issue with that label.
+# The ISSUE schema of review-task.js lists the same types, so update both
+# together.
+TYPES = ("feat", "fix", "docs", "refactor", "perf", "test", "build", "ci", "chore")
 
 
 def die(msg):
@@ -1074,7 +1079,7 @@ def action(st):
         return (
             f"File the task of each accepted issue ask ({ids}), and record it with"
             " `ultrareview.py add <new-ref> --issue <id>`. `ultrareview.py status`"
-            " prints the title and the description file of each."
+            " prints the title, the type, and the description file of each."
         )
     return "The run has ended. Write the report."
 
@@ -1257,7 +1262,10 @@ def print_status(run, st):
     for ask in asks_of(st, states=("open", "accepted")):
         d = ask["data"]
         if ask["kind"] == "issue":
-            text = f"{json.dumps(d['title'])} description={d['file']}"
+            # An issue that a run stored before issues carried a type holds
+            # none, so print the type only when the ask holds one.
+            kind = f" type={d['type']}" if d.get("type") else ""
+            text = f"{json.dumps(d['title'])}{kind} description={d['file']}"
         elif ask["kind"] == "proposal":
             text = proposal_text(d)
         elif ask["kind"] == "close":
@@ -1448,6 +1456,8 @@ def load_result(path, ref):
     for issue in res.get("issues") or []:
         if not issue.get("title") or not issue.get("description"):
             die(f"each issue of {path} must hold a title and a description")
+        if issue.get("type") not in TYPES:
+            die(f"each issue of {path} must hold a type out of {', '.join(TYPES)}")
     for fix in res.get("fixes") or []:
         if not fix.get("ref") or not fix.get("problem") or not fix.get("fix"):
             die(f"each fix of {path} must hold a ref, a problem, and a fix")
@@ -1644,6 +1654,7 @@ def cmd_result(a):
                     ref,
                     {
                         "title": issue["title"],
+                        "type": issue["type"],
                         "description": issue["description"],
                         "split": bool(issue.get("split")),
                         "file": str(file),
@@ -1820,10 +1831,17 @@ def cmd_answer(a):
         else:
             if chosen(text, CREATE):
                 ask["state"] = "accepted"
+                # An issue that a run stored before issues carried a type
+                # holds none, so the orchestrator picks the type itself.
+                label = (
+                    f"the label {d['type']}"
+                    if d.get("type")
+                    else "the label that names its Conventional Commits type"
+                )
                 extra = (
                     f' File the issue "{d["title"]}" as a new task of the project'
-                    f" {st['config']['project']}, with the description in"
-                    f" {d['file']}. Search for a duplicate first. Link the new"
+                    f" {st['config']['project']}, with {label} and"
+                    f" the description in {d['file']}. Search for a duplicate first. Link the new"
                     f" task with `aven related add <new-ref> {ref}`, and record it"
                     f" with `ultrareview.py add <new-ref> --issue {ask['id']}`."
                 )

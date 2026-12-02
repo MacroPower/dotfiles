@@ -260,7 +260,7 @@ status of that task decides what you do:
 File an item with this command:
 
 ```bash
-aven add --project dotfiles "feat(<scope>): adopt <option or feature> from <input or package>" --description-stdin <<'EOF'
+aven add --project dotfiles "Adopt <option or feature> from <input or package>" --label feat --description-stdin <<'EOF'
 ## Upstream change
 <what upstream added and why it fits this repo, with a link to the commit,
 pull request, or release note>
@@ -279,12 +279,15 @@ EOF
 ```
 
 Fill every section, so the task stands alone after the session ends. The
-title is a Conventional Commits subject that starts in lowercase. It keeps
-the upstream spelling of the option or feature name, so the search of a later
-upgrade finds the task. Its scope names the module or the tool that the change
-touches, such as `fish` or `claude`. Leave the status and the priority at their
-defaults for the user to triage. Keep the ref that `aven add` prints for the
-Step 8 report.
+title is a plain subject in sentence case, without a Conventional Commits type
+or scope. It keeps the upstream spelling of the option or feature name, so the
+search of a later upgrade finds the task. Leave the status and the priority at
+their defaults for the user to triage. Keep the ref that `aven add` prints for
+the Step 8 report.
+
+The `feat` label names the Conventional Commits type of the change. When
+`aven add` fails with `unknown-label`, create the label with
+`aven label create feat`, then file the task again.
 
 File each item as one task, which one commit closes. Every task belongs to
 one epic. Add the task to an open epic of the work that the item belongs to, or
