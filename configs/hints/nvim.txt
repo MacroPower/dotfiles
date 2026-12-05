@@ -60,7 +60,8 @@ TELESCOPE PICKER
   C-\/        show all picker keys
   C-u/d      scroll preview up/down
 MISC
-  -          file tree at buffer / close tree
+  -          toggle file tree
+  h/l        tree: close/open dir, l opens file
   s          jump2d
   [b/]b      prev/next buffer
   [B/]B      first/last buffer
