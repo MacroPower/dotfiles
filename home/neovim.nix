@@ -121,8 +121,11 @@ in
           vim.opt.sessionoptions:remove("blank")
 
           local starter = require("mini.starter")
+          -- The query keys of the starter leave out the dash, so that -
+          -- opens the file tree from the starter.
           starter.setup({
             evaluate_single = true,
+            query_updaters = "abcdefghijklmnopqrstuvwxyz0123456789_.",
             items = {
               starter.sections.recent_files(5, true),
               starter.sections.sessions(5, true),

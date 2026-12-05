@@ -48,9 +48,10 @@
 #   or does not focus one filesystem tree at the cwd at the left edge.
 #   For a file on disk, the cursor of that tree is not on the file. The
 #   check also opens a file missing from disk, a file outside the cwd, a
-#   terminal, a buffer with no name, and a nofile buffer whose name is
-#   not a path. For each of them, the cursor is not on the root. For the
-#   file outside the cwd, the key asks a question or changes the cwd.
+#   terminal, a buffer with no name, a nofile buffer whose name is not a
+#   path, and the starter. For each of them, the cursor is not on the
+#   root. For the file outside the cwd, the key asks a question or
+#   changes the cwd.
 # - The dash key does not close a filesystem tree or a buffers tree that
 #   is open, from the file window or from inside the tree.
 # - In the tree, l and Right do not open a closed directory, move into an
@@ -478,6 +479,9 @@ pkgs.runCommand "neovim-headless-check"
     # key. The build has no git, so the buffers source shows an error
     # when it opens. The count skips each error from before the key.
     #
+    # The dashstarter case presses - in the starter, and its first line
+    # names the filetype before the key.
+    #
     # The dashout case opens a file in "other", next to the tree
     # directory. It replaces vim.fn.confirm with a stub that records any
     # question, and its second line names the question and the cwd. A
@@ -661,6 +665,10 @@ pkgs.runCommand "neovim-headless-check"
       vim.cmd("enew | setlocal buftype=nofile")
       vim.api.nvim_buf_set_name(0, cwd .. "/scratch [1]")
       dash("root")
+    elseif case == "dashstarter" then
+      MiniStarter.open()
+      table.insert(seen, "before ft=" .. vim.bo.filetype)
+      dash("root")
     elseif case == "dashout" then
       local asked = "none"
       vim.fn.confirm = function(msg)
@@ -709,7 +717,7 @@ pkgs.runCommand "neovim-headless-check"
     EOF
     for c in "window sub/f.txt" "toggle sub/f.txt" "illuminate sub/f.txt" "write sub/f.txt" read \
       "dir ." "edit sub/f.txt" "close sub/f.txt" "dashfile sub/f.txt" "dashnew sub/new.txt" dashterm dashenew \
-      dashnofile "dashout ../other/o.txt" "dashopen sub/f.txt" "dashbuffers sub/f.txt" \
+      dashnofile dashstarter "dashout ../other/o.txt" "dashopen sub/f.txt" "dashbuffers sub/f.txt" \
       "dashclose sub/f.txt" "buffers sub/f.txt" keys; do
       set -- $c
       cmds=(-c 'luafile ../tree.lua' -c 'qa!')
@@ -739,6 +747,8 @@ pkgs.runCommand "neovim-headless-check"
     dashterm: ok=true err= errors=0 trees=1 ft=neo-tree col=1 source=filesystem root=<cwd> cursor=root
     dashenew: ok=true err= errors=0 trees=1 ft=neo-tree col=1 source=filesystem root=<cwd> cursor=root
     dashnofile: ok=true err= errors=0 trees=1 ft=neo-tree col=1 source=filesystem root=<cwd> cursor=root
+    dashstarter: before ft=ministarter
+    dashstarter: ok=true err= errors=0 trees=1 ft=neo-tree col=1 source=filesystem root=<cwd> cursor=root
     dashout: ok=true err= errors=0 trees=1 ft=neo-tree col=1 source=filesystem root=<cwd> cursor=root
     dashout: asked=none cwd=<cwd>
     dashopen: ok=true err= trees=0 ft=text
