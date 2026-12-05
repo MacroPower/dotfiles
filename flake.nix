@@ -59,7 +59,7 @@
     # (`zap :not_required`) before nix-homebrew bumps its pin to a Homebrew
     # that parses it. Keep this version at or above nix-homebrew's pin.
     brew-src = {
-      url = "github:Homebrew/brew/7.0.11";
+      url = "github:Homebrew/brew/7.0.19";
       flake = false;
     };
     homebrew-core = {
