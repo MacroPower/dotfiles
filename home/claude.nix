@@ -753,6 +753,9 @@ let
         "TERM_PROGRAM_VERSION"
         "ATUIN_USERNAME"
         "ATUIN_PASSWORD"
+        # gmailWrapper in the VM reads the OAuth client from these.
+        "GOOGLE_GMAIL_MCP_CLIENT_ID"
+        "GOOGLE_GMAIL_MCP_CLIENT_SECRET"
         # Per-launch effort for the sandboxed agent, set as
         # `CLAUDE_CODE_EFFORT_LEVEL=high workmux sandbox agent` or through
         # the `wma high` fish function in home/fish.nix. /effort
@@ -1408,6 +1411,54 @@ let
       "$@"
   '';
 
+  # Flags that gmailWrapper and gmailLoginWrapper both pass, so the
+  # login writes the token file that the server reads, for the same
+  # client and scopes. The /mcp/v1 endpoint serves every Gmail tool,
+  # including send_message, reply, and forward. Google asks for the
+  # user's approval of some calls, and the proxy relays each request
+  # to Claude Code as a form. gmail.modify covers every tool except
+  # create_filter, which takes gmail.settings.filters. Neither scope
+  # allows a permanent delete.
+  #
+  # The single quotes keep the client secret out of the proxy's
+  # arguments. The proxy expands the variables from its own
+  # environment.
+  gmailOAuthFlags = ''
+    --url https://gmailmcp.googleapis.com/mcp/v1 \
+      --oauth-client-id '$GOOGLE_GMAIL_MCP_CLIENT_ID' \
+      --oauth-client-secret '$GOOGLE_GMAIL_MCP_CLIENT_SECRET' \
+      --oauth-token-file "${gmailTokenFile}" \
+      --oauth-scope https://www.googleapis.com/auth/gmail.modify \
+      --oauth-scope https://www.googleapis.com/auth/gmail.settings.filters'';
+
+  # The proxy writes the refresh token here. The sandbox credentials
+  # block and defaultDenyPermissions deny reads of the file.
+  gmailTokenFile = "${config.xdg.stateHome}/mcp-http-proxy/gmail-token.json";
+
+  # On terrarium sops is off, so exportSecrets sets nothing, and the
+  # variables come from the macOS host through env_passthrough.
+  gmailSecrets = exportSecrets {
+    GOOGLE_GMAIL_MCP_CLIENT_ID = "google_gmail_mcp_client_id";
+    GOOGLE_GMAIL_MCP_CLIENT_SECRET = "google_gmail_mcp_client_secret";
+  };
+
+  gmailWrapper = pkgs.writeShellScript "gmail-mcp-wrapper" ''
+    ${gmailSecrets}
+    exec ${pkgs.mcp-http-proxy}/bin/mcp-http-proxy \
+      ${gmailOAuthFlags} \
+      --log-file "${config.xdg.stateHome}/mcp-http-proxy/gmail.log" \
+      "$@"
+  '';
+
+  # Runs the sign-in that writes gmailTokenFile. Each host runs it one
+  # time, and again when Google revokes the refresh token.
+  gmailLoginWrapper = pkgs.writeShellScriptBin "gmail-mcp-login" ''
+    ${gmailSecrets}
+    exec ${pkgs.mcp-http-proxy}/bin/mcp-http-proxy login \
+      ${gmailOAuthFlags} \
+      "$@"
+  '';
+
   # The launcher wrapper's in-sandbox merged $KUBECONFIG, emitted as
   # exactly ONE `export KUBECONFIG` --run line so a later --run cannot
   # shadow an earlier one. local.yaml (MCP-owned selection overlay,
@@ -1560,6 +1611,8 @@ let
             HASS_TOKEN = "hass_token";
             ATUIN_USERNAME = "atuin_username";
             ATUIN_PASSWORD = "atuin_password";
+            GOOGLE_GMAIL_MCP_CLIENT_ID = "google_gmail_mcp_client_id";
+            GOOGLE_GMAIL_MCP_CLIENT_SECRET = "google_gmail_mcp_client_secret";
           }}
           export TF_CLI_CONFIG_FILE="${config.xdg.configHome}/opentofu/tofurc"
         '
@@ -1705,7 +1758,7 @@ let
   );
 
   # Sops secrets that gitWrapper, kagiWrapper, spaceliftWrapper,
-  # githubWrapper, and workmuxWrapped export into the session
+  # githubWrapper, gmailWrapper, and workmuxWrapped export into the session
   # environment. The sandbox credentials block denies them, so no
   # sandboxed command reads a token out of its own environment.
   #
@@ -1730,6 +1783,8 @@ let
     "GH_TOKEN"
     "GITHUB_PERSONAL_ACCESS_TOKEN"
     "GITHUB_TOKEN"
+    "GOOGLE_GMAIL_MCP_CLIENT_ID"
+    "GOOGLE_GMAIL_MCP_CLIENT_SECRET"
     "KAGI_API_KEY"
     "SPACELIFT_API_KEY_ENDPOINT"
     "SPACELIFT_API_KEY_ID"
@@ -1978,6 +2033,8 @@ let
     # under the darwin per-user temp dir, so both spellings
     # appear here.
     "Read(//**/sops-nix/**)"
+    # The Gmail refresh token of mcp-http-proxy.
+    "Read(//**/mcp-http-proxy/gmail-token.json)"
     "Read(//**/secrets.d/**)"
     "Read(//**/rclone.conf)"
     "Read(//**/.op/**)"
@@ -4839,6 +4896,61 @@ in
         ];
       };
 
+      # Google's Gmail MCP server, reached through mcp-http-proxy with an
+      # OAuth token that `gmail-mcp-login` writes. The proxy keeps the
+      # OAuth client in sops, unlike the monarch bundle, whose server
+      # entry makes Claude Code sign in on its own.
+      gmail = {
+        # A personal tool, so each host that wants it sets
+        # `toolBundles.gmail.enable = true`.
+        enable = lib.mkDefault false;
+        servers.gmail = {
+          type = "stdio";
+          command = "${gmailWrapper}";
+        };
+        # The draft tools change only a draft, which sends nothing.
+        permissions.allow = [
+          "mcp__gmail__get_draft"
+          "mcp__gmail__get_message"
+          "mcp__gmail__get_thread"
+          "mcp__gmail__list_drafts"
+          "mcp__gmail__list_filters"
+          "mcp__gmail__list_labels"
+          "mcp__gmail__search_threads"
+          "mcp__gmail__create_draft"
+          "mcp__gmail__update_draft"
+        ];
+        # Each of these tools sends mail, changes the mailbox, or
+        # changes how Gmail files new mail, so Claude Code prompts
+        # before each call.
+        permissions.ask = [
+          "mcp__gmail__apply_sensitive_message_label"
+          "mcp__gmail__apply_sensitive_thread_label"
+          "mcp__gmail__create_filter"
+          "mcp__gmail__create_label"
+          "mcp__gmail__forward"
+          "mcp__gmail__label_message"
+          "mcp__gmail__label_thread"
+          "mcp__gmail__mark_message_spam"
+          "mcp__gmail__mark_thread_spam"
+          "mcp__gmail__reply"
+          "mcp__gmail__send_message"
+          "mcp__gmail__trash_message"
+          "mcp__gmail__trash_thread"
+          "mcp__gmail__unlabel_message"
+          "mcp__gmail__unlabel_thread"
+          "mcp__gmail__unmark_message_spam"
+          "mcp__gmail__unmark_thread_spam"
+          "mcp__gmail__untrash_message"
+          "mcp__gmail__untrash_thread"
+          "mcp__gmail__update_label"
+          "mcp__gmail__update_message_labels"
+        ];
+        instructions.items = [
+          "Use `mcp__gmail__*` tools for Gmail. Google can ask the user to approve a call through a form, and a declined form fails the call."
+        ];
+      };
+
       spacelift = {
         servers.spacelift = {
           type = "stdio";
@@ -5376,6 +5488,12 @@ in
                   }
                   {
                     path = "/private/var/folders/*/*/T/secrets.d";
+                    mode = "deny";
+                  }
+                  # The Gmail refresh token, inside the ~/.local/state
+                  # grant of defaultReadPaths.
+                  {
+                    path = gmailTokenFile;
                     mode = "deny";
                   }
                 ];
@@ -5933,6 +6051,8 @@ in
       ++ lib.optionals cfg.commandScope.enable [ commandDaemonScript ]
       # `mcp-destiny login` signs in from a terminal.
       ++ lib.optionals cfg.toolBundles.destiny.enable [ pkgs.mcp-destiny ]
+      # `gmail-mcp-login` signs in from a terminal.
+      ++ lib.optionals cfg.toolBundles.gmail.enable [ gmailLoginWrapper ]
       ++ lib.optionals cfg.proseLint.enable [
         pkgs.prose-lint
         pkgs.harper
