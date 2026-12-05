@@ -177,9 +177,9 @@ main() {
     fd_flags="${TMUX_FILE_PICKER_FD_FLAGS:--H --follow --type f --exclude .git}"
 
     if command -v bat >/dev/null 2>&1; then
-      preview_cmd="bat --style=numbers --color=always {}"
+      preview_cmd="bat --decorations=always --style=numbers --color=always {}"
     elif command -v batcat >/dev/null 2>&1; then
-      preview_cmd="batcat --style=numbers --color=always {}"
+      preview_cmd="batcat --decorations=always --style=numbers --color=always {}"
     else
       preview_cmd="cat {}"
     fi
