@@ -74,13 +74,13 @@ in
 
     activation = {
       installPython = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run ${pkgs.uv}/bin/uv python install --default
         ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
           # uv runs `install_name_tool` from PATH to patch libpython on
           # macOS. Activation starts with an empty PATH, so append the
           # system copy in /usr/bin, which matches the host architecture.
           export PATH="$PATH:/usr/bin"
         ''}
+        run ${pkgs.uv}/bin/uv python install --default --preview-features python-install-default
         # `install --default` counts any installed Python as a match, so it
         # never installs a newer patch release or rebuild. `upgrade` does,
         # and `|| true` keeps its download error from failing an offline
