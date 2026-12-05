@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -112,9 +113,18 @@ func run(ctx context.Context, args []string, localTransport mcp.Transport) error
 		OAuthHandler: oauthHandler,
 	}
 
+	// The upstream client declares form elicitation, so an upstream such as
+	// Google's Gmail server asks for approval instead of refusing the call.
+	// Its multi round-trip handling stays off, so that callToolRelayed sees
+	// each input_required result and decides who answers it.
+	var localServer atomic.Pointer[mcp.Server]
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "mcp-http-proxy", Version: version},
-		&mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}},
+		&mcp.ClientOptions{
+			Capabilities:       &mcp.ClientCapabilities{},
+			ElicitationHandler: elicitationRelay(&localServer),
+			MultiRoundTrip:     &mcp.MultiRoundTripOptions{Disabled: true},
+		},
 	)
 
 	connectCtx, cancelConnect := context.WithTimeout(ctx, connectTimeout)
@@ -126,6 +136,7 @@ func run(ctx context.Context, args []string, localTransport mcp.Transport) error
 	defer func() { _ = cs.Close() }()
 
 	srv := newProxyServer(cs, cs.InitializeResult(), logger, newToolFilter(allowTools, denyTools))
+	localServer.Store(srv)
 
 	if err := srv.Run(ctx, localTransport); err != nil {
 		return fmt.Errorf("running stdio server: %w", err)
@@ -291,11 +302,15 @@ func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *to
 				// CallToolParams (outbound) takes any. Assigning the RawMessage to
 				// any preserves the exact wire bytes through re-marshal, since
 				// json.RawMessage.MarshalJSON returns itself.
+				// InputResponses and RequestState carry the local client's
+				// answer to an earlier input_required result.
 				raw := req.GetParams().(*mcp.CallToolParamsRaw)
-				return cs.CallTool(ctx, &mcp.CallToolParams{
-					Meta:      sessionMetaRemoved(raw.Meta),
-					Name:      raw.Name,
-					Arguments: raw.Arguments,
+				return callToolRelayed(ctx, cs, req.GetSession().(*mcp.ServerSession), &mcp.CallToolParams{
+					Meta:           sessionMetaRemoved(raw.Meta),
+					Name:           raw.Name,
+					Arguments:      raw.Arguments,
+					InputResponses: raw.InputResponses,
+					RequestState:   raw.RequestState,
 				})
 			case "resources/list":
 				defer logForward(logger, method, time.Now(), &err)

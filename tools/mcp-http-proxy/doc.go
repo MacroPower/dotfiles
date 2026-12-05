@@ -84,6 +84,21 @@
 // even though the upstream still serves them. tools/call is not filtered: a
 // dropped tool simply never appears for the client to call.
 //
+// # Elicitation
+//
+// The proxy declares form elicitation to the upstream and relays each
+// request for user input to the local client. So an upstream such as
+// Google's Gmail server can ask for approval of a call instead of refusing
+// it. On protocol 2026-07-28 and later, the upstream answers such a
+// tools/call with an input_required result. When the local client also
+// speaks that protocol, the proxy returns the result unchanged. The local
+// client then retries the call with its answers, and the proxy forwards them.
+// An older local client cannot read the result, so the proxy sends it an
+// elicitation/create request for each input request and retries the call
+// upstream itself. An upstream on an older protocol sends elicitation/create
+// during the call, and the proxy forwards that request to the local client.
+// When the local client does not support elicitation, the call fails.
+//
 // # Limitations
 //
 // Notifications are not forwarded in either direction. The SDK's generic
@@ -93,9 +108,9 @@
 //
 //   - Local notifications/cancelled, notifications/progress, logging/setLevel
 //     fall through to the SDK's default handlers and do not reach upstream.
-//   - Server-initiated requests/notifications from upstream
-//     (sampling/createMessage, elicitation/create, tools/list_changed, etc.)
-//     are consumed by the proxy's client session and not relayed.
+//   - Server-initiated requests and notifications from upstream other than
+//     elicitation/create, such as sampling/createMessage and
+//     tools/list_changed, reach only the proxy's client session.
 //
 // This is acceptable for stateless, tool-focused upstreams (e.g. GitHub's
 // readonly MCP endpoint). A richer proxy would either need SDK support for
