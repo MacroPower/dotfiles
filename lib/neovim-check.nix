@@ -55,7 +55,8 @@
 #   is open, from the file window or from inside the tree.
 # - In the tree, l and Right do not open a closed directory, move into an
 #   open one, or open a file in the file window. h and Left do not close
-#   an open directory, or move from a file to its closed parent.
+#   an open directory, or move from a file to its closed parent. The tree
+#   maps the space key, which then runs in place of a slow leader key.
 #
 # The check runs the nvim of the configuration with its init.lua and its
 # plugins. nvim exits 0 when init.lua fails, so no run relies on the exit
@@ -488,7 +489,8 @@ pkgs.runCommand "neovim-headless-check"
     # presses it inside the tree of the buffers source. These four cases
     # read the number of trees after the key.
     #
-    # The keys case opens the tree with no file, puts the cursor on sub,
+    # The keys case opens the tree with no file and names each map of the
+    # space key in the buffer of the tree. It puts the cursor on sub,
     # and presses l, h, Right, and Left in turn. After each key, its line
     # names whether sub is open and the entry under the cursor. Then it
     # presses l on the open sub and on f.txt, and names the current
@@ -671,6 +673,11 @@ pkgs.runCommand "neovim-headless-check"
       vim.cmd("Neotree focus")
       shown("sub")
       local w = tree()
+      local space = {}
+      for _, m in ipairs(vim.api.nvim_buf_get_keymap(vim.api.nvim_win_get_buf(w), "n")) do
+        if m.lhs == " " then table.insert(space, m.desc or m.rhs or "callback") end
+      end
+      table.insert(seen, "space=" .. (#space > 0 and table.concat(space, ",") or "none"))
       for i, l in ipairs(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false)) do
         if l:match("sub%s*$") then vim.api.nvim_win_set_cursor(w, { i, 0 }) end
       end
@@ -738,6 +745,7 @@ pkgs.runCommand "neovim-headless-check"
     dashbuffers: ok=true err= trees=0 ft=text
     dashclose: ok=true err= trees=0 ft=text
     buffers: ok=true err= trees=0 ft=text
+    keys: space=none
     keys: l open=true cursor=sub
     keys: l open=true cursor=f.txt
     keys: h open=false cursor=sub

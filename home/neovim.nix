@@ -241,7 +241,9 @@ in
           -- and open a file. h and Left use close_node, which closes an
           -- open directory and otherwise closes the parent and moves the
           -- cursor to it. The open command of neo-tree closes an open
-          -- directory, so l moves to its first entry instead.
+          -- directory, so l moves to its first entry instead. The tree
+          -- maps no space key, because neo-tree maps it to toggle_node,
+          -- which runs in place of a leader key typed after timeoutlen.
           local function enter(state)
             local node = state.tree:get_node()
             if node.type == "directory" and node:is_expanded() then
@@ -261,6 +263,7 @@ in
                 ["<Right>"] = enter,
                 ["h"] = "close_node",
                 ["<Left>"] = "close_node",
+                ["<space>"] = "none",
               },
             },
             filesystem = {
