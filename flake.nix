@@ -228,6 +228,7 @@
                 leanspec-cli = ./pkgs/leanspec-cli.nix;
                 claude-json-sync = ./pkgs/claude-json-sync.nix;
                 claude-powerline = ./pkgs/claude-powerline.nix;
+                fira-code-symbols = ./pkgs/fira-code-symbols.nix;
                 playwright-cli = ./pkgs/playwright-cli.nix;
                 comfyui = ./pkgs/comfyui.nix;
                 slugify = ./pkgs/slugify.nix;

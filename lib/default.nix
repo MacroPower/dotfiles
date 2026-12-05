@@ -39,6 +39,7 @@ let
     leanspec-cli = final.callPackage paths.leanspec-cli { };
     claude-json-sync = final.callPackage paths.claude-json-sync { };
     claude-powerline = final.callPackage paths.claude-powerline { };
+    fira-code-symbols = final.callPackage paths.fira-code-symbols { };
     playwright-cli = final.callPackage paths.playwright-cli { };
     comfyui = final.callPackage paths.comfyui { };
     slugify = final.callPackage paths.slugify { };

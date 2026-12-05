@@ -15,8 +15,8 @@ in
 
     fonts = {
       monospace = {
-        package = pkgs.nerd-fonts.fira-code;
-        name = "FiraCode Nerd Font Mono";
+        package = pkgs.fira-code-symbols;
+        name = "FiraCode Nerd Font Mono Symbols";
       };
       sansSerif = {
         package = pkgs.fira;
