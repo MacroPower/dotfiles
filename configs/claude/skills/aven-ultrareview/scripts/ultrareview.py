@@ -32,8 +32,9 @@ Nix store optimisation hard-links it.
 The result command reads the result of each Workflow from the output
 file that the completion notification of the Workflow names. It applies
 the result. Each decision that belongs to the user becomes an ask. The
-asks command prints the open asks as the questions of one
-AskUserQuestion call, and the answer command applies each answer. The
+asks command prints the open asks as data, the caller writes the
+questions of one AskUserQuestion call from them, and the answer command
+applies each answer. The
 defer command ends asks without an answer and writes each one into its
 task as a note. Each command that settles a task without a launch also
 writes into the task each answer that no launch applied. A fix that the
@@ -593,34 +594,34 @@ def proposal_text(data):
     return ", ".join(parts)
 
 
-def question_of(st, ask):
-    """One ask as a question of an AskUserQuestion call.
+def ask_view(st, ask):
+    """One ask as the data from which the orchestrator writes its question.
 
-    The question names the ref, the title, and the evidence, because the
-    dialog can hide the earlier output of the session.
+    The orchestrator writes each question of its AskUserQuestion call
+    itself. It adds what its session knows, marks the option that it
+    recommends, and can add options of its own. The view names the ref,
+    the title, and the evidence, because the dialog can hide the earlier
+    output of the session. For the close, proposal, and issue kinds, the
+    options hold the labels that the answer command acts on. Any other
+    answer reaches the orchestrator as the user's own words.
     """
     ref, d = ask["ref"], ask["data"]
-    title = st["tasks"][ref]["title"]
-    task = f'{ref} "{title}"'
+    view = {"id": ask["id"], "kind": ask["kind"], "ref": ref, "title": st["tasks"][ref]["title"]}
     if ask["kind"] == "question":
         return {
-            "question": f"{task}: {d['question']}",
-            "header": clip(d.get("header") or "Question", HEADER),
-            "multiSelect": False,
+            **view,
+            "question": d["question"],
+            "header": d.get("header") or "",
             "options": d["options"],
         }
     if ask["kind"] == "close":
         status = CLOSE_STATUS[d["kind"]]
-        why = {
-            "fixed": "the fault is already fixed",
-            "duplicate": f"the task duplicates {d.get('duplicate_of')}",
-            "invalid": "the task does not describe a fault",
-        }[d["kind"]]
+        view["close"] = d["kind"]
+        if d.get("duplicate_of"):
+            view["duplicate_of"] = d["duplicate_of"]
         return {
-            "question": f"{task}: the review found that {why}. {d['evidence']} "
-            "Close the task?",
-            "header": "Close",
-            "multiSelect": False,
+            **view,
+            "evidence": d["evidence"],
             "options": [
                 {
                     "label": CLOSE,
@@ -636,25 +637,21 @@ def question_of(st, ask):
         }
     if ask["kind"] == "proposal":
         return {
-            "question": f"{task}: the review proposes {proposal_text(d)}. "
-            f"{d.get('reason', '')} Apply the proposal?",
-            "header": "Triage",
-            "multiSelect": False,
+            **view,
+            "proposal": proposal_text(d),
+            "reason": d.get("reason", ""),
             "options": [
                 {"label": APPLY, "description": f"Set {proposal_text(d)}."},
                 {"label": KEEP, "description": "Leave the task as it is."},
             ],
         }
-    what = (
-        "a second change inside the task"
-        if d.get("split")
-        else "an issue outside the task"
-    )
     return {
-        "question": f'The review of {task} found {what}: "{d["title"]}". '
-        f"{clip(d['description'], 400)} Create a task for it?",
-        "header": "New issue",
-        "multiSelect": False,
+        **view,
+        "issue": d["title"],
+        "type": d.get("type") or "",
+        "split": bool(d.get("split")),
+        "description": clip(d["description"], 400),
+        "file": d["file"],
         "options": [
             {
                 "label": CREATE,
@@ -1719,28 +1716,38 @@ def cmd_asks(a):
         st["batch"] = [x["id"] for x in batch]
         print(
             json.dumps(
-                {
-                    "ids": st["batch"],
-                    "questions": [question_of(st, x) for x in batch],
-                },
+                {"ids": st["batch"], "asks": [ask_view(st, x) for x in batch]},
                 indent=1,
             )
         )
         left = len(asks_of(st)) - len(batch)
         print(
-            "ACTION Call AskUserQuestion with the questions value verbatim. For"
-            " each question, in the order of ids, run `ultrareview.py answer <id>"
-            " '<answer>'` with the label of the chosen option, or with the text"
-            " that the user typed. If the user dismisses the dialog or asks to"
-            " stop, run `ultrareview.py defer`."
+            "ACTION Write one question per ask, and call AskUserQuestion with"
+            f" them: at most {BATCH} questions, a header of at most {HEADER}"
+            f" characters, and {OPTIONS[0]} to {OPTIONS[1]} options each. Name the"
+            " task and the evidence in each question. Put the option that you"
+            " recommend first, with (Recommended) after its label. For each ask, in"
+            " the order of ids, run `ultrareview.py answer <id> '<answer>'` with"
+            " the label of the chosen option, or with the text that the user"
+            " typed. If the user dismisses the dialog or asks to stop, run"
+            " `ultrareview.py defer`."
             + (f" {left} more ask{'s wait' if left > 1 else ' waits'}." if left else "")
         )
+
+
+def plain(text):
+    """An answer without the mark that the orchestrator put on its pick.
+
+    The orchestrator marks the option that it recommends with
+    (Recommended) after the label, and the answer then repeats the mark.
+    """
+    return re.sub(r"\s*\(recommended\)\s*$", "", text.strip(), flags=re.I)
 
 
 def chosen(text, *labels):
     """The label that an answer names, or None for the user's own text."""
     for label in labels:
-        if text.strip().lower() == label.lower():
+        if plain(text).lower() == label.lower():
             return label
     return None
 
@@ -1750,12 +1757,15 @@ def cmd_answer(a):
     run = run_dir(repo)
     with edited(run) as st:
         ask = find_ask(st, a.id)
-        ref, d, text = ask["ref"], ask["data"], a.text.strip()
+        ref, d, text = ask["ref"], ask["data"], plain(a.text)
         t = st["tasks"][ref]
         if not text:
             die("the answer is empty. To end an ask without an answer, run defer")
         extra = ""
         if ask["kind"] == "question":
+            # The note names the option as the agents wrote it, whatever
+            # the case of the answer.
+            text = chosen(text, *(o["label"] for o in d["options"])) or text
             aven_note(
                 repo,
                 ref,
@@ -1815,6 +1825,13 @@ def cmd_answer(a):
                 )
                 settle(ask, text)
                 release(st, ref)
+                if not chosen(text, KEEP_OPEN):
+                    extra = (
+                        " The user answered in their own words, and the script"
+                        f" kept {ref} open for another review. When the answer asks"
+                        " for more, such as a close of another kind, act on it"
+                        " yourself."
+                    )
         elif ask["kind"] == "proposal":
             what = proposal_text(d)
             if chosen(text, APPLY):

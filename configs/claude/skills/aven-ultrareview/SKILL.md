@@ -274,16 +274,16 @@ even when Workflows run. An `ACTION` line that starts tasks also says to
 run `asks` again. Start and launch those tasks, then run `asks` in the
 same turn.
 
-1. Run `ultrareview.py asks`. It prints the ids of at most 4 open
-   questions and a `questions` value.
-2. Call `AskUserQuestion` with that `questions` value verbatim. Each
-   question names its task and its evidence, because the dialog can hide
-   your earlier output.
+1. Run `ultrareview.py asks`. It prints the ids of at most 4 open asks
+   and an `asks` list. Each entry holds the kind of one ask, its task,
+   its evidence, and its options.
+2. Write one question per ask, as the Writing questions section says,
+   and call `AskUserQuestion` with them.
 3. For each question, in the order of the ids, run
    `ultrareview.py answer <id> '<answer>'`. Pass the label of the option
    that the user chose, or the text that the user typed in its place.
-   When a Workflow ends during the batch, run `result` for it after the
-   last `answer`.
+   `answer` drops the `(Recommended)` mark from a label. When a Workflow
+   ends during the batch, run `result` for it after the last `answer`.
 4. Take the action of the last `answer` in the same turn, because a
    notification does not follow an answer. While questions are open, that
    action sends you to `next` when a task can start, and then back to
@@ -311,8 +311,34 @@ The script asks four kinds of question:
 
 `answer` records each decision in a note on the task, and the agents of a
 later launch treat that note as settled. When an `ACTION` line says that
-the user answered in their own words, the script changed nothing. Read
-the answer, and do what it asks.
+the user answered in their own words, the script changed nothing beyond
+what the line names. Read the answer, and do what it asks.
+
+### Writing questions
+
+The data of an ask is your input, not the text of the dialog. Write each
+question so that the user can decide from the dialog alone, because the
+dialog can hide your earlier output:
+
+- Name the task by its ref and its title, and give the evidence of the
+  ask. Add what your session knows about the point, such as an earlier
+  answer of the user, a fact that you checked, or a related task.
+- When the evidence, the code, or your session supports one option,
+  put that option first, add ` (Recommended)` after its label, and say
+  why in its description. Recommend nothing when you have no ground for
+  a pick.
+- For a Close, Triage, or New issue ask, keep the labels of its options,
+  because `answer` acts on those labels. You may reword their
+  descriptions. You may add an option of your own, such as a close of
+  another kind. `answer` passes such an option to you as the user's own
+  words.
+- For a question of the agents, you may reword the question and its
+  options, and you may add an option. `answer` records the text that you
+  pass as the decision of the user. When the chosen label does not state
+  the decision on its own, pass the label with its description, such as
+  `'Retry: retry three times, then fail'`.
+- Keep each header to 12 characters or fewer, and give each question 2
+  to 4 options.
 
 ## Issues
 

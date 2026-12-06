@@ -956,8 +956,8 @@ class ResultTest(Case):
         self.assertIn("1. [major] Proposed solution: p", note)
         self.assertNotIn("Should the client retry?", note)
         batch, _ = self.objects(self.cmd("asks"))
-        (question,) = batch["questions"]
-        self.assertIn("Should the client retry?", question["question"])
+        (question,) = batch["asks"]
+        self.assertEqual("Should the client retry?", question["question"])
         self.cmd("answer", "A1", "Retry")
         (o,) = self.launch()
         self.assertEqual(
@@ -1113,12 +1113,67 @@ class AskTest(Case):
         batch = json.loads(body)
         self.assertEqual(batch["ids"], ["A1", "A2", "A3", "A4"])
         self.assertIn("1 more ask waits", action)
-        for q in batch["questions"]:
-            self.assertEqual(sorted(q), ["header", "multiSelect", "options", "question"])
-            self.assertLessEqual(len(q["header"]), 12)
-            self.assertIs(q["multiSelect"], False)
-            self.assertTrue(2 <= len(q["options"]) <= 4)
-            self.assertIn('APP-0001 "title of APP-0001"', q["question"])
+        self.assertIn("(Recommended)", action)
+        self.assertNotIn("verbatim", action)
+        self.assertEqual([x["id"] for x in batch["asks"]], batch["ids"])
+        for x in batch["asks"]:
+            self.assertEqual(x["ref"], "APP-0001")
+            self.assertEqual(x["title"], "title of APP-0001")
+            self.assertTrue(2 <= len(x["options"]) <= 4)
+        first, second, issue = batch["asks"][:3]
+        self.assertEqual(first["kind"], "question")
+        self.assertEqual(first["question"], QUESTION["question"])
+        self.assertEqual(first["options"], QUESTION["options"])
+        # The view keeps the header of the agents, and the orchestrator
+        # writes a header that fits the dialog.
+        self.assertEqual(second["header"], long["header"])
+        self.assertEqual(issue["kind"], "issue")
+        self.assertEqual(issue["issue"], "issue 0")
+        self.assertEqual(issue["type"], "docs")
+        self.assertEqual(
+            [o["label"] for o in issue["options"]], ["Create and review", "Skip"]
+        )
+
+    def test_asks_prints_the_labels_that_answer_acts_on(self):
+        self.started("APP-0001", "APP-0002")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "duplicate", "evidence": "Same fault.", "duplicate_of": "APP-0002"},
+            proposal={"priority": "high", "reason": "It blocks a release."},
+        )
+        batch, _ = self.objects(self.cmd("asks"))
+        close, proposal = batch["asks"]
+        self.assertEqual(close["close"], "duplicate")
+        self.assertEqual(close["duplicate_of"], "APP-0002")
+        self.assertEqual(close["evidence"], "Same fault.")
+        self.assertEqual([o["label"] for o in close["options"]], ["Close", "Keep open"])
+        self.assertEqual(proposal["proposal"], "priority high")
+        self.assertEqual(proposal["reason"], "It blocks a release.")
+        self.assertEqual([o["label"] for o in proposal["options"]], ["Apply", "Keep"])
+
+    def test_answer_drops_the_recommended_mark(self):
+        self.waiting()
+        self.cmd("asks")
+        self.cmd("answer", "A1", "retry (Recommended)")
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertTrue(note.endswith("The user answered: Retry"), note)
+        self.assertEqual(self.state()["tasks"]["APP-0001"]["answers"][0]["answer"], "Retry")
+
+    def test_a_recommended_label_acts_as_its_label(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("answer", "A1", "Create and review (Recommended)")
+        self.assertEqual(self.asks("accepted")[0]["id"], "A1")
+
+    def test_a_close_answered_in_other_words_reaches_the_orchestrator(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001", "close", close={"kind": "invalid", "evidence": "No fault."}
+        )
+        out = self.cmd("answer", "A1", "Close it as fixed instead")
+        self.assertIn("answered in their own words", out)
+        self.assertEqual(self.states()["APP-0001"], "pending")
 
     def test_the_last_answer_returns_the_task_to_pending(self):
         self.started("APP-0001")
@@ -1140,7 +1195,8 @@ class AskTest(Case):
             {
                 "round": 2,
                 "answers": [
-                    {"question": "Should the client retry?", "answer": "retry"},
+                    # The answer names the option as the agents wrote it.
+                    {"question": "Should the client retry?", "answer": "Retry"},
                     {"question": "Which timeout?", "answer": "thirty seconds"},
                 ],
                 "fixes": [],
@@ -1361,7 +1417,8 @@ class AskTest(Case):
             "close",
             close={"kind": "invalid", "evidence": "No fault.", "duplicate_of": ""},
         )
-        self.cmd("answer", "A1", "Keep open")
+        out = self.cmd("answer", "A1", "Keep open")
+        self.assertNotIn("own words", out)
         self.assertEqual(self.aven("APP-0001")["status"], "todo")
         self.assertIn("Review decision:", self.aven("APP-0001")["notes"][0])
         (o,) = self.launch()
