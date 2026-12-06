@@ -80,6 +80,10 @@ in
           # system copy in /usr/bin, which matches the host architecture.
           export PATH="$PATH:/usr/bin"
         ''}
+        # uv links the default Python into ~/.local/bin and warns when that
+        # directory is missing from PATH. The session PATH holds it (see
+        # home.sessionPath in default.nix), but activation does not.
+        export PATH="$HOME/.local/bin:$PATH"
         run ${pkgs.uv}/bin/uv python install --default --preview-features python-install-default
         # `install --default` counts any installed Python as a match, so it
         # never installs a newer patch release or rebuild. `upgrade` does,
