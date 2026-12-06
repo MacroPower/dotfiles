@@ -1514,20 +1514,31 @@ class AskTest(Case):
             self.refused("result", "APP-0001", str(output)),
         )
 
-    def test_an_issue_without_a_commit_type_is_refused(self):
-        self.started("APP-0001")
-        for issue in (
-            {k: v for k, v in ISSUE.items() if k != "type"},
-            {**ISSUE, "type": "docs(claude)"},
-        ):
+    def test_an_issue_takes_its_type_from_the_title_or_the_scope(self):
+        untyped = {k: v for k, v in ISSUE.items() if k != "type"}
+        cases = (
+            # A Conventional Commits title gives its type, and the title
+            # loses the prefix.
+            ({**untyped, "title": "fix(scan): a header is accepted"}, "A header is accepted", "fix"),
+            ({**untyped, "title": "feat!: add a flag"}, "Add a flag", "feat"),
+            # A type with a scope drops the scope.
+            ({**ISSUE, "type": "docs(claude)"}, ISSUE["title"], "docs"),
+            # A valid type wins over the prefix of the title.
+            ({**ISSUE, "title": "fix: x is wrong"}, "X is wrong", "docs"),
+            # No type at all: the orchestrator picks it when it files.
+            (untyped, ISSUE["title"], None),
+            ({**ISSUE, "type": "style"}, ISSUE["title"], None),
+        )
+        for issue, title, kind in cases:
             with self.subTest(issue=issue):
-                output = self.write_result("APP-0001", "approved", issues=[issue])
-                self.assertIn(
-                    "must hold a type out of feat, fix, docs, refactor, perf,"
-                    " test, build, ci, chore",
-                    self.refused("result", "APP-0001", str(output)),
-                )
-        self.assertEqual(self.asks(), [])
+                self.clean()
+                self.setUp()
+                self.started("APP-0001")
+                self.result("APP-0001", "approved", issues=[issue])
+                (ask,) = self.asks()
+                self.assertEqual(ask["data"]["title"], title)
+                self.assertEqual(ask["data"].get("type"), kind)
+                self.assertEqual(self.states()["APP-0001"], "reviewed")
 
     def test_skip_records_the_issue_in_a_note(self):
         self.started("APP-0001")

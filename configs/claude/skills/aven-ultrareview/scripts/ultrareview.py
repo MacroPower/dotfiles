@@ -1262,8 +1262,9 @@ def print_status(run, st):
     for ask in asks_of(st, states=("open", "accepted")):
         d = ask["data"]
         if ask["kind"] == "issue":
-            # An issue that a run stored before issues carried a type holds
-            # none, so print the type only when the ask holds one.
+            # An issue whose agent gave no type, or that a run stored
+            # before issues carried a type, holds none. So print the type
+            # only when the ask holds one.
             kind = f" type={d['type']}" if d.get("type") else ""
             text = f"{json.dumps(d['title'])}{kind} description={d['file']}"
         elif ask["kind"] == "proposal":
@@ -1404,6 +1405,32 @@ def cmd_args(a):
         )
 
 
+def typed(issue):
+    """Give an issue of a result a type out of TYPES, or no type.
+
+    The ISSUE schema of review-task.js requires the type, and agents still
+    return issues without it. Some of them put the type in a Conventional
+    Commits prefix of the title, such as `fix(scan): ...`, or a scope in
+    the type, such as `docs(claude)`. The title loses its prefix, and an
+    issue without a valid type takes the type of that prefix or drops
+    its scope. An issue that still has no type of TYPES loses its type
+    field, and the orchestrator picks the type when it files the task. A
+    missing type never refuses the result, because the refusal leaves
+    the task inflight.
+    """
+    kind = re.fullmatch(r"\s*([a-z]+)(\([^)]*\))?!?\s*", str(issue.get("type") or ""))
+    found = kind[1] if kind and kind[1] in TYPES else None
+    prefix = re.fullmatch(r"([a-z]+)(\([^)]*\))?!?:\s*(\S.*)", issue["title"].strip(), re.S)
+    if prefix and prefix[1] in TYPES:
+        rest = prefix[3]
+        issue["title"] = rest[0].upper() + rest[1:]
+        found = found or prefix[1]
+    if found:
+        issue["type"] = found
+    else:
+        issue.pop("type", None)
+
+
 def load_result(path, ref):
     """Read and check the result in the output file of a Workflow.
 
@@ -1456,8 +1483,7 @@ def load_result(path, ref):
     for issue in res.get("issues") or []:
         if not issue.get("title") or not issue.get("description"):
             die(f"each issue of {path} must hold a title and a description")
-        if issue.get("type") not in TYPES:
-            die(f"each issue of {path} must hold a type out of {', '.join(TYPES)}")
+        typed(issue)
     for fix in res.get("fixes") or []:
         if not fix.get("ref") or not fix.get("problem") or not fix.get("fix"):
             die(f"each fix of {path} must hold a ref, a problem, and a fix")
@@ -1648,18 +1674,17 @@ def cmd_result(a):
                 n = len(list((d / "issues").glob("*.md"))) + 1
                 file = d / "issues" / f"{n}.md"
                 file.write_text(issue["description"].rstrip() + "\n")
-                new_ask(
-                    st,
-                    "issue",
-                    ref,
-                    {
-                        "title": issue["title"],
-                        "type": issue["type"],
-                        "description": issue["description"],
-                        "split": bool(issue.get("split")),
-                        "file": str(file),
-                    },
-                )
+                data = {
+                    "title": issue["title"],
+                    "description": issue["description"],
+                    "split": bool(issue.get("split")),
+                    "file": str(file),
+                }
+                # typed() leaves an issue without a type when its agent
+                # gave none, and the orchestrator then picks the type.
+                if issue.get("type"):
+                    data["type"] = issue["type"]
+                new_ask(st, "issue", ref, data)
                 t["reported"].append(issue["title"])
             for fix in res.get("fixes") or []:
                 step(f"fix {fix['ref']} {fix['problem']}", lambda fix=fix: hand_fix(st, repo, ref, fix))
@@ -1831,8 +1856,9 @@ def cmd_answer(a):
         else:
             if chosen(text, CREATE):
                 ask["state"] = "accepted"
-                # An issue that a run stored before issues carried a type
-                # holds none, so the orchestrator picks the type itself.
+                # An issue whose agent gave no type, or that a run stored
+                # before issues carried a type, holds none. The
+                # orchestrator then picks the type itself.
                 label = (
                     f"the label {d['type']}"
                     if d.get("type")
