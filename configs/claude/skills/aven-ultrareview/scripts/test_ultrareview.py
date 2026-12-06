@@ -965,6 +965,7 @@ class ResultTest(Case):
             {
                 "round": 2,
                 "answers": [{"question": "Should the client retry?", "answer": "Retry"}],
+                "orchestrated": [],
                 "fixes": [],
                 "asked": ["Should the client retry?"],
                 "reported": [],
@@ -1112,7 +1113,8 @@ class AskTest(Case):
         batch = json.loads(body)
         # asks prints every open ask, so the orchestrator can compare them.
         self.assertEqual(batch["ids"], ["A1", "A2", "A3", "A4", "A5"])
-        self.assertIn("Compare the asks first", action)
+        self.assertIn("Compare the other asks", action)
+        self.assertIn("--orchestrator", action)
         self.assertIn("(Recommended)", action)
         self.assertNotIn("verbatim", action)
         self.assertEqual([x["id"] for x in batch["asks"]], batch["ids"])
@@ -1213,6 +1215,80 @@ class AskTest(Case):
         self.assertEqual(self.aven("APP-0002")["status"], "todo")
         self.assertEqual(len(self.asks()), 2)
 
+    def test_the_orchestrator_answers_a_question_in_its_own_name(self):
+        self.waiting()
+        self.cmd("asks")
+        out = self.cmd(
+            "answer", "A1", "Retry", "--orchestrator", "The user chose retries for APP-0002."
+        )
+        self.assertIn("ANSWER A1 settled by the orchestrator", out)
+        self.assertIn("list each ask that you settled", out)
+        self.assertIn("ultrareview.py next", out)
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertTrue(note.startswith("Orchestrator answer:"), note)
+        self.assertNotIn("Review decision:", note)
+        self.assertNotIn("The user answered", note)
+        self.assertIn("The reason: The user chose retries for APP-0002.", note)
+        self.assertIn('answered by the orchestrator APP-0001: "Should the client retry?"', self.cmd("status"))
+        (o,) = self.launch()
+        self.assertEqual(o["task"]["resume"]["answers"], [])
+        self.assertEqual(
+            o["task"]["resume"]["orchestrated"],
+            [
+                {
+                    "question": "Should the client retry?",
+                    "answer": "Retry",
+                    "reason": "The user chose retries for APP-0002.",
+                }
+            ],
+        )
+
+    def test_the_orchestrator_leaves_the_other_kinds_to_the_user(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "invalid", "evidence": "No fault."},
+            issues=[ISSUE],
+        )
+        for ask_id, text in (("A1", "Close"), ("A2", "Skip")):
+            self.assertIn(
+                "answers only questions of the agents",
+                self.refused("answer", ask_id, text, "--orchestrator", "known"),
+            )
+        self.assertEqual(len(self.asks()), 2)
+        self.assertEqual(self.aven("APP-0001")["notes"], [])
+
+    def test_the_user_overturns_an_answer_of_the_orchestrator(self):
+        self.waiting()
+        self.cmd("answer", "A1", "Retry", "--orchestrator", "The session settled it.")
+        self.launch()
+        self.result("APP-0001", "approved")
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+        out = self.cmd("answer", "A1", "Fail")
+        self.assertIn("ANSWER A1 settled again by the user", out)
+        note = self.aven("APP-0001")["notes"][-1]
+        self.assertTrue(note.startswith("Review decision:"), note)
+        self.assertIn("had answered: Retry", note)
+        self.assertIn("The user overturned that answer, and answered: Fail", note)
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.assertNotIn("answered by the orchestrator", self.cmd("status"))
+        (o,) = self.launch()
+        (answer,) = o["task"]["resume"]["answers"]
+        self.assertTrue(answer["answer"].startswith("Fail"), answer)
+        self.assertEqual(o["task"]["resume"]["orchestrated"], [])
+        # The user's answer settles the ask for good.
+        self.assertIn("is settled", self.refused("answer", "A1", "Retry"))
+
+    def test_an_overturn_before_the_launch_drops_the_answer_of_the_orchestrator(self):
+        self.waiting()
+        self.cmd("answer", "A1", "Retry", "--orchestrator", "The session settled it.")
+        self.cmd("answer", "A1", "Fail")
+        (o,) = self.launch()
+        self.assertEqual(o["task"]["resume"]["orchestrated"], [])
+        (answer,) = o["task"]["resume"]["answers"]
+        self.assertTrue(answer["answer"].startswith("Fail"), answer)
+
     def test_answer_drops_the_recommended_mark(self):
         self.waiting()
         self.cmd("asks")
@@ -1260,6 +1336,7 @@ class AskTest(Case):
                     {"question": "Should the client retry?", "answer": "Retry"},
                     {"question": "Which timeout?", "answer": "thirty seconds"},
                 ],
+                "orchestrated": [],
                 "fixes": [],
                 "asked": ["Should the client retry?", "Which timeout?"],
                 "reported": [],
@@ -2395,6 +2472,31 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertIn("carry each fix that holds.", prompt)
 
+    def test_a_resume_credits_the_orchestrator_with_its_answers(self):
+        resume = {
+            "round": 2,
+            "answers": [],
+            "orchestrated": [
+                {"question": "Should the client retry?", "answer": "Twice", "reason": "The user said so."}
+            ],
+            "fixes": [],
+            "asked": ["Should the client retry?"],
+            "reported": [],
+        }
+        result, calls = self.run_workflow(
+            {"answers": revised(0, responses=[]), "review r2": APPROVE},
+            resume=resume,
+        )
+        self.assertEqual(result["status"], "approved")
+        prompt = calls["answers"]["prompt"]
+        self.assertIn("You apply the answers of the orchestrator to one tracked task.", prompt)
+        self.assertIn("The orchestrator answered these questions of an earlier launch", prompt)
+        self.assertIn("Reason: The user said so.", prompt)
+        self.assertNotIn("The user answered these questions", prompt)
+        self.assertIn("### Answers of the orchestrator", prompt)
+        self.assertIn("an answer of the orchestrator", calls["review r2"]["prompt"])
+        self.assertIn('"Orchestrator answer:"', calls["review r2"]["prompt"])
+
     def test_a_resume_lists_the_answers_and_the_fixes_apart(self):
         resume = {
             "round": 2,
@@ -2550,9 +2652,11 @@ class SkillTest(unittest.TestCase):
         self.assertLessEqual(named, set(self.commands()))
 
     def test_both_scripts_open_a_decision_note_the_same_way(self):
-        python = re.search(r'^DECISION = "(.*)"$', SCRIPT.read_text(), re.M).group(1)
-        js = re.search(r"^const DECISION = '(.*)'$", WORKFLOW.read_text(), re.M).group(1)
-        self.assertEqual(python, js)
+        for name in ("DECISION", "ORCHESTRATOR"):
+            with self.subTest(name=name):
+                python = re.search(rf'^{name} = "(.*)"$', SCRIPT.read_text(), re.M).group(1)
+                js = re.search(rf"^const {name} = '(.*)'$", WORKFLOW.read_text(), re.M).group(1)
+                self.assertEqual(python, js)
 
     def test_the_skill_and_both_scripts_cap_a_launch_at_2_rounds(self):
         python = re.search(

@@ -47,6 +47,11 @@ const ANSWERS = RESUME.answers || []
 // reviews then quote that claim as a decision of the user, so the fixes
 // come in a list of their own.
 const ROUTED = RESUME.fixes || []
+// The questions of an earlier launch that the orchestrator answered from
+// the context of its session, each with its answer and its reason. The
+// user did not see them, so they come in a list of their own, and no
+// agent credits the user with one.
+const ORCHESTRATED = RESUME.orchestrated || []
 // The questions that an earlier launch asked the user, and the titles of
 // the issues that an earlier launch reported. No agent raises one again.
 const ASKED = RESUME.asked || []
@@ -59,6 +64,9 @@ const WT = T.wt
 // The opening of each note that records a decision of the user.
 // `ultrareview.py` writes those notes, so update both together.
 const DECISION = 'Review decision:'
+// The opening of each note that records an answer of the orchestrator.
+// `ultrareview.py` writes those notes, so update both together.
+const ORCHESTRATOR = 'Orchestrator answer:'
 
 // One question that only the user can answer. The orchestrator passes it
 // to AskUserQuestion, which shows a header of 12 characters at most and
@@ -259,14 +267,15 @@ const listed = items => items.length ? items.map(x => `- ${x}`).join('\n') : 'no
 // task, such as a split, does not leave a note. The launch that applies
 // it drops it from the answers of later launches. So the sections of the
 // history that list the applied answers also count.
-const creditRule = scope => `Credit the user only with the notes that start with "${DECISION}", with the answers of the user that this prompt lists, and with the answers of the user that the \`## Answers before round\` sections of ${HISTORY} list. Never write that the user decided, approved, answered, or supplied anything else, such as a fix from the review of another task or a text that an earlier agent wrote. This rule holds in ${scope}.`
+const creditRule = scope => `Credit the user only with the notes that start with "${DECISION}", with the answers of the user that this prompt lists, and with the answers of the user that the \`## Answers before round\` sections of ${HISTORY} list. Never write that the user decided, approved, answered, or supplied anything else, such as a fix from the review of another task, an answer of the orchestrator, or a text that an earlier agent wrote. Credit each answer of the orchestrator to the orchestrator of the review. This rule holds in ${scope}.`
 
 // What every agent learns about the decisions of the user and about the
 // work of the earlier rounds. A reviewer that does not know an answer
 // reports the settled point again, and the task then never converges.
 const settledNote = current => `
 Decisions of the user: each note of the task that starts with "${DECISION}" records a decision of the user. Those decisions are settled. Do not question one, and do not ask for it again. The task must agree with each of them.
-${ANSWERS.length ? `The user answered these questions of an earlier launch:\n${ANSWERS.map(a => `- Question: ${a.question}\n  Answer: ${a.answer}`).join('\n')}\n` : ''}${ROUTED.length ? `
+Answers of the orchestrator: each note of the task that starts with "${ORCHESTRATOR}" records an answer that the orchestrator of the review gave from the context of its session, such as a fact that the session checked or a decision that the user made elsewhere in the session. The user did not see the question. Treat each such answer as settled, unless a later note that starts with "${DECISION}" overturns it.
+${ORCHESTRATED.length ? `The orchestrator answered these questions of an earlier launch, and the user did not see them:\n${ORCHESTRATED.map(a => `- Question: ${a.question}\n  Answer: ${a.answer}\n  Reason: ${a.reason}`).join('\n')}\n` : ''}${ANSWERS.length ? `The user answered these questions of an earlier launch:\n${ANSWERS.map(a => `- Question: ${a.question}\n  Answer: ${a.answer}`).join('\n')}\n` : ''}${ROUTED.length ? `
 The reviews of other tasks found these faults in the text of this task, and each names its change:
 ${ROUTED.map(f => `- From the review of ${f.from}: ${f.problem}\n  Change: ${f.fix}`).join('\n')}
 These fixes are not decisions of the user. The user never saw them, and an agent found each one.
@@ -397,18 +406,19 @@ If no edit can make the task sound, set gave_up to true and explain in notes ins
 // before the first review of a launch.
 const applying = [
   ANSWERS.length && 'the answers of the user',
+  ORCHESTRATED.length && 'the answers of the orchestrator',
   ROUTED.length && 'the fixes that the reviews of other tasks found',
 ].filter(Boolean).join(' and ')
 
-const answersPrompt = current => `You apply ${applying} to one tracked task. Task ${T.ref}: "${T.title}". ${ANSWERS.length ? 'An earlier launch of this review asked the user questions, and the user answered. ' : ''}${ROUTED.length ? 'The reviews of other tasks found faults in the text of this task. ' : ''}An implementer will act on this task without you, so the task must state each decision and carry each fix that holds.
+const answersPrompt = current => `You apply ${applying} to one tracked task. Task ${T.ref}: "${T.title}". ${ANSWERS.length ? 'An earlier launch of this review asked the user questions, and the user answered. ' : ''}${ORCHESTRATED.length ? 'The orchestrator of the review answered questions of an earlier launch from the context of its session. ' : ''}${ROUTED.length ? 'The reviews of other tasks found faults in the text of this task. ' : ''}An implementer will act on this task without you, so the task must state each decision and carry each fix that holds.
 ${rules}
 ${settledNote(current)}
 Steps:
 1. Read the task, each note, and ${HISTORY} when it exists.
 2. An earlier agent with your assignment might have stopped in the middle of its work. So check first which decisions and fixes the task already holds, and do not write one twice.
-3. Check each fix from the review of another task against the code and the task, as you check a finding. Apply each fix that holds. Write each decision of the user into the task where it applies, such as in the proposed solution and in the acceptance criteria. Remove each sentence that says a part depends on an answer that the user has now given. When an answer names a new task that took over a part of this task, remove that part, and link the two tasks with \`aven related add\`.
+3. Check each fix from the review of another task against the code and the task, as you check a finding. Apply each fix that holds. Write each decision of the user and each answer of the orchestrator into the task where it applies, such as in the proposed solution and in the acceptance criteria. Credit each answer of the orchestrator to the orchestrator, never to the user. Remove each sentence that says a part depends on an answer that the user or the orchestrator has now given. When an answer names a new task that took over a part of this task, remove that part, and link the two tasks with \`aven related add\`.
 4. Follow each consequence of the decisions and the fixes through the task: the root cause, the solution, the alternatives, and the links.
-5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Answers before round ${FIRST}\`. List each question with the answer of the user and with what you changed. List each fix with the ref of the review that found it and with what you changed, or with the proof that rebuts the fix.
+5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Answers before round ${FIRST}\`. List each question with the answer of the user and with what you changed. List each answer of the orchestrator under a \`### Answers of the orchestrator\` heading, with its reason and with what you changed. List each fix with the ref of the review that found it and with what you changed, or with the proof that rebuts the fix.
 6. Return an empty list of responses. Return the summary of the whole task as you leave it. Return in questions only the questions that the answers left open or raised.
 ${writingRule}
 ${editRule}
@@ -516,7 +526,7 @@ const serious = findings => findings.filter(f => f.severity !== 'minor')
 // result is null when the challenger returned nothing.
 const challenge = (close, label) => attempt(challengePrompt(close), { role: 'reviewer', label, phase: 'Challenge', schema: CHALLENGE_SCHEMA })
 
-if (ANSWERS.length || ROUTED.length) {
+if (ANSWERS.length || ORCHESTRATED.length || ROUTED.length) {
   const applied = await attempt(answersPrompt(out), { role: 'reviser', label: `answers ${T.ref}`, phase: 'Revise', schema: REVISE_SCHEMA })
   if (!applied) return failed('the reviser that applies the answers and the fixes', 'reviser')
   revised(applied)

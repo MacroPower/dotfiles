@@ -277,16 +277,18 @@ same turn.
 1. Run `ultrareview.py asks`. It prints the ids of every open ask and an
    `asks` list. Each entry holds the kind of one ask, its task, its
    evidence, and its options.
-2. Compare the asks, and group them as the Merging section says.
-3. Write one question per group, as the Writing questions section says,
+2. Settle each ask that your session answers, as the Settling section
+   says.
+3. Compare the other asks, and group them as the Merging section says.
+4. Write one question per group, as the Writing questions section says,
    and call `AskUserQuestion` with at most 4 of them.
-4. For each question, run `ultrareview.py answer <id>... '<answer>'` with
+5. For each question, run `ultrareview.py answer <id>... '<answer>'` with
    the id of each ask that the question covered. Pass the label of the
    option that the user chose, or the text that the user typed in its
    place. `answer` drops the `(Recommended)` mark from a label. When a
    Workflow ends during the dialog, run `result` for it after the last
    `answer`.
-5. Take the action of the last `answer` in the same turn, because a
+6. Take the action of the last `answer` in the same turn, because a
    notification does not follow an answer. When the dialog left an ask
    open, that action sends you to `ultrareview.py status`. While asks are
    open, the action of `status` sends you to `next` when a task can
@@ -314,6 +316,36 @@ The script asks four kinds of question:
 later launch treat that note as settled. When an `ACTION` line says that
 the user answered in their own words, the script changed nothing beyond
 what the line names. Read the answer, and do what it asks.
+
+### Settling
+
+Your session often holds the answer to a question of the agents. Answer
+such a question yourself, and ask the user only the rest:
+
+```sh
+ultrareview.py answer <id>... '<answer>' --orchestrator '<reason>'
+```
+
+Settle a question only when the session already answers it:
+
+- The user decided the point in this session, such as in a message or
+  in the answer to another ask.
+- The session checked the fact, such as in the code, a command output,
+  or the docs of a tool.
+
+Ask the user when the answer takes a judgment of your own, even when you
+have a pick. Put that pick first as the recommended option. The script
+refuses `--orchestrator` for Close, Triage, and New issue asks, because
+those decisions belong to the user.
+
+The note on the task opens with `Orchestrator answer:` and gives your
+reason, so no agent credits the user with the answer. In your next
+message to the user, list each ask that you settled with its id, its
+task, your answer, and your reason. `status` also lists them. The user
+can overturn one at any later point. Pass the user's answer with
+`ultrareview.py answer <id> '<answer>'`. The task then records the
+decision of the user, and a settled task goes back to pending for
+another launch.
 
 ### Merging
 
@@ -519,6 +551,8 @@ your context. Record:
 
 - Each task that you file for an issue, with the task that reported it.
 - Each answer in the user's own words, and what you did for it.
+- Each ask that you settled with `--orchestrator`, with its answer and
+  your reason.
 - Each task that you noted by hand, with the reason.
 - Each limit that you lowered to fit the memory, with the reason.
 
@@ -531,6 +565,8 @@ End with a report that lists:
 - The noted tasks, each with its reason. They wait for a later run.
 - The decisions of the user: each answer, each applied proposal, and each
   deferred question.
+- The asks that you settled, each with its answer and your reason, so
+  the user can overturn one.
 - The tasks that the run filed for issues, each with the task that
   reported it, and the issues that the user skipped.
 - Each limit that you lowered.

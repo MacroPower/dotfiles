@@ -108,6 +108,11 @@ OPTIONS = (2, 4)
 # The opening of each note that records a decision of the user. The
 # reviewer prompt of review-task.js names it, so update both together.
 DECISION = "Review decision:"
+# The opening of each note that records an answer that the orchestrator
+# gave from the context of its session. The user did not see the
+# question, so the note must not read as a decision of the user. The
+# prompts of review-task.js name it, so update both together.
+ORCHESTRATOR = "Orchestrator answer:"
 CREATE = "Create and review"
 SKIP = "Skip"
 CLOSE = "Close"
@@ -960,10 +965,11 @@ def launch_rounds(cfg, t):
 def workflow_args(st, run, ref, wt):
     """The Workflow input of the next launch of a task.
 
-    The resume object passes the answers of the user and the routed
-    fixes of the task in two lists. In one list, the agents read each
-    fix as an answer and credit the user with it. Later reviews then
-    quote that claim as a decision of the user.
+    The resume object passes the answers of the user, the answers of the
+    orchestrator, and the routed fixes of the task in lists of their own.
+    In one list, the agents read each fix or each answer of the
+    orchestrator as an answer of the user and credit the user with it.
+    Later reviews then quote that claim as a decision of the user.
     """
     cfg, t = st["config"], st["tasks"][ref]
     task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref), "wt": str(wt)}
@@ -973,7 +979,12 @@ def workflow_args(st, run, ref, wt):
             "answers": [
                 {"question": x["question"], "answer": x["answer"]}
                 for x in t["answers"]
-                if not x.get("from")
+                if not x.get("from") and not x.get("reason")
+            ],
+            "orchestrated": [
+                {"question": x["question"], "answer": x["answer"], "reason": x["reason"]}
+                for x in t["answers"]
+                if x.get("reason")
             ],
             "fixes": [
                 {"from": x["from"], "problem": x["problem"], "fix": x["fix"]}
@@ -1273,6 +1284,15 @@ def print_status(run, st):
         else:
             text = json.dumps(clip(d["question"], 80))
         print(f"ask {ask['id']} {ask['state']} {ask['kind']} {ask['ref']}: {text}")
+    # The user can overturn each answer of the orchestrator, so status
+    # lists them after the context of the orchestrator drops them.
+    for ask in st["asks"]:
+        if ask.get("by") == "orchestrator":
+            question = json.dumps(clip(ask["data"]["question"], 80))
+            print(
+                f"ask {ask['id']} answered by the orchestrator {ask['ref']}: {question}"
+                f" answer={json.dumps(clip(ask['outcome'], 80))}"
+            )
     if ended(st):
         print("ended: every task is settled, every ask is settled, and the queue is empty")
     else:
@@ -1731,7 +1751,9 @@ def cmd_asks(a):
             )
         )
         print(
-            "ACTION Compare the asks first. Asks that ask the same thing, or whose"
+            "ACTION Settle each question of the agents that your session already"
+            " answers, with `ultrareview.py answer <id>... '<answer>' --orchestrator"
+            " '<reason>'`. Compare the other asks. Asks that ask the same thing, or whose"
             " answers conflict, get one question that names each of their tasks"
             " and the conflict. Write the questions, and call AskUserQuestion with"
             f" at most {BATCH} of them: a header of at most {HEADER} characters,"
@@ -1763,11 +1785,60 @@ def chosen(text, *labels):
     return None
 
 
-def answer_ask(st, repo, ask, text, seen):
-    """Apply one answer of the user to one ask, and return the extra action.
+def overturn(st, repo, ask, text, seen):
+    """Replace an answer that the orchestrator gave with the user's answer.
+
+    The orchestrator lists each ask that it settled, and the user can
+    answer one of them again. The note of the user overturns the note of
+    the orchestrator, and the next launch of the task applies the answer
+    of the user. A launch that already applied the answer of the
+    orchestrator settled the task, so the task goes back to pending.
+    """
+    ref, d = ask["ref"], ask["data"]
+    t = st["tasks"][ref]
+    earlier = ask["outcome"]
+    aven_note(
+        repo,
+        ref,
+        decision(
+            f"the review asked: {d['question']}{seen} The orchestrator of the review"
+            f" had answered: {earlier} The user overturned that answer, and answered:"
+            f" {text}"
+        ),
+    )
+    # The answer of the orchestrator leaves the next launch when no
+    # launch sent it yet.
+    t["answers"] = [
+        x
+        for x in t["answers"]
+        if x.get("sent") or not (x.get("reason") and x["question"] == d["question"])
+    ]
+    t["answers"].append(
+        {
+            "question": f"{d['question']}{seen}",
+            "answer": f"{text} (The user overturned the earlier answer of the"
+            f" orchestrator: {earlier})",
+            "noted": True,
+        }
+    )
+    ask["outcome"] = text
+    ask["by"] = "user"
+    ask.pop("reason", None)
+    if t["state"] in SETTLED and t["state"] != "closed":
+        t["state"] = "pending"
+        t["errors"] = 0
+    return ""
+
+
+def answer_ask(st, repo, ask, text, seen, reason=""):
+    """Apply one answer to one ask, and return the extra action.
 
     seen holds the sentence that names the question that the user saw,
-    or an empty string when the user saw the question of the ask.
+    or an empty string when the user saw the question of the ask. reason
+    holds why the orchestrator answered the ask from the context of its
+    session, or an empty string for an answer of the user. An open ask
+    gets the answer. An ask that the orchestrator settled gets the
+    answer of the user in place of the answer of the orchestrator.
     """
     ref, d = ask["ref"], ask["data"]
     t = st["tasks"][ref]
@@ -1775,6 +1846,24 @@ def answer_ask(st, repo, ask, text, seen):
         # The note names the option as the agents wrote it, whatever
         # the case of the answer.
         text = chosen(text, *(o["label"] for o in d["options"])) or text
+    if ask["state"] == "settled":
+        return overturn(st, repo, ask, text, seen)
+    if reason:
+        aven_note(
+            repo,
+            ref,
+            f"{ORCHESTRATOR} the review asked: {d['question']} The orchestrator of"
+            f" the review answered from the context of its session, and the user"
+            f" did not see the question. The answer: {text} The reason: {reason}",
+        )
+        t["answers"].append(
+            {"question": d["question"], "answer": text, "reason": reason, "noted": True}
+        )
+        settle(ask, text)
+        ask["by"], ask["reason"] = "orchestrator", reason
+        release(st, ref)
+        return ""
+    if ask["kind"] == "question":
         aven_note(
             repo,
             ref,
@@ -1921,22 +2010,47 @@ def file_action(st, accepted):
 
 
 def cmd_answer(a):
-    """Apply one answer of the user to each ask that its question covered.
+    """Apply one answer to each ask that its question covered.
 
     One question of the dialog can cover several asks, such as the same
     issue that the reviews of two tasks reported, or two questions whose
     answers conflict. Each ask gets the same answer, and each task records
     the decision in a note of its own.
+
+    With --orchestrator, the orchestrator answers questions of the agents
+    from the context of its session, and the notes credit the
+    orchestrator. Without it, the answer can also name an ask that the
+    orchestrator settled, and the answer of the user then replaces the
+    answer of the orchestrator.
     """
     repo = main_checkout()
     run = run_dir(repo)
     with edited(run) as st:
+        reason = (a.orchestrator or "").strip()
+        if a.orchestrator is not None and not reason:
+            die("--orchestrator takes the reason why the session answers the ask")
+        if reason and a.asked:
+            die(
+                "--asked names the question that the user saw, and --orchestrator"
+                " answers an ask that the user did not see. Pass one of them"
+            )
         picked = []
         for ask_id in a.ids:
-            ask = find_ask(st, ask_id)
+            ask = find_ask(st, ask_id, states=("open", "settled"))
+            if ask["state"] == "settled" and (ask.get("by") != "orchestrator" or reason):
+                die(
+                    f"the ask {ask['id']} is settled, not open. answer takes a settled"
+                    " ask only for the user's answer to an ask that the orchestrator"
+                    " settled"
+                )
             if ask in picked:
                 die(f"the answer names the ask {ask['id']} twice")
             picked.append(ask)
+        if reason and (kind := next((x["kind"] for x in picked if x["kind"] != "question"), None)):
+            die(
+                f"the orchestrator answers only questions of the agents, and a {kind}"
+                " ask needs the user. Ask the user"
+            )
         kinds = {x["kind"] for x in picked}
         if len(kinds) > 1:
             die(
@@ -1968,10 +2082,19 @@ def cmd_answer(a):
         seen = f" The user saw the question: {asked}" if asked else ""
         extras = []
         for ask in picked:
-            extra = answer_ask(st, repo, ask, text, seen)
+            overturned = ask["state"] == "settled"
+            extra = answer_ask(st, repo, ask, text, seen, reason)
             if extra and extra not in extras:
                 extras.append(extra)
-            print(f"ANSWER {ask['id']} {ask['state']}")
+            how = " by the orchestrator" if reason else " again by the user" if overturned else ""
+            print(f"ANSWER {ask['id']} {ask['state']}{how}")
+        if reason:
+            extras.append(
+                " In your next message to the user, list each ask that you settled,"
+                " with its id, its task, your answer, and your reason. The user can"
+                " overturn one, and you then pass the user's answer with"
+                " `ultrareview.py answer <id> '<answer>'`."
+            )
         if accepted := [x for x in picked if x["state"] == "accepted"]:
             extras.append(file_action(st, accepted))
         then = batch_action(st)
@@ -2164,6 +2287,12 @@ def main():
     )
     s.add_argument("ids", nargs="+", metavar="ID", help="the asks of one kind that the question covered")
     s.add_argument("text", help="the label of the chosen option, or the user's own text")
+    s.add_argument(
+        "--orchestrator",
+        metavar="REASON",
+        help="answer questions of the agents from the context of the session, for"
+        " the reason given. The note credits the orchestrator, not the user",
+    )
     s.add_argument(
         "--asked",
         metavar="QUESTION",
