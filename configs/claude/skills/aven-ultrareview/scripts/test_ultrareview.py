@@ -1094,9 +1094,8 @@ class ResultTest(Case):
 class AskTest(Case):
     # The action of a command that runs while an ask of the batch is open.
     REST = (
-        "Answer the rest of the batch. If the user left a question of it"
-        " unanswered, run `ultrareview.py status` after the last answer, and take"
-        " its action."
+        "Record the answer to each other question of the dialog. After the last"
+        " one, run `ultrareview.py status`, and take its action."
     )
 
     def waiting(self, **fields):
@@ -1111,8 +1110,9 @@ class AskTest(Case):
         ])
         body, _, action = self.cmd("asks").rpartition("\nACTION ")
         batch = json.loads(body)
-        self.assertEqual(batch["ids"], ["A1", "A2", "A3", "A4"])
-        self.assertIn("1 more ask waits", action)
+        # asks prints every open ask, so the orchestrator can compare them.
+        self.assertEqual(batch["ids"], ["A1", "A2", "A3", "A4", "A5"])
+        self.assertIn("Compare the asks first", action)
         self.assertIn("(Recommended)", action)
         self.assertNotIn("verbatim", action)
         self.assertEqual([x["id"] for x in batch["asks"]], batch["ids"])
@@ -1152,6 +1152,67 @@ class AskTest(Case):
         self.assertEqual(proposal["reason"], "It blocks a release.")
         self.assertEqual([o["label"] for o in proposal["options"]], ["Apply", "Keep"])
 
+    def test_one_answer_settles_each_ask_of_its_question(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        other = {**QUESTION, "question": "Should the server retry?"}
+        self.result("APP-0002", "needs-user", questions=[other])
+        self.cmd("asks")
+        asked = "APP-0001 and APP-0002 share the client. Should both retry?"
+        out = self.cmd("answer", "A1", "A2", "Retry", "--asked", asked)
+        self.assertIn("ANSWER A1 settled", out)
+        self.assertIn("ANSWER A2 settled", out)
+        self.assertIn("ultrareview.py next", out)
+        self.assertEqual(self.asks(), [])
+        for ref, question in (("APP-0001", QUESTION["question"]), ("APP-0002", other["question"])):
+            (note,) = self.aven(ref)["notes"]
+            self.assertIn(question, note)
+            self.assertIn(f"The user saw the question: {asked}", note)
+            self.assertTrue(note.endswith("The user answered: Retry"), note)
+            self.assertEqual(self.states()[ref], "pending")
+            (answer,) = self.state()["tasks"][ref]["answers"]
+            self.assertIn(asked, answer["question"])
+
+    def test_one_answer_takes_asks_of_one_kind(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "needs-user", questions=[QUESTION], issues=[ISSUE])
+        self.assertIn(
+            "one answer takes asks of one kind", self.refused("answer", "A1", "A2", "Skip")
+        )
+        self.assertIn("names the ask A1 twice", self.refused("answer", "A1", "a1", "Retry"))
+        self.assertEqual(len(self.asks()), 2)
+
+    def test_one_task_files_an_issue_that_two_reviews_reported(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.result("APP-0002", "approved", issues=[{**ISSUE, "title": "The docs name a removed flag"}])
+        out = self.cmd("answer", "A1", "A2", "Create and review")
+        self.assertEqual([x["id"] for x in self.asks("accepted")], ["A1", "A2"])
+        self.assertEqual(out.count("File the issue"), 1)
+        self.assertIn("merges the descriptions in", out)
+        self.assertIn("`aven related add <new-ref> APP-0001`", out)
+        self.assertIn("`aven related add <new-ref> APP-0002`", out)
+        self.assertIn("ultrareview.py add <new-ref> --issue A1 A2", out)
+        self.task("APP-0003")
+        self.cmd("add", "APP-0003", "--issue", "A1", "A2")
+        self.assertEqual(self.asks("open", "accepted"), [])
+        self.assertEqual(
+            [x["created"] for x in self.state()["asks"]], ["APP-0003", "APP-0003"]
+        )
+
+    def test_two_duplicates_of_each_other_are_not_both_closed(self):
+        self.started("APP-0001", "APP-0002")
+        for ref, other in (("APP-0001", "APP-0002"), ("APP-0002", "APP-0001")):
+            self.result(
+                ref,
+                "close",
+                close={"kind": "duplicate", "evidence": "Same.", "duplicate_of": other},
+            )
+        self.assertIn("is not an open task", self.refused("answer", "A1", "A2", "Close"))
+        self.assertEqual(self.aven("APP-0001")["status"], "todo")
+        self.assertEqual(self.aven("APP-0002")["status"], "todo")
+        self.assertEqual(len(self.asks()), 2)
+
     def test_answer_drops_the_recommended_mark(self):
         self.waiting()
         self.cmd("asks")
@@ -1181,7 +1242,7 @@ class AskTest(Case):
         self.result("APP-0001", "needs-user", questions=[QUESTION, other])
         self.cmd("asks")
         out = self.cmd("answer", "A1", "retry")
-        self.assertIn("Answer the rest of the batch", out)
+        self.assertIn(self.REST, out)
         self.assertEqual(self.states()["APP-0001"], "waiting")
         out = self.cmd("answer", "A2", "thirty seconds")
         self.assertIn("ultrareview.py next", out)
@@ -1206,7 +1267,7 @@ class AskTest(Case):
         )
 
     def asked(self, inflight=()):
-        """A run that has asked the first 4 of 5 open asks.
+        """A run that has printed 5 open asks.
 
         A1 is the question of APP-0001, and A2 to A5 are its issues. The
         tasks of inflight stay inflight.
@@ -1218,7 +1279,8 @@ class AskTest(Case):
             questions=[QUESTION],
             issues=[{**ISSUE, "title": f"issue {n}"} for n in range(4)],
         )
-        self.assertIn("1 more ask waits", self.cmd("asks"))
+        batch, _ = self.objects(self.cmd("asks"))
+        self.assertEqual(batch["ids"], ["A1", "A2", "A3", "A4", "A5"])
 
     def answers(self, *pairs):
         """Answer the asks in order, and return the action of the last answer."""
@@ -1230,7 +1292,10 @@ class AskTest(Case):
         self.asked()
         action = self.answers(("A1", "Retry"))
         self.assertEqual(action.strip(), self.REST)
+        # The dialog held 4 questions, so A5 waits for the next one.
         action = self.answers(("A2", "Skip"), ("A3", "Skip"), ("A4", "Skip"))
+        self.assertEqual(action.strip(), self.REST)
+        action = self.cmd("status").rpartition("\nACTION ")[2]
         self.assertIn("ultrareview.py next", action)
         self.assertIn("ultrareview.py asks` again in the same turn", action)
         (o,), action = self.objects(self.cmd("next"))
@@ -1248,7 +1313,8 @@ class AskTest(Case):
         action = self.answers(*((f"A{n}", "Skip") for n in (2, 3, 4)))
         self.assertEqual(action.strip(), self.REST)
         action = self.answers(("A1", "Retry"))
-        self.assertIn("ultrareview.py next", action)
+        self.assertEqual(action.strip(), self.REST)
+        self.assertIn("ultrareview.py next", self.cmd("status"))
         self.cmd("next")
         # No task can start now, and two Workflows run.
         self.assertIn("ACTION ask:", self.cmd("status"))
@@ -1256,18 +1322,20 @@ class AskTest(Case):
     def test_a_full_limit_does_not_stop_the_questions(self):
         self.asked(inflight=["APP-0002"])
         self.cmd("config", "--limit", "1")
-        action = self.answers(
-            ("A1", "Retry"), ("A2", "Skip"), ("A3", "Skip"), ("A4", "Skip")
-        )
+        self.answers(("A1", "Retry"), ("A2", "Skip"), ("A3", "Skip"), ("A4", "Skip"))
+        action = self.cmd("status").rpartition("\nACTION ")[2]
         self.assertTrue(action.startswith("ask:"), action)
 
     def test_the_action_of_a_filed_issue_leads_back_to_the_asks(self):
-        self.asked()
+        self.asked(inflight=["APP-0003"])
+        # A6 arrives during the dialog, so the batch does not hold it.
+        self.result("APP-0003", "approved", issues=[{**ISSUE, "title": "another"}])
         self.answers(
             ("A1", "Retry"),
             ("A2", "Skip"),
             ("A3", "Skip"),
             ("A4", "Create and review"),
+            ("A5", "Skip"),
         )
         self.task("APP-0002")
         out = self.cmd("add", "APP-0002", "--issue", "A4")
@@ -1282,12 +1350,14 @@ class AskTest(Case):
         self.assertIn(f"ACTION {self.REST}\n", out)
 
     def test_a_deferred_ask_in_mid_batch_leads_to_the_rest_of_the_batch(self):
-        self.asked()
+        self.asked(inflight=["APP-0003"])
+        # A6 arrives during the dialog, so the batch does not hold it.
+        self.result("APP-0003", "approved", issues=[{**ISSUE, "title": "another"}])
         out = self.cmd("defer", "A2")
         self.assertIn(f"ACTION {self.REST}\n", out)
-        self.answers(("A1", "Retry"), ("A3", "Skip"))
+        self.answers(("A1", "Retry"), ("A3", "Skip"), ("A4", "Skip"))
         # The defer of the last open ask of the batch ends the batch.
-        out = self.cmd("defer", "A4")
+        out = self.cmd("defer", "A5")
         self.assertIn("ultrareview.py next", out)
         self.assertIn("ultrareview.py asks` again in the same turn", out)
 
@@ -1305,7 +1375,7 @@ class AskTest(Case):
     def test_a_question_left_unanswered_has_a_next_step(self):
         self.asked()
         action = self.answers(("A1", "Retry"), ("A2", "Skip"), ("A3", "Skip"))
-        self.assertIn("run `ultrareview.py status` after the last answer", action)
+        self.assertEqual(action.strip(), self.REST)
         action = self.cmd("status").rpartition("\nACTION ")[2]
         self.assertIn("ultrareview.py next", action)
         self.assertIn("ultrareview.py asks` again in the same turn", action)

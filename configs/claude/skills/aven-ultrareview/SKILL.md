@@ -274,24 +274,25 @@ even when Workflows run. An `ACTION` line that starts tasks also says to
 run `asks` again. Start and launch those tasks, then run `asks` in the
 same turn.
 
-1. Run `ultrareview.py asks`. It prints the ids of at most 4 open asks
-   and an `asks` list. Each entry holds the kind of one ask, its task,
-   its evidence, and its options.
-2. Write one question per ask, as the Writing questions section says,
-   and call `AskUserQuestion` with them.
-3. For each question, in the order of the ids, run
-   `ultrareview.py answer <id> '<answer>'`. Pass the label of the option
-   that the user chose, or the text that the user typed in its place.
-   `answer` drops the `(Recommended)` mark from a label. When a Workflow
-   ends during the batch, run `result` for it after the last `answer`.
-4. Take the action of the last `answer` in the same turn, because a
-   notification does not follow an answer. While questions are open, that
-   action sends you to `next` when a task can start, and then back to
-   `asks`. When no task can start, it sends you straight to `asks`. After
-   the last question, it gives the next step of the run. When the user
-   left a question of the batch unanswered, record the other answers, run
-   `ultrareview.py status`, and take its action. The last `answer` still
-   says to answer the rest of the batch in that case.
+1. Run `ultrareview.py asks`. It prints the ids of every open ask and an
+   `asks` list. Each entry holds the kind of one ask, its task, its
+   evidence, and its options.
+2. Compare the asks, and group them as the Merging section says.
+3. Write one question per group, as the Writing questions section says,
+   and call `AskUserQuestion` with at most 4 of them.
+4. For each question, run `ultrareview.py answer <id>... '<answer>'` with
+   the id of each ask that the question covered. Pass the label of the
+   option that the user chose, or the text that the user typed in its
+   place. `answer` drops the `(Recommended)` mark from a label. When a
+   Workflow ends during the dialog, run `result` for it after the last
+   `answer`.
+5. Take the action of the last `answer` in the same turn, because a
+   notification does not follow an answer. When the dialog left an ask
+   open, that action sends you to `ultrareview.py status`. While asks are
+   open, the action of `status` sends you to `next` when a task can
+   start, and then back to `asks`. When no task can start, it sends you
+   straight to `asks`. After the last ask, it gives the next step of the
+   run.
 
 When the user dismisses the dialog or asks to stop, run
 `ultrareview.py defer`. It ends every open question without an answer and
@@ -313,6 +314,30 @@ The script asks four kinds of question:
 later launch treat that note as settled. When an `ACTION` line says that
 the user answered in their own words, the script changed nothing beyond
 what the line names. Read the answer, and do what it asks.
+
+### Merging
+
+The reviews of several tasks can ask the same question, report the same
+issue, or ask questions whose answers conflict. Never ask the user the
+same thing twice, and never ask two questions whose answers can
+contradict each other:
+
+- Asks that ask the same thing get one question. Pass the answer to
+  `answer` with the id of each of them.
+- Asks whose answers conflict, such as two designs of one shared
+  component, get one question that names each task and the conflict.
+  Write options that settle every ask of the group together.
+- One `answer` takes asks of one kind. When a group holds asks of two
+  kinds, run `answer` once per kind, with the label or the text that
+  fits each kind.
+- For issue asks that report one issue, `Create and review` accepts each
+  of them, and you file one task for all of them. The Issues section
+  gives your steps.
+
+Pass `--asked '<question>'` to `answer` when the question that the user
+saw covered several asks or asked something else than its ask. Each
+covered task then records that question with the answer, so the note
+states what the user decided.
 
 ### Writing questions
 
@@ -379,12 +404,15 @@ these steps:
 2. File the task in the project of the run, with the title, the type as
    its label, and the description file of the `ACTION` line, such as with
    `aven add --project <key> "<title>" --label <type> --description-file <file>`.
-   Leave its status and its priority at their defaults.
-3. Link the new task to the reviewed task with
-   `aven related add <new-ref> <ref>`.
-4. Run `ultrareview.py add <new-ref> --issue <id>`. The run then reviews
-   the new task. When an open task already covers the issue, pass the ref
-   of that task in place of a new one.
+   When the line names several description files, merge them into one
+   file in your scratchpad first. Leave the status and the priority of
+   the task at their defaults.
+3. Link the new task to each reviewed task with the `aven related add`
+   commands of the `ACTION` line.
+4. Run `ultrareview.py add <new-ref> --issue <id>...` with the id of each
+   issue ask that the answer accepted. The run then reviews the new task.
+   When an open task already covers the issue, pass the ref of that task
+   in place of a new one.
 
 For a second change that a task holds, `add --issue` also sends the first
 task through the review again, and its agents remove the moved content.

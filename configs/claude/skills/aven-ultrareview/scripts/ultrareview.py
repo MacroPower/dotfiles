@@ -100,7 +100,8 @@ CLOSE_STATUS = {"fixed": "done", "duplicate": "canceled", "invalid": "canceled"}
 KINDS = ("question", "close", "proposal", "issue")
 # The asks of a task that end when the task leaves the review.
 OWN = ("question", "close")
-# The limits of one AskUserQuestion call.
+# The limits of one AskUserQuestion call. The asks command prints every
+# open ask, because one question can cover several of them.
 BATCH = 4
 HEADER = 12
 OPTIONS = (2, 4)
@@ -1086,15 +1087,16 @@ def batch_action(st):
 
     While an ask of the batch that asks printed last is open, the action
     of the run can send the caller to asks. That command prints the ask
-    again, so the caller records the rest of the batch first. The user
-    can also leave a question unanswered, and then the status command
-    gives the action of the run.
+    again, so the caller records the rest of the dialog first. The batch
+    holds every open ask, and one dialog can leave some of them open,
+    such as when they need more than one dialog or the user left a
+    question unanswered. So after the dialog, the status command gives
+    the action of the run.
     """
     if any(x["id"] in st.get("batch", ()) for x in asks_of(st)):
         return (
-            "Answer the rest of the batch. If the user left a question of it"
-            " unanswered, run `ultrareview.py status` after the last answer, and"
-            " take its action."
+            "Record the answer to each other question of the dialog. After the"
+            " last one, run `ultrareview.py status`, and take its action."
         )
     return action(st)
 
@@ -1289,10 +1291,11 @@ def cmd_add(a):
     with edited(run) as st:
         cfg = st["config"]
         if a.issue and len(a.refs) != 1:
-            die("--issue takes the one new task of an accepted issue ask")
-        ask = find_ask(st, a.issue, states=("accepted",)) if a.issue else None
-        if ask and ask["kind"] != "issue":
-            die(f"the ask {ask['id']} is not an issue ask")
+            die("--issue takes the one new task of accepted issue asks")
+        issues = [find_ask(st, i, states=("accepted",)) for i in a.issue or ()]
+        for ask in issues:
+            if ask["kind"] != "issue":
+                die(f"the ask {ask['id']} is not an issue ask")
         found = {}
         for ref in a.refs:
             full = shown(repo, ref)
@@ -1322,7 +1325,7 @@ def cmd_add(a):
                 print(f"added {ref} again, for another review")
             else:
                 print(f"kept {ref}, which is {t['state']}")
-        if ask:
+        for ask in issues:
             new_ref = next(iter(found))
             settle(ask, f"created {new_ref}")
             ask["created"] = new_ref
@@ -1704,11 +1707,18 @@ def cmd_result(a):
 
 
 def cmd_asks(a):
+    """Print every open ask, so the caller can compare them before it asks.
+
+    The reviews of two tasks can report the same issue, or ask questions
+    whose answers conflict. The caller sees each open ask at once, asks
+    one question for each group of asks that ask the same thing, and
+    passes each answer to every ask of its group.
+    """
     repo = main_checkout()
     run = run_dir(repo)
     with edited(run) as st:
         sync_closed(st)
-        batch = asks_of(st)[:BATCH]
+        batch = asks_of(st)
         if not batch:
             print("no ask is open")
             print_action(st)
@@ -1720,18 +1730,19 @@ def cmd_asks(a):
                 indent=1,
             )
         )
-        left = len(asks_of(st)) - len(batch)
         print(
-            "ACTION Write one question per ask, and call AskUserQuestion with"
-            f" them: at most {BATCH} questions, a header of at most {HEADER}"
-            f" characters, and {OPTIONS[0]} to {OPTIONS[1]} options each. Name the"
-            " task and the evidence in each question. Put the option that you"
-            " recommend first, with (Recommended) after its label. For each ask, in"
-            " the order of ids, run `ultrareview.py answer <id> '<answer>'` with"
-            " the label of the chosen option, or with the text that the user"
-            " typed. If the user dismisses the dialog or asks to stop, run"
-            " `ultrareview.py defer`."
-            + (f" {left} more ask{'s wait' if left > 1 else ' waits'}." if left else "")
+            "ACTION Compare the asks first. Asks that ask the same thing, or whose"
+            " answers conflict, get one question that names each of their tasks"
+            " and the conflict. Write the questions, and call AskUserQuestion with"
+            f" at most {BATCH} of them: a header of at most {HEADER} characters,"
+            f" and {OPTIONS[0]} to {OPTIONS[1]} options each. Name the tasks and"
+            " the evidence in each question. Put the option that you recommend"
+            " first, with (Recommended) after its label. For each question, run"
+            " `ultrareview.py answer <id>... '<answer>'` with each ask that it"
+            " covered, and with the label of the chosen option or the text that"
+            " the user typed. Pass `--asked '<question>'` when the question covered"
+            " several asks or asked something else than its ask. If the user"
+            " dismisses the dialog or asks to stop, run `ultrareview.py defer`."
         )
 
 
@@ -1752,159 +1763,219 @@ def chosen(text, *labels):
     return None
 
 
-def cmd_answer(a):
-    repo = main_checkout()
-    run = run_dir(repo)
-    with edited(run) as st:
-        ask = find_ask(st, a.id)
-        ref, d, text = ask["ref"], ask["data"], plain(a.text)
-        t = st["tasks"][ref]
-        if not text:
-            die("the answer is empty. To end an ask without an answer, run defer")
-        extra = ""
-        if ask["kind"] == "question":
-            # The note names the option as the agents wrote it, whatever
-            # the case of the answer.
-            text = chosen(text, *(o["label"] for o in d["options"])) or text
+def answer_ask(st, repo, ask, text, seen):
+    """Apply one answer of the user to one ask, and return the extra action.
+
+    seen holds the sentence that names the question that the user saw,
+    or an empty string when the user saw the question of the ask.
+    """
+    ref, d = ask["ref"], ask["data"]
+    t = st["tasks"][ref]
+    if ask["kind"] == "question":
+        # The note names the option as the agents wrote it, whatever
+        # the case of the answer.
+        text = chosen(text, *(o["label"] for o in d["options"])) or text
+        aven_note(
+            repo,
+            ref,
+            decision(f"the review asked: {d['question']}{seen} The user answered: {text}"),
+        )
+        t["answers"].append(
+            {"question": f"{d['question']}{seen}", "answer": text, "noted": True}
+        )
+        settle(ask, text)
+        release(st, ref)
+        return ""
+    if ask["kind"] == "close":
+        if chosen(text, CLOSE):
+            if d["kind"] == "duplicate":
+                sh("aven", "related", "add", ref, d["duplicate_of"], cwd=repo, check=False)
             aven_note(
                 repo,
                 ref,
-                decision(f"the review asked: {d['question']} The user answered: {text}"),
+                decision(f"the user closed this task as {d['kind']}. {d['evidence']}{seen}"),
             )
-            t["answers"].append(
-                {"question": d["question"], "answer": text, "noted": True}
-            )
+            note_answers(st, repo, ref)
+            sh("aven", "edit", ref, "--status", CLOSE_STATUS[d["kind"]], cwd=repo)
             settle(ask, text)
-            release(st, ref)
-        elif ask["kind"] == "close":
-            if chosen(text, CLOSE):
-                other = d.get("duplicate_of")
-                if d["kind"] == "duplicate":
-                    survivor = shown(repo, other)
-                    if survivor is None or not is_open(survivor):
-                        die(
-                            f"{ref} is a duplicate of {other}, and {other} is not"
-                            " an open task. Closing both loses the issue. Answer"
-                            f" `{KEEP_OPEN}` instead, or run defer {ask['id']}"
-                        )
-                    sh("aven", "related", "add", ref, other, cwd=repo, check=False)
-                aven_note(
-                    repo,
-                    ref,
-                    decision(
-                        f"the user closed this task as {d['kind']}. {d['evidence']}"
-                    ),
-                )
+            t["state"] = "closed"
+            for other_ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
+                settle(other_ask, "the user closed the task")
+            return ""
+        aven_note(
+            repo,
+            ref,
+            decision(
+                f"the review proposed to close this task as {d['kind']}."
+                f" {d['evidence']}{seen} The user answered: {text}"
+            ),
+        )
+        t["answers"].append(
+            {
+                "question": f"The review proposed to close this task as"
+                f" {d['kind']}. {d['evidence']}{seen}",
+                "answer": text,
+                "noted": True,
+                # The launch that proposed the close did not review
+                # the task as one that stays open.
+                "full": True,
+            }
+        )
+        settle(ask, text)
+        release(st, ref)
+        if chosen(text, KEEP_OPEN):
+            return ""
+        return (
+            " The user answered in their own words, and the script"
+            f" kept {ref} open for another review. When the answer asks"
+            " for more, such as a close of another kind, act on it"
+            " yourself."
+        )
+    if ask["kind"] == "proposal":
+        what = proposal_text(d)
+        extra = ""
+        if chosen(text, APPLY):
+            aven_note(repo, ref, decision(f"the user set {what}. {d['reason']}{seen}"))
+            flags = []
+            for field in ("status", "priority", "project"):
+                if d.get(field):
+                    flags += [f"--{field}", d[field]]
+            moved = d.get("project") and t["state"] not in SETTLED
+            if moved:
+                # The ref changes with the project, so the notes go
+                # to the task before the move.
                 note_answers(st, repo, ref)
-                sh(
-                    "aven", "edit", ref, "--status", CLOSE_STATUS[d["kind"]], cwd=repo
-                )
-                settle(ask, text)
-                t["state"] = "closed"
-                for other_ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
-                    settle(other_ask, "the user closed the task")
-            else:
-                aven_note(
-                    repo,
-                    ref,
-                    decision(
-                        f"the review proposed to close this task as {d['kind']}."
-                        f" {d['evidence']} The user answered: {text}"
-                    ),
-                )
-                t["answers"].append(
-                    {
-                        "question": f"The review proposed to close this task as"
-                        f" {d['kind']}. {d['evidence']}",
-                        "answer": text,
-                        "noted": True,
-                        # The launch that proposed the close did not review
-                        # the task as one that stays open.
-                        "full": True,
-                    }
-                )
-                settle(ask, text)
-                release(st, ref)
-                if not chosen(text, KEEP_OPEN):
-                    extra = (
-                        " The user answered in their own words, and the script"
-                        f" kept {ref} open for another review. When the answer asks"
-                        " for more, such as a close of another kind, act on it"
-                        " yourself."
-                    )
-        elif ask["kind"] == "proposal":
-            what = proposal_text(d)
-            if chosen(text, APPLY):
-                aven_note(repo, ref, decision(f"the user set {what}. {d['reason']}"))
-                flags = []
-                for field in ("status", "priority", "project"):
-                    if d.get(field):
-                        flags += [f"--{field}", d[field]]
-                moved = d.get("project") and t["state"] not in SETTLED
-                if moved:
-                    # The ref changes with the project, so the notes go
-                    # to the task before the move.
-                    note_answers(st, repo, ref)
-                sh("aven", "edit", ref, *flags, cwd=repo)
-                if moved:
-                    # The task left the project of the run, and its ref
-                    # changed with the project.
-                    t["state"] = "noted"
-                    leave(st, ref, "the task moved to another project")
-                    extra = (
-                        f" {ref} moved to the project {d['project']}, so this run"
-                        " stops its review. A run in that project reviews it."
-                    )
-            else:
-                aven_note(
-                    repo,
-                    ref,
-                    decision(
-                        f"the review proposed {what}. {d['reason']} The user kept"
-                        f" the task as it is, with the answer: {text}"
-                    ),
-                )
-                if not chosen(text, KEEP):
-                    extra = (
-                        " The user answered in their own words, and the script"
-                        " changed no field. Act on that answer yourself."
-                    )
-            settle(ask, text)
-        else:
-            if chosen(text, CREATE):
-                ask["state"] = "accepted"
-                # An issue whose agent gave no type, or that a run stored
-                # before issues carried a type, holds none. The
-                # orchestrator then picks the type itself.
-                label = (
-                    f"the label {d['type']}"
-                    if d.get("type")
-                    else "the label that names its Conventional Commits type"
-                )
+            sh("aven", "edit", ref, *flags, cwd=repo)
+            if moved:
+                # The task left the project of the run, and its ref
+                # changed with the project.
+                t["state"] = "noted"
+                leave(st, ref, "the task moved to another project")
                 extra = (
-                    f' File the issue "{d["title"]}" as a new task of the project'
-                    f" {st['config']['project']}, with {label} and"
-                    f" the description in {d['file']}. Search for a duplicate first. Link the new"
-                    f" task with `aven related add <new-ref> {ref}`, and record it"
-                    f" with `ultrareview.py add <new-ref> --issue {ask['id']}`."
+                    f" {ref} moved to the project {d['project']}, so this run"
+                    " stops its review. A run in that project reviews it."
                 )
-            else:
-                aven_note(
-                    repo,
-                    ref,
-                    decision(
-                        f'the review reported "{d["title"]}" and the user chose not'
-                        f" to file it, with the answer: {text}\n\n{d['description']}"
-                    ),
+        else:
+            aven_note(
+                repo,
+                ref,
+                decision(
+                    f"the review proposed {what}. {d['reason']}{seen} The user kept"
+                    f" the task as it is, with the answer: {text}"
+                ),
+            )
+            if not chosen(text, KEEP):
+                extra = (
+                    " The user answered in their own words, and the script"
+                    f" changed no field of {ref}. Act on that answer yourself."
                 )
-                settle(ask, text)
-                if not chosen(text, SKIP):
-                    extra = (
-                        " The user answered in their own words, and the script"
-                        " filed no task. Act on that answer yourself."
+        settle(ask, text)
+        return extra
+    if chosen(text, CREATE):
+        ask["state"] = "accepted"
+        return ""
+    aven_note(
+        repo,
+        ref,
+        decision(
+            f'the review reported "{d["title"]}".{seen} The user chose not'
+            f" to file it, with the answer: {text}\n\n{d['description']}"
+        ),
+    )
+    settle(ask, text)
+    if chosen(text, SKIP):
+        return ""
+    return (
+        " The user answered in their own words, and the script"
+        f' did not file "{d["title"]}". Act on that answer yourself.'
+    )
+
+
+def file_action(st, accepted):
+    """The action that files one task for the issue asks of one answer.
+
+    Asks that one answer accepts together report one issue, so the
+    caller files one task for all of them.
+    """
+    first = accepted[0]["data"]
+    # An issue whose agent gave no type, or that a run stored before
+    # issues carried a type, holds none. The orchestrator then picks the
+    # type itself.
+    kind = next((x["data"]["type"] for x in accepted if x["data"].get("type")), None)
+    label = f"the label {kind}" if kind else "the label that names its Conventional Commits type"
+    files = [x["data"]["file"] for x in accepted]
+    text = (
+        f"the description in {files[0]}"
+        if len(files) == 1
+        else f"one description that merges the descriptions in {', '.join(files)}"
+    )
+    refs = list(dict.fromkeys(x["ref"] for x in accepted))
+    links = " ".join(f"`aven related add <new-ref> {r}`" for r in refs)
+    ids = " ".join(x["id"] for x in accepted)
+    return (
+        f' File the issue "{first["title"]}" as a new task of the project'
+        f" {st['config']['project']}, with {label} and {text}. Search for a"
+        f" duplicate first. Link the new task with {links}, and record it with"
+        f" `ultrareview.py add <new-ref> --issue {ids}`."
+    )
+
+
+def cmd_answer(a):
+    """Apply one answer of the user to each ask that its question covered.
+
+    One question of the dialog can cover several asks, such as the same
+    issue that the reviews of two tasks reported, or two questions whose
+    answers conflict. Each ask gets the same answer, and each task records
+    the decision in a note of its own.
+    """
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        picked = []
+        for ask_id in a.ids:
+            ask = find_ask(st, ask_id)
+            if ask in picked:
+                die(f"the answer names the ask {ask['id']} twice")
+            picked.append(ask)
+        kinds = {x["kind"] for x in picked}
+        if len(kinds) > 1:
+            die(
+                "one answer takes asks of one kind, and these asks are of the kinds"
+                f" {', '.join(sorted(kinds))}. Run answer for each kind with the"
+                " label or the text that fits it"
+            )
+        text = plain(a.text)
+        if not text:
+            die("the answer is empty. To end an ask without an answer, run defer")
+        if kinds == {"close"} and chosen(text, CLOSE):
+            # Check each close before the first write, so that a refused
+            # answer closes no task.
+            closing = {x["ref"] for x in picked}
+            for ask in picked:
+                d = ask["data"]
+                if d["kind"] != "duplicate":
+                    continue
+                other = d.get("duplicate_of")
+                survivor = shown(repo, other)
+                if survivor is None or not is_open(survivor) or survivor["task"]["ref"] in closing:
+                    die(
+                        f"{ask['ref']} is a duplicate of {other}, and {other} is not"
+                        " an open task that this answer keeps. Closing both loses"
+                        f" the issue. Answer `{KEEP_OPEN}` instead, or run defer"
+                        f" {ask['id']}"
                     )
-        print(f"ANSWER {ask['id']} {ask['state']}")
+        asked = (a.asked or "").strip()
+        seen = f" The user saw the question: {asked}" if asked else ""
+        extras = []
+        for ask in picked:
+            extra = answer_ask(st, repo, ask, text, seen)
+            if extra and extra not in extras:
+                extras.append(extra)
+            print(f"ANSWER {ask['id']} {ask['state']}")
+        if accepted := [x for x in picked if x["state"] == "accepted"]:
+            extras.append(file_action(st, accepted))
         then = batch_action(st)
+        extra = "".join(extras)
         print(f"ACTION{extra} Then: {then}" if extra else f"ACTION {then}")
 
 
@@ -2062,8 +2133,9 @@ def main():
     s.add_argument("refs", nargs="+", metavar="REF")
     s.add_argument(
         "--issue",
+        nargs="+",
         metavar="ID",
-        help="the accepted issue ask whose new task the one REF names",
+        help="the accepted issue asks whose new task the one REF names",
     )
     s.set_defaults(fn=cmd_add)
 
@@ -2084,12 +2156,20 @@ def main():
     )
     s.set_defaults(fn=cmd_result)
 
-    s = sub.add_parser("asks", help="print the next open asks for AskUserQuestion")
+    s = sub.add_parser("asks", help="print every open ask for AskUserQuestion")
     s.set_defaults(fn=cmd_asks)
 
-    s = sub.add_parser("answer", help="apply one answer of the user")
-    s.add_argument("id")
+    s = sub.add_parser(
+        "answer", help="apply one answer of the user to each ask that its question covered"
+    )
+    s.add_argument("ids", nargs="+", metavar="ID", help="the asks of one kind that the question covered")
     s.add_argument("text", help="the label of the chosen option, or the user's own text")
+    s.add_argument(
+        "--asked",
+        metavar="QUESTION",
+        help="the question that the user saw, when it covered several asks or"
+        " asked something else than the ask",
+    )
     s.set_defaults(fn=cmd_answer)
 
     s = sub.add_parser("defer", help="end asks without an answer")
