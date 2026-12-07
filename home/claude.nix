@@ -5727,6 +5727,17 @@ in
                 StopFailure = [
                   { hooks = [ (status "waiting") ]; }
                 ];
+                # Turn ended by an interrupt, such as Esc, Ctrl+C, a
+                # denied permission, a rewind, or another session that
+                # stops it. Stop hooks never fire for these turns, so
+                # without this entry the window stays `working` until
+                # the workmux sidebar marks the idle pane interrupted.
+                # set-window-status has no interrupted status, so the
+                # window shows `done`. Matcher-less on purpose, because
+                # every source of the interrupt ends the turn.
+                Interrupt = [
+                  { hooks = [ (status "done") ]; }
+                ];
                 # The Stop gate above covers the lead only, and
                 # teammateMode = "in-process" lets a teammate go idle
                 # around it. hook-router blocks each teammate's first idle
