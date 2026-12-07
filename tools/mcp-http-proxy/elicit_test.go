@@ -105,7 +105,7 @@ func connectThroughProxy(t *testing.T, url string, opts *mcp.ClientOptions, prot
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = run(ctx, []string{"--url", url}, localSrv)
+		_ = run(ctx, []string{"--url", url}, runOptions{stdio: localSrv})
 	}()
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "local", Version: "v0.0.1"}, opts)

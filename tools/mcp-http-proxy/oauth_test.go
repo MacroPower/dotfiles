@@ -330,7 +330,7 @@ func startProxy(t *testing.T, args []string) *mcp.ClientSession {
 
 	go func() {
 		defer close(done)
-		_ = run(ctx, args, localSrv)
+		_ = run(ctx, args, runOptions{stdio: localSrv})
 	}()
 
 	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
@@ -818,7 +818,7 @@ func TestOAuthFlagErrors(t *testing.T) {
 
 			args := append([]string{"--url", ts.URL}, tc.args...)
 			_, localSrv := mcp.NewInMemoryTransports()
-			err := run(t.Context(), args, localSrv)
+			err := run(t.Context(), args, runOptions{stdio: localSrv})
 			require.ErrorIs(t, err, tc.err)
 			assert.Contains(t, err.Error(), tc.flag)
 

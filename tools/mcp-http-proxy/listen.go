@@ -1,0 +1,378 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	// readHeaderTimeout bounds how long a downstream client takes to send
+	// the headers of a request.
+	readHeaderTimeout = 10 * time.Second
+	// shutdownTimeout bounds how long serveHTTP waits for open requests
+	// after ctx ends.
+	shutdownTimeout = 5 * time.Second
+	// defaultIdleTimeout is the default of --idle-timeout.
+	defaultIdleTimeout = time.Hour
+	// sessionIDHeader carries the ID of a downstream session.
+	sessionIDHeader = "Mcp-Session-Id"
+)
+
+// proxyServerKey is the context key under which [sessionHandler] passes the
+// server for a request to the SDK handler.
+type proxyServerKey struct{}
+
+// downstreamSession is one downstream session and the upstream session that
+// serves it.
+type downstreamSession struct {
+	cs *mcp.ClientSession
+	// ss is nil until the initialize request that starts the session
+	// returns.
+	ss *mcp.ServerSession
+	// idle closes ss when it fires. It runs only while active is 0, and it
+	// is nil until it first runs.
+	idle *time.Timer
+	// active counts the open requests of the session, including a GET that
+	// holds the SSE stream of the session.
+	active int
+	// ended reports whether ss has closed.
+	ended bool
+}
+
+// sessionHandler serves downstream MCP sessions over Streamable HTTP. A POST
+// without an Mcp-Session-Id header that carries an initialize request
+// starts a downstream session. For each such POST, the handler opens an
+// upstream session and builds a proxy server for the pair. The SDK handler
+// serves every later request of the session, and the handler closes the
+// upstream session when the downstream session ends.
+type sessionHandler struct {
+	upstream *upstream
+	sdk      *mcp.StreamableHTTPHandler
+	// stub serves each POST without a session ID that does not start a
+	// session, such as server/discover. Such a request then does not open
+	// an upstream session.
+	stub *mcp.Server
+	// sessions maps the ID of each open downstream session to its state.
+	sessions map[string]*downstreamSession
+	wg       sync.WaitGroup
+	// idleTimeout is how long a session stays open without an open
+	// request. Zero keeps idle sessions open.
+	idleTimeout time.Duration
+	// mu guards sessions, closed, and the fields of each session.
+	mu     sync.Mutex
+	closed bool
+}
+
+func newSessionHandler(u *upstream, idleTimeout time.Duration) *sessionHandler {
+	h := &sessionHandler{
+		upstream:    u,
+		stub:        mcp.NewServer(&mcp.Implementation{Name: "mcp-http-proxy", Version: version}, nil),
+		sessions:    make(map[string]*downstreamSession),
+		idleTimeout: idleTimeout,
+	}
+	// The SDK asks for a server on every request, but it connects one only
+	// for a POST without a session ID. Only such a POST carries a server in
+	// its context. For the other requests, a nil server makes the SDK check
+	// the protocol version against its own list.
+	//
+	// The SDK has its own idle timeout, but that timeout counts only POST
+	// requests. A client that holds the SSE stream open and does not send a
+	// request for an hour is still alive, so the handler tracks idle sessions itself.
+	h.sdk = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		srv, _ := r.Context().Value(proxyServerKey{}).(*mcp.Server)
+		return srv
+	}, nil)
+	return h
+}
+
+func (h *sessionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if id := r.Header.Get(sessionIDHeader); id != "" {
+		done := h.begin(id)
+		defer done()
+		h.sdk.ServeHTTP(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		h.sdk.ServeHTTP(w, r)
+		return
+	}
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", mbe.Limit), http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "reading request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	if !startsSession(r, body) {
+		h.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyServerKey{}, h.stub)))
+		return
+	}
+	h.open(w, r)
+}
+
+// open opens an upstream session and serves the initialize request in r
+// with a proxy server that forwards to it.
+func (h *sessionHandler) open(w http.ResponseWriter, r *http.Request) {
+	// The handler picks the session ID, so that it can count the requests
+	// that the client sends before the initialize request returns.
+	id := rand.Text()
+	cs, srv, err := h.upstream.connect(r.Context(), id)
+	if err != nil {
+		h.upstream.logger.Error("opening session", "error", err.Error())
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	s := &downstreamSession{cs: cs, active: 1}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		_ = cs.Close()
+		http.Error(w, "proxy is stopping", http.StatusServiceUnavailable)
+		return
+	}
+	h.sessions[id] = s
+	h.mu.Unlock()
+
+	h.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyServerKey{}, srv)))
+	h.track(id, s, srv)
+}
+
+// track closes the upstream session of s when the downstream session of srv
+// ends. The SDK closes that session at once when the request that started
+// it does not initialize it, so srv might not hold any session.
+func (h *sessionHandler) track(id string, s *downstreamSession, srv *mcp.Server) {
+	var ss *mcp.ServerSession
+	for x := range srv.Sessions() {
+		ss = x
+	}
+
+	h.mu.Lock()
+	if ss == nil || h.closed {
+		delete(h.sessions, id)
+		h.mu.Unlock()
+		_ = s.cs.Close()
+		if ss != nil {
+			_ = ss.Close()
+		}
+		return
+	}
+	s.ss = ss
+	s.active--
+	h.arm(id, s)
+	h.wg.Add(1)
+	h.mu.Unlock()
+
+	h.upstream.logger.Info("session opened", "session_id", id)
+	go func() {
+		defer h.wg.Done()
+		_ = ss.Wait()
+		_ = s.cs.Close()
+		h.mu.Lock()
+		s.ended = true
+		if s.idle != nil {
+			s.idle.Stop()
+		}
+		delete(h.sessions, id)
+		h.mu.Unlock()
+		h.upstream.logger.Info("session closed", "session_id", id)
+	}()
+}
+
+// begin marks a request of the session id as open and stops the idle timer
+// of the session. The caller calls the returned function when the request
+// ends.
+func (h *sessionHandler) begin(id string) func() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[id]
+	if s == nil {
+		return func() {}
+	}
+	s.active++
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		s.active--
+		h.arm(id, s)
+	}
+}
+
+// arm starts the idle timer of s when s has no open request. The caller
+// holds h.mu.
+func (h *sessionHandler) arm(id string, s *downstreamSession) {
+	if h.idleTimeout <= 0 || s.ss == nil || s.ended || s.active > 0 {
+		return
+	}
+	if s.idle != nil {
+		s.idle.Reset(h.idleTimeout)
+		return
+	}
+	ss := s.ss
+	s.idle = time.AfterFunc(h.idleTimeout, func() {
+		h.upstream.logger.Info("closing idle session", "session_id", id)
+		_ = ss.Close()
+	})
+}
+
+// close ends every open session and waits until each upstream session
+// closes. A session that starts later closes as soon as it opens. close
+// closes the upstream session first, so a call that waits on the upstream
+// returns, and the downstream session can then finish its graceful close.
+func (h *sessionHandler) close() {
+	h.mu.Lock()
+	h.closed = true
+	sessions := maps.Clone(h.sessions)
+	pairs := make(map[*mcp.ClientSession]*mcp.ServerSession, len(sessions))
+	for _, s := range sessions {
+		pairs[s.cs] = s.ss
+	}
+	h.mu.Unlock()
+
+	for cs, ss := range pairs {
+		_ = cs.Close()
+		if ss != nil {
+			_ = ss.Close()
+		}
+	}
+	h.wg.Wait()
+}
+
+// startsSession reports whether r starts a downstream session. Such a
+// request passes each check that the SDK makes before it starts a session.
+// Its body holds an initialize request, alone or in a batch.
+func startsSession(r *http.Request, body []byte) bool {
+	if !passesSDKChecks(r) {
+		return false
+	}
+
+	type message struct {
+		Method string `json:"method"`
+	}
+	var msgs []message
+	body = bytes.TrimSpace(body)
+	if len(body) > 0 && body[0] == '[' {
+		if json.Unmarshal(body, &msgs) != nil {
+			return false
+		}
+	} else {
+		var msg message
+		if json.Unmarshal(body, &msg) != nil {
+			return false
+		}
+		msgs = append(msgs, msg)
+	}
+	return slices.ContainsFunc(msgs, func(m message) bool { return m.Method == "initialize" })
+}
+
+// passesSDKChecks reports whether r passes the checks that the SDK handler
+// makes on a POST before it starts a session. A request that fails them
+// goes to the stub server, and the SDK writes its own error. So the request
+// does not open an upstream session. The checks mirror the SDK handler with
+// default options and a server with the default protocol versions.
+func passesSDKChecks(r *http.Request) bool {
+	// The SDK refuses a Host other than a loopback host on a loopback
+	// listener, which protects the listener from DNS rebinding.
+	if local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && local != nil {
+		if isLoopback(local.String()) && !isLoopback(r.Host) {
+			return false
+		}
+	}
+
+	// The SDK refuses a protocol version header that names an unknown
+	// version before 2026-07-28.
+	if v := r.Header.Get("Mcp-Protocol-Version"); v != "" &&
+		!slices.Contains(mcp.SupportedProtocolVersions(), v) && v < multiRoundTripProtocol {
+		return false
+	}
+
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return false
+	}
+
+	// The SDK requires an Accept header that takes both JSON and an SSE
+	// stream.
+	var jsonOK, streamOK bool
+	for _, value := range r.Header.Values("Accept") {
+		for token := range strings.SplitSeq(value, ",") {
+			base, _, _ := strings.Cut(token, ";")
+			switch strings.ToLower(strings.TrimSpace(base)) {
+			case "application/json", "application/*":
+				jsonOK = true
+			case "text/event-stream", "text/*":
+				streamOK = true
+			case "*/*":
+				jsonOK, streamOK = true, true
+			}
+		}
+	}
+	return jsonOK && streamOK
+}
+
+// isLoopback reports whether addr, a host with or without a port, names
+// localhost or a loopback IP address.
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = strings.Trim(addr, "[]")
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
+// serveHTTP serves downstream sessions over Streamable HTTP on ln until ctx
+// ends. It then closes every session and stops the HTTP server.
+func serveHTTP(ctx context.Context, ln net.Listener, u *upstream, idleTimeout time.Duration) error {
+	h := newSessionHandler(u, idleTimeout)
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout}
+	u.logger.Info("listening", "addr", ln.Addr().String())
+
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+
+	var err error
+	select {
+	case serveErr := <-errc:
+		if !errors.Is(serveErr, http.ErrServerClosed) {
+			err = fmt.Errorf("serving HTTP: %w", serveErr)
+		}
+	case <-ctx.Done():
+	}
+
+	h.close()
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if shutdownErr := srv.Shutdown(shutdownCtx); shutdownErr != nil {
+		_ = srv.Close()
+	}
+	return err
+}

@@ -90,8 +90,9 @@ func askDownstream(ctx context.Context, ss *mcp.ServerSession, requests mcp.Inpu
 // Setting the handler makes the proxy declare form elicitation to the
 // upstream. The SDK calls the handler for an elicitation/create request that
 // an upstream on a protocol before 2026-07-28 sends while it serves a call.
-// The handler forwards the request to the local client. The proxy serves one
-// stdio client, so the handler takes the first session of the server in srv,
+// The handler forwards the request to the local client. Each upstream client
+// belongs to one proxy server, and that server serves one downstream
+// session. So the handler takes the first session of the server in srv,
 // which the proxy stores after it connects upstream.
 func elicitationRelay(srv *atomic.Pointer[mcp.Server]) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 	return func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {

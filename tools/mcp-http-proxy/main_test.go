@@ -145,7 +145,7 @@ func TestProxyRoundTrip(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		proxyErr = run(ctx, []string{"--url", ts.URL}, localSrv)
+		proxyErr = run(ctx, []string{"--url", ts.URL}, runOptions{stdio: localSrv})
 	}()
 
 	client := mcp.NewClient(
@@ -223,7 +223,7 @@ func TestLogFile(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = run(ctx, []string{"--url", ts.URL, "--log-file", logPath}, localSrv)
+		_ = run(ctx, []string{"--url", ts.URL, "--log-file", logPath}, runOptions{stdio: localSrv})
 	}()
 
 	client := mcp.NewClient(
@@ -361,7 +361,7 @@ func TestProxyToolFilterDropsDenied(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = run(ctx, []string{"--url", ts.URL, "--deny-tool", "drop_me"}, localSrv)
+		_ = run(ctx, []string{"--url", ts.URL, "--deny-tool", "drop_me"}, runOptions{stdio: localSrv})
 	}()
 
 	client := mcp.NewClient(
@@ -390,7 +390,7 @@ func TestRunRequiresURL(t *testing.T) {
 	t.Parallel()
 
 	_, localSrv := mcp.NewInMemoryTransports()
-	err := run(context.Background(), nil, localSrv)
+	err := run(context.Background(), nil, runOptions{stdio: localSrv})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--url")
 }
@@ -437,7 +437,7 @@ func TestForwardDropsSessionMeta(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = run(ctx, []string{"--url", ts.URL}, localSrv)
+		_ = run(ctx, []string{"--url", ts.URL}, runOptions{stdio: localSrv})
 	}()
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "local-meta-client", Version: "v0.0.1"}, nil)

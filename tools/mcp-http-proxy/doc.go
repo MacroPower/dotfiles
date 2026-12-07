@@ -1,5 +1,6 @@
-// Mcp-http-proxy is a stdio MCP server that proxies to an upstream Streamable
-// HTTP MCP endpoint.
+// Mcp-http-proxy is an MCP server that proxies to an upstream Streamable
+// HTTP MCP endpoint. It serves its downstream client over stdio, or with
+// --listen it serves several downstream clients over Streamable HTTP.
 //
 // It exists so that hosts which only understand stdio MCP servers (Claude
 // Code's mcpActivationGuard, sops-backed wrapper scripts, CA env injection)
@@ -9,6 +10,11 @@
 // # Flags
 //
 //   - --url: upstream Streamable HTTP MCP endpoint (required)
+//   - --listen ADDR: serve downstream clients over Streamable HTTP on the
+//     TCP address ADDR, such as 127.0.0.1:8090, in place of stdio
+//   - --idle-timeout DURATION: with --listen, close a downstream session
+//     that has no open request for DURATION (default 1h). 0 keeps idle
+//     sessions open.
 //   - --header K=V: repeatable; values are expanded with os.ExpandEnv so
 //     secrets can be passed through environment without landing in args
 //   - --allow-tool: repeatable; when any are set, only matching tool names
@@ -65,6 +71,41 @@
 // effect without a restart. The proxy does not write a refresh of its older
 // token over the token of that login.
 //
+// # HTTP Listener
+//
+// With --listen, the proxy serves the Streamable HTTP transport on every
+// path of ADDR, and it runs until it receives SIGINT or SIGTERM. Each
+// downstream client that sends initialize starts a session, and the proxy
+// opens an upstream session for it. The proxy does not open an upstream
+// session for any other request, such as the server/discover request that
+// a client on protocol 2026-07-28 sends first. It also does not open one
+// for an initialize request that the SDK rejects for its Host, Accept,
+// Content-Type, or MCP-Protocol-Version header. When an initialize request
+// that passes those checks fails, the proxy closes the upstream session
+// that it opened for it. When the proxy cannot reach the upstream, the
+// initialize request fails with 502 Bad Gateway.
+//
+// The downstream session ends when the client sends DELETE, when the
+// session stays idle for --idle-timeout, or when the proxy stops. The proxy
+// then closes the upstream session. A session is idle while the client has
+// no open request on it. The SSE stream that a client holds open with GET
+// counts as an open request, so the session of a live client stays open.
+// A client that exits without DELETE drops that stream, and its session
+// closes after --idle-timeout. A client that sends a request on a closed
+// session gets 404 Not Found and must initialize a new session.
+//
+// The listener keeps sessions, so it speaks the protocol versions before
+// 2026-07-28. It answers a request on protocol 2026-07-28 with the legacy
+// versions that it supports. A client that follows SEP-2575 then
+// initializes on one of them.
+//
+// The listener does not authenticate clients. Each process that reaches
+// ADDR can call the upstream with the proxy's headers and OAuth token. So
+// bind ADDR to an address that only trusted clients reach, such as a
+// loopback address. The SDK rejects a request to a loopback address whose
+// Host header does not name a loopback host. That check blocks DNS
+// rebinding from a web page.
+//
 // # Forwarding scope
 //
 // Client-initiated requests that are forwarded to the upstream session:
@@ -98,6 +139,8 @@
 // upstream itself. An upstream on an older protocol sends elicitation/create
 // during the call, and the proxy forwards that request to the local client.
 // When the local client does not support elicitation, the call fails.
+// With --listen, the local client is the downstream client whose session
+// made the call.
 //
 // # Limitations
 //

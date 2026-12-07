@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -43,7 +44,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "login" {
 		err = login(ctx, os.Args[2:], loginOptions{stderr: os.Stderr})
 	} else {
-		err = run(ctx, os.Args[1:], &mcp.StdioTransport{})
+		err = run(ctx, os.Args[1:], runOptions{stdio: &mcp.StdioTransport{}})
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -51,12 +52,25 @@ func main() {
 	}
 }
 
-// run parses args and runs the proxy until ctx is cancelled or the local
-// transport closes. localTransport is the stdio (or in-memory, in tests)
-// transport used for the proxy's MCP server side.
-func run(ctx context.Context, args []string, localTransport mcp.Transport) error {
+// runOptions holds the parts of [run] that tests replace.
+type runOptions struct {
+	// stdio carries the downstream session when --listen is not set. Tests
+	// pass an in-memory transport.
+	stdio mcp.Transport
+	// onListen, when set, receives the address that --listen bound, so a
+	// test that listens on port 0 can learn the port.
+	onListen func(net.Addr)
+}
+
+// run parses args and runs the proxy until ctx ends. Without --listen, it
+// also returns when the stdio transport closes.
+func run(ctx context.Context, args []string, opts runOptions) error {
 	fs := flag.NewFlagSet("mcp-http-proxy", flag.ContinueOnError)
 	url := fs.String("url", "", "upstream Streamable HTTP MCP endpoint")
+	listen := fs.String("listen", "",
+		"serve downstream clients over Streamable HTTP on this address, such as 127.0.0.1:8090, in place of stdio")
+	idleTimeout := fs.Duration("idle-timeout", defaultIdleTimeout,
+		"with --listen, close a downstream session that has no open request for this long (0 keeps idle sessions open)")
 	logFile := fs.String("log-file", "", "path to JSON log file (append)")
 
 	var headers, allowTools, denyTools multiFlag
@@ -103,16 +117,57 @@ func run(ctx context.Context, args []string, localTransport mcp.Transport) error
 	}
 	defer closeLog()
 
-	httpClient := &http.Client{
-		Transport: &headerTransport{base: http.DefaultTransport, headers: parsedHeaders},
+	u := &upstream{
+		url: *url,
+		httpClient: &http.Client{
+			Transport: &headerTransport{base: http.DefaultTransport, headers: parsedHeaders},
+		},
+		oauth:  oauthHandler,
+		logger: logger,
+		filter: newToolFilter(allowTools, denyTools),
 	}
 
-	upstreamTransport := &mcp.StreamableClientTransport{
-		Endpoint:     *url,
-		HTTPClient:   httpClient,
-		OAuthHandler: oauthHandler,
+	if *listen != "" {
+		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listen)
+		if err != nil {
+			return fmt.Errorf("listening: %w", err)
+		}
+		if opts.onListen != nil {
+			opts.onListen(ln.Addr())
+		}
+		return serveHTTP(ctx, ln, u, *idleTimeout)
 	}
 
+	cs, srv, err := u.connect(ctx, "")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = cs.Close() }()
+
+	if err := srv.Run(ctx, opts.stdio); err != nil {
+		return fmt.Errorf("running stdio server: %w", err)
+	}
+	return nil
+}
+
+// upstream opens sessions with the upstream endpoint. Each downstream
+// session gets an upstream session of its own. So an elicitation that the
+// upstream sends during a call reaches the downstream session that made the
+// call.
+type upstream struct {
+	httpClient *http.Client
+	oauth      auth.OAuthHandler
+	logger     *slog.Logger
+	filter     *toolFilter
+	url        string
+}
+
+// connect opens a session with the upstream and returns it with a proxy
+// server that forwards to it. The caller connects one downstream session to
+// the server, and closes the upstream session when that downstream session
+// ends. When sessionID is set, the server gives that ID to the downstream
+// session.
+func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSession, *mcp.Server, error) {
 	// The upstream client declares form elicitation, so an upstream such as
 	// Google's Gmail server asks for approval instead of refusing the call.
 	// Its multi round-trip handling stays off, so that callToolRelayed sees
@@ -127,21 +182,22 @@ func run(ctx context.Context, args []string, localTransport mcp.Transport) error
 		},
 	)
 
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:     u.url,
+		HTTPClient:   u.httpClient,
+		OAuthHandler: u.oauth,
+	}
+
 	connectCtx, cancelConnect := context.WithTimeout(ctx, connectTimeout)
-	cs, err := client.Connect(connectCtx, upstreamTransport, nil)
+	cs, err := client.Connect(connectCtx, transport, nil)
 	cancelConnect()
 	if err != nil {
-		return fmt.Errorf("connecting upstream: %w", err)
+		return nil, nil, fmt.Errorf("connecting upstream: %w", err)
 	}
-	defer func() { _ = cs.Close() }()
 
-	srv := newProxyServer(cs, cs.InitializeResult(), logger, newToolFilter(allowTools, denyTools))
+	srv := newProxyServer(cs, cs.InitializeResult(), u.logger, u.filter, sessionID)
 	localServer.Store(srv)
-
-	if err := srv.Run(ctx, localTransport); err != nil {
-		return fmt.Errorf("running stdio server: %w", err)
-	}
-	return nil
+	return cs, srv, nil
 }
 
 // parseHeaders parses "K=V" items, applying os.ExpandEnv to each value.
@@ -181,9 +237,13 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // newProxyServer builds an [*mcp.Server] whose handlers forward incoming MCP
 // calls to cs. Upstream capabilities are copied onto the local server so the
-// stdio client sees the same feature set.
-func newProxyServer(cs *mcp.ClientSession, init *mcp.InitializeResult, logger *slog.Logger, filter *toolFilter) *mcp.Server {
+// downstream client sees the same feature set. When sessionID is set, the
+// server gives that ID to its downstream session.
+func newProxyServer(cs *mcp.ClientSession, init *mcp.InitializeResult, logger *slog.Logger, filter *toolFilter, sessionID string) *mcp.Server {
 	opts := &mcp.ServerOptions{}
+	if sessionID != "" {
+		opts.GetSessionID = func() string { return sessionID }
+	}
 	if init != nil {
 		opts.Capabilities = init.Capabilities
 	}
