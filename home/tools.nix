@@ -230,15 +230,12 @@ in
     atuin = {
       enable = true;
       daemon.enable = true;
-      # Keep this flag out of settings. home-manager runs `atuin init fish`
-      # in a build sandbox that does not hold config.toml, so
-      # bind_up_arrow = false in settings has no effect on fish.
-      flags = [ "--disable-up-arrow" ];
       settings = {
         update_check = false;
         show_whats_new = false;
         style = "auto";
         keymap_mode = "auto";
+        bind_up_arrow = false;
 
         # atuin 18.24 and later put a fresh install's data in ~/.atuin/data.
         # Pin the XDG location, which the Lima key mount, key_path, and the
