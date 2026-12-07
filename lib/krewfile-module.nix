@@ -1,6 +1,8 @@
-# Local patched copy of krewfile's hm-module.nix
-# Fixes unescaped quotes in literalExpression on line 40
-# TODO: remove once https://github.com/brumhard/krewfile is fixed upstream
+# Local patched copy of krewfile's hm-module.nix, with these changes:
+# - It escapes the quotes in the literalExpression of plugins.
+# - The krew step runs krewfile through run-online, so an index update
+#   does not fail the activation while the network is down.
+# Upstream: https://github.com/brumhard/krewfile
 self:
 {
   config,
@@ -14,6 +16,7 @@ with lib;
 let
   cfg = config.programs.krewfile;
   finalPackage = self.packages.${pkgs.stdenv.hostPlatform.system}.krewfile;
+  runOnline = import ./run-online.nix { inherit pkgs; };
   krewfileContent = pkgs.writeText "krewfile" (
     (concatStringsSep "\n" (
       map (key: "index ${key} ${getAttr key cfg.indexes}") (attrNames cfg.indexes)
@@ -76,7 +79,7 @@ in
     home.activation.krew = hm.dag.entryAfter [ "installPackages" ] ''
       export KREW_ROOT="${cfg.krewRoot}";
 
-      run ${finalPackage}/bin/${finalPackage.pname} \
+      run ${getExe runOnline} ${finalPackage}/bin/${finalPackage.pname} \
         -command ${cfg.krewPackage}/bin/${cfg.krewPackage.pname} \
         -file ${krewfileContent} ${args}
     '';

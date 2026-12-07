@@ -157,17 +157,39 @@
               (lib.mapAttrs (_: cfg: cfg.config.system.build.toplevel) (
                 filterSystem (self.darwinConfigurations // self.nixosConfigurations)
               ))
-              (lib.optionalAttrs (lib.hasSuffix "-linux" system) {
-                neovim-headless =
-                  let
-                    arch = builtins.head (lib.splitString "-" system);
-                    host = self.nixosConfigurations."terrarium-${arch}";
-                  in
-                  import ./lib/neovim-check.nix {
+              (lib.optionalAttrs (lib.hasSuffix "-linux" system) (
+                let
+                  arch = builtins.head (lib.splitString "-" system);
+                  host = self.nixosConfigurations."terrarium-${arch}";
+                  home = host.config.home-manager.users.${host.config.dotfiles.system.username};
+                in
+                {
+                  neovim-headless = import ./lib/neovim-check.nix {
                     inherit (host) pkgs;
-                    home = host.config.home-manager.users.${host.config.dotfiles.system.username};
+                    inherit home;
                   };
-              })
+
+                  # The check fails when run-online fails its tests, or
+                  # when an activation step of terrarium that fetches from
+                  # the network does not run its command through
+                  # run-online.
+                  run-online =
+                    let
+                      runOnline = import ./lib/run-online.nix { inherit (host) pkgs; };
+                      steps = [
+                        "installPython"
+                        "krew"
+                      ];
+                      # lib.hasInfix matches with a regex, and a regex
+                      # must not refer to a store path.
+                      call = builtins.unsafeDiscardStringContext "run ${lib.getExe runOnline} ";
+                      unwrapped = lib.filter (step: !(lib.hasInfix call home.home.activation.${step}.data)) steps;
+                    in
+                    assert lib.assertMsg (unwrapped == [ ])
+                      "run-online: these activation steps of terrarium do not run their command through run-online: ${lib.concatStringsSep ", " unwrapped}";
+                    runOnline.tests.behavior;
+                }
+              ))
             ];
 
           packages =

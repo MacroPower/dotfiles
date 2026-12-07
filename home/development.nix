@@ -6,6 +6,8 @@
 }:
 
 let
+  runOnline = import ../lib/run-online.nix { inherit pkgs; };
+
   # OSC 52 pbcopy shim for Linux hosts (notably the terrarium lima VM).
   #
   # The chain is: shim -> outer client tty -> SSH -> Ghostty -> macOS clipboard.
@@ -84,7 +86,10 @@ in
         # directory is missing from PATH. The session PATH holds it (see
         # home.sessionPath in default.nix), but activation does not.
         export PATH="$HOME/.local/bin:$PATH"
-        run ${pkgs.uv}/bin/uv python install --default --preview-features python-install-default
+        # run-online keeps a download error from failing the activation
+        # when the network is down. lib/run-online.nix says when a switch
+        # runs the activation without DNS.
+        run ${lib.getExe runOnline} ${pkgs.uv}/bin/uv python install --default --preview-features python-install-default
         # `install --default` counts any installed Python as a match, so it
         # never installs a newer patch release or rebuild. `upgrade` does,
         # and `|| true` keeps its download error from failing an offline
