@@ -6254,13 +6254,17 @@ class LandCase(unittest.TestCase):
     # after the landing committed or named the branch of its task.
     AGAIN = "Repair the cause of the error, and run the git command again."
 
-    def start_task(self, tmp, *flags, hook="exit 0", checkout=None):
+    def start_task(self, tmp, *flags, hook="exit 0", checkout=None, base=None):
         """Start a run with one task that is ready to land.
 
         The flags go to init. The task branch holds one commit. The
         pre-commit hook of the repository runs the hook argument, and
         only the landing commits with hooks on. Return the repository
         and the environment.
+
+        The base argument maps the name of each file that the first
+        commit of main holds to its content. That commit holds no file
+        when the argument is None.
 
         The main checkout has main checked out. The checkout argument
         names another branch, which the main checkout creates and checks
@@ -6283,6 +6287,9 @@ class LandCase(unittest.TestCase):
         env["RAN"] = str(Path(tmp, "ran"))
         env["PROCESS"] = str(Path(tmp, "process"))
         git("init", "-q", "-b", "main", str(repo), cwd=tmp, env=env)
+        for name, content in (base or {}).items():
+            Path(repo, name).write_text(content)
+            git("add", name, cwd=repo, env=env)
         git("commit", "-q", "--allow-empty", "-m", "init", cwd=repo, env=env)
         if checkout:
             git("switch", "-q", "-c", checkout, cwd=repo, env=env)
@@ -7452,6 +7459,41 @@ class LandTest(LandCase):
             # The time of the commit covers both attempts.
             self.assertGreaterEqual(entry["times"]["commit"], 1.0)
             self.assertRegex(landing[1][-3], r"^TIMES commit=\S+$")
+
+    def test_keeps_change_that_commit_hook_stages(self):
+        # name: (the hook after the line that records its run, the files
+        # of the commit, the content of the file of the task, the runs of
+        # the hook)
+        cases = {
+            # The hook regenerates a file that the squash left alone, as
+            # a hook that writes a package inventory does. The first
+            # commit keeps it.
+            "a file beyond the squash": (
+                "echo gen >gen.txt; git add gen.txt",
+                "a.txt\ngen.txt",
+                "a\n",
+                1,
+            ),
+            # The hook rewrites the file of the task the same way each
+            # time. The second commit records the tree of the first one.
+            "the same change to the file of the task": (
+                "echo b >a.txt; git add a.txt",
+                "a.txt",
+                "b\n",
+                2,
+            ),
+        }
+        for name, (hook, files, content, runs) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env = self.start_task(tmp, hook=f'echo ran >>"$RAN"; {hook}')
+                landing = self.land(repo, env, timeout=60)
+                self.assert_landed(repo, env, landing)
+                self.assertEqual(
+                    git("ls-tree", "--name-only", "HEAD", cwd=repo, env=env), files
+                )
+                self.assertEqual(Path(repo, self.FILE).read_text(), content)
+                self.assertEqual(git("status", "--porcelain", cwd=repo, env=env), "")
+                self.assertEqual(Path(env["RAN"]).read_text(), "ran\n" * runs)
 
     def test_landing_that_stops_before_check_records_no_time(self):
         # name: (the init flags, whether the task has a commit message,
@@ -11810,10 +11852,61 @@ class LandActionTest(LandCase):
                 self.assertEqual(self.failures(tmp), {result: 1})
 
     def test_action_of_commit_that_did_not_record_staged_tree(self):
-        # Each run of the hook drops the file of the task from the index.
-        # So the second commit of the landing fails as the first one did.
+        # name: (the hook, the files of the first commit of main)
+        cases = {
+            # Each run of the hook drops the file of the task from the
+            # index. Both commits record the same tree, but that tree lacks
+            # a staged path. The hook also stages a file beyond the squash,
+            # which the landing keeps only when every staged path stays.
+            "a removed staged path": (
+                "git rm -q --cached a.txt; echo gen >gen.txt; git add gen.txt",
+                {},
+            ),
+            # Each run of the hook drops a file of the base branch that
+            # the squash left alone. The change of the hook touches only
+            # paths beyond the squash, but it removes a staged path.
+            "a removed path beyond the squash": (
+                "git rm -q --cached b.txt",
+                {"b.txt": "b\n"},
+            ),
+            # Each run of the hook writes another content to the file of
+            # the task. So the second commit records another tree than the
+            # first one.
+            "a change of the task file that differs on each run": (
+                'echo ran >>"$RAN"; cp "$RAN" a.txt; git add a.txt',
+                {},
+            ),
+        }
+        for name, (hook, base) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env = self.start_task(tmp, hook=hook, base=base)
+                landing = self.land(repo, env)
+                self.assert_failed(repo, env, landing, "TREEMISMATCH")
+                self.assertEqual(self.action(landing[1]), self.CHECKOUT.format(repo))
+                self.assertEqual(
+                    git("ls-tree", "--name-only", "HEAD", cwd=repo, env=env),
+                    "\n".join(base),
+                )
+
+    def test_action_of_commit_hook_that_moves_head(self):
+        # The post-commit hook commits a file beyond the squash on top of
+        # the commit of the landing. The tree of HEAD then differs from
+        # the staged tree only in that file, but the landing commit no
+        # longer sits on HEAD. The commit of the hook runs the hook
+        # again, so the hook stops when it finds the file that records
+        # its run.
         with tempfile.TemporaryDirectory() as tmp:
-            repo, env = self.start_task(tmp, hook="git rm -q --cached a.txt")
+            repo, env = self.start_task(tmp)
+            hook = Path(repo, ".git", "hooks", "post-commit")
+            hook.write_text(
+                "#!/bin/sh\n"
+                '[ -e "$RAN" ] && exit 0\n'
+                'echo ran >"$RAN"\n'
+                "echo gen >gen.txt\n"
+                "git add gen.txt\n"
+                "git commit -q --no-verify -m gen\n"
+            )
+            hook.chmod(0o755)
             landing = self.land(repo, env)
             self.assert_failed(repo, env, landing, "TREEMISMATCH")
             self.assertEqual(self.action(landing[1]), self.CHECKOUT.format(repo))

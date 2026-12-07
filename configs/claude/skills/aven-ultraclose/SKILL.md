@@ -1223,10 +1223,26 @@ The command ends its output with these lines, in this order:
 | `RESULT` | The result. It is the last line of a failed landing. |
 | The list of input objects | The tasks that `next` started after an `OK` or a `PR` result of a landing with `--next`. The list is empty when no task starts. |
 
+Commit hooks can stage changes, such as a hook that regenerates a file
+from the change of the task. The landing compares the tree of each
+commit with the tree that the squash staged. It keeps a commit in these
+cases:
+
+- **Staged tree:** the commit records the tree that the squash staged.
+- **Change beyond the squash:** the commit holds every staged path. Its
+  tree differs from the staged tree only in paths that the squash did
+  not change.
+- **Same change twice:** the second commit holds every staged path and
+  records the same tree as the first commit.
+
+When the landing does not keep the first commit, it commits a second
+time from the staged tree. When it does not keep the second commit
+either, the landing fails with `TREEMISMATCH`.
+
 The time of the commit in the `TIMES` line includes the commit hooks. When
-a commit hook changes the index, the landing commits a second time, and
-the time of the commit covers both attempts. Each median covers the
-earlier landings of the run with the result `OK` or `PR`.
+the landing commits a second time, the time of the commit covers both
+attempts. Each median covers the earlier landings of the run with the
+result `OK` or `PR`.
 `ultraclose.py status` prints the medians and the times of the last
 landings.
 

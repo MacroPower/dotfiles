@@ -543,6 +543,18 @@ aven task to done, and sets the task to landed, as a landing with the
 result OK does. Its failing output names the commit and lists the
 changes of the main checkout.
 
+A commit hook can change the index of the main checkout, so the commit
+can record another tree than the squash staged. The landing keeps a
+commit that records the staged tree. It also keeps a commit whose tree
+holds every path of the staged tree and differs from it only in paths
+that the squash did not change. So a hook that regenerates a file and
+stages it passes. When the landing does not keep the first commit, it
+restores the index and commits a second time. It keeps the second
+commit by the same rules, and also when its tree holds every path of
+the staged tree and matches the tree of the first commit. Otherwise
+the landing restores the main checkout and fails with the result
+TREEMISMATCH.
+
 A landing that commits ends with the commands that remove the worktree,
 delete the branch, and set the aven task to done. Each of these commands
 can fail, such as git with a locked worktree and aven with a locked
@@ -629,15 +641,14 @@ the run directory. A check that sets the variable itself keeps its own
 value.
 
 A landing records how long its check and its commit took. The time of the
-commit includes the commit hooks. When the landing commits a second time
-because the first commit did not record the staged tree, the time of the
-commit covers both attempts. The land command prints both times in a
-TIMES line before the RESULT line. Each time comes with the median of the
-earlier landings with the result OK or PR. A SLOW line follows the TIMES
-line for each step that took more than twice its median, and more than a
-minute longer than its median. The status command prints the medians of
-the run and the times of its last landings, so a slow check or a slow
-hook shows beside the usual time.
+commit includes the commit hooks. When the landing commits a second time,
+the time of the commit covers both attempts. The land command prints both
+times in a TIMES line before the RESULT line. Each time comes with the
+median of the earlier landings with the result OK or PR. A SLOW line
+follows the TIMES line for each step that took more than twice its median,
+and more than a minute longer than its median. The status command prints
+the medians of the run and the times of its last landings, so a slow check
+or a slow hook shows beside the usual time.
 
 The watch command measures the file system of each disk path of the run.
 A run starts with the repository and the home directory of the user as
@@ -1104,6 +1115,21 @@ def uncommitted(cwd):
         )
 
     return "\n".join(line for line in lines if kept(line))
+
+
+def tree_changes(old, new, cwd):
+    """The paths that differ between two trees, with the status of each.
+
+    Each argument names a tree or a commit. The dict maps each path to
+    the status letter that git diff-tree gives it. A path that only new
+    holds gets A, and a path that only old holds gets D. git reports a
+    renamed file as a deletion and an addition.
+    """
+    fields = sh(
+        "git", "diff-tree", "-r", "-z", "--no-renames", "--name-status", old, new,
+        cwd=cwd,
+    ).stdout.split("\0")
+    return dict(zip(fields[1::2], fields[0::2]))
 
 
 def main_checkout():
@@ -5504,8 +5530,17 @@ def cmd_land(a):
             emptied(own, places[0])
         want = git_step("git", "write-tree").stdout.strip()
         # A hook once emptied the index of the main checkout during a
-        # commit. The commit must record the staged tree, so compare the
-        # two and retry one time.
+        # commit. So the landing compares the tree of the commit with the
+        # staged tree, and it commits a second time when the two differ.
+        # A hook can also stage a file on purpose, such as a generated
+        # file that the change of the task alters. The hook stages it
+        # again on the second attempt. So the landing accepts a tree that
+        # holds every path of the staged tree and differs from it only
+        # in paths that the squash left alone. It also accepts a tree
+        # that holds every path of the staged tree when both attempts
+        # record it.
+        squashed = tree_changes(head, want, cwd=repo)
+        first = None
         for attempt in (1, 2):
             # The commit hooks run in the main checkout. Its cache sits in
             # the run directory, where no worktree writes. git commit takes
@@ -5548,9 +5583,19 @@ def cmd_land(a):
                 restore(f"the commit failed, see {log}")
                 require_health("commit", log)
                 failed_step("COMMITFAIL", "commit", log)
-            if out("git", "rev-parse", "HEAD^{tree}", cwd=repo) == want:
+            got = out("git", "rev-parse", "HEAD^{tree}", cwd=repo)
+            if got == want:
                 break
-            if out("git", "rev-parse", "HEAD~1", cwd=repo) != head or attempt == 2:
+            on_head = out("git", "rev-parse", "HEAD~1", cwd=repo) == head
+            hooked = tree_changes(want, got, cwd=repo)
+            if (
+                on_head
+                and "D" not in hooked.values()
+                and (got == first or not hooked.keys() & squashed.keys())
+            ):
+                break
+            first = got
+            if not on_head or attempt == 2:
                 mismatch = f"the commit did not record tree {want}"
                 restore(mismatch)
                 fail("TREEMISMATCH", mismatch)
