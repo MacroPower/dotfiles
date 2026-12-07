@@ -37,10 +37,11 @@ let
     lib.filterAttrs (name: _: lib.hasPrefix "mcp-host-proxy-" name) guest.systemd.user.sockets
   );
 
+  # home/virtualization.nix writes the Lima defaults as JSON.
   ignoresGuestPort =
     macHome: port:
-    lib.hasInfix "- guestPort: ${port}\n    ignore: true\n"
-      macHome.home.file.".lima/_config/default.yaml".text;
+    lib.any (rule: toString rule.guestPort == port && (rule.ignore or false))
+      (builtins.fromJSON macHome.home.file.".lima/_config/default.yaml".text).portForwards;
 
   installsGmailLogin = home: lib.any (p: (p.name or "") == "gmail-mcp-login") home.home.packages;
 

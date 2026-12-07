@@ -178,6 +178,24 @@ in
       '';
     };
 
+    lima.daggerEngineSocket = mkOption {
+      type = types.nonEmptyStr;
+      default = "${config.xdg.stateHome}/dagger-sandbox/engine.sock";
+      defaultText = lib.literalExpression ''"''${config.xdg.stateHome}/dagger-sandbox/engine.sock"'';
+      description = ''
+        The Unix socket on the macOS host at which Lima forwards the
+        hardened Dagger engine of the workmux VM, which
+        hosts/nixos/terrarium.nix runs. home/virtualization.nix names
+        the socket in the Lima defaults of the Mac, and home/claude.nix
+        points the Dagger CLI of Claude Code at it and lets sandboxed
+        commands connect to it. Claude Code matches each entry of the
+        sandbox socket list as an exact path, so the path is absolute.
+        A sandboxed command can read the metadata of a file only under
+        a sandbox read path, such as ~/.local/state, so the socket sits
+        under one.
+      '';
+    };
+
     obsidian.vaultsDir = mkOption {
       type = types.nonEmptyStr;
       default = "/Users/${config.dotfiles.username}/Library/Mobile Documents/iCloud~md~obsidian/Documents";

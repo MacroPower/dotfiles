@@ -76,6 +76,17 @@ let
   # unverified, and `failIfUnavailable = true` would break startup.
   sandboxEnabled = pkgs.stdenv.hostPlatform.isDarwin;
 
+  # The sandbox on macOS does not open the Docker socket, so the Dagger
+  # CLI of a sandboxed command cannot start an engine of its own. On a
+  # host with the workmux VM, the CLI of Claude Code uses the hardened
+  # engine of that VM (hosts/nixos/dagger-sandbox-engine.nix) through
+  # the socket that Lima forwards (home/virtualization.nix). The
+  # commands that Claude Code runs outside the sandbox use that engine
+  # too. A command that needs the default engine, such as a test that
+  # requests insecureRootCapabilities, clears the variable with
+  # `DAGGER_ENGINE=`, because the CLI ignores an empty value.
+  daggerSandboxEngine = sandboxEnabled && cfg.lima.enable;
+
   # True when something contains the process: Claude Code's sandbox on
   # Darwin, or the Lima VM on terrarium. Drives `--auto-allow` on
   # hook-router, which lets the bash hook emit PreToolUse "allow" and
@@ -2229,6 +2240,9 @@ let
     # these commands pass.
     "/nix/var/nix/daemon-socket/socket"
   ]
+  # The comment on daggerSandboxEngine describes the engine behind this
+  # socket.
+  ++ lib.optionals daggerSandboxEngine [ config.dotfiles.lima.daggerEngineSocket ]
   ++ bundledSockets;
 
   defaultAllowedDomains = [
@@ -5676,6 +5690,9 @@ in
               # and aven-ultrareview skills record their runs. The
               # comment on skillRunsDir describes it.
               DOTFILES_SKILL_RUNS_DIR = skillRunsDir;
+            }
+            // lib.optionalAttrs daggerSandboxEngine {
+              DAGGER_ENGINE = "unix://${config.dotfiles.lima.daggerEngineSocket}";
             }
             // lib.optionalAttrs cfg.commandScope.enable {
               CLAUDE_CODE_SHELL_PREFIX = lib.getExe commandScopeScript;

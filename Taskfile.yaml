@@ -176,9 +176,12 @@ tasks:
     cmds:
       - brew upgrade
 
+  # scripts/dagger-engine-ready.sh prints a hint when DAGGER_ENGINE names
+  # the socket of the workmux VM and the VM does not serve it.
   check:
     desc: Run all Dagger checks
     cmds:
+      - scripts/dagger-engine-ready.sh
       - dagger check
 
   # dagger resolves the toolchains' source directory from the root of a
@@ -186,6 +189,7 @@ tasks:
   check:staged:
     desc: Run all Dagger checks on the staged tree
     cmds:
+      - scripts/dagger-engine-ready.sh
       - scripts/staged-tree.sh sh -c 'git init -q . && dagger check'
 
   # treefmt leaves the Go files of the dev toolchain to the format

@@ -27,3 +27,22 @@ images:
 cpus: 2
 memory: 2GiB
 disk: 20GiB
+
+# The workmux VM runs a hardened Dagger engine on port 18412. The Lima
+# defaults of each macOS host (home/virtualization.nix) forward that
+# port to a Unix socket on the Mac. This instance runs the same
+# NixOS config, so its ignore rule keeps it from forwarding the port.
+# When an instance that forwards the port stops, Lima removes the
+# socket for every instance. hosts/nixos/dagger-sandbox-engine.nix also
+# starts the engine only on the workmux VM. The rule names guestIP
+# 0.0.0.0, because an ignore rule on the default 127.0.0.1 does not
+# match a guest that binds 0.0.0.0. Lima puts the rules of an instance
+# before its defaults, so this rule wins. limactl create copies this
+# file into the instance, so an existing instance gets the rule only
+# after `task lima:destroy` and `task lima:create`, or after `limactl
+# edit terrarium`. Change the port together with its copies in
+# home/virtualization.nix and hosts/nixos/dagger-sandbox-engine.nix.
+portForwards:
+  - guestPort: 18412
+    guestIP: "0.0.0.0"
+    ignore: true

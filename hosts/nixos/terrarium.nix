@@ -67,6 +67,7 @@ in
       imports = [
         ./default.nix
         (import ./lima-hardware.nix nixos-lima)
+        ./dagger-sandbox-engine.nix
       ];
 
       networking.hostName = "terrarium";

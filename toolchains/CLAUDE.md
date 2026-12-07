@@ -95,4 +95,6 @@ The tasks in `taskfiles/toolchains/Taskfile.yaml` run one command for each test 
 
 To run one test, call it by the name that `dagger functions -m <module>` lists, such as `dagger call -m toolchains/dev/tests test-sandbox-network`. For a Go name that holds an acronym, the listed name can differ from the kebab-case form of the Go name. For example, `dagger functions` lists `TestShellSSHReady` as `test-shell-sshready`.
 
+On a Mac, Claude Code points `DAGGER_ENGINE` at the hardened engine of the workmux VM, which refuses `InsecureRootCapabilities`. Run a test that needs that option, or `task toolchains:integration:full`, outside the sandbox with an empty `DAGGER_ENGINE`, such as `DAGGER_ENGINE= dagger call -m toolchains/dev/tests test-sandbox-network`.
+
 When you add a test module, copy `aggregates.go` into it, define `All` and `AllFull`, and add its path to `INTEGRATION_MODULES`. The tasks fail when a directory matches `toolchains/*/tests` and the variable does not list it.
