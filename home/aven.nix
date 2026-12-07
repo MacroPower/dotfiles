@@ -278,6 +278,12 @@ in
     };
   };
 
+  # Lima must not forward the guest port of aven-sync-proxy back to the
+  # Mac. The Mac's own aven server needs that port on the host. A forward
+  # that starts before the aven server loops the proxy into itself and
+  # holds the server's port.
+  dotfiles.lima.ignoredGuestPorts = [ syncPort ];
+
   systemd.user = lib.mkIf isTerrarium {
     services.aven-daemon = {
       Unit.Description = "aven background sync";

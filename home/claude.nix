@@ -753,9 +753,6 @@ let
         "TERM_PROGRAM_VERSION"
         "ATUIN_USERNAME"
         "ATUIN_PASSWORD"
-        # gmailWrapper in the VM reads the OAuth client from these.
-        "GOOGLE_GMAIL_MCP_CLIENT_ID"
-        "GOOGLE_GMAIL_MCP_CLIENT_SECRET"
         # Per-launch effort for the sandboxed agent, set as
         # `CLAUDE_CODE_EFFORT_LEVEL=high workmux sandbox agent` or through
         # the `wma high` fish function in home/fish.nix. /effort
@@ -1435,8 +1432,9 @@ let
   # block and defaultDenyPermissions deny reads of the file.
   gmailTokenFile = "${config.xdg.stateHome}/mcp-http-proxy/gmail-token.json";
 
-  # On terrarium sops is off, so exportSecrets sets nothing, and the
-  # variables come from the macOS host through env_passthrough.
+  # The macOS host keeps these secrets in sops. The terrarium VM does
+  # not run the wrapper, because its gmail server reaches the proxy on
+  # the Mac (hostProxyRole).
   gmailSecrets = exportSecrets {
     GOOGLE_GMAIL_MCP_CLIENT_ID = "google_gmail_mcp_client_id";
     GOOGLE_GMAIL_MCP_CLIENT_SECRET = "google_gmail_mcp_client_secret";
@@ -1458,6 +1456,282 @@ let
       ${gmailOAuthFlags} \
       "$@"
   '';
+
+  # A server entry with `hostProxy.port` runs its command, an
+  # mcp-http-proxy wrapper, on the macOS host and not in the session.
+  # The secrets of the upstream then stay on the Mac, out of the
+  # terrarium VM. The role of this host decides how such a server
+  # renders:
+  #
+  # - "host" (Darwin): a launchd agent runs the command with
+  #   `--listen 127.0.0.1:<port>`, and sessions on the Mac reach it at
+  #   hostProxyUrl.
+  # - "guest" (terrarium): a systemd socket forwards the guest's
+  #   loopback port to the same port of the Mac at host.lima.internal.
+  #   Sessions in the VM reach it at the same hostProxyUrl. The
+  #   proxy refuses a request to its loopback listener whose Host
+  #   header names another host, such as host.lima.internal. So the
+  #   guest sends its requests to its own loopback, as aven sync does in
+  #   home/aven.nix.
+  # - null (every other host): the server stays a stdio server that
+  #   runs the command in the session.
+  #
+  # The port of each server is fixed, so the VM finds the proxy without
+  # any exchange with the Mac. A `task switch` that changes the command
+  # changes the plist of its agent, and home-manager then restarts the
+  # agent. A change of a secret does not change the plist. So the
+  # mcp-host-proxy-restart agent restarts the proxies after sops-nix
+  # writes a new secret (hostProxyRestarter).
+  hostProxyRole =
+    if pkgs.stdenv.hostPlatform.isDarwin then
+      "host"
+    else if config.dotfiles.hostname == "terrarium" then
+      "guest"
+    else
+      null;
+
+  hostProxyUrl = port: "http://127.0.0.1:${toString port}/mcp";
+
+  allMcpServers = lib.recursiveUpdate bundledServers cfg.extraMcpServers;
+  hostProxiedServers = lib.filterAttrs (_: server: server ? hostProxy) allMcpServers;
+  # The assertions of hostProxyModule report a server without a valid
+  # port, so the helpers read a missing port as null.
+  hostProxyPort = server: server.hostProxy.port or null;
+  validHostProxyPort = port: lib.isInt port && port > 0 && port < 65536;
+
+  # Every server with a hostProxy entry, in each tool bundle that this
+  # host enables or leaves off. Both Macs run one terrarium image, and
+  # its guest reaches a host proxy for each server of the bundles that
+  # terrarium enables, whatever bundles the Mac enables.
+  everyHostProxiedServer = lib.filterAttrs (_: server: server ? hostProxy) (
+    lib.recursiveUpdate (lib.foldl' lib.recursiveUpdate { } (
+      map (bundle: bundle.servers) (lib.attrValues cfg.toolBundles)
+    )) cfg.extraMcpServers
+  );
+
+  # The servers that the launchd agents of a Mac run. A Mac that runs
+  # the terrarium VM runs a proxy for every server of
+  # everyHostProxiedServer, so a gmail server in the VM reaches a proxy
+  # on a Mac that leaves the gmail bundle off. The sessions of the Mac
+  # itself render only hostProxiedServers.
+  hostAgentServers =
+    if hostProxyRole == "host" && cfg.lima.enable then everyHostProxiedServer else hostProxiedServers;
+  hostProxyPorts = lib.mapAttrsToList (_: hostProxyPort) hostAgentServers;
+
+  # Each Mac keeps Lima from forwarding the port of every server of
+  # everyHostProxiedServer. Otherwise a guest connection to
+  # host.lima.internal on such a port comes back to the guest's own
+  # socket and loops.
+  limaIgnoredHostProxyPorts = lib.filter validHostProxyPort (
+    lib.mapAttrsToList (_: hostProxyPort) everyHostProxiedServer
+  );
+
+  # Turns each server with a hostProxy entry into the server that
+  # hostProxyRole names, and drops the hostProxy key, which Claude Code
+  # does not read.
+  renderHostProxies = lib.mapAttrs (
+    _: server:
+    if !(server ? hostProxy) then
+      server
+    else if hostProxyRole == null then
+      removeAttrs server [ "hostProxy" ]
+    else
+      removeAttrs server [
+        "hostProxy"
+        "command"
+        "args"
+        "env"
+        "cwd"
+      ]
+      // {
+        type = "http";
+        url = hostProxyUrl (hostProxyPort server);
+      }
+  );
+
+  hostProxyLogDir = "${config.xdg.stateHome}/mcp-http-proxy";
+
+  # launchd loads the host proxy agents at login, at the same time as
+  # the sops-nix agent, which decrypts the secrets that the wrappers
+  # read. A wrapper that starts first does not find any secret. The
+  # gmail proxy then exits, but the github proxy serves every session
+  # without a token. sops-nix links its secrets directory after it
+  # writes every secret. So the launcher waits up to 60 seconds for
+  # that directory before it runs the command.
+  hostProxyLauncher = pkgs.writeShellScript "mcp-host-proxy" ''
+    ${lib.optionalString sopsEnabled ''
+      i=0
+      while [ ! -d "${config.sops.defaultSymlinkPath}" ] && [ "$i" -lt 60 ]; do
+        ${pkgs.coreutils}/bin/sleep 1
+        i=$((i + 1))
+      done
+    ''}
+    exec "$@"
+  '';
+
+  # mcp-http-proxy reads the secrets of its upstream when it starts. A
+  # host proxy then keeps the old secret after the user rotates it.
+  # sops-nix writes a new generation of the secrets at login
+  # and on each activation. It then renames a new link over
+  # defaultSymlinkPath, which changes the directory of that link. The
+  # mcp-host-proxy-restart agent watches that directory and runs this
+  # script. The script hashes the secrets and compares the hash with
+  # the hash that its last run wrote to the state file. When the hashes
+  # differ, it restarts the agent of each label that it takes. An
+  # activation that writes the same secrets restarts no proxy.
+  hostProxyRestarter = pkgs.writeShellScript "mcp-host-proxy-restart" ''
+    state=$1
+    shift
+    secrets=${lib.escapeShellArg config.sops.defaultSymlinkPath}
+    # launchd starts the script when sops-nix creates its temporary
+    # directory, a moment before the rename of the link.
+    ${pkgs.coreutils}/bin/sleep 2
+    [ -d "$secrets" ] || exit 0
+    sum=$(
+      cd "$secrets" &&
+        ${pkgs.findutils}/bin/find -L . -type f -print0 |
+        ${pkgs.coreutils}/bin/sort -z |
+        ${pkgs.findutils}/bin/xargs -0 -r ${pkgs.coreutils}/bin/sha256sum |
+        ${pkgs.coreutils}/bin/sha256sum
+    ) || exit 1
+    [ "$sum" = "$(${pkgs.coreutils}/bin/cat "$state" 2>/dev/null)" ] && exit 0
+    failed=0
+    for label in "$@"; do
+      /bin/launchctl kickstart -k "gui/$(/usr/bin/id -u)/$label" || failed=1
+    done
+    # The next change of the directory retries a restart that failed.
+    [ "$failed" = 0 ] && printf '%s\n' "$sum" >"$state"
+  '';
+
+  hostProxyModule = {
+    config = {
+      assertions = [
+        {
+          assertion = lib.all validHostProxyPort hostProxyPorts;
+          message = ''
+            dotfiles.claude: each MCP server with a hostProxy entry must
+            set hostProxy.port to a TCP port. These servers do not:
+            ${lib.concatStringsSep ", " (
+              lib.attrNames (
+                lib.filterAttrs (_: server: !validHostProxyPort (hostProxyPort server)) hostAgentServers
+              )
+            )}
+          '';
+        }
+        {
+          assertion = lib.allUnique hostProxyPorts;
+          message = ''
+            dotfiles.claude: two MCP servers with a hostProxy entry set
+            the same hostProxy.port. Each server needs a port of its
+            own, because the host runs one proxy on each port.
+          '';
+        }
+        {
+          assertion = lib.all (server: server ? command) (lib.attrValues hostAgentServers);
+          message = ''
+            dotfiles.claude: each MCP server with a hostProxy entry must
+            set command to an mcp-http-proxy wrapper, which the macOS
+            host runs with --listen. These servers do not:
+            ${lib.concatStringsSep ", " (
+              lib.attrNames (lib.filterAttrs (_: server: !(server ? command)) hostAgentServers)
+            )}
+          '';
+        }
+      ];
+
+      # Lima forwards each loopback port that the guest listens on to
+      # the same port of the Mac. A forward of a guest proxy port that
+      # starts before the agent of that port holds the port of the
+      # agent. The guest's proxy then loops into itself.
+      dotfiles.lima.ignoredGuestPorts = limaIgnoredHostProxyPorts;
+
+      launchd.agents = lib.mkIf (hostProxyRole == "host") (
+        lib.mapAttrs' (
+          name: server:
+          let
+            env = caEnvVars // (server.env or { });
+          in
+          lib.nameValuePair "mcp-host-proxy-${name}" {
+            enable = true;
+            config = {
+              ProgramArguments = [
+                "${hostProxyLauncher}"
+                server.command
+              ]
+              ++ (server.args or [ ])
+              ++ [
+                "--listen"
+                "127.0.0.1:${toString (hostProxyPort server)}"
+              ];
+              EnvironmentVariables = lib.mkIf (env != { }) env;
+              KeepAlive = true;
+              RunAtLoad = true;
+              StandardOutPath = "${hostProxyLogDir}/${name}.launchd.log";
+              StandardErrorPath = "${hostProxyLogDir}/${name}.launchd.log";
+            };
+          }
+        ) hostAgentServers
+        // lib.optionalAttrs (sopsEnabled && hostAgentServers != { }) {
+          mcp-host-proxy-restart = {
+            enable = true;
+            config = {
+              ProgramArguments = [
+                "${hostProxyRestarter}"
+                "${hostProxyLogDir}/secrets.sha256"
+              ]
+              ++ lib.mapAttrsToList (
+                name: _: config.launchd.agents."mcp-host-proxy-${name}".config.Label
+              ) hostAgentServers;
+              WatchPaths = [ (dirOf config.sops.defaultSymlinkPath) ];
+              StandardOutPath = "${hostProxyLogDir}/restart.launchd.log";
+              StandardErrorPath = "${hostProxyLogDir}/restart.launchd.log";
+            };
+          };
+        }
+      );
+
+      # launchd does not create the parent directory of a log path, so
+      # the directory must exist before setupLaunchAgents loads the
+      # agents.
+      home.activation.ensureHostProxyLogDir = lib.mkIf (hostProxyRole == "host") (
+        lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+          run mkdir -p ${lib.escapeShellArg hostProxyLogDir}
+        ''
+      );
+
+      # Each socket forwards the guest's loopback port to the agent of
+      # the Mac.
+      systemd.user = lib.mkIf (hostProxyRole == "guest") {
+        sockets = lib.mapAttrs' (
+          name: server:
+          lib.nameValuePair "mcp-host-proxy-${name}" {
+            Unit.Description = "${name} MCP proxy on the macOS host";
+            Socket.ListenStream = "127.0.0.1:${toString (hostProxyPort server)}";
+            Install.WantedBy = [ "sockets.target" ];
+          }
+        ) hostProxiedServers;
+        services = lib.mapAttrs' (
+          name: server:
+          lib.nameValuePair "mcp-host-proxy-${name}" {
+            Unit.Description = "${name} MCP proxy on the macOS host";
+            Service.ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd host.lima.internal:${toString (hostProxyPort server)}";
+          }
+        ) hostProxiedServers;
+      };
+
+      # The gmail server of the VM reaches the proxy on the Mac, which
+      # keeps the refresh token there. The token that an earlier
+      # `gmail-mcp-login` wrote in the VM still grants access to the
+      # mailbox, so the activation deletes it.
+      home.activation.removeGuestGmailToken =
+        lib.mkIf (hostProxyRole == "guest" && hostProxiedServers ? gmail)
+          (
+            lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              run rm -f ${lib.escapeShellArg gmailTokenFile}
+            ''
+          );
+    };
+  };
 
   # The launcher wrapper's in-sandbox merged $KUBECONFIG, emitted as
   # exactly ONE `export KUBECONFIG` --run line so a later --run cannot
@@ -1611,8 +1885,6 @@ let
             HASS_TOKEN = "hass_token";
             ATUIN_USERNAME = "atuin_username";
             ATUIN_PASSWORD = "atuin_password";
-            GOOGLE_GMAIL_MCP_CLIENT_ID = "google_gmail_mcp_client_id";
-            GOOGLE_GMAIL_MCP_CLIENT_SECRET = "google_gmail_mcp_client_secret";
           }}
           export TF_CLI_CONFIG_FILE="${config.xdg.configHome}/opentofu/tofurc"
         '
@@ -1758,7 +2030,7 @@ let
   );
 
   # Sops secrets that gitWrapper, kagiWrapper, spaceliftWrapper,
-  # githubWrapper, gmailWrapper, and workmuxWrapped export into the session
+  # githubWrapper, and workmuxWrapped export into the session
   # environment. The sandbox credentials block denies them, so no
   # sandboxed command reads a token out of its own environment.
   #
@@ -1783,8 +2055,6 @@ let
     "GH_TOKEN"
     "GITHUB_PERSONAL_ACCESS_TOKEN"
     "GITHUB_TOKEN"
-    "GOOGLE_GMAIL_MCP_CLIENT_ID"
-    "GOOGLE_GMAIL_MCP_CLIENT_SECRET"
     "KAGI_API_KEY"
     "SPACELIFT_API_KEY_ENDPOINT"
     "SPACELIFT_API_KEY_ID"
@@ -2225,7 +2495,10 @@ let
     );
 in
 {
-  imports = [ ./playwright.nix ];
+  imports = [
+    ./playwright.nix
+    hostProxyModule
+  ];
 
   options.dotfiles.claude = {
     kubeApiDomains = mkOption {
@@ -3063,7 +3336,7 @@ in
     extraMcpServers = mkOption {
       type = types.attrsOf types.anything;
       default = { };
-      description = "Additional MCP servers deep-merged into programs.mcp.servers.";
+      description = "Additional MCP servers deep-merged into programs.mcp.servers. A server entry takes the `hostProxy` key that `toolBundles.<name>.servers` describes.";
     };
 
     remoteControl = lib.mkEnableOption "Claude Code remote control for all sessions";
@@ -3276,7 +3549,17 @@ in
             servers = mkOption {
               type = types.attrsOf types.anything;
               default = { };
-              description = "MCP server definitions merged into programs.mcp.servers.";
+              description = ''
+                MCP server definitions merged into programs.mcp.servers.
+
+                A stdio server whose command is an mcp-http-proxy wrapper
+                can set `hostProxy.port` to a TCP port of its own. On a
+                macOS host, a launchd agent then runs the command with
+                `--listen 127.0.0.1:<port>`, and the sessions of the Mac
+                and of the terrarium VM reach it as an `http` server.
+                The secrets that the wrapper reads then stay on the Mac.
+                Every other host runs the command as a stdio server.
+              '';
             };
             permissions = {
               allow = mkOption {
@@ -4284,6 +4567,7 @@ in
           servers.github = {
             type = "stdio";
             command = "${githubWrapper}";
+            hostProxy.port = 7801;
           };
           # Every read-only tool the x/all endpoint serves that
           # permissions.deny below does not strip. Spelled out so a tool
@@ -4899,7 +5183,8 @@ in
       # Google's Gmail MCP server, reached through mcp-http-proxy with an
       # OAuth token that `gmail-mcp-login` writes. The proxy keeps the
       # OAuth client in sops, unlike the monarch bundle, whose server
-      # entry makes Claude Code sign in on its own.
+      # entry makes Claude Code sign in on its own. The proxy runs on
+      # the macOS host (hostProxyRole), so sign in there.
       gmail = {
         # A personal tool, so each host that wants it sets
         # `toolBundles.gmail.enable = true`.
@@ -4907,6 +5192,7 @@ in
         servers.gmail = {
           type = "stdio";
           command = "${gmailWrapper}";
+          hostProxy.port = 7802;
         };
         # The draft tools change only a draft, which sends nothing.
         permissions.allow = [
@@ -5340,7 +5626,7 @@ in
     programs = {
       mcp = {
         enable = true;
-        servers = injectCaEnv (lib.recursiveUpdate bundledServers cfg.extraMcpServers);
+        servers = injectCaEnv (renderHostProxies allMcpServers);
       };
 
       # git commit, git fetch, and git merge start their automatic
@@ -6062,8 +6348,14 @@ in
       ++ lib.optionals cfg.commandScope.enable [ commandDaemonScript ]
       # `mcp-destiny login` signs in from a terminal.
       ++ lib.optionals cfg.toolBundles.destiny.enable [ pkgs.mcp-destiny ]
-      # `gmail-mcp-login` signs in from a terminal.
-      ++ lib.optionals cfg.toolBundles.gmail.enable [ gmailLoginWrapper ]
+      # `gmail-mcp-login` signs in from a terminal. In the VM the gmail
+      # server reaches the proxy on the Mac, which reads the token of
+      # the Mac. A Mac that runs a gmail proxy for the VM installs it
+      # even when the Mac leaves the gmail bundle off.
+      ++ lib.optionals (
+        (cfg.toolBundles.gmail.enable && hostProxyRole != "guest")
+        || (hostProxyRole == "host" && hostAgentServers ? gmail)
+      ) [ gmailLoginWrapper ]
       ++ lib.optionals cfg.proseLint.enable [
         pkgs.prose-lint
         pkgs.harper

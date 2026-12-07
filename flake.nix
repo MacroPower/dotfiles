@@ -169,6 +169,24 @@
                     inherit home;
                   };
 
+                  # Every Mac runs the same terrarium image, so the check
+                  # reads the proxies and the Lima defaults of every Mac,
+                  # also of a Mac that leaves the gmail tool bundle off.
+                  mcp-host-proxy =
+                    let
+                      macHome = darwin: darwin.config.home-manager.users.${darwin.config.system.primaryUser};
+                    in
+                    import ./lib/mcp-host-proxy-check.nix {
+                      inherit (host) pkgs;
+                      inherit lib;
+                      macs = lib.mapAttrs (_: macHome) self.darwinConfigurations;
+                      guest = home;
+                      servers = [
+                        "github"
+                        "gmail"
+                      ];
+                    };
+
                   # The check fails when run-online fails its tests, or
                   # when an activation step of terrarium that fetches from
                   # the network does not run its command through

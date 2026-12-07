@@ -164,6 +164,20 @@ in
       '';
     };
 
+    lima.ignoredGuestPorts = mkOption {
+      type = types.listOf types.port;
+      default = [ ];
+      description = ''
+        Guest ports that Lima does not forward to the macOS host. Lima
+        forwards each loopback port that a guest listens on to the same
+        port of the Mac. A guest that proxies one of its ports to a
+        service of the Mac on the same port needs the port here, so the
+        forward does not take the port of that service.
+        home/virtualization.nix writes the list into the Lima defaults
+        of the Mac.
+      '';
+    };
+
     obsidian.vaultsDir = mkOption {
       type = types.nonEmptyStr;
       default = "/Users/${config.dotfiles.username}/Library/Mobile Documents/iCloud~md~obsidian/Documents";
