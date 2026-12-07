@@ -77,13 +77,33 @@
 // path of ADDR, and it runs until it receives SIGINT or SIGTERM. Each
 // downstream client that sends initialize starts a session, and the proxy
 // opens an upstream session for it. The proxy does not open an upstream
-// session for any other request, such as the server/discover request that
-// a client on protocol 2026-07-28 sends first. It also does not open one
-// for an initialize request that the SDK rejects for its Host, Accept,
-// Content-Type, or MCP-Protocol-Version header. When an initialize request
-// that passes those checks fails, the proxy closes the upstream session
-// that it opened for it. When the proxy cannot reach the upstream, the
-// initialize request fails with 502 Bad Gateway.
+// session for any other request, such as the server/discover request that a
+// client on protocol 2026-07-28 sends first. When the proxy cannot reach the
+// upstream, the initialize request fails with 502 Bad Gateway.
+//
+// The proxy also does not open an upstream session for an initialize
+// request that the SDK rejects before it handles the body. The SDK rejects
+// such a request in each of these cases:
+//
+//   - Its Host, Accept, Content-Type, or MCP-Protocol-Version header fails
+//     the checks of the SDK, or it carries a Last-Event-ID header.
+//   - Its MCP-Protocol-Version header names protocol 2026-07-28 or later.
+//   - Its body is not JSON-RPC 2.0, or it holds a batch on protocol
+//     2025-06-18 or later.
+//   - Its body holds an initialize request without an ID or without params
+//     that are a JSON object.
+//   - A request in its body names a method that the SDK server does not
+//     receive.
+//   - A request in its body carries an ID for a notification method, lacks
+//     an ID for any other method, or lacks the params that its method
+//     requires.
+//   - A request in its body names a protocol version in _meta, other than
+//     a server/discover request whose version matches the
+//     MCP-Protocol-Version header.
+//
+// When an initialize request that passes those checks fails, such as one
+// whose params hold a field of the wrong type, the proxy closes the upstream
+// session that it opened for it.
 //
 // The downstream session ends when the client sends DELETE, when the
 // session stays idle for --idle-timeout, or when the proxy stops. The proxy

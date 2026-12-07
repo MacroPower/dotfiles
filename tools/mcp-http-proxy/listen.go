@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -265,37 +266,177 @@ func (h *sessionHandler) close() {
 
 // startsSession reports whether r starts a downstream session. Such a
 // request passes each check that the SDK makes before it starts a session.
-// Its body holds an initialize request, alone or in a batch.
+// Its body holds a well-formed initialize request, alone or in a batch. A
+// request that fails these checks goes to the stub server, and the SDK
+// writes its own error. So the request does not open an upstream session.
 func startsSession(r *http.Request, body []byte) bool {
 	if !passesSDKChecks(r) {
 		return false
 	}
 
-	type message struct {
-		Method string `json:"method"`
+	msgs, isBatch, err := readBatch(body)
+	if err != nil {
+		return false
 	}
-	var msgs []message
-	body = bytes.TrimSpace(body)
-	if len(body) > 0 && body[0] == '[' {
-		if json.Unmarshal(body, &msgs) != nil {
+
+	// The SDK refuses a batch on protocol 2025-06-18 and later. A request
+	// without the protocol version header uses 2025-03-26.
+	version := r.Header.Get("Mcp-Protocol-Version")
+	if isBatch && version >= batchlessProtocol {
+		return false
+	}
+
+	// The stateful SDK handler refuses every call on protocol 2026-07-28
+	// and later except server/discover.
+	if version >= multiRoundTripProtocol {
+		return false
+	}
+
+	// The SDK refuses the whole body when any request in it fails a check.
+	for _, msg := range msgs {
+		if req, ok := msg.(*jsonrpc.Request); ok && !passesRequestChecks(req, version) {
 			return false
 		}
-	} else {
-		var msg message
-		if json.Unmarshal(body, &msg) != nil {
-			return false
+	}
+
+	return slices.ContainsFunc(msgs, isInitialize)
+}
+
+// batchlessProtocol is the first protocol version that does not allow a
+// JSON-RPC batch.
+const batchlessProtocol = "2025-06-18"
+
+// readBatch decodes body as the SDK does. The body holds one JSON-RPC
+// message or a non-empty array of them. readBatch fails when any message
+// fails to decode, and the SDK then refuses the whole request. The bool
+// reports whether body holds an array. Like the SDK, readBatch ignores the
+// data after the array, but it does not apply the SDK's limit on nesting
+// depth to the array itself.
+func readBatch(body []byte) ([]jsonrpc.Message, bool, error) {
+	var raws []json.RawMessage
+	if json.NewDecoder(bytes.NewReader(body)).Decode(&raws) != nil {
+		msg, err := jsonrpc.DecodeMessage(body)
+		if err != nil {
+			return nil, false, fmt.Errorf("decoding message: %w", err)
 		}
+
+		return []jsonrpc.Message{msg}, false, nil
+	}
+
+	if len(raws) == 0 {
+		return nil, true, errors.New("empty batch")
+	}
+
+	msgs := make([]jsonrpc.Message, 0, len(raws))
+	for _, raw := range raws {
+		msg, err := jsonrpc.DecodeMessage(raw)
+		if err != nil {
+			return nil, true, fmt.Errorf("decoding batch message: %w", err)
+		}
+
 		msgs = append(msgs, msg)
 	}
-	return slices.ContainsFunc(msgs, func(m message) bool { return m.Method == "initialize" })
+
+	return msgs, true, nil
+}
+
+// isInitialize reports whether msg is a well-formed initialize request.
+// Such a request has an ID, and its params are a JSON object. The SDK fails
+// every other initialize request, such as one whose params are missing,
+// null, or a string. The SDK can still fail a well-formed request when it
+// decodes the params, such as for a field of the wrong type.
+func isInitialize(msg jsonrpc.Message) bool {
+	req, ok := msg.(*jsonrpc.Request)
+	if !ok || req.Method != "initialize" || !req.IsCall() {
+		return false
+	}
+
+	var params map[string]json.RawMessage
+
+	return json.Unmarshal(req.Params, &params) == nil && params != nil
+}
+
+// methodRules holds the rules that the SDK applies to the requests of
+// one method that its server receives.
+type methodRules struct {
+	// notification is true for a method whose requests have no ID.
+	notification bool
+	// paramsOptional is true for a method whose requests can leave out
+	// the params.
+	paramsOptional bool
+}
+
+// serverMethods maps each method that the SDK server receives to its
+// rules. The table mirrors serverMethodInfos in the SDK.
+var serverMethods = map[string]methodRules{
+	"completion/complete":              {},
+	"server/discover":                  {paramsOptional: true},
+	"initialize":                       {},
+	"ping":                             {paramsOptional: true},
+	"prompts/list":                     {paramsOptional: true},
+	"prompts/get":                      {},
+	"tools/list":                       {paramsOptional: true},
+	"tools/call":                       {},
+	"resources/list":                   {paramsOptional: true},
+	"resources/templates/list":         {paramsOptional: true},
+	"resources/read":                   {},
+	"logging/setLevel":                 {},
+	"resources/subscribe":              {},
+	"subscriptions/listen":             {},
+	"resources/unsubscribe":            {},
+	"notifications/cancelled":          {notification: true, paramsOptional: true},
+	"notifications/initialized":        {notification: true, paramsOptional: true},
+	"notifications/roots/list_changed": {notification: true, paramsOptional: true},
+	"notifications/progress":           {notification: true},
+}
+
+// passesRequestChecks reports whether req passes the checks that the SDK
+// makes on each request of a POST before it handles the body. The SDK
+// refuses a request whose method its server does not receive. It also
+// refuses a call to a notification method, a notification to a call method,
+// and a request without the params that its method requires. The stateful
+// SDK handler also refuses every request whose _meta names a protocol
+// version, except a server/discover request whose version matches the
+// header version.
+func passesRequestChecks(req *jsonrpc.Request, header string) bool {
+	rules, ok := serverMethods[req.Method]
+	if !ok || rules.notification == req.IsCall() || (!rules.paramsOptional && len(req.Params) == 0) {
+		return false
+	}
+
+	meta := metaProtocol(req)
+
+	return meta == "" || (req.Method == "server/discover" && meta == header)
+}
+
+// metaProtocol returns the protocol version that the _meta of the params of
+// req names, or "" when it names none.
+func metaProtocol(req *jsonrpc.Request) string {
+	// Maps match keys by case, as the SDK's decoder does. A struct field
+	// in encoding/json also matches "_META".
+	var params, meta map[string]json.RawMessage
+	if json.Unmarshal(req.Params, &params) != nil || json.Unmarshal(params["_meta"], &meta) != nil {
+		return ""
+	}
+
+	var version string
+	if json.Unmarshal(meta[mcp.MetaKeyProtocolVersion], &version) != nil {
+		return ""
+	}
+
+	return version
 }
 
 // passesSDKChecks reports whether r passes the checks that the SDK handler
-// makes on a POST before it starts a session. A request that fails them
-// goes to the stub server, and the SDK writes its own error. So the request
-// does not open an upstream session. The checks mirror the SDK handler with
-// default options and a server with the default protocol versions.
+// makes on the headers of a POST before it starts a session. The checks
+// mirror the SDK handler with default options and a server with the
+// default protocol versions.
 func passesSDKChecks(r *http.Request) bool {
+	// The SDK refuses a POST that carries a Last-Event-ID header.
+	if len(r.Header.Values("Last-Event-ID")) > 0 {
+		return false
+	}
+
 	// The SDK refuses a Host other than a loopback host on a loopback
 	// listener, which protects the listener from DNS rebinding.
 	if local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && local != nil {

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -404,11 +405,12 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 	connectHTTP(t, p.url, nil)
 	assert.Equal(t, 1, countInits(), "one downstream connect should open one upstream session")
 
-	// Each request carries a valid initialize message, and the name of each
-	// case says why the SDK rejects it.
+	// The name of each case says why the SDK rejects its request. A case
+	// without a body sends a valid initialize request.
 	tests := map[string]struct {
 		header http.Header
 		host   string
+		body   string
 		want   int
 	}{
 		"content type is not JSON": {
@@ -427,28 +429,134 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 			host: "evil.example.com",
 			want: http.StatusForbidden,
 		},
+		"params is a string": {
+			body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":"x"}`,
+			want: http.StatusOK,
+		},
+		"params is null": {
+			body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":null}`,
+			want: http.StatusOK,
+		},
+		"params is missing": {
+			body: `{"jsonrpc":"2.0","id":1,"method":"initialize"}`,
+			want: http.StatusBadRequest,
+		},
+		"id is missing": {
+			body: `{"jsonrpc":"2.0","method":"initialize","params":{}}`,
+			want: http.StatusBadRequest,
+		},
+		"version tag is missing": {
+			body: `{"id":1,"method":"initialize","params":{}}`,
+			want: http.StatusBadRequest,
+		},
+		"batch holds a malformed message": {
+			body: `[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}},{"id":2}]`,
+			want: http.StatusBadRequest,
+		},
+		"batch on protocol 2025-06-18": {
+			header: http.Header{"Mcp-Protocol-Version": {"2025-06-18"}},
+			body:   `[{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}]`,
+			want:   http.StatusBadRequest,
+		},
+		"protocol version is 2026-07-28": {
+			header: http.Header{"Mcp-Protocol-Version": {"2026-07-28"}},
+			want:   http.StatusBadRequest,
+		},
+		"_meta names a protocol version": {
+			body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":` +
+				`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},` +
+				`"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"raw","version":"v0.0.1"}}}`,
+			want: http.StatusBadRequest,
+		},
+		"Last-Event-ID header": {
+			header: http.Header{"Last-Event-Id": {"x"}},
+			want:   http.StatusBadRequest,
+		},
+		"batch holds an unknown method": {
+			body: "[" + initializeBody + `,{"jsonrpc":"2.0","id":2,"method":"bogus/x"}]`,
+			want: http.StatusBadRequest,
+		},
+		"batch holds an initialize notification": {
+			body: "[" + initializeBody + `,{"jsonrpc":"2.0","method":"initialize","params":{}}]`,
+			want: http.StatusBadRequest,
+		},
+		"batch holds a call without params": {
+			body: "[" + initializeBody + `,{"jsonrpc":"2.0","id":2,"method":"tools/call"}]`,
+			want: http.StatusBadRequest,
+		},
+		"batch holds a discover whose _meta version lacks the header": {
+			body: "[" + initializeBody + `,{"jsonrpc":"2.0","id":2,"method":"server/discover","params":` +
+				`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-03-26"}}}]`,
+			want: http.StatusBadRequest,
+		},
+		"batch holds a discover whose _meta version differs from the header": {
+			header: http.Header{"Mcp-Protocol-Version": {"2025-03-26"}},
+			body: "[" + initializeBody + `,{"jsonrpc":"2.0","id":2,"method":"server/discover","params":` +
+				`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2024-11-05"}}}]`,
+			want: http.StatusBadRequest,
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
 			before := countInits()
-			resp := postInitialize(ctx, t, p.url, tc.host, tc.header)
+			body := tc.body
+			if body == "" {
+				body = initializeBody
+			}
+
+			resp := postRaw(ctx, t, p.url, tc.host, tc.header, body)
+			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
 			assert.Equal(t, tc.want, resp.StatusCode)
 			assert.Equal(t, before, countInits(), "a rejected request should not open an upstream session")
 		})
 	}
+
+	// The SDK starts a session for each of these bodies, so the proxy
+	// should open an upstream session for it.
+	accepted := map[string]struct {
+		header http.Header
+		body   string
+	}{
+		"batch with trailing data": {body: "[" + initializeBody + "] x"},
+		"_META in other case": {
+			body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":` +
+				`{"_META":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},` +
+				`"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"raw","version":"v0.0.1"}}}`,
+		},
+		"batch holds a discover whose _meta version matches the header": {
+			header: http.Header{"Mcp-Protocol-Version": {"2025-03-26"}},
+			body: "[" + initializeBody + `,{"jsonrpc":"2.0","id":2,"method":"server/discover","params":` +
+				`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-03-26"}}}]`,
+		},
+	}
+	for name, tc := range accepted {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			t.Cleanup(cancel)
+			before := countInits()
+			resp := postRaw(ctx, t, p.url, "", tc.header, tc.body)
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.NotEmpty(t, resp.Header.Get("Mcp-Session-Id"))
+			assert.Equal(t, before+1, countInits(), "an accepted initialize should open one upstream session")
+		})
+	}
 }
+
+// initializeBody is a valid initialize request.
+const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":` +
+	`{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"raw","version":"v0.0.1"}}}`
 
 // postInitialize sends an initialize request to the proxy at url with the
 // Host host, when host is set, and the headers in header. Each header in
 // header replaces the default of the same name.
 func postInitialize(ctx context.Context, t *testing.T, url, host string, header http.Header) *http.Response {
 	t.Helper()
-	return postRaw(ctx, t, url, host, header,
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":`+
-			`{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"raw","version":"v0.0.1"}}}`)
+	return postRaw(ctx, t, url, host, header, initializeBody)
 }
 
 // postRaw sends body to the proxy at url with the Host host, when host is
@@ -471,11 +579,16 @@ func postRaw(ctx context.Context, t *testing.T, url, host string, header http.He
 
 // TestListenClosesFailedInitialize checks that the proxy closes the
 // upstream session that it opened for an initialize request, when that
-// request fails and does not start a downstream session.
+// request fails and does not start a downstream session. The params of the
+// request are a JSON object, so the proxy opens an upstream session for it,
+// but the SDK fails to decode them.
 func TestListenClosesFailedInitialize(t *testing.T) {
 	t.Parallel()
 
-	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
+	var inits atomic.Int32
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, &mcp.ServerOptions{
+		InitializedHandler: func(context.Context, *mcp.InitializedRequest) { inits.Add(1) },
+	})
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
 	t.Cleanup(ts.Close)
 	// An upstream session that the proxy leaks holds its SSE stream open,
@@ -486,9 +599,13 @@ func TestListenClosesFailedInitialize(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
-	resp := postRaw(ctx, t, p.url, "", nil, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":"x"}`)
+	resp := postRaw(ctx, t, p.url, "", nil,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":5}}`)
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
+
+	assert.Eventually(t, func() bool { return inits.Load() == 1 },
+		5*time.Second, 10*time.Millisecond, "the proxy should open an upstream session for the request")
 	assert.Eventually(t, func() bool { return countSessions(upstream) == 0 },
 		5*time.Second, 10*time.Millisecond, "the proxy should close the upstream session of a failed initialize")
 }
