@@ -72,9 +72,40 @@ let
   sopsEnabled = config.dotfiles.sops.enable;
   skipPerms = cfg.dangerouslySkipPermissions;
 
-  # Claude Code's built-in sandbox. Darwin-only; the Linux backend is
-  # unverified, and `failIfUnavailable = true` would break startup.
+  # This module turns on Claude Code's built-in sandbox only on Darwin.
+  # Its Linux backend is unverified, and `failIfUnavailable = true`
+  # breaks startup where the backend is missing.
   sandboxEnabled = pkgs.stdenv.hostPlatform.isDarwin;
+
+  # Claude Code 2.1.325 and later send sandboxed Bash commands through
+  # the normal permission flow unless sandbox.autoAllowBashIfSandboxed
+  # is true.
+  sandboxAutoAllowBash = true;
+
+  # The JSON that the claude wrapper passes with `--settings`. It pins
+  # sandbox.enabled and sandbox.autoAllowBashIfSandboxed to the values
+  # of the user settings of this module. /sandbox writes both keys to
+  # the .claude/settings.local.json of the checkout, and that file ranks
+  # above the user settings. macOS and the terrarium VM share each
+  # checkout under reposDir and its local settings. So without the pin,
+  # a /sandbox choice on one host turns the sandbox of the other host on
+  # or off. `--settings` ranks above the local settings, so the host
+  # values win in every checkout. /sandbox then refuses to change them.
+  #
+  # The pin leaves out allowUnsandboxedCommands, because a `--settings`
+  # that sets it to false makes the sandbox admin-required. Claude Code
+  # reads only the last `--settings` flag of its command line. So a
+  # caller that passes its own `--settings` replaces the pin for that
+  # session. Claude Code then reads both keys from the other settings
+  # sources again.
+  sandboxPin =
+    enabled:
+    builtins.toJSON {
+      sandbox = {
+        inherit enabled;
+        autoAllowBashIfSandboxed = sandboxAutoAllowBash;
+      };
+    };
 
   # The sandbox on macOS does not open the Docker socket, so the Dagger
   # CLI of a sandboxed command cannot start an engine of its own. On a
@@ -1819,12 +1850,10 @@ let
   # DOTFILES_CLAUDE_UNSANDBOXED, the same test as hook-router's
   # configFromEnv, turns the sandbox off for the session and leaves the
   # skip flag out. The flag comes after the wrapper's own flags, so it
-  # wins over an earlier `--settings`. A later `--settings` of the
+  # replaces the `--settings` of sandboxPin. A later `--settings` of the
   # caller replaces it, and the session then prompts, because the skip
   # flag and hook-router's auto-allow stay off.
-  unsandboxedFlags = ''if [ -n "''${DOTFILES_CLAUDE_UNSANDBOXED-}" ]; then set -- --settings ${
-    lib.escapeShellArg (builtins.toJSON { sandbox.enabled = false; })
-  } "$@"; else set -- --allow-dangerously-skip-permissions "$@"; fi'';
+  unsandboxedFlags = ''if [ -n "''${DOTFILES_CLAUDE_UNSANDBOXED-}" ]; then set -- --settings ${lib.escapeShellArg (sandboxPin false)} "$@"; else set -- --allow-dangerously-skip-permissions "$@"; fi'';
 
   # Wrap claude with its invocation-time env so vars survive boundaries that
   # do not propagate the shell env (lima VMs, ssh without SendEnv, etc.).
@@ -1866,6 +1895,8 @@ let
         --set CLAUDE_RESEARCH_DIR ${lib.escapeShellArg researchDir} \
         --set TF_CLI_CONFIG_FILE "${config.xdg.configHome}/opentofu/tofurc" \
         --set PLUGIN_UNIX_SOCKET_DIR "${config.home.homeDirectory}/.terraform.versions" \
+        --add-flag --settings \
+        --add-flag ${lib.escapeShellArg (sandboxPin sandboxEnabled)} \
         ${lib.optionalString skipPerms "--set IS_SANDBOX 1"} \
         ${lib.optionalString skipPerms "--add-flags --allow-dangerously-skip-permissions"} \
         ${lib.optionalString (
@@ -5736,10 +5767,10 @@ in
               padding = 0;
             };
             sandbox = {
+              # The claude wrapper pins both keys with `--settings` (see
+              # sandboxPin).
               enabled = sandboxEnabled;
-              # Claude Code 2.1.325 and later send sandboxed Bash commands
-              # through the normal permission flow unless this is set.
-              autoAllowBashIfSandboxed = true;
+              autoAllowBashIfSandboxed = sandboxAutoAllowBash;
               failIfUnavailable = true;
               # This block does not set excludedCommands. An entry matches
               # the text of a call, so a sandboxed command can plant code

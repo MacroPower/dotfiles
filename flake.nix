@@ -169,6 +169,15 @@
                     inherit home;
                   };
 
+                  claude-sandbox-pin = import ./lib/claude-sandbox-pin-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib;
+                    macs = lib.mapAttrs (
+                      _: darwin: darwin.config.home-manager.users.${darwin.config.system.primaryUser}
+                    ) self.darwinConfigurations;
+                    guest = home;
+                  };
+
                   # Every Mac runs the same terrarium image, so the check
                   # reads the proxies and the Lima defaults of every Mac,
                   # also of a Mac that leaves the gmail tool bundle off.
