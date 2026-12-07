@@ -2,27 +2,32 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 )
 
-// serveRedirectURL is the redirect URL of the serve-mode handler. Serve mode
-// never completes a sign-in, but [auth.NewAuthorizationCodeHandler] requires
-// a redirect URL.
+// serveRedirectURL is the redirect URL of the serve-mode handler that cannot
+// sign in. That handler never completes a sign-in, but
+// [auth.NewAuthorizationCodeHandler] requires a redirect URL.
 const serveRedirectURL = "http://127.0.0.1/"
 
 // oauthHTTPTimeout bounds each request to the protected resource metadata,
@@ -31,8 +36,8 @@ const serveRedirectURL = "http://127.0.0.1/"
 // never answers stalls every later request to the upstream.
 const oauthHTTPTimeout = 30 * time.Second
 
-// loginTimeout bounds how long `login` waits for the browser to return to the
-// callback listener.
+// loginTimeout bounds how long `login`, and a sign-in of serve mode, wait for
+// the browser to return to the callback listener.
 const loginTimeout = 10 * time.Minute
 
 var (
@@ -147,11 +152,67 @@ func (c *oauthConfig) handlerConfig(store *tokenStore, client *http.Client) *aut
 	return cfg
 }
 
-// newServeHandler builds the OAuth handler of serve mode. Serve mode reads
-// the token from the token file and refreshes it, but never signs in,
-// because the proxy runs without a terminal. When the upstream asks for a
-// sign-in, the request fails with an error that names the `login` command.
-func newServeHandler(c *oauthConfig) (*auth.AuthorizationCodeHandler, error) {
+// serveHandler is the [auth.OAuthHandler] of serve mode. It reads the token
+// from the token file and refreshes it. The upstream might ask for a sign-in
+// during a tools/call of a local client that declares URL elicitation. The
+// handler then starts a background sign-in, and the call fails with a
+// URLElicitationRequired error that carries the authorization URL. The local
+// client shows the URL and retries the call after the user signs in. Every
+// other request that needs a sign-in fails with an error that names the
+// `login` command.
+type serveHandler struct {
+	config *oauthConfig
+	client *http.Client
+	store  *tokenStore
+	logger *slog.Logger
+	// tokens is the token source of every request.
+	tokens *fileTokenSource
+	// fallback is the handler of a request that cannot sign in. It fails
+	// with the hint to run `login`.
+	fallback *auth.AuthorizationCodeHandler
+	// pending is the sign-in that runs, or nil. Concurrent calls without a
+	// token share it.
+	pending *pendingSignIn
+	// mu guards pending and the sessions of each sign-in.
+	mu sync.Mutex
+}
+
+// pendingSignIn is a sign-in of serve mode that runs in the background.
+type pendingSignIn struct {
+	// ready closes when the authorization URL is known. elicit then holds
+	// the URL-mode elicitation that sends the user to that URL.
+	ready  chan struct{}
+	elicit *mcp.ElicitParams
+	// done closes when the sign-in ends. err then holds its result.
+	done chan struct{}
+	err  error
+	// sessions are the local sessions whose calls got elicit. Each of them
+	// gets notifications/elicitation/complete after the sign-in saves the
+	// token.
+	sessions map[*mcp.ServerSession]struct{}
+}
+
+// signInRequiredError reports that a call must wait for the user to sign in
+// at the URL of params.
+type signInRequiredError struct {
+	params *mcp.ElicitParams
+}
+
+func (e *signInRequiredError) Error() string {
+	return "the upstream requires a sign-in at " + e.params.URL
+}
+
+// rpcError returns the URLElicitationRequired error (-32042) that the proxy
+// sends to the local client in place of e.
+func (e *signInRequiredError) rpcError() error {
+	return mcp.URLElicitationRequiredError( //nolint:wrapcheck // The local client reads the code and the data of this error.
+		[]*mcp.ElicitParams{e.params},
+	)
+}
+
+// newServeHandler builds the OAuth handler of serve mode. It logs the end of
+// each sign-in to logger.
+func newServeHandler(c *oauthConfig, logger *slog.Logger) (*serveHandler, error) {
 	client := &http.Client{Timeout: oauthHTTPTimeout}
 	store := &tokenStore{path: c.tokenFile}
 	cfg := c.handlerConfig(store, client)
@@ -163,17 +224,253 @@ func newServeHandler(c *oauthConfig) (*auth.AuthorizationCodeHandler, error) {
 			c.tokenFile,
 		)
 	}
-	cfg.InitialTokenSource = &fileTokenSource{
-		store:        store,
-		clientID:     c.clientID,
-		clientSecret: c.clientSecret,
-		client:       client,
-	}
-	h, err := auth.NewAuthorizationCodeHandler(cfg)
+	fallback, err := auth.NewAuthorizationCodeHandler(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("creating OAuth handler: %w", err)
 	}
-	return h, nil
+
+	return &serveHandler{
+		config: c,
+		client: client,
+		store:  store,
+		logger: logger,
+		tokens: &fileTokenSource{
+			store:        store,
+			clientID:     c.clientID,
+			clientSecret: c.clientSecret,
+			client:       client,
+		},
+		fallback: fallback,
+	}, nil
+}
+
+// TokenSource returns the source that reads the token file.
+func (h *serveHandler) TokenSource(context.Context) (oauth2.TokenSource, error) {
+	return h.tokens, nil
+}
+
+// Authorize handles a 401 or 403 of the upstream. The token file might hold
+// another token than the one that req carried, such as the token of a
+// sign-in that ended after the transport sent req. Authorize then returns
+// nil, and the transport retries req with that token.
+//
+// Otherwise, for a call of a local client that declares URL elicitation,
+// Authorize starts a sign-in or joins the one that runs. It returns a
+// [*signInRequiredError] as soon as the authorization URL is known, so it
+// never waits for the user. Every other request fails with the hint to run
+// `login`.
+func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
+	ss := downstreamFrom(ctx)
+
+	h.mu.Lock()
+	if h.tokenChanged(req) { //nolint:contextcheck // A refresh outlives the request that needs it.
+		h.mu.Unlock()
+		discardBody(resp)
+
+		return nil
+	}
+
+	if ss == nil || !elicitsURL(ss) {
+		h.mu.Unlock()
+		return h.fallback.Authorize(ctx, req, resp) //nolint:wrapcheck // The error already names the login command.
+	}
+
+	p := h.pending
+	if p == nil {
+		p = h.startSignIn(req, resp) //nolint:contextcheck // The sign-in outlives the call.
+		h.pending = p
+	}
+
+	p.sessions[ss] = struct{}{}
+	h.mu.Unlock()
+	discardBody(resp)
+
+	select {
+	case <-p.ready:
+	case <-p.done:
+	case <-ctx.Done():
+		return fmt.Errorf("starting the sign-in: %w", ctx.Err())
+	}
+
+	select {
+	case <-p.done:
+		// The sign-in ended before the call got the URL. Without an error,
+		// the token file holds the new token, or the 403 did not ask for a
+		// sign-in, so the transport retries req.
+		if p.err != nil {
+			return fmt.Errorf("signing in: %w", p.err)
+		}
+
+		return nil
+
+	default:
+		return &signInRequiredError{params: p.elicit}
+	}
+}
+
+// tokenChanged reports whether the token file holds a usable token other
+// than the one that req carried.
+func (h *serveHandler) tokenChanged(req *http.Request) bool {
+	tok, err := h.tokens.Token()
+	return err == nil && req.Header.Get("Authorization") != "Bearer "+tok.AccessToken
+}
+
+// startSignIn starts a sign-in for the 401 or 403 resp of req, and returns
+// it. The sign-in outlives the call that started it. So it runs on copies of
+// req and resp that hold neither the context of the call nor the body of
+// resp.
+func (h *serveHandler) startSignIn(req *http.Request, resp *http.Response) *pendingSignIn {
+	p := &pendingSignIn{
+		ready:    make(chan struct{}),
+		done:     make(chan struct{}),
+		sessions: map[*mcp.ServerSession]struct{}{},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), loginTimeout)
+	r := req.Clone(ctx)
+	r.Body = http.NoBody
+	rs := &http.Response{
+		StatusCode: resp.StatusCode,
+		Header:     resp.Header.Clone(),
+		Body:       http.NoBody,
+		Request:    r,
+	}
+
+	go func() {
+		defer cancel()
+
+		h.finish(p, h.signIn(ctx, p, r, rs)) //nolint:contextcheck // The notifications outlive the sign-in.
+	}()
+
+	return p
+}
+
+// signIn runs the sign-in p for the 401 or 403 resp of req. It publishes the
+// authorization URL in p. Then it waits until ctx ends for the browser to
+// return to a listener on a loopback port, and it writes the token file.
+func (h *serveHandler) signIn(ctx context.Context, p *pendingSignIn, req *http.Request, resp *http.Response) error {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return fmt.Errorf("listening for the OAuth redirect: %w", err)
+	}
+
+	results := make(chan callbackResult, 1)
+	srv := &http.Server{
+		Handler:           callbackHandler(results),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() { _ = srv.Serve(ln) }()
+
+	defer func() { _ = srv.Close() }()
+
+	cfg := h.config.handlerConfig(h.store, h.client)
+	cfg.RedirectURL = fmt.Sprintf("http://%s/", ln.Addr().String())
+	cfg.AuthorizationCodeFetcher = func(ctx context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+		authURL, err := offlineAuthURL(args.URL)
+		if err != nil {
+			return nil, err
+		}
+
+		p.elicit = &mcp.ElicitParams{
+			Mode:          "url",
+			Message:       fmt.Sprintf("Sign in to %s to let mcp-http-proxy call its tools.", req.URL.Host),
+			URL:           authURL,
+			ElicitationID: rand.Text(),
+		}
+		close(p.ready)
+
+		select {
+		case res := <-results:
+			return res.result, res.err
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for the OAuth redirect: %w", ctx.Err())
+		}
+	}
+
+	signer, err := auth.NewAuthorizationCodeHandler(cfg)
+	if err != nil {
+		return fmt.Errorf("creating OAuth handler: %w", err)
+	}
+
+	err = signer.Authorize(ctx, req, resp)
+	if err != nil {
+		return err //nolint:wrapcheck // Authorize wraps the error.
+	}
+
+	// The token source of signer writes the token file on its first token.
+	// It is nil when signer returned for a 403 without a sign-in.
+	ts, err := signer.TokenSource(ctx)
+	if err != nil || ts == nil {
+		return err //nolint:wrapcheck // TokenSource wraps the error.
+	}
+
+	_, err = ts.Token()
+
+	return err //nolint:wrapcheck // The saving token source wraps the error.
+}
+
+// finish ends the sign-in p with err. After a sign-in that saved a token, it
+// sends notifications/elicitation/complete to each local session whose call
+// got the authorization URL.
+func (h *serveHandler) finish(p *pendingSignIn, err error) {
+	h.mu.Lock()
+	h.pending = nil
+	p.err = err
+	close(p.done)
+
+	sessions := slices.Collect(maps.Keys(p.sessions))
+	h.mu.Unlock()
+
+	if err != nil {
+		h.logger.Error("sign-in failed", slog.String("error", err.Error()))
+		return
+	}
+
+	if p.elicit == nil {
+		return
+	}
+
+	h.logger.Info("signed in", slog.String("token_file", h.store.path))
+
+	for _, ss := range sessions {
+		ctx, cancel := context.WithTimeout(context.Background(), oauthHTTPTimeout)
+		_ = ss.NotifyElicitationComplete(ctx, &mcp.ElicitationCompleteParams{ElicitationID: p.elicit.ElicitationID})
+
+		cancel()
+	}
+}
+
+// discardBody reads the rest of the body of resp and closes it, so that the
+// transport can reuse the connection.
+func discardBody(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+}
+
+// elicitsURL reports whether the local session ss declares URL elicitation.
+// Such a client handles a URLElicitationRequired error.
+func elicitsURL(ss *mcp.ServerSession) bool {
+	ip := ss.InitializeParams()
+
+	return ip != nil && ip.Capabilities != nil && ip.Capabilities.Elicitation != nil &&
+		ip.Capabilities.Elicitation.URL != nil
+}
+
+// downstreamKey is the context key of the local session that made a call.
+type downstreamKey struct{}
+
+// withDownstream returns ctx with the local session ss, so that a sign-in
+// during the call can send the authorization URL to ss.
+func withDownstream(ctx context.Context, ss *mcp.ServerSession) context.Context {
+	return context.WithValue(ctx, downstreamKey{}, ss)
+}
+
+// downstreamFrom returns the local session that [withDownstream] stored in
+// ctx, or nil.
+func downstreamFrom(ctx context.Context) *mcp.ServerSession {
+	ss, _ := ctx.Value(downstreamKey{}).(*mcp.ServerSession)
+	return ss
 }
 
 // savedToken is the JSON content of the token file.
@@ -275,8 +572,8 @@ func (s *tokenStore) saving(cfg *oauth2.Config, base oauth2.TokenSource) *saving
 	}
 }
 
-// savingTokenSource is the [oauth2.TokenSource] of `login`. It writes each
-// new token to the token file.
+// savingTokenSource is the [oauth2.TokenSource] of `login` and of a sign-in
+// of serve mode. It writes each new token to the token file.
 type savingTokenSource struct {
 	store *tokenStore
 	base  oauth2.TokenSource
@@ -320,8 +617,8 @@ func (s *savingTokenSource) Token() (*oauth2.Token, error) {
 // When it has no usable token, Token returns an error that wraps an
 // [*oauth2.RetrieveError] with the code invalid_grant. The SDK's transport
 // then sends the request without an Authorization header. The upstream's 401
-// reaches the handler's sign-in path, which fails with the hint to run
-// `login`.
+// reaches [serveHandler.Authorize], which signs in or fails with the hint to
+// run `login`.
 type fileTokenSource struct {
 	store  *tokenStore
 	client *http.Client

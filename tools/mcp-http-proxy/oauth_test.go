@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -524,8 +527,9 @@ func TestServeRefreshesExpiredToken(t *testing.T) {
 	assert.Equal(t, "refresh-1", st.Token.RefreshToken, "a refresh response without a refresh token keeps the old one")
 }
 
-// TestServeWithoutToken verifies that serve mode without a token file fails
-// tools/call fast with the hint to run login, and does not start a sign-in.
+// TestServeWithoutToken covers serve mode without a token file and a local
+// client that does not declare elicitation. A tools/call then fails fast
+// with the hint to run login, and it does not start a sign-in.
 func TestServeWithoutToken(t *testing.T) {
 	t.Parallel()
 
@@ -841,4 +845,568 @@ func TestLoginRequiresClientID(t *testing.T) {
 	err := login(t.Context(), []string{"--url", "http://127.0.0.1:1/mcp"}, loginOptions{stderr: io.Discard})
 	require.ErrorIs(t, err, errFlagRequired)
 	assert.Contains(t, err.Error(), "--oauth-client-id")
+}
+
+// signInClient is a local client that declares URL elicitation. It records
+// each elicitation/create request and each
+// notifications/elicitation/complete that the proxy sends it.
+type signInClient struct {
+	mu        sync.Mutex
+	elicits   int
+	completed []string
+}
+
+func (c *signInClient) elicit(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.elicits++
+
+	return &mcp.ElicitResult{Action: "cancel"}, nil
+}
+
+func (c *signInClient) complete(_ context.Context, req *mcp.ElicitationCompleteNotificationRequest) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.completed = append(c.completed, req.Params.ElicitationID)
+}
+
+func (c *signInClient) elicitations() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.elicits
+}
+
+func (c *signInClient) completions() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return append([]string(nil), c.completed...)
+}
+
+// options returns the options of a local client that declares URL
+// elicitation and records through c.
+func (c *signInClient) options() *mcp.ClientOptions {
+	return &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{
+			Elicitation: &mcp.ElicitationCapabilities{
+				Form: &mcp.FormElicitationCapabilities{},
+				URL:  &mcp.URLElicitationCapabilities{},
+			},
+		},
+		ElicitationHandler:         c.elicit,
+		ElicitationCompleteHandler: c.complete,
+	}
+}
+
+// startProxyWithClient runs the proxy with args and connects a local client
+// with opts on protocol.
+func startProxyWithClient(t *testing.T, args []string, opts *mcp.ClientOptions, protocol string) *mcp.ClientSession {
+	t.Helper()
+
+	localCli, localSrv := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		_ = run(ctx, args, runOptions{stdio: localSrv})
+	}()
+
+	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelConnect()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "local-test-client", Version: "v0.0.1"}, opts)
+	cs, err := client.Connect(connectCtx, localCli, &mcp.ClientSessionOptions{ProtocolVersion: protocol})
+	require.NoError(t, err)
+	require.Equal(t, protocol, cs.InitializeResult().ProtocolVersion)
+	t.Cleanup(func() {
+		_ = cs.Close()
+
+		cancel()
+		<-done
+	})
+
+	return cs
+}
+
+// connectSignInClient runs the proxy against f and connects c to it on
+// protocol.
+func connectSignInClient(
+	t *testing.T,
+	f *fakeOAuthServer,
+	tokenFile string,
+	c *signInClient,
+	protocol string,
+) *mcp.ClientSession {
+	t.Helper()
+
+	args := append([]string{"--url", f.mcpURL()}, oauthArgs(tokenFile)...)
+
+	return startProxyWithClient(t, args, c.options(), protocol)
+}
+
+// signInRequired asserts that err is a URLElicitationRequired error with one
+// URL-mode elicitation, and returns that elicitation.
+func signInRequired(t *testing.T, err error) *mcp.ElicitParams {
+	t.Helper()
+
+	var rpcErr *jsonrpc.Error
+	require.ErrorAs(t, err, &rpcErr)
+	require.Equal(t, int64(mcp.CodeURLElicitationRequired), rpcErr.Code, "error: %v", err)
+
+	var data struct {
+		Elicitations []*mcp.ElicitParams `json:"elicitations"`
+	}
+	require.NoError(t, json.Unmarshal(rpcErr.Data, &data))
+	require.Len(t, data.Elicitations, 1)
+
+	p := data.Elicitations[0]
+	assert.Equal(t, "url", p.Mode)
+	assert.NotEmpty(t, p.ElicitationID)
+	assert.NotEmpty(t, p.URL)
+
+	return p
+}
+
+// followSignIn follows the authorization URL of p the way a browser does.
+func followSignIn(t *testing.T, p *mcp.ElicitParams) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	require.NoError(t, followURL(ctx, p.URL))
+}
+
+// TestServeSignsInThroughURLElicitation covers a tools/call without a token
+// from a local client that declares URL elicitation, on the first protocol
+// with URL elicitation and on the first protocol with multi round-trip
+// requests. The proxy fails the call with a URLElicitationRequired error
+// that carries the authorization URL. After the browser returns, the proxy
+// saves the token and sends notifications/elicitation/complete, and a retry
+// of the call succeeds.
+func TestServeSignsInThroughURLElicitation(t *testing.T) {
+	t.Parallel()
+
+	for _, protocol := range []string{"2025-11-25", multiRoundTripProtocol} {
+		t.Run(protocol, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeOAuthServer(t, 3600)
+			tokenFile := filepath.Join(t.TempDir(), "token.json")
+			c := &signInClient{}
+			cs := connectSignInClient(t, f, tokenFile, c, protocol)
+
+			p := signInRequired(t, callEcho(t, cs))
+			assert.Contains(t, p.Message, f.ts.Listener.Addr().String())
+
+			u, err := url.Parse(p.URL)
+			require.NoError(t, err)
+			assert.Equal(t, f.ts.URL+"/authorize", u.Scheme+"://"+u.Host+u.Path)
+			assert.Equal(t, "offline", u.Query().Get("access_type"))
+			assert.Equal(t, "consent", u.Query().Get("prompt"))
+			assert.True(t, strings.HasPrefix(u.Query().Get("redirect_uri"), "http://127.0.0.1:"))
+			assert.Zero(t, f.authorizeCount(), "the proxy must not follow the URL itself")
+
+			followSignIn(t, p)
+			require.Eventually(t, func() bool { return len(c.completions()) == 1 }, 5*time.Second, 10*time.Millisecond)
+			assert.Equal(t, []string{p.ElicitationID}, c.completions())
+
+			st := readSavedToken(t, tokenFile)
+			assert.Equal(t, testClientID, st.ClientID)
+			assert.Equal(t, "refresh-1", st.Token.RefreshToken)
+
+			info, err := os.Stat(tokenFile)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
+			require.NoError(t, callEcho(t, cs))
+			require.NoError(t, callEcho(t, cs))
+			assert.Equal(t, 1, f.authorizeCount(), "the saved token must serve the later calls")
+			assert.Zero(t, c.elicitations())
+		})
+	}
+}
+
+// TestServeSignsInOnceForConcurrentCalls verifies that concurrent tools/call
+// requests without a token share one sign-in. Each call gets the same
+// authorization URL, and each retry succeeds after one sign-in.
+func TestServeSignsInOnceForConcurrentCalls(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	tokenFile := filepath.Join(t.TempDir(), "token.json")
+	c := &signInClient{}
+	cs := connectSignInClient(t, f, tokenFile, c, "2025-11-25")
+
+	errs := make(chan error, 3)
+
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() { errs <- callEcho(t, cs) })
+	}
+
+	wg.Wait()
+	close(errs)
+
+	var ids []string
+	for err := range errs {
+		p := signInRequired(t, err)
+		ids = append(ids, p.ElicitationID)
+
+		if len(ids) == 1 {
+			followSignIn(t, p)
+		}
+	}
+
+	assert.Equal(t, []string{ids[0], ids[0], ids[0]}, ids)
+	require.Eventually(t, func() bool { return len(c.completions()) == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	errs = make(chan error, 3)
+	for range 3 {
+		wg.Go(func() { errs <- callEcho(t, cs) })
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, 1, f.authorizeCount())
+}
+
+// TestServeCallsDuringSignIn verifies that a sign-in that waits for the user
+// does not hold up the session. A call that the client cancels, a
+// tools/list, and another tools/call all return at once, and the session
+// serves the retry after the sign-in.
+func TestServeCallsDuringSignIn(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	tokenFile := filepath.Join(t.TempDir(), "token.json")
+	c := &signInClient{}
+	cs := connectSignInClient(t, f, tokenFile, c, "2025-11-25")
+
+	p := signInRequired(t, callEcho(t, cs))
+
+	// The sign-in already runs, so a cancel of a later call lands on the
+	// upstream request and not on a wait for the user.
+	short, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+
+	_, err := cs.CallTool(short, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{}})
+	require.Error(t, err)
+
+	ctx, cancelList := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelList()
+
+	_, err = cs.ListTools(ctx, nil)
+	require.NoError(t, err)
+
+	again := signInRequired(t, callEcho(t, cs))
+	assert.Equal(t, p.ElicitationID, again.ElicitationID)
+
+	followSignIn(t, p)
+	require.Eventually(t, func() bool { return len(c.completions()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, callEcho(t, cs))
+
+	_, err = cs.ListTools(ctx, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.authorizeCount())
+}
+
+// TestServeSignInDenied covers a sign-in that the authorization server
+// refuses. The proxy does not save a token or send
+// notifications/elicitation/complete, and the next call starts a new
+// sign-in.
+func TestServeSignInDenied(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	f.deny = "access_denied"
+	tokenFile := filepath.Join(t.TempDir(), "token.json")
+	c := &signInClient{}
+	cs := connectSignInClient(t, f, tokenFile, c, "2025-11-25")
+
+	p := signInRequired(t, callEcho(t, cs))
+	followSignIn(t, p)
+
+	// A call that comes before the failed sign-in ends gets its URL again.
+	require.Eventually(t, func() bool {
+		return signInRequired(t, callEcho(t, cs)).ElicitationID != p.ElicitationID
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Empty(t, c.completions())
+	assert.NoFileExists(t, tokenFile)
+}
+
+// TestServeWithoutURLElicitation verifies that a local client that declares
+// only form elicitation gets the hint to run login.
+func TestServeWithoutURLElicitation(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	tokenFile := filepath.Join(t.TempDir(), "token.json")
+
+	var elicits atomic.Int32
+
+	cs := startProxyWithClient(t, append([]string{"--url", f.mcpURL()}, oauthArgs(tokenFile)...), &mcp.ClientOptions{
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			elicits.Add(1)
+			return &mcp.ElicitResult{Action: "accept"}, nil
+		},
+	}, "2025-11-25")
+
+	err := callEcho(t, cs)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mcp-http-proxy login")
+	assert.Zero(t, elicits.Load())
+	assert.Zero(t, f.authorizeCount())
+}
+
+// TestListenSignsInThroughURLElicitation verifies that with --listen, a
+// tools/call without a token gets the authorization URL, and that a retry
+// succeeds after the sign-in.
+func TestListenSignsInThroughURLElicitation(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	tokenFile := filepath.Join(t.TempDir(), "token.json")
+	p := startListening(t, f.mcpURL(), oauthArgs(tokenFile)...)
+	c := &signInClient{}
+	cs := connectHTTP(t, p.url, c.options())
+
+	e := signInRequired(t, callEcho(t, cs))
+	followSignIn(t, e)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(tokenFile)
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, callEcho(t, cs))
+	assert.Equal(t, 1, f.authorizeCount())
+	assert.Equal(t, "refresh-1", readSavedToken(t, tokenFile).Token.RefreshToken)
+}
+
+// urlElicitingSession returns a local session whose client declares URL
+// elicitation.
+func urlElicitingSession(t *testing.T) *mcp.ServerSession {
+	t.Helper()
+
+	srvT, cliT := mcp.NewInMemoryTransports()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "local", Version: "v0.0.1"}, nil)
+	ss, err := srv.Connect(t.Context(), srvT, nil)
+	require.NoError(t, err)
+
+	c := &signInClient{}
+	client := mcp.NewClient(&mcp.Implementation{Name: "local-test-client", Version: "v0.0.1"}, c.options())
+	cs, err := client.Connect(t.Context(), cliT, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cs.Close() })
+	require.True(t, elicitsURL(ss))
+
+	return ss
+}
+
+// newTestServeHandler returns the OAuth handler of serve mode for tokenFile.
+func newTestServeHandler(t *testing.T, tokenFile string) *serveHandler {
+	t.Helper()
+
+	h, err := newServeHandler(&oauthConfig{
+		clientID:     testClientID,
+		clientSecret: testClientSecret,
+		tokenFile:    tokenFile,
+	}, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+
+	return h
+}
+
+// unauthorizedCall returns a tools/call request to f that carried the
+// Authorization header auth, and the 401 that f answered it with.
+func unauthorizedCall(
+	ctx context.Context,
+	t *testing.T,
+	f *fakeOAuthServer,
+	auth string,
+) (*http.Request, *http.Response) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.mcpURL(), http.NoBody)
+	require.NoError(t, err)
+
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+
+	resp := &http.Response{
+		StatusCode: http.StatusUnauthorized,
+		Header: http.Header{"Www-Authenticate": {
+			fmt.Sprintf(`Bearer resource_metadata=%q`, f.ts.URL+"/.well-known/oauth-protected-resource/mcp"),
+		}},
+		Body:    io.NopCloser(strings.NewReader("")),
+		Request: req,
+	}
+
+	return req, resp
+}
+
+// authorizeCall runs h.Authorize for a 401 of a tools/call to f that
+// carried the Authorization header auth, on behalf of the local session ss.
+func authorizeCall(
+	ctx context.Context,
+	t *testing.T,
+	h *serveHandler,
+	f *fakeOAuthServer,
+	ss *mcp.ServerSession,
+	auth string,
+) error {
+	t.Helper()
+
+	req, resp := unauthorizedCall(ctx, t, f, auth) //nolint:bodyclose // Authorize closes the body.
+
+	return h.Authorize(withDownstream(ctx, ss), req, resp)
+}
+
+// TestServeRetriesWithTokenOfFile verifies that a 401 of a request that
+// carried another token than the token file holds, or no token, makes the
+// transport retry the request with the token of the file. No sign-in
+// starts.
+func TestServeRetriesWithTokenOfFile(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	tokenFile := filepath.Join(t.TempDir(), "token.json")
+	_, err := runLogin(t, f, tokenFile)
+	require.NoError(t, err)
+
+	h := newTestServeHandler(t, tokenFile)
+	ss := urlElicitingSession(t)
+
+	for _, auth := range []string{"", "Bearer stale"} {
+		require.NoError(t, authorizeCall(t.Context(), t, h, f, ss, auth), "authorization %q", auth)
+	}
+
+	assert.Nil(t, h.pending, "no sign-in must start")
+	assert.Equal(t, 1, f.authorizeCount())
+
+	// The file's own token got the 401, so the call needs a sign-in.
+	tok := readSavedToken(t, tokenFile).Token.AccessToken
+
+	var signIn *signInRequiredError
+	require.ErrorAs(t, authorizeCall(t.Context(), t, h, f, ss, "Bearer "+tok), &signIn)
+
+	p := h.pending
+
+	followSignIn(t, signIn.params)
+
+	select {
+	case <-p.done:
+		require.NoError(t, p.err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the sign-in did not end")
+	}
+}
+
+// TestServeCancelBeforeSignInURL verifies that a call that the local client
+// cancels before the authorization URL is known returns at once with the
+// cancel.
+func TestServeCancelBeforeSignInURL(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	h := newTestServeHandler(t, filepath.Join(t.TempDir(), "token.json"))
+	ss := urlElicitingSession(t)
+
+	// The sign-in never publishes its URL.
+	p := &pendingSignIn{
+		ready:    make(chan struct{}),
+		done:     make(chan struct{}),
+		sessions: map[*mcp.ServerSession]struct{}{},
+	}
+	h.pending = p
+
+	ctx, cancel := context.WithCancel(t.Context())
+	errc := make(chan error, 1)
+
+	req, resp := unauthorizedCall(ctx, t, f, "") //nolint:bodyclose // Authorize closes the body.
+
+	go func() { errc <- h.Authorize(withDownstream(ctx, ss), req, resp) }()
+
+	cancel()
+
+	select {
+	case err := <-errc:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "Authorize did not return after the cancel")
+	}
+
+	assert.Contains(t, p.sessions, ss)
+}
+
+// TestServeSignInEndsBeforeURL verifies that a call that joins a sign-in
+// that already ended never gets the URL of that sign-in. After a sign-in
+// without an error, the transport retries the call. After a failed
+// sign-in, the call fails with the error of the sign-in.
+func TestServeSignInEndsBeforeURL(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	ss := urlElicitingSession(t)
+	errSignIn := errors.New("sign-in refused")
+	published := make(chan struct{})
+	close(published)
+
+	tests := map[string]struct {
+		ready  chan struct{}
+		elicit *mcp.ElicitParams
+		err    error
+	}{
+		"without a URL": {ready: make(chan struct{})},
+		"after the URL": {
+			ready:  published,
+			elicit: &mcp.ElicitParams{Mode: "url", URL: "http://127.0.0.1:1/", ElicitationID: "stale"},
+		},
+		"failed without a URL": {ready: make(chan struct{}), err: errSignIn},
+		"failed after the URL": {
+			ready:  published,
+			elicit: &mcp.ElicitParams{Mode: "url", URL: "http://127.0.0.1:1/", ElicitationID: "stale"},
+			err:    errSignIn,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newTestServeHandler(t, filepath.Join(t.TempDir(), "token.json"))
+			done := make(chan struct{})
+			close(done)
+
+			h.pending = &pendingSignIn{
+				ready:    tc.ready,
+				elicit:   tc.elicit,
+				done:     done,
+				err:      tc.err,
+				sessions: map[*mcp.ServerSession]struct{}{},
+			}
+
+			err := authorizeCall(t.Context(), t, h, f, ss, "")
+			if tc.err == nil {
+				require.NoError(t, err)
+				return
+			}
+
+			require.ErrorIs(t, err, errSignIn)
+
+			var signIn *signInRequiredError
+			assert.NotErrorAs(t, err, &signIn)
+		})
+	}
 }

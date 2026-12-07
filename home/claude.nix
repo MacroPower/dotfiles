@@ -1448,8 +1448,11 @@ let
       "$@"
   '';
 
-  # Runs the sign-in that writes gmailTokenFile. Each host runs it one
-  # time, and again when Google revokes the refresh token.
+  # Runs the sign-in that writes gmailTokenFile in a terminal. A Gmail
+  # tool call without a usable token starts the same sign-in, and the
+  # proxy answers the call with the authorization URL. Claude Code shows
+  # that URL only when it declares URL elicitation. A host needs this
+  # command when its Claude Code does not declare URL elicitation.
   gmailLoginWrapper = pkgs.writeShellScriptBin "gmail-mcp-login" ''
     ${gmailSecrets}
     exec ${pkgs.mcp-http-proxy}/bin/mcp-http-proxy login \
@@ -5181,7 +5184,7 @@ in
       };
 
       # Google's Gmail MCP server, reached through mcp-http-proxy with an
-      # OAuth token that `gmail-mcp-login` writes. The proxy keeps the
+      # OAuth token that the proxy saves after a sign-in. The proxy keeps the
       # OAuth client in sops, unlike the monarch bundle, whose server
       # entry makes Claude Code sign in on its own. The proxy runs on
       # the macOS host (hostProxyRole), so sign in there.

@@ -97,18 +97,10 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 	if err != nil {
 		return err
 	}
-	var oauthHandler auth.OAuthHandler
-	if oauthOn {
-		// headerTransport writes its headers after the SDK sets the bearer
-		// token, so an Authorization header replaces the OAuth token.
-		if _, ok := parsedHeaders["Authorization"]; ok {
-			return errAuthHeader
-		}
-		h, err := newServeHandler(oc)
-		if err != nil {
-			return err
-		}
-		oauthHandler = h
+	// headerTransport writes its headers after the SDK sets the bearer
+	// token, so an Authorization header replaces the OAuth token.
+	if _, ok := parsedHeaders["Authorization"]; ok && oauthOn {
+		return errAuthHeader
 	}
 
 	logger, closeLog, err := openLogger(*logFile)
@@ -116,6 +108,16 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 		return err
 	}
 	defer closeLog()
+
+	var oauthHandler auth.OAuthHandler
+	if oauthOn {
+		h, err := newServeHandler(oc, logger)
+		if err != nil {
+			return err
+		}
+
+		oauthHandler = h
+	}
 
 	u := &upstream{
 		url: *url,
@@ -364,14 +366,31 @@ func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *to
 				// json.RawMessage.MarshalJSON returns itself.
 				// InputResponses and RequestState carry the local client's
 				// answer to an earlier input_required result.
+				// The local session in ctx lets a sign-in during the call
+				// send the authorization URL to the local client. The
+				// URLElicitationRequired error that carries the URL must
+				// reach the local client unwrapped, so that it keeps its
+				// code and data.
 				raw := req.GetParams().(*mcp.CallToolParamsRaw)
-				return callToolRelayed(ctx, cs, req.GetSession().(*mcp.ServerSession), &mcp.CallToolParams{
+				ss := req.GetSession().(*mcp.ServerSession)
+
+				var out *mcp.CallToolResult
+
+				out, err = callToolRelayed(withDownstream(ctx, ss), cs, ss, &mcp.CallToolParams{
 					Meta:           sessionMetaRemoved(raw.Meta),
 					Name:           raw.Name,
 					Arguments:      raw.Arguments,
 					InputResponses: raw.InputResponses,
 					RequestState:   raw.RequestState,
 				})
+
+				var need *signInRequiredError
+				if errors.As(err, &need) {
+					return nil, need.rpcError()
+				}
+
+				return out, err
+
 			case "resources/list":
 				defer logForward(logger, method, time.Now(), &err)
 				return cs.ListResources(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListResourcesParams)))

@@ -39,8 +39,9 @@
 //
 // # OAuth
 //
-// For an upstream that requires OAuth, run the login subcommand once in a
-// terminal. It takes --url and the --oauth-* flags:
+// For an upstream that requires OAuth, serve mode signs in from a tool call
+// of a client that declares URL elicitation. For any other client, run the
+// login subcommand in a terminal. It takes --url and the --oauth-* flags:
 //
 //	mcp-http-proxy login --url URL --oauth-client-id '$ID' \
 //	  --oauth-client-secret '$SECRET' --oauth-token-file FILE
@@ -60,11 +61,30 @@
 //
 // Serve mode, the run without a subcommand, reads the token file and
 // refreshes the access token when it expires. It then writes the new token
-// to the file. It never signs in, because it runs without a terminal. A
-// request that needs the token then fails with an error that names the
-// login subcommand. The request fails this way when the file does not hold a
-// usable token, or when the upstream or the authorization server rejects the
-// token.
+// to the file. The token file might not hold a usable token, or the upstream
+// or the authorization server might reject the token. A tools/call that then
+// needs the token starts a sign-in, when the local client that sent it
+// declares URL elicitation.
+//
+// For that sign-in, the proxy listens on a loopback port for the redirect,
+// as login does. It fails the call at once with a URLElicitationRequired
+// error (-32042) that carries the authorization URL in a URL-mode
+// elicitation. The client shows the URL, and the user signs in with a
+// browser. The proxy then writes the token file and sends
+// notifications/elicitation/complete with the ID of that elicitation. The
+// client retries the call, which then carries the new token. The proxy
+// waits up to 10 minutes for the redirect. Concurrent calls get the URL of
+// the sign-in that runs, and a call after a failed sign-in starts a new one.
+//
+// The browser must reach the loopback port of the proxy. So a proxy in a VM
+// relies on the VM forwarding that port to the host that runs the browser,
+// as Lima does.
+//
+// Each other request that needs the token fails with an error that names
+// the login subcommand. Such a request is a tools/call from a client that
+// does not declare URL elicitation, or any other method, such as
+// tools/list. An upstream might also require the token for the initialize
+// of the upstream session. That initialize then fails the same way.
 //
 // Before each request, a running proxy checks whether the token file
 // changed, and it switches to the token of a later login. So the login takes
