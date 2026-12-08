@@ -6,13 +6,7 @@
 }:
 
 let
-  fontFeatures = config.dotfiles.fonts.features;
-  fontFeaturesAttrs = builtins.listToAttrs (
-    map (f: {
-      name = f;
-      value = true;
-    }) fontFeatures
-  );
+  inherit (config.dotfiles) fonts;
 
   hasOsConfig = osConfig ? networking;
   isDarwin = hasOsConfig && pkgs.stdenv.hostPlatform.isDarwin;
@@ -116,16 +110,16 @@ in
           provider = "copilot";
         };
         ui_font_size = 15.0;
-        ui_font_weight = 500.0;
+        ui_font_weight = fonts.weight * 1.0;
         ui_font_family = config.stylix.fonts.monospace.name;
-        ui_font_features = fontFeaturesAttrs;
+        ui_font_features = fonts.featureSettings;
         buffer_font_size = 14.0;
-        buffer_font_weight = 500.0;
+        buffer_font_weight = fonts.weight * 1.0;
         buffer_font_family = config.stylix.fonts.monospace.name;
-        buffer_font_features = fontFeaturesAttrs;
+        buffer_font_features = fonts.featureSettings;
         terminal = {
           font_family = config.stylix.fonts.monospace.name;
-          font_features = fontFeaturesAttrs;
+          font_features = fonts.featureSettings;
         };
         # Disable auto-updates (managed by Nix)
         auto_update = false;

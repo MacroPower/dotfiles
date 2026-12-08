@@ -2,6 +2,17 @@
 
 let
   inherit (lib) mkOption types;
+
+  # The weight of each face of FiraCode Nerd Font Mono Symbols, keyed by
+  # its style name.
+  fontWeights = {
+    Light = 300;
+    Regular = 400;
+    Retina = 450;
+    Medium = 500;
+    SemiBold = 600;
+    Bold = 700;
+  };
 in
 {
   options.dotfiles = {
@@ -130,15 +141,55 @@ in
       description = "Path to the custom CA bundle (set automatically by ca-certificates module).";
     };
 
-    fonts.features = mkOption {
-      type = types.listOf types.nonEmptyStr;
-      default = [
-        "ss01"
-        "ss03"
-        "ss04"
-        "ss06"
-      ];
-      description = "OpenType font features to enable across editors and terminals.";
+    fonts = {
+      style = mkOption {
+        type = types.enum (builtins.attrNames fontWeights);
+        default = "Medium";
+        description = ''
+          Style name of the monospace face that editors and terminals
+          use for regular text. Each name is a face of FiraCode Nerd
+          Font Mono Symbols.
+        '';
+      };
+
+      weight = mkOption {
+        type = types.ints.positive;
+        readOnly = true;
+        default = fontWeights.${config.dotfiles.fonts.style};
+        description = "Numeric weight of the face that fonts.style names, for apps that take a weight.";
+      };
+
+      ligatures = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Whether editors and terminals draw the ligatures of the monospace font.";
+      };
+
+      features = mkOption {
+        type = types.listOf types.nonEmptyStr;
+        default = [
+          "ss01"
+          "ss03"
+          "ss04"
+          "ss06"
+        ];
+        description = "OpenType font features to enable across editors and terminals.";
+      };
+
+      featureSettings = mkOption {
+        type = types.attrsOf types.bool;
+        readOnly = true;
+        default =
+          lib.genAttrs config.dotfiles.fonts.features (_: true)
+          // lib.optionalAttrs (!config.dotfiles.fonts.ligatures) {
+            calt = false;
+            liga = false;
+          };
+        description = ''
+          OpenType features that fonts.features and fonts.ligatures
+          select, mapped to whether each one is on.
+        '';
+      };
     };
 
     reposDir = mkOption {

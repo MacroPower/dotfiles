@@ -1,11 +1,12 @@
 {
+  lib,
   pkgs,
   config,
   ...
 }:
 
 let
-  fontFeatures = config.dotfiles.fonts.features;
+  inherit (config.dotfiles) fonts;
 in
 {
   config = {
@@ -20,9 +21,9 @@ in
         window-padding-x = 8;
         window-padding-y = "8,0";
 
-        font-style = "SemiBold";
-        font-feature = fontFeatures;
         font-size = 14;
+        font-style = fonts.style;
+        font-feature = lib.mapAttrsToList (name: on: if on then name else "-${name}") fonts.featureSettings;
 
         macos-option-as-alt = "left";
         keybind = [
