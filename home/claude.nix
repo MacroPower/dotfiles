@@ -5689,6 +5689,17 @@ in
         maintenance.autoDetach = false;
       };
 
+      # `O` in gh-dash opens the PR's branch in a workmux worktree and
+      # tmux window, or switches to the one that exists. home/gh-dash.nix
+      # says which keys a custom PR key must avoid.
+      gh-dash.settings.keybindings.prs = [
+        {
+          key = "O";
+          name = "workmux worktree";
+          command = "cd '{{.RepoPath}}' && ${lib.getExe' workmuxWrapped "workmux"} add --pr {{.PrNumber}} --open-if-exists";
+        }
+      ];
+
       claude-code = {
         enable = true;
         package = claudeWrapped;
