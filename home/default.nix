@@ -142,6 +142,7 @@ in
     ./neovim.nix
     ./presenterm.nix
     ./tools.nix
+    ./gh-dash.nix
     ./dbs.nix
     ./secrets.nix
   ];

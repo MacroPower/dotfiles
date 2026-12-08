@@ -247,6 +247,47 @@ in
       '';
     };
 
+    ghDash = {
+      repoOwners = mkOption {
+        type = types.listOf types.nonEmptyStr;
+        default = [ "MacroPower" ];
+        description = ''
+          GitHub owners, such as users or organizations, whose repositories
+          this host clones into reposDir by repository name. gh-dash finds
+          the local clone of a PR from these owners when it checks the PR
+          out. A host sets the list in its file under hosts/, and the list
+          replaces the default.
+        '';
+      };
+
+      prSections = mkOption {
+        type = types.listOf (types.attrsOf types.anything);
+        default = [ ];
+        example = lib.literalExpression ''
+          [
+            {
+              title = "My drafts";
+              filters = "is:open author:@me draft:true";
+            }
+          ]
+        '';
+        description = ''
+          The sections of the PRs view of gh-dash, each with a title, a
+          search filter, and optional settings such as layout and limit.
+          With an empty list, gh-dash shows its own default sections.
+        '';
+      };
+
+      refetchIntervalMinutes = mkOption {
+        type = types.ints.unsigned;
+        default = 5;
+        description = ''
+          Minutes between the fetches of PRs and issues by gh-dash. The
+          value 0 turns the fetches off, and the `r` key still fetches.
+        '';
+      };
+    };
+
     obsidian.vaultsDir = mkOption {
       type = types.nonEmptyStr;
       default = "/Users/${config.dotfiles.username}/Library/Mobile Documents/iCloud~md~obsidian/Documents";
