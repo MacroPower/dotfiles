@@ -21,7 +21,9 @@ in
         window-padding-x = 8;
         window-padding-y = "8,0";
 
-        font-size = 14;
+        # Stylix scales its terminal size by 4/3 on macOS, but Ghostty
+        # takes the size in points, so pass the size unscaled.
+        font-size = lib.mkForce config.stylix.fonts.sizes.terminal;
         font-style = fonts.style;
         font-feature = lib.mapAttrsToList (name: on: if on then name else "-${name}") fonts.featureSettings;
 

@@ -109,11 +109,11 @@ in
           mode = "subtle";
           provider = "copilot";
         };
-        ui_font_size = 15.0;
+        ui_font_size = config.stylix.fonts.sizes.terminal * 1.0;
         ui_font_weight = fonts.weight * 1.0;
         ui_font_family = config.stylix.fonts.monospace.name;
         ui_font_features = fonts.featureSettings;
-        buffer_font_size = 14.0;
+        buffer_font_size = config.stylix.fonts.sizes.terminal * 1.0;
         buffer_font_weight = fonts.weight * 1.0;
         buffer_font_family = config.stylix.fonts.monospace.name;
         buffer_font_features = fonts.featureSettings;
