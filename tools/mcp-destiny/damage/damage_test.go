@@ -167,7 +167,7 @@ func TestOfFrames(t *testing.T) {
 		},
 		"auto rifle, Adaptive Frame": {
 			weapon: "Auto Rifle", frame: "Adaptive Frame", rate: 600, magazine: 30,
-			optimal: kill(0.8000, 8, 1), precisionRate: 162.60, body: kill(1.4000, 0, 15), bodyRate: 93.00,
+			optimal: kill(0.8000, 8, 1), precisionRate: 163.25, body: kill(1.4000, 0, 15), bodyRate: 93.02,
 		},
 		"auto rifle, High-Impact Frame": {
 			weapon: "Auto Rifle", frame: "High-Impact Frame", rate: 400, magazine: 30,
@@ -547,9 +547,9 @@ func TestOfPerks(t *testing.T) {
 				{
 					state:         "",
 					optimal:       kill(0.7000, 7, 1),
-					precisionRate: 222.61,
+					precisionRate: 223.50,
 					body:          kill(1.2000, 0, 13),
-					bodyRate:      127.32,
+					bodyRate:      127.35,
 				},
 			},
 		},
@@ -560,9 +560,9 @@ func TestOfPerks(t *testing.T) {
 				{
 					state:         "",
 					optimal:       kill(0.7000, 7, 1),
-					precisionRate: 222.61,
+					precisionRate: 223.50,
 					body:          kill(1.2000, 0, 13),
-					bodyRate:      127.32,
+					bodyRate:      127.35,
 				},
 			},
 		},
@@ -1391,6 +1391,12 @@ func TestOfPlugs(t *testing.T) {
 // the data, 20.057, rounds the 20.0566 of the chart up, and the gap moves
 // the breakpoint by one point. The D2 TTK Cheatsheet also gives 186.
 //
+// An auto rifle with the Adaptive Frame also takes the measured damage of
+// the chart. Seven precision hits and two body shots deal 221.47, which
+// reaches 230 health at a scale of 1.0385, so at a stat of 178. The chart
+// gives 178. The 27.1 that Update 9.7.0 states for a precision hit gives
+// 185.
+//
 // Two frames of pulse rifles keep other damage than the chart, as the
 // data records. The Aggressive Burst kills with 7 precision hits and a
 // body shot from 126 on, as Era's Weapons Stat Calculator gives it, and
@@ -1458,6 +1464,12 @@ func TestOfBreakpoints(t *testing.T) {
 				{Weapons: 126, OptimalKill: kill(0.7333, 11, 1), BodyKill: kill(1.3333, 0, 21)},
 				{Weapons: 134, OptimalKill: kill(0.7333, 10, 2), BodyKill: kill(1.3333, 0, 21)},
 				{Weapons: 145, OptimalKill: kill(0.6667, 11, 0), BodyKill: kill(1.3333, 0, 21)},
+			}},
+		},
+		"auto rifle with the Adaptive Frame": {
+			weapon: weapon("Auto Rifle", "Adaptive Frame", 600, 30),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 178, OptimalKill: kill(0.8000, 7, 2), BodyKill: kill(1.4000, 0, 15)},
 			}},
 		},
 		"submachine gun with the Adaptive Frame": {

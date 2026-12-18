@@ -160,12 +160,22 @@
 // Data tab records the body and precision damage that the game shows at
 // a high power level. The two numbers give the precision damage as a
 // scale of the body damage. These measurements differ from Oracle
-// Engine by 0.9% to 3.4% in the precision damage of five frames. The
-// file takes the damage of the chart for them:
+// Engine by 0.9% to 3.4% in the precision damage of five frames. They
+// also give Adaptive auto rifles 0.4% more precision damage than the
+// patch notes of Update 9.7.0 state. The file takes the damage of the
+// chart for these frames:
 //
+//   - The Adaptive Frame of auto rifles.
 //   - The Adaptive Frame, the Lightweight Frame, and the Precision Frame
 //     of submachine guns.
 //   - The Rapid-Fire Frame and the Adaptive Burst of sidearms.
+//
+// The Data tab measures the scale of Adaptive auto rifles before Update
+// 9.7.0, and the DamageTests tab measures their body damage after it.
+// The notes of the update state a precision damage of 26.25 before it
+// and 27.1 after it. Both values are 1.75 times the body damage that the
+// notes state, so the update keeps the scale. The measured scale gives
+// 26.32 before the update, 0.3% more than the notes state.
 //
 // The chart gives two frames of pulse rifles more precision damage than
 // the file, and the file keeps its own values:
@@ -198,10 +208,11 @@
 // Oracle Engine describes the game at Update 8.2.6. The patch notes of
 // Bungie from Update 8.2.6.1 to Update 9.7.0.6 change some of its values.
 // The file takes each new value that the notes state, such as the damage
-// of Adaptive auto rifles in Update 9.7.0. It omits a value that the
-// notes change without stating it. Update 9.7.0 lowers the base damage of
-// High-Impact auto rifles and does not state their precision damage, so
-// these frames have no optimal kill.
+// of Lightweight pulse rifles in Update 9.7.0. Adaptive auto rifles take
+// the measurements of Hugo's chart instead, as this section records. The
+// file omits a value that the notes change without stating it. Update
+// 9.7.0 lowers the base damage of High-Impact auto rifles and does not
+// state their precision damage, so these frames have no optimal kill.
 //
 // The file also takes the damage that the notes of Update 8.2.6 state
 // where Oracle Engine differs from them. Oracle Engine stores a precision

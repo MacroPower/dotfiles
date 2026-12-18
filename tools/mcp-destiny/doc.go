@@ -839,8 +839,11 @@
 //
 // Oracle Engine describes the game at Update 8.2.6. The damage package
 // takes each value that the patch notes of Bungie state from that update
-// to Update 9.7.0.6. It records the source of each value and the last
-// update of its check.
+// to Update 9.7.0.6. Adaptive auto rifles take the damage that Hugo's
+// WeaponStat Chart measures instead. Update 9.7.0 states a precision
+// damage for them that is 0.4% less than that measurement. The damage
+// package records the source of each value and the last update of its
+// check.
 //
 // # Autotag Preview
 //

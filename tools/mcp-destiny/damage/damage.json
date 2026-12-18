@@ -112,14 +112,15 @@
         },
         {
           "names": ["Adaptive Frame"],
-          "body": 15.5,
-          "precision": 27.1,
+          "body": 15.504,
+          "precision": 27.209,
           "burstSize": 1,
           "burstDelay": 3,
           "innerBurstDelay": 0,
           "damage": {
-            "source": "9.7.0",
-            "checked": "9.7.0.6"
+            "source": "hugo",
+            "checked": "9.7.0.6",
+            "note": "Update 9.7.0 raises the body damage from 15 to 15.5 and the precision damage from 26.25 to 27.1. The DamageTests tab of the chart measures a body damage of 15.504 after that update. Its Data tab measures a precision damage of 1.5 + 13/51 times the body damage before the update, which gives 26.32 where the notes state 26.25. The notes keep the ratio of the two values at 1.75, so the update leaves the scale unchanged, and the file applies the measured scale to the measured body damage."
           },
           "timing": {
             "source": "oracle",
