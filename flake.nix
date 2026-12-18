@@ -196,6 +196,12 @@
                       ];
                     };
 
+                  terrarium-loopback = import ./lib/terrarium-loopback-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib;
+                    inherit (host.config.networking.nftables) tables;
+                  };
+
                   # The check fails when run-online fails its tests, or
                   # when an activation step of terrarium that fetches from
                   # the network does not run its command through

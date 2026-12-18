@@ -330,6 +330,36 @@ in
             }
           '';
         };
+        # Loopback table. The terrarium daemon never touches this table.
+        # The nat_output chain of the daemon redirects every TCP
+        # connection of a non-root process to Envoy, loopback included.
+        # Envoy accepts the connection before it dials the server, so a
+        # connection to a closed port opens and then resets instead of
+        # failing with `connection refused`. Clients that fall back from
+        # ::1 to 127.0.0.1 only on a refusal then fail, and so do clients
+        # that poll a port until it accepts.
+        #
+        # The kernel runs the NAT chains of a hook in order of priority
+        # and skips the rest after one of them binds the connection. This
+        # chain runs before the one of the daemon and binds each TCP
+        # connection to a loopback address to its own destination. So
+        # the connection goes straight to the server. Connections to
+        # port 53 still reach the DNS proxy of the daemon, which applies
+        # the DNS policy of terrarium. The chain leaves out the other
+        # addresses of the VM, because the DNAT of Docker for a published
+        # port must still bind those connections. That DNAT skips
+        # loopback.
+        # lib/terrarium-loopback-check.nix tests the chain.
+        tables.terrarium-loopback = {
+          family = "inet";
+          content = ''
+            chain nat_output {
+              type nat hook output priority dstnat - 10; policy accept;
+              ip daddr 127.0.0.0/8 tcp dport != 53 dnat ip to ip daddr
+              ip6 daddr ::1 tcp dport != 53 dnat ip6 to ip6 daddr
+            }
+          '';
+        };
       };
 
       # Inbound filtering via the NixOS firewall. Accept DNATted
@@ -706,7 +736,7 @@ in
 
             - `time`: the start of the connection, in UTC.
             - `sni`: the TLS server name of a connection to port 443. Plain HTTP requests to port 80 leave `sni` null and name the server in `authority`. TCP connections to other ports and UDP flows leave both fields null.
-            - `upstream`: the address and port that Envoy connected to. It is the only field that names the connections that leave both `sni` and `authority` null. Many of those connections go to `127.0.0.1` or to the Lima host gateway at `192.168.5.2`, not to the internet.
+            - `upstream`: the address and port that Envoy connected to. It is the only field that names the connections that leave both `sni` and `authority` null. Many of those connections go to the Lima host gateway at `192.168.5.2`, not to the internet.
             - `tx_bytes`: the bytes that the connection downloaded. `rx_bytes` holds the bytes that the connection uploaded.
             - `duration`: the milliseconds that the connection stayed open.
 
@@ -732,13 +762,9 @@ in
 
             Tests that send UDP over loopback, such as the tests of a DNS server, fail with a timeout on this host. Go tests report the timeout as `read udp 127.0.0.1:50210->127.0.0.1:39613: i/o timeout`. The terrarium daemon redirects to Envoy each UDP datagram that a non-root process sends to a port other than 53. Datagrams to an address of the VM itself, such as `127.0.0.1` or `::1`, then never arrive at the sockets that listen for them.
 
-            The daemon also redirects to Envoy each TCP connection that a non-root process opens, including a connection to `127.0.0.1` or `::1`. Envoy accepts the connection before it connects to the server. A TCP connection over loopback reaches a server that listens on the address and port that the connection names. A connection to an address and port without a listener opens and then ends with a reset, not with `connection refused`. Envoy logs that connection with the flags `UF,URX`.
+            TCP connections over loopback work as on a host without the daemon. The daemon redirects to Envoy each TCP connection that a non-root process opens to another address. A connection to a port of `127.0.0.1` or `::1` without a listener fails with `connection refused`. A TCP connection to port 53 of a loopback address still goes to the DNS proxy of the daemon.
 
-            Clients that try `::1` first for `localhost` and move on to `127.0.0.1` only after a refused connection fail when the server listens only on `127.0.0.1`. curl and Chromium fail this way, and Chromium reports `net::ERR_CONNECTION_RESET`. vhs fails the same way, because it starts ttyd on `127.0.0.1` and opens `http://localhost:<port>` in Chromium. Point a client that resolves `localhost` at the address that its server listens on, such as `http://127.0.0.1:<port>`. When you cannot change the address, run the command in a network namespace.
-
-            Clients that poll a port until a connection opens stop polling before the server listens on any address, because Envoy accepts the connection on every address. Run such a client in a network namespace.
-
-            To run a command that sends UDP over loopback, or a command that fails on a TCP connection over loopback that Envoy accepted, such as a reset or a poll that ends too early, start it in a new network namespace, where the rules of the daemon do not apply:
+            To run a command that sends UDP over loopback, start it in a new network namespace, where the rules of the daemon do not apply:
 
             ```sh
             unshare -rn sh -c 'ip link set lo up && go test ./...'
