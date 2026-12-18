@@ -730,9 +730,15 @@ in
             zcat -f ${logs.envoyAccess}.1 ${logs.envoyAccess} | agrind '* | json | where time >= "2026-01-31T14:05" | sum(tx_bytes) as bytes, count by sni | sort by bytes desc'
             ```
 
-            Tests that send UDP over loopback, such as the tests of a DNS server, fail with a timeout on this host. Go tests report the timeout as `read udp 127.0.0.1:50210->127.0.0.1:39613: i/o timeout`. The terrarium daemon redirects to Envoy each UDP datagram that a non-root process sends to a port other than 53. Datagrams to an address of the VM itself, such as `127.0.0.1` or `::1`, then never arrive at the sockets that listen for them. TCP connections over loopback work.
+            Tests that send UDP over loopback, such as the tests of a DNS server, fail with a timeout on this host. Go tests report the timeout as `read udp 127.0.0.1:50210->127.0.0.1:39613: i/o timeout`. The terrarium daemon redirects to Envoy each UDP datagram that a non-root process sends to a port other than 53. Datagrams to an address of the VM itself, such as `127.0.0.1` or `::1`, then never arrive at the sockets that listen for them.
 
-            To run a command that sends UDP over loopback, start it in a new network namespace, where the rules of the daemon do not apply:
+            The daemon also redirects to Envoy each TCP connection that a non-root process opens, including a connection to `127.0.0.1` or `::1`. Envoy accepts the connection before it connects to the server. A TCP connection over loopback reaches a server that listens on the address and port that the connection names. A connection to an address and port without a listener opens and then ends with a reset, not with `connection refused`. Envoy logs that connection with the flags `UF,URX`.
+
+            Clients that try `::1` first for `localhost` and move on to `127.0.0.1` only after a refused connection fail when the server listens only on `127.0.0.1`. curl and Chromium fail this way, and Chromium reports `net::ERR_CONNECTION_RESET`. vhs fails the same way, because it starts ttyd on `127.0.0.1` and opens `http://localhost:<port>` in Chromium. Point a client that resolves `localhost` at the address that its server listens on, such as `http://127.0.0.1:<port>`. When you cannot change the address, run the command in a network namespace.
+
+            Clients that poll a port until a connection opens stop polling before the server listens on any address, because Envoy accepts the connection on every address. Run such a client in a network namespace.
+
+            To run a command that sends UDP over loopback, or a command that fails on a TCP connection over loopback that Envoy accepted, such as a reset or a poll that ends too early, start it in a new network namespace, where the rules of the daemon do not apply:
 
             ```sh
             unshare -rn sh -c 'ip link set lo up && go test ./...'
