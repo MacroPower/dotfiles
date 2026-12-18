@@ -476,7 +476,7 @@ func newServer(h *handler) *mcp.Server {
 			"such as a frame without curves or a game update that changed the value after the last measurement. " +
 			"A weapon also shows its time to kill a Guardian and its damage per second. " +
 			"The numbers come from community measurements, " +
-			"as D2Foundry's Oracle Engine and the Clarity database collect them, " +
+			"as D2Foundry's Oracle Engine, Hugo's WeaponStat Chart, and the Clarity database collect them, " +
 			"and from the damage values that Bungie's patch notes state. " +
 			"The Bungie API publishes none of them. " +
 			"They match Update " + damage.Patch() + " of the game, the last update that changed one of them. " +
@@ -486,18 +486,33 @@ func newServer(h *handler) *mcp.Server {
 			"The damage per second is the damage of one magazine divided by the time of the magazine and one reload, " +
 			"with precision hits and with body shots. " +
 			"Every round hits, and the target stands closer than the damage falloff. " +
-			"The numbers leave out the Weapons stat of a character, and they hold against a Guardian. " +
+			"The numbers hold against a Guardian, at a Weapons stat of 100 or less. " +
+			"Each point of the Weapons stat more than 100 raises the damage against a Guardian by the same share, " +
+			"up to 5% at 200, as Bungie's patch notes and community measurements give it. " +
+			"Each state then has one line for each Weapons stat from 101 to 200 at which one of its kills takes " +
+			"other hits, such as 'At 180 Weapons or more: time to kill 0.67 s with 3 precision hits'. " +
+			"A state without such a line keeps its hits up to 200 Weapons. " +
+			"A breakpoint comes from the damage data of the server, and an error of 1% in the damage moves it " +
+			"by 20 Weapons. Community charts differ from that data by up to 3.4% for some frames, " +
+			"so a breakpoint can be off by 20 Weapons or more. " +
+			"Before you advise a change to the Weapons stat of a build, compare the stat with these lines, " +
+			"and tell the user to confirm a breakpoint within 20 Weapons of the new stat in the game " +
+			"or in a community chart. " +
+			"The numbers leave out the shorter reload that the Weapons stat gives. " +
 			"A combatant takes other damage, which the server does not model. " +
 			"The first lines give the base numbers, without a timed perk. " +
 			"The next lines give the numbers while one active perk is as strong as its line says, " +
 			"such as 'With Rampage at 3 stacks', for each perk whose effect the server has. " +
 			"A last line names each active perk whose effect the numbers leave out, " +
 			"so a number never ignores a perk without that line. " +
+			"A heat weapon vents heat instead of reloading a magazine. " +
+			"Its time to kill assumes that the copy fires the whole kill without a vent, " +
+			"and its damage per second is unknown. " +
 			"The server has the damage of most legendary frames of auto rifles, hand cannons, pulse rifles, " +
-			"scout rifles, sidearms, and submachine guns. " +
+			"scout rifles, sidearms, and submachine guns that use Primary ammo, " +
+			"the Balanced Heat Weapon and Dynamic Heat Weapon frames included. " +
 			"It does not have the damage of the Support Frame of auto rifles, the Spread Shot frame of hand cannons, " +
-			"the Aggressive Burst frame of submachine guns, the Balanced Heat Weapon and Dynamic Heat Weapon frames, " +
-			"or the Micro-Missile Frame of pulse rifles and sidearms. " +
+			"the Aggressive Burst frame of submachine guns, or the Micro-Missile Frame of pulse rifles and sidearms. " +
 			"For a weapon without these numbers, the block is one line that reads 'unknown' with the reason.",
 		Annotations: readOnly,
 	}, h.handleGetItem)

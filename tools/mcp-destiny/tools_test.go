@@ -188,12 +188,17 @@ func TestServerListsTools(t *testing.T) {
 				"A weapon also shows its time to kill a Guardian and its damage per second.",
 			)
 			assert.Contains(t, tool.Description, "The numbers come from community measurements, "+
-				"as D2Foundry's Oracle Engine and the Clarity database collect them, "+
+				"as D2Foundry's Oracle Engine, Hugo's WeaponStat Chart, and the Clarity database collect them, "+
 				"and from the damage values that Bungie's patch notes state. The Bungie API publishes none of them.")
 			assert.Contains(t, tool.Description, "They match Update "+damage.Patch()+" of the game")
+			assert.Contains(t, tool.Description, "Each state then has one line for each Weapons stat from 101 to 200 "+
+				"at which one of its kills takes other hits")
+			assert.Contains(t, tool.Description, "so a breakpoint can be off by 20 Weapons or more.")
+			assert.Contains(t, tool.Description, "Its time to kill assumes that the copy fires the whole kill "+
+				"without a vent, and its damage per second is unknown.")
+			assert.Contains(t, tool.Description, "the Balanced Heat Weapon and Dynamic Heat Weapon frames included.")
 			assert.Contains(t, tool.Description, "It does not have the damage of the Support Frame of auto rifles, "+
 				"the Spread Shot frame of hand cannons, the Aggressive Burst frame of submachine guns, "+
-				"the Balanced Heat Weapon and Dynamic Heat Weapon frames, "+
 				"or the Micro-Missile Frame of pulse rifles and sidearms.")
 			assert.Contains(
 				t,

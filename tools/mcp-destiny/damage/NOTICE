@@ -13,9 +13,11 @@ its firing times. The damage and the firing times with the source
 "oracle" come from build_resources/weapon_formulas.json. That file
 stores the precision damage of a frame as a scale. The precision damage
 is the body damage times the sum of crit_mult / 51 and 1.5, and
-damage.json holds the product, rounded to a thousandth. The other
-damage and firing times of the frames are the values that Bungie's
-patch notes state, and their source names the update of those notes.
+damage.json holds the product, rounded to a thousandth. The damage and
+the firing times with the source "hugo" come from Hugo's WeaponStat
+Chart, as the source entry in damage.json names it. The other damage
+and firing times of the frames are the values that Bungie's patch notes
+state, and their source names the update of those notes.
 
 The authors of Oracle Engine license it under the MIT license or the
 Unlicense. This module takes it under the MIT license, whose text follows.

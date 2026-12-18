@@ -21,6 +21,10 @@ const (
 	StatMagazine        uint32 = 3871231066
 )
 
+// AmmoPrimary is the ammo name of a weapon that uses Primary ammo. The
+// damage data holds only such weapons.
+const AmmoPrimary = "Primary"
+
 // Reasons of a weapon copy without numbers.
 const (
 	reasonType     = "The community data has no damage for this weapon type."
@@ -30,6 +34,11 @@ const (
 	reasonRate     = "This copy has no Rounds Per Minute stat."
 	reasonMagazine = "This copy has no Magazine stat."
 	reasonReload   = "The server has no reload time for this copy."
+	reasonAmmo     = "The community data has damage only for weapons that use Primary ammo."
+	reasonHeat     = "A heat weapon vents heat instead of reloading a magazine, " +
+		"and the community data has no model of its heat."
+	reasonHeatRamp = "The perk scales the damage of a hit by the share of the magazine that hit before it, " +
+		"and a heat weapon has no magazine."
 )
 
 const (
@@ -76,7 +85,8 @@ type Plug struct {
 }
 
 // Weapon describes one weapon copy. Type is the English name of the item
-// type, such as "Auto Rifle". Plugs holds the active plug of each socket
+// type, such as "Auto Rifle". Ammo is the name of its ammo type, such as
+// [AmmoPrimary]. Plugs holds the active plug of each socket
 // of the copy, and one of them is the frame. Stats maps the hash of each
 // stat of the copy to its value.
 //
@@ -89,6 +99,7 @@ type Weapon struct {
 	Stats  map[uint32]int
 	Reload func(bonus int) curves.Measure
 	Type   string
+	Ammo   string
 	Plugs  []Plug
 }
 
@@ -129,14 +140,33 @@ func (r Rate) Known() bool {
 // OptimalKill is the fastest kill, in which every hit is a precision hit
 // unless a body shot kills as fast. BodyKill is the kill with body shots
 // alone. PrecisionRate and BodyRate are the damage per second over one
-// magazine and its reload, with precision hits and with body shots.
+// magazine and its reload, with precision hits and with body shots. These
+// numbers hold at a Weapons stat of 100 or less.
+//
+// Breakpoints holds each Weapons stat from 101 to 200, inclusive, at
+// which a kill of the state takes other hits than at the stat one point
+// lower, in rising order. A state whose kills keep their hits up to 200
+// has no breakpoints.
 type Figures struct {
 	Perk          string
 	State         string
+	Breakpoints   []Breakpoint
 	PrecisionRate Rate
 	BodyRate      Rate
 	OptimalKill   Kill
 	BodyKill      Kill
+}
+
+// Breakpoint holds the kills of a state from a Weapons stat on. The stat
+// raises the damage of each hit against a Guardian. A kill can then take
+// fewer hits at a higher stat, or more body shots and fewer precision
+// hits. OptimalKill and BodyKill hold from the stat Weapons up to the
+// next breakpoint of the state. At least one of them takes other hits
+// than at a stat less than Weapons.
+type Breakpoint struct {
+	OptimalKill Kill
+	BodyKill    Kill
+	Weapons     int
 }
 
 // Report holds the numbers of a weapon copy against a Guardian. Reason is
@@ -144,17 +174,22 @@ type Figures struct {
 // sentence that says why. Patch is the game update that the numbers
 // match, and Health is the health of the Guardian.
 //
+// WeaponsBonus is the share by which a Weapons stat of 200 raises the
+// damage against a Guardian, such as 0.05. The bonus grows by the same
+// share with each point of the stat from 100 to 200.
+//
 // Base holds the numbers without a timed perk. Perks holds the numbers of
 // each state of each active perk that the data models, in the order of
 // the plugs. Unmodeled names each active plug whose effect the numbers
 // leave out.
 type Report struct {
-	Reason    string
-	Patch     string
-	Perks     []Figures
-	Unmodeled []string
-	Base      Figures
-	Health    float64
+	Reason       string
+	Patch        string
+	Perks        []Figures
+	Unmodeled    []string
+	Base         Figures
+	Health       float64
+	WeaponsBonus float64
 }
 
 // Patch returns the game update that the numbers match, such as "9.7.0".
@@ -176,7 +211,7 @@ func Of(w Weapon) Report {
 		return Report{Reason: fmt.Sprintf("The server cannot read its damage data: %v.", err)}
 	}
 
-	report := Report{Patch: t.patch, Health: t.health}
+	report := Report{Patch: t.patch, Health: t.health, WeaponsBonus: t.weapons.Bonus}
 
 	f, reason := t.frameOf(w)
 	if reason != "" {
@@ -185,11 +220,25 @@ func Of(w Weapon) Report {
 		return report
 	}
 
-	magazine, ok := w.Stats[StatMagazine]
-	if !ok || magazine <= 0 {
-		report.Reason = reasonMagazine
+	if w.Ammo != AmmoPrimary {
+		report.Reason = reasonAmmo
 
 		return report
+	}
+
+	// A heat weapon has no Magazine stat, and a magazine of zero rounds
+	// marks it for the calculation.
+	var magazine int
+
+	if !f.Heat {
+		var ok bool
+
+		magazine, ok = w.Stats[StatMagazine]
+		if !ok || magazine <= 0 {
+			report.Reason = reasonMagazine
+
+			return report
+		}
 	}
 
 	reload := w.Reload
@@ -197,7 +246,7 @@ func Of(w Weapon) Report {
 		reload = func(int) curves.Measure { return curves.Measure{Reason: reasonReload} }
 	}
 
-	g := gun{frame: f, health: t.health, magazine: magazine, reload: reload}
+	g := gun{frame: f, health: t.health, magazine: magazine, reload: reload, weapons: t.weapons}
 	base := effect{}
 
 	type timed struct {
@@ -250,6 +299,7 @@ type file struct {
 	Perks   []perk            `json:"perks"`
 	Neutral []neutral         `json:"neutral"`
 	Health  health            `json:"health"`
+	Weapons weaponsStat       `json:"weapons"`
 }
 
 // source is one origin of a value. Patch is the game update that the
@@ -281,6 +331,26 @@ type health struct {
 	Value float64 `json:"value"`
 }
 
+// weaponsStat is the damage bonus of the Weapons stat against a Guardian.
+// A stat of Floor or less does not raise the damage, and a stat of Cap
+// or more gives Bonus, such as 0.05 for 5%. Between the two, each point adds the
+// same share of Bonus. Maximum names the source of the three values, and
+// Curve names the source of the even growth between them.
+type weaponsStat struct {
+	Maximum origin  `json:"maximum"`
+	Curve   origin  `json:"curve"`
+	Floor   int     `json:"floor"`
+	Cap     int     `json:"cap"`
+	Bonus   float64 `json:"bonus"`
+}
+
+// scale returns the damage scale of a hit at a Weapons stat.
+func (w weaponsStat) scale(stat int) float64 {
+	stat = min(max(stat, w.Floor), w.Cap)
+
+	return 1 + w.Bonus*float64(stat-w.Floor)/float64(w.Cap-w.Floor)
+}
+
 // weaponType holds the frames of one weapon type.
 type weaponType struct {
 	Name   string  `json:"name"`
@@ -296,6 +366,9 @@ type weaponType struct {
 // last round of a burst to the first round of the next burst, and
 // InnerBurstDelay is the time between two rounds of one burst. Both count
 // thirtieths of a second.
+//
+// Heat marks the frame of a heat weapon. A heat weapon vents heat instead
+// of reloading a magazine, and a copy of it has no Magazine stat.
 type frame struct {
 	PrecisionOmitted string   `json:"precisionOmitted"`
 	Damage           origin   `json:"damage"`
@@ -306,6 +379,7 @@ type frame struct {
 	BurstDelay       float64  `json:"burstDelay"`
 	InnerBurstDelay  float64  `json:"innerBurstDelay"`
 	BurstSize        int      `json:"burstSize"`
+	Heat             bool     `json:"heat"`
 }
 
 // roundsPerMinute returns the rate of fire that the firing times give.
@@ -459,6 +533,7 @@ type table struct {
 	perks    map[string]*perk
 	patch    string
 	neutrals []neutral
+	weapons  weaponsStat
 	health   float64
 }
 
@@ -479,6 +554,7 @@ func parse(data []byte) (*table, error) {
 		perks:    map[string]*perk{},
 		patch:    f.Patch,
 		neutrals: f.Neutral,
+		weapons:  f.Weapons,
 		health:   f.Health.Value,
 	}
 
@@ -538,6 +614,18 @@ func (f *file) checkHead() error {
 	err := f.check(f.Health.origin)
 	if err != nil {
 		return fmt.Errorf("the health of a Guardian: %w", err)
+	}
+
+	w := f.Weapons
+	if w.Floor < 0 || w.Cap <= w.Floor || w.Bonus <= 0 {
+		return errors.New("the Weapons stat must raise the damage by a positive bonus from a floor to a higher cap")
+	}
+
+	for part, o := range map[string]origin{"maximum": w.Maximum, "curve": w.Curve} {
+		err := f.check(o)
+		if err != nil {
+			return fmt.Errorf("the %s of the Weapons stat: %w", part, err)
+		}
 	}
 
 	return nil
@@ -823,10 +911,12 @@ func (t *table) neutral(plug Plug) bool {
 
 // gun is a weapon copy in the form that the calculation reads. Reload
 // returns the time of a full reload with the Reload Speed stat raised by
-// a bonus.
+// a bonus. Weapons gives the damage bonus of the Weapons stat. Magazine
+// is zero for a heat weapon.
 type gun struct {
 	frame    *frame
 	reload   func(bonus int) curves.Measure
+	weapons  weaponsStat
 	health   float64
 	magazine int
 }
@@ -845,22 +935,52 @@ func (g gun) reloadTime(e effect) curves.Measure {
 
 // figures returns the numbers of the gun under an effect.
 func (g gun) figures(e effect) Figures {
-	figures := Figures{
-		BodyKill: g.bodyKill(e),
-		BodyRate: g.rate(g.frame.Body, e),
-	}
+	figures := Figures{BodyRate: g.rate(g.frame.Body, e)}
+	figures.OptimalKill, figures.BodyKill = g.kills(e)
+	figures.Breakpoints = g.breakpoints(e, figures.OptimalKill, figures.BodyKill)
 
 	if g.frame.PrecisionOmitted != "" {
-		figures.OptimalKill = Kill{Reason: g.frame.PrecisionOmitted}
 		figures.PrecisionRate = Rate{Reason: g.frame.PrecisionOmitted}
-
-		return figures
+	} else {
+		figures.PrecisionRate = g.rate(g.frame.Precision, e)
 	}
 
-	figures.OptimalKill = g.optimalKill(e)
-	figures.PrecisionRate = g.rate(g.frame.Precision, e)
-
 	return figures
+}
+
+// kills returns the optimal kill and the body kill of the gun under an
+// effect.
+func (g gun) kills(e effect) (Kill, Kill) {
+	if g.frame.PrecisionOmitted != "" {
+		return Kill{Reason: g.frame.PrecisionOmitted}, g.bodyKill(e)
+	}
+
+	return g.optimalKill(e), g.bodyKill(e)
+}
+
+// breakpoints returns each Weapons stat more than the floor of the bonus at
+// which a kill of the gun under an effect takes other hits than at the
+// stat one point lower. Optimal and body are the kills at the floor.
+func (g gun) breakpoints(e effect, optimal, body Kill) []Breakpoint {
+	var points []Breakpoint
+
+	for stat := g.weapons.Floor + 1; stat <= g.weapons.Cap; stat++ {
+		o, b := g.kills(e.with(&effect{Damage: g.weapons.scale(stat)}, ""))
+		if sameHits(o, optimal) && sameHits(b, body) {
+			continue
+		}
+
+		points = append(points, Breakpoint{Weapons: stat, OptimalKill: o, BodyKill: b})
+		optimal, body = o, b
+	}
+
+	return points
+}
+
+// sameHits reports whether two kills take the same precision hits and
+// the same body shots, or are unknown for the same reason.
+func sameHits(a, b Kill) bool {
+	return a.Reason == b.Reason && a.Precision == b.Precision && a.Body == b.Body
 }
 
 // delay returns the time in seconds between a round and the round before
@@ -878,17 +998,26 @@ func (g gun) delay(fired int, e effect) float64 {
 
 // kill fires rounds of one damage until their sum reaches the health of
 // a Guardian. It returns the time from the first hit to the last one and
-// the damage scale of each hit. A reload follows an empty magazine. The
-// reason is not empty when the kill takes more than [maxHits] hits, or
-// when it takes a reload whose time is unknown.
+// the damage scale of each hit. A reload follows an empty magazine. A
+// heat weapon fires the whole kill without a vent. The reason is not
+// empty when the kill takes more than [maxHits] hits or a reload whose
+// time is unknown. It is also not empty when the effect reads the
+// magazine of a heat weapon.
 func (g gun) kill(damage float64, e effect) (float64, []float64, string) {
+	if g.magazine == 0 && e.Ramp != nil {
+		return 0, nil, reasonHeatRamp
+	}
+
 	var (
 		dealt, elapsed float64
 		scales         []float64
 	)
 
 	for hit := range maxHits {
-		fired := hit % g.magazine
+		fired := hit
+		if g.magazine > 0 {
+			fired = hit % g.magazine
+		}
 
 		if hit > 0 {
 			elapsed += g.delay(fired, e)
@@ -958,8 +1087,12 @@ func (g gun) optimalKill(e effect) Kill {
 // rate returns the damage per second of rounds of one damage over one
 // magazine and its reload. Every round of the magazine hits, and the
 // time of the magazine counts the delay after each round, as Oracle
-// Engine counts it.
+// Engine counts it. A heat weapon has no damage per second.
 func (g gun) rate(damage float64, e effect) Rate {
+	if g.magazine == 0 {
+		return Rate{Reason: reasonHeat}
+	}
+
 	reload := g.reloadTime(e)
 	if !reload.Known() {
 		return Rate{Reason: reload.Reason}

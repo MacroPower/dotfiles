@@ -3,22 +3,21 @@
 //
 // The Bungie API publishes neither number. It gives a weapon an Impact
 // stat and a rate of fire, but not the damage of a shot. Players measured
-// the damage of the frames in the game, and D2Foundry's Oracle Engine
-// collects the measurements. The patch notes of Bungie from Update 8.2.6
-// to Update 9.7.0.6 state the damage of some frames. This package holds
-// the damage of the frames, the effect of some perks, and a port of the
-// math of Oracle Engine.
+// the damage of the frames in the game, and D2Foundry's Oracle Engine and
+// Hugo's WeaponStat Chart collect the measurements. The patch notes of
+// Bungie from Update 8.2.6 to Update 9.7.0.6 state the damage of some
+// frames. This package holds the damage of the frames, the effect of
+// some perks, and a port of the math of Oracle Engine.
 //
 // # Numbers
 //
 // Every number holds against a Guardian. A Guardian has 230 health, and
 // the numbers give the Guardian no overshield and no damage resistance.
 // Every round hits, and the target stands closer than the distance at
-// which the damage falls off. The numbers leave out the Weapons stat of
-// a character. The stat shortens the reload in the game, and a stat of
-// more than 100 raises the damage against players. A combatant takes
-// other damage, which depends on its rank and on the activity, and the
-// package does not model it.
+// which the damage falls off. The numbers hold at a Weapons stat of 100
+// or less, and they leave out the shorter reload that the stat gives. A
+// combatant takes other damage, which depends on its rank and on the
+// activity, and the package does not model it.
 //
 // A kill is the time from the first hit to the hit that brings the sum
 // of the damage to the health of the Guardian. The body kill counts body
@@ -33,6 +32,40 @@
 // another deals this damage per second. The time of the magazine counts
 // the delay after each round, as Oracle Engine counts it. The package
 // gives one damage per second for precision hits and one for body shots.
+//
+// A heat weapon vents heat instead of reloading a magazine, and a copy
+// of it has no Magazine stat. Its kills assume that the copy fires every
+// hit without a vent. The package has no model of the heat, so a heat
+// weapon has no damage per second. A perk that reads the share of the
+// magazine that hit, such as Target Lock, has unknown kills on a heat
+// weapon.
+//
+// # Weapons Stat
+//
+// A Weapons stat of more than 100 raises the damage of each hit against a
+// Guardian. Bungie's Update 9.0.0.4 sets the largest bonus to 5% at a
+// stat of 200. Community measurements give the bonus as an even share of
+// that maximum for each point, so a stat of 160 raises the damage by 3%.
+// The bonus multiplies with the damage scale of a perk.
+//
+// For each state, the package raises the stat from 101 to 200, inclusive,
+// one point at a time. A breakpoint is a stat at which the optimal kill
+// or the body kill takes other hits than at the stat one point lower. A
+// kill can take fewer hits, or the same hits with more body shots and
+// fewer precision hits. The breakpoints of a state hold its kills from
+// each stat on.
+//
+// A breakpoint is only as exact as the damage of the frame. One point of
+// the stat adds 0.05% to the damage, so an error of 1% in the damage
+// moves a breakpoint by 20 points. Hugo's WeaponStat Chart at Update
+// 9.7.0.3 differs from the data for some frames, as the Data section
+// records. The package reproduces the breakpoints of the chart from the
+// damage of the chart, so the gap comes from the damage alone. With the
+// damage of the data, the breakpoints differ from the chart by up to 59
+// points, as for Rapid-Fire Frame pulse rifles. The heat weapon frames
+// take the damage of the chart and match its breakpoints. Players
+// report a 3-shot kill of the Dynamic Heat Weapon frame of hand cannons
+// with Overclocked Heatsink at a stat of 177, and the package gives 177.
 //
 // # Perks
 //
@@ -83,27 +116,59 @@
 // rate of fire the game changed after the measurement.
 //
 // A copy has no numbers when the data lacks its weapon type or its
-// frame, or when the copy lacks the plugs or one of the two stats. The
-// report then holds a sentence for the user that says why. A number that
+// frame, or when the copy uses Special or Heavy ammo. It also has no
+// numbers when it lacks the plugs or one of the two stats, and a copy of
+// a heat weapon frame does not need the Magazine stat. The report then
+// holds a sentence for the user that says why. A number that
 // reads the reload time is unknown when the reload time is unknown, and
 // it carries the reason of the reload time.
 //
 // # Data
 //
 // The file damage.json holds the data, and the NOTICE file holds the
-// license of the parts that derive from Oracle Engine. The file covers
-// the legendary frames of auto rifles, hand cannons, pulse rifles, scout
-// rifles, sidearms, and submachine guns that use Primary ammo, with these
-// exceptions:
+// license of the parts that derive from Oracle Engine. The data names the
+// source of the largest bonus of the Weapons stat and the source of its
+// even growth with each point.
 //
-//   - Oracle Engine does not hold the Spread Shot frame of hand cannons,
-//     the Aggressive Burst frame of submachine guns, or the Balanced Heat
-//     Weapon and Dynamic Heat Weapon frames. The file omits these frames.
+// The file covers the legendary frames of auto rifles, hand cannons,
+// pulse rifles, scout rifles, sidearms, and submachine guns that use
+// Primary ammo, with these exceptions:
+//
+//   - No source of the file holds the Spread Shot frame of hand cannons
+//     or the Aggressive Burst frame of submachine guns. The file omits
+//     these frames.
 //   - The Support Frame of auto rifles raises the damage of the weapon
 //     after it heals allies. The file has no effect for the frame, and a
 //     report never names the frame among the plugs that the numbers leave
 //     out. The file therefore omits the frame rather than give numbers
 //     that leave out its bonus without saying so.
+//
+// Oracle Engine does not hold the Balanced Heat Weapon and Dynamic Heat
+// Weapon frames. The file takes their damage and firing times from
+// Hugo's WeaponStat Chart at Update 9.7.0.3. The chart warns that some
+// of its values can be inaccurate while its author updates it. Its
+// breakpoints for these frames match the D2 TTK Cheatsheet and the
+// reports of players. The file also gives Overclocked Heatsink, a perk
+// of heat weapons, the damage bonus of 2% that the Clarity database and
+// the chart give it.
+//
+// For the other frames, the chart gives other damage than the file in
+// some cases. Its precision damage differs from the file in these
+// frames:
+//
+//   - 3.4% less for Adaptive Frame submachine guns.
+//   - 1% less for Lightweight Frame submachine guns.
+//   - 1% more for Precision Frame submachine guns.
+//   - 0.9% more for Rapid-Fire Frame sidearms.
+//   - 1.7% more for Adaptive Burst sidearms.
+//   - 1.1% more for Aggressive Burst pulse rifles.
+//   - 3% more for Rapid-Fire Frame pulse rifles.
+//
+// The patch notes of Update 9.5.0 state the precision damage of 27.9
+// that the file gives Rapid-Fire Frame pulse rifles, and the chart gives
+// 28.729. Neither
+// source says why the values differ, so the file keeps the values of
+// Oracle Engine and of the patch notes.
 //
 // The file holds no frame of an exotic weapon or of a weapon that uses
 // Special ammo. Pulse rifles and sidearms with the Micro-Missile Frame

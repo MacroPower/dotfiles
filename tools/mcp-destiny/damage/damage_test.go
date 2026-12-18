@@ -22,16 +22,27 @@ const (
 	noReload    = "This copy has no Reload Speed stat."
 	noReloadFn  = "The server has no reload time for this copy."
 	noBonus     = "A copy of the tests has no reload time at this bonus."
+	noAmmo      = "The community data has damage only for weapons that use Primary ammo."
+	noHeat      = "A heat weapon vents heat instead of reloading a magazine, " +
+		"and the community data has no model of its heat."
+	noHeatRamp = "The perk scales the damage of a hit by the share of the magazine that hit before it, " +
+		"and a heat weapon has no magazine."
 
 	noPrecision = "Update 9.7.0 lowered the base damage of High-Impact auto rifles and does not state their " +
 		"precision damage, and no measurement is newer."
 )
 
-// reloads maps a bonus to the Reload Speed stat of each copy of the
-// tests to the reload time of the copy in seconds. A reload takes two
-// seconds at the stat of the copy and 1.2 seconds at a stat 100 points
-// higher.
-var reloads = map[int]float64{0: 2.0, 100: 1.2}
+var (
+	// reloads maps a bonus to the Reload Speed stat of each copy of the
+	// tests to the reload time of the copy in seconds. A reload takes two
+	// seconds at the stat of the copy and 1.2 seconds at a stat 100 points
+	// higher.
+	reloads = map[int]float64{0: 2.0, 100: 1.2}
+
+	// overclocked is the plug of Overclocked Heatsink, which raises the
+	// damage of a heat weapon by 2%.
+	overclocked = damage.Plug{Name: "Overclocked Heatsink", Type: "Enhanced Battery"}
+)
 
 // reloadAt returns the reload time of a copy of the tests with its Reload
 // Speed stat raised by bonus. The time is unknown at a bonus that
@@ -63,16 +74,28 @@ func kill(seconds float64, precision, body int) damage.Kill {
 	return damage.Kill{Seconds: seconds, Precision: precision, Body: body}
 }
 
-// weapon returns a copy with a frame, the Rounds Per Minute stat, the
-// Magazine stat, and the reload times of [reloadAt]. Plugs holds the
-// plugs that follow the frame.
+// weapon returns a copy that uses Primary ammo, with a frame, the Rounds
+// Per Minute stat, the Magazine stat, and the reload times of
+// [reloadAt]. Plugs holds the plugs that follow the frame.
 func weapon(typeName, frame string, rate, magazine int, plugs ...damage.Plug) damage.Weapon {
 	return damage.Weapon{
 		Type:   typeName,
+		Ammo:   damage.AmmoPrimary,
 		Plugs:  append([]damage.Plug{{Name: frame, Type: "Intrinsic"}}, plugs...),
 		Stats:  map[uint32]int{damage.StatRoundsPerMinute: rate, damage.StatMagazine: magazine},
 		Reload: reloadAt,
 	}
+}
+
+// heatWeapon returns a copy of a heat weapon that uses Primary ammo. It
+// has a frame, the Rounds Per Minute stat, and the reload times of
+// [reloadAt], and it lacks the Magazine stat, as a heat weapon does in
+// the game. Plugs holds the plugs that follow the frame.
+func heatWeapon(typeName, frame string, rate int, plugs ...damage.Plug) damage.Weapon {
+	w := weapon(typeName, frame, rate, 0, plugs...)
+	delete(w.Stats, damage.StatMagazine)
+
+	return w
 }
 
 // assertFigures compares the numbers of one state with the expected
@@ -875,6 +898,111 @@ func TestOfPerks(t *testing.T) {
 	}
 }
 
+// TestOfHeatFrames pins the base numbers of each heat weapon frame. A
+// heat weapon vents heat instead of reloading a magazine, so a copy has
+// no Magazine stat and no damage per second. A kill fires every hit
+// without a vent.
+//
+// The chart of Hugo gives the damage and the firing times of the
+// frames. A hand cannon with the Dynamic Heat Weapon frame deals 72.409
+// with a precision hit and 46.451 with a body shot. Four precision hits
+// deal 289.6, and two of them can be body shots, which leaves 237.7.
+// The three delays of 10 thirtieths of a second take one second.
+func TestOfHeatFrames(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		weapon  string
+		frame   string
+		optimal damage.Kill
+		body    damage.Kill
+		rate    int
+	}{
+		"auto rifle, Balanced Heat Weapon": {
+			weapon: "Auto Rifle", frame: "Balanced Heat Weapon", rate: 450,
+			optimal: kill(0.8000, 7, 0), body: kill(1.4667, 0, 12),
+		},
+		"hand cannon, Dynamic Heat Weapon": {
+			weapon: "Hand Cannon", frame: "Dynamic Heat Weapon", rate: 180,
+			optimal: kill(1.0000, 2, 2), body: kill(1.3333, 0, 5),
+		},
+		"pulse rifle, Balanced Heat Weapon": {
+			weapon: "Pulse Rifle", frame: "Balanced Heat Weapon", rate: 540,
+			optimal: kill(0.8000, 7, 2), body: kill(1.4667, 0, 15),
+		},
+		"pulse rifle, Dynamic Heat Weapon": {
+			weapon: "Pulse Rifle", frame: "Dynamic Heat Weapon", rate: 540,
+			optimal: kill(0.7333, 8, 0), body: kill(1.4667, 0, 15),
+		},
+		"scout rifle, Balanced Heat Weapon": {
+			weapon: "Scout Rifle", frame: "Balanced Heat Weapon", rate: 260,
+			optimal: kill(0.9333, 4, 1), body: kill(1.8667, 0, 9),
+		},
+		"sidearm, Dynamic Heat Weapon": {
+			weapon: "Sidearm", frame: "Dynamic Heat Weapon", rate: 360,
+			optimal: kill(0.6667, 4, 1), body: kill(1.1667, 0, 8),
+		},
+		"submachine gun, Balanced Heat Weapon": {
+			weapon: "Submachine Gun", frame: "Balanced Heat Weapon", rate: 900,
+			optimal: kill(0.7333, 11, 1), body: kill(1.4000, 0, 22),
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := damage.Of(heatWeapon(tt.weapon, tt.frame, tt.rate))
+
+			require.Empty(t, got.Reason)
+			assert.Empty(t, got.Perks)
+			assert.Empty(t, got.Unmodeled)
+			assertKill(t, tt.optimal, got.Base.OptimalKill)
+			assertKill(t, tt.body, got.Base.BodyKill)
+			assert.Equal(t, damage.Rate{Reason: noHeat}, got.Base.PrecisionRate)
+			assert.Equal(t, damage.Rate{Reason: noHeat}, got.Base.BodyRate)
+		})
+	}
+}
+
+// TestOfHeatPerks pins the perks of a heat weapon. Overclocked Heatsink
+// always raises the damage by 2%, so it changes the base numbers and has
+// no state. Target Lock scales a hit by the share of the magazine that
+// hit before it, and a heat weapon has no magazine, so the kills of its
+// state are unknown.
+func TestOfHeatPerks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Overclocked Heatsink", func(t *testing.T) {
+		t.Parallel()
+
+		plain := damage.Of(heatWeapon("Submachine Gun", "Balanced Heat Weapon", 900))
+		got := damage.Of(heatWeapon("Submachine Gun", "Balanced Heat Weapon", 900, overclocked))
+
+		require.Empty(t, got.Reason)
+		assert.Empty(t, got.Perks)
+		assert.Empty(t, got.Unmodeled)
+		assertKill(t, plain.Base.OptimalKill, got.Base.OptimalKill)
+		assert.NotEqual(t, plain.Base.Breakpoints, got.Base.Breakpoints)
+	})
+
+	t.Run("Target Lock", func(t *testing.T) {
+		t.Parallel()
+
+		got := damage.Of(heatWeapon(
+			"Submachine Gun", "Balanced Heat Weapon", 900, damage.Plug{Name: "Target Lock", Type: "Trait"},
+		))
+
+		require.Empty(t, got.Reason)
+		assert.Empty(t, got.Unmodeled)
+		require.Len(t, got.Perks, 1)
+		assert.Equal(t, damage.Kill{Reason: noHeatRamp}, got.Perks[0].OptimalKill)
+		assert.Equal(t, damage.Kill{Reason: noHeatRamp}, got.Perks[0].BodyKill)
+		assert.Equal(t, damage.Rate{Reason: noHeat}, got.Perks[0].PrecisionRate)
+		assert.Empty(t, got.Perks[0].Breakpoints)
+	})
+}
+
 // TestOfReasons pins the reason of a copy without numbers. Such a copy
 // has no base numbers, no perk numbers, and no named plugs.
 func TestOfReasons(t *testing.T) {
@@ -893,6 +1021,7 @@ func TestOfReasons(t *testing.T) {
 		"copy without plugs": {
 			weapon: damage.Weapon{
 				Type:  "Hand Cannon",
+				Ammo:  damage.AmmoPrimary,
 				Stats: map[uint32]int{damage.StatRoundsPerMinute: 140, damage.StatMagazine: 12},
 			},
 			want: noPlugs,
@@ -900,6 +1029,7 @@ func TestOfReasons(t *testing.T) {
 		"copy without a frame among its plugs": {
 			weapon: damage.Weapon{
 				Type:  "Hand Cannon",
+				Ammo:  damage.AmmoPrimary,
 				Plugs: []damage.Plug{trait},
 				Stats: map[uint32]int{damage.StatRoundsPerMinute: 140, damage.StatMagazine: 12},
 			},
@@ -917,13 +1047,23 @@ func TestOfReasons(t *testing.T) {
 			weapon: weapon("Auto Rifle", "Support Frame", 450, 40),
 			want:   noFrame,
 		},
-		"heat weapon frame of submachine guns": {
-			weapon: weapon("Submachine Gun", "Balanced Heat Weapon", 900, 30),
-			want:   noFrame,
+		"hand cannon with a heat weapon frame that uses Special ammo": {
+			weapon: func() damage.Weapon {
+				w := heatWeapon("Hand Cannon", "Dynamic Heat Weapon", 180)
+				w.Ammo = "Special"
+
+				return w
+			}(),
+			want: noAmmo,
 		},
-		"heat weapon frame of hand cannons": {
-			weapon: weapon("Hand Cannon", "Dynamic Heat Weapon", 180, 12),
-			want:   noFrame,
+		"copy without an ammo type": {
+			weapon: func() damage.Weapon {
+				w := weapon("Hand Cannon", "Adaptive Frame", 140, 12)
+				w.Ammo = ""
+
+				return w
+			}(),
+			want: noAmmo,
 		},
 		"Micro-Missile Frame of pulse rifles": {
 			weapon: weapon("Pulse Rifle", "Micro-Missile Frame", 120, 12),
@@ -945,6 +1085,7 @@ func TestOfReasons(t *testing.T) {
 		"copy without the Rounds Per Minute stat": {
 			weapon: damage.Weapon{
 				Type:  "Hand Cannon",
+				Ammo:  damage.AmmoPrimary,
 				Plugs: []damage.Plug{{Name: "Adaptive Frame", Type: "Intrinsic"}},
 				Stats: map[uint32]int{damage.StatMagazine: 12},
 			},
@@ -968,6 +1109,7 @@ func TestOfReasons(t *testing.T) {
 		"copy without the Magazine stat": {
 			weapon: damage.Weapon{
 				Type:  "Hand Cannon",
+				Ammo:  damage.AmmoPrimary,
 				Plugs: []damage.Plug{{Name: "Adaptive Frame", Type: "Intrinsic"}, trait},
 				Stats: map[uint32]int{damage.StatRoundsPerMinute: 140},
 			},
@@ -983,7 +1125,8 @@ func TestOfReasons(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, damage.Report{Reason: tt.want, Patch: "9.7.0", Health: 230}, damage.Of(tt.weapon))
+			want := damage.Report{Reason: tt.want, Patch: "9.7.0", Health: 230, WeaponsBonus: 0.05}
+			assert.Equal(t, want, damage.Of(tt.weapon))
 		})
 	}
 }
@@ -1218,6 +1361,123 @@ func TestOfPlugs(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.perks, perks)
+		})
+	}
+}
+
+// TestOfBreakpoints pins the Weapons stats at which a kill takes other
+// hits. A stat of 200 raises the damage against a Guardian by 5%, and
+// each point from 100 to 200 adds a hundredth of that bonus.
+//
+// A hand cannon with the Precision Frame deals 45.297 with a body shot.
+// Five body shots deal 226.485, which reaches 230 health at a scale of
+// 1.0155. A stat of 131 gives a scale of 1.0155, and the sum falls short
+// by a few thousandths, so the breakpoint is 132.
+//
+// Community measurements confirm the breakpoints of two heat weapons.
+// A hand cannon with the Dynamic Heat Weapon frame and Overclocked
+// Heatsink deals 73.857 with a precision hit, and three of them reach 230
+// health at a scale of 1.0380, so at a stat of 177. Players report the
+// 3-shot kill at 177 in the game, and the chart of Hugo gives 177. The
+// hand cannon needs the perk for the kill, because three precision hits
+// without it reach only 228.1 at 200. The chart gives the submachine gun
+// with the Balanced Heat Weapon frame and the perk the breakpoints 134
+// and 145 of its optimal kill, and the D2 TTK Cheatsheet gives 145.
+//
+// A hand cannon with the Aggressive Frame kills with 3 precision hits.
+// Two precision hits and a body shot deal 228.9, so a stat of 110 lets
+// a body shot take the place of the last precision hit in the same time.
+//
+// Rampage at 1 stack scales the damage of the Adaptive Frame by 1.1, and
+// the bonus of the stat multiplies with it. Two precision hits and a body
+// shot then reach 230 health at a stat of 148. At 3 stacks, Rampage
+// scales the damage by 1.331, and one precision hit and two body shots
+// reach 230 health at a stat of 147.
+func TestOfBreakpoints(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		weapon damage.Weapon
+		want   [][]damage.Breakpoint
+	}{
+		"body shots of a hand cannon": {
+			weapon: weapon("Hand Cannon", "Precision Frame", 180, 12),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 132, OptimalKill: kill(1.0000, 2, 2), BodyKill: kill(1.3333, 0, 5)},
+			}},
+		},
+		"body shot that takes the place of a precision hit": {
+			weapon: weapon("Hand Cannon", "Aggressive Frame", 120, 12),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 110, OptimalKill: kill(1.0000, 2, 1), BodyKill: kill(2.0000, 0, 5)},
+			}},
+		},
+		"body shots of a hand cannon with the Adaptive Frame": {
+			weapon: weapon("Hand Cannon", "Adaptive Frame", 140, 12),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 168, OptimalKill: kill(0.8667, 3, 0), BodyKill: kill(1.7333, 0, 5)},
+			}},
+		},
+		"frame without a precision damage": {
+			weapon: weapon("Auto Rifle", "High-Impact Frame", 400, 30),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 191, OptimalKill: damage.Kill{Reason: noPrecision}, BodyKill: kill(1.3500, 0, 10)},
+			}},
+		},
+		"copy without a breakpoint": {
+			weapon: weapon("Scout Rifle", "Aggressive Frame", 120, 16),
+			want:   [][]damage.Breakpoint{nil},
+		},
+		"hand cannon with a heat weapon frame and Overclocked Heatsink": {
+			weapon: heatWeapon("Hand Cannon", "Dynamic Heat Weapon", 180, overclocked),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 177, OptimalKill: kill(0.6667, 3, 0), BodyKill: kill(1.3333, 0, 5)},
+			}},
+		},
+		"hand cannon with a heat weapon frame without Overclocked Heatsink": {
+			weapon: heatWeapon("Hand Cannon", "Dynamic Heat Weapon", 180),
+			want:   [][]damage.Breakpoint{nil},
+		},
+		"submachine gun with a heat weapon frame and Overclocked Heatsink": {
+			weapon: heatWeapon("Submachine Gun", "Balanced Heat Weapon", 900, overclocked),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 126, OptimalKill: kill(0.7333, 11, 1), BodyKill: kill(1.3333, 0, 21)},
+				{Weapons: 134, OptimalKill: kill(0.7333, 10, 2), BodyKill: kill(1.3333, 0, 21)},
+				{Weapons: 145, OptimalKill: kill(0.6667, 11, 0), BodyKill: kill(1.3333, 0, 21)},
+			}},
+		},
+		"state of a perk": {
+			weapon: weapon("Hand Cannon", "Adaptive Frame", 140, 12, damage.Plug{Name: "Rampage", Type: "Trait"}),
+			want: [][]damage.Breakpoint{
+				{{Weapons: 168, OptimalKill: kill(0.8667, 3, 0), BodyKill: kill(1.7333, 0, 5)}},
+				{{Weapons: 148, OptimalKill: kill(0.8667, 2, 1), BodyKill: kill(1.7333, 0, 5)}},
+				{{Weapons: 147, OptimalKill: kill(0.8667, 1, 2), BodyKill: kill(1.3000, 0, 4)}},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			report := damage.Of(tt.weapon)
+			require.Empty(t, report.Reason)
+			assert.InDelta(t, 0.05, report.WeaponsBonus, 0)
+
+			states := []damage.Figures{report.Base}
+			states = append(states, report.Perks...)
+			require.Len(t, states, len(tt.want))
+
+			for i, want := range tt.want {
+				got := states[i].Breakpoints
+				require.Len(t, got, len(want), "state %d", i)
+
+				for j := range want {
+					assert.Equal(t, want[j].Weapons, got[j].Weapons, "state %d", i)
+					assertKill(t, want[j].OptimalKill, got[j].OptimalKill)
+					assertKill(t, want[j].BodyKill, got[j].BodyKill)
+				}
+			}
 		})
 	}
 }

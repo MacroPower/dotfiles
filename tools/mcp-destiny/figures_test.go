@@ -33,6 +33,13 @@ import (
 //     without the Reload Speed stat.
 //   - Instance 4007 is an auto rifle with the Adaptive Frame, Frenzy, and
 //     a Reload Speed stat of 30.
+//   - Instance 4008 is a hand cannon with the Dynamic Heat Weapon frame
+//     and the enhanced Overclocked Heatsink. It has no Magazine stat, as a
+//     heat weapon has none in the game.
+//   - Instance 4009 is a hand cannon with the Dynamic Heat Weapon frame
+//     that uses Special ammo.
+//
+// Every weapon uses Primary ammo unless its comment says otherwise.
 func figureFakes(t *testing.T) *fakes {
 	t.Helper()
 
@@ -46,6 +53,7 @@ func figureFakes(t *testing.T) *fakes {
 			ClassType:  bungie.ClassAny,
 			DamageType: 1,
 			Equippable: true,
+			AmmoType:   bungie.AmmoPrimary,
 		}
 	}
 
@@ -62,6 +70,13 @@ func figureFakes(t *testing.T) *fakes {
 	f.defs.Items[600] = weapon("Multimach CCX", "Submachine Gun")
 	f.defs.Items[601] = weapon("Fatebringer", "Hand Cannon")
 	f.defs.Items[602] = weapon("Abyss Defiant", "Auto Rifle")
+	f.defs.Items[603] = weapon("Modified B-7 Pistol", "Hand Cannon")
+	f.defs.Items[604] = weapon("Special Hand Cannon", "Hand Cannon")
+	f.defs.Items[604] = func(def definitions.ItemDef) definitions.ItemDef {
+		def.AmmoType = bungie.AmmoSpecial
+
+		return def
+	}(f.defs.Items[604])
 	f.defs.Items[1458010786] = plug("Lightweight Frame", "Intrinsic")
 	f.defs.Items[1294026524] = plug("Adaptive Frame", "Intrinsic")
 	f.defs.Items[1019291327] = plug("High-Impact Frame", "Enhanced Intrinsic")
@@ -73,6 +88,8 @@ func figureFakes(t *testing.T) *fakes {
 	f.defs.Items[625] = plug("Rampage", "Trait")
 	f.defs.Items[626] = plug("Outlaw", "Trait")
 	f.defs.Items[627] = plug("Frenzy", "Trait")
+	f.defs.Items[628] = plug("Dynamic Heat Weapon", "Intrinsic")
+	f.defs.Items[629] = plug("Overclocked Heatsink", "Enhanced Battery")
 	f.defs.Stats[curves.StatReload] = "Reload Speed"
 	f.defs.Stats[damage.StatRoundsPerMinute] = "Rounds Per Minute"
 	f.defs.Stats[damage.StatMagazine] = "Magazine"
@@ -88,7 +105,9 @@ func figureFakes(t *testing.T) *fakes {
 			{"itemHash": 601, "itemInstanceId": "4004", "lockable": true, "quantity": 1, "location": 2, "bucketHash": 138197802},
 			{"itemHash": 602, "itemInstanceId": "4005", "lockable": true, "quantity": 1, "location": 2, "bucketHash": 138197802},
 			{"itemHash": 602, "itemInstanceId": "4006", "lockable": true, "quantity": 1, "location": 2, "bucketHash": 138197802},
-			{"itemHash": 602, "itemInstanceId": "4007", "lockable": true, "quantity": 1, "location": 2, "bucketHash": 138197802}
+			{"itemHash": 602, "itemInstanceId": "4007", "lockable": true, "quantity": 1, "location": 2, "bucketHash": 138197802},
+			{"itemHash": 603, "itemInstanceId": "4008", "lockable": true, "quantity": 1, "location": 2, "bucketHash": 138197802},
+			{"itemHash": 604, "itemInstanceId": "4009", "lockable": true, "quantity": 1, "location": 2, "bucketHash": 138197802}
 		]}},
 		"itemComponents": {
 			"instances": {"data": {
@@ -98,7 +117,9 @@ func figureFakes(t *testing.T) *fakes {
 				"4004": {"damageType": 1, "primaryStat": {"statHash": 1480404414, "value": 2000}},
 				"4005": {"damageType": 1, "primaryStat": {"statHash": 1480404414, "value": 2000}},
 				"4006": {"damageType": 1, "primaryStat": {"statHash": 1480404414, "value": 2000}},
-				"4007": {"damageType": 1, "primaryStat": {"statHash": 1480404414, "value": 2000}}
+				"4007": {"damageType": 1, "primaryStat": {"statHash": 1480404414, "value": 2000}},
+				"4008": {"damageType": 1, "primaryStat": {"statHash": 1480404414, "value": 2000}},
+				"4009": {"damageType": 1, "primaryStat": {"statHash": 1480404414, "value": 2000}}
 			}},
 			"stats": {"data": {
 				"4001": {"stats": {
@@ -133,6 +154,14 @@ func figureFakes(t *testing.T) *fakes {
 					"4188031367": {"statHash": 4188031367, "value": 30},
 					"4284893193": {"statHash": 4284893193, "value": 600},
 					"3871231066": {"statHash": 3871231066, "value": 30}
+				}},
+				"4008": {"stats": {
+					"4188031367": {"statHash": 4188031367, "value": 70},
+					"4284893193": {"statHash": 4284893193, "value": 180}
+				}},
+				"4009": {"stats": {
+					"4188031367": {"statHash": 4188031367, "value": 70},
+					"4284893193": {"statHash": 4284893193, "value": 180}
 				}}
 			}},
 			"sockets": {"data": {
@@ -156,7 +185,12 @@ func figureFakes(t *testing.T) *fakes {
 				"4007": {"sockets": [
 					{"plugHash": 1294026524, "isEnabled": true, "isVisible": true},
 					{"plugHash": 627, "isEnabled": true, "isVisible": true}
-				]}
+				]},
+				"4008": {"sockets": [
+					{"plugHash": 628, "isEnabled": true, "isVisible": true},
+					{"plugHash": 629, "isEnabled": true, "isVisible": true}
+				]},
+				"4009": {"sockets": [{"plugHash": 628, "isEnabled": true, "isVisible": true}]}
 			}}
 		}
 	}}`
@@ -167,7 +201,17 @@ func figureFakes(t *testing.T) *fakes {
 // Lines that the figure tests share.
 const (
 	figuresHeader = "Time to kill a Guardian with 230 health, and damage per second while the copy fires one " +
-		"magazine and reloads, from community measurements and Bungie's patch notes at Update 9.7.0:"
+		"magazine and reloads, from community measurements and Bungie's patch notes at Update 9.7.0. " +
+		"The numbers hold at a Weapons stat of 100 or less. Each point of the stat more than 100 raises the " +
+		"damage against a Guardian by the same share, up to 5% at 200. A line that starts with a Weapons stat " +
+		"gives each kill that takes other hits from that stat on, and a state without such a line keeps its " +
+		"hits up to 200. A breakpoint comes from the damage data of the server, and an error of 1% in the " +
+		"damage moves it by 20 Weapons. Community charts differ from that data by up to 3.4% for some frames, " +
+		"so a breakpoint can be off by 20 Weapons or more. Confirm a breakpoint in the game or in a community " +
+		"chart before a build relies on it:"
+
+	noHeatModel = "A heat weapon vents heat instead of reloading a magazine, " +
+		"and the community data has no model of its heat."
 
 	noPrecisionDamage = "Update 9.7.0 lowered the base damage of High-Impact auto rifles and does not state their " +
 		"precision damage, and no measurement is newer."
@@ -188,6 +232,12 @@ const (
 // magazine deals 958.14 with precision hits in 5.2 seconds, and its
 // reload takes 2.561 seconds.
 //
+// A Weapons stat of 200 raises the damage of each hit by 5%, so some
+// kills take fewer hits at a stat of more than 100. The hand cannon kills
+// with 5 body shots from 168 on, and with Kill Clip it kills with 4 body
+// shots from 168 on. Six body shots deal 267.0 and five deal 222.5, so
+// five body shots reach 230 health at a scale of 1.0337.
+//
 // The auto rifle with Frenzy deals 813 with the precision hits of its
 // magazine in three seconds. Its reload takes 2.158 seconds at its Reload
 // Speed stat of 30. Frenzy scales the damage by 1.15 and raises the stat
@@ -206,9 +256,14 @@ func TestGetItemFigures(t *testing.T) {
 				"- Base:",
 				"  Time to kill: 0.73 s with 11 precision hits and 1 body shot, 1.40 s with 22 body shots",
 				"  Damage per second: 152 with precision hits, 79 with body shots",
+				"  At 155 Weapons or more: time to kill 0.73 s with 10 precision hits and 2 body shots",
+				"  At 164 Weapons or more: time to kill 0.67 s with 11 precision hits",
+				"  At 167 Weapons or more: time to kill 1.33 s with 21 body shots",
 				"- With Target Lock:",
 				"  Time to kill: 0.67 s with 10 precision hits and 1 body shot, 1.27 s with 20 body shots",
 				"  Damage per second: 176 with precision hits, 92 with body shots",
+				"  At 143 Weapons or more: time to kill 1.20 s with 19 body shots",
+				"  At 180 Weapons or more: time to kill 0.67 s with 9 precision hits and 2 body shots",
 				"- Perks that the numbers leave out: Kinetic Tremors",
 			},
 		},
@@ -219,15 +274,19 @@ func TestGetItemFigures(t *testing.T) {
 				"- Base:",
 				"  Time to kill: 0.87 s with 3 precision hits, 2.17 s with 6 body shots",
 				"  Damage per second: 123 with precision hits, 69 with body shots",
+				"  At 168 Weapons or more: time to kill 1.73 s with 5 body shots",
 				"- With Kill Clip:",
 				"  Time to kill: 0.87 s with 2 precision hits and 1 body shot, 1.73 s with 5 body shots",
 				"  Damage per second: 154 with precision hits, 86 with body shots",
+				"  At 168 Weapons or more: time to kill 1.30 s with 4 body shots",
 				"- With Rampage at 1 stack:",
 				"  Time to kill: 0.87 s with 3 precision hits, 1.73 s with 5 body shots",
 				"  Damage per second: 136 with precision hits, 76 with body shots",
+				"  At 148 Weapons or more: time to kill 0.87 s with 2 precision hits and 1 body shot",
 				"- With Rampage at 3 stacks:",
 				"  Time to kill: 0.87 s with 2 precision hits and 1 body shot, 1.30 s with 4 body shots",
 				"  Damage per second: 164 with precision hits, 92 with body shots",
+				"  At 147 Weapons or more: time to kill 0.87 s with 1 precision hit and 2 body shots",
 				"- Perks that the numbers leave out: Outlaw",
 			},
 		},
@@ -239,6 +298,7 @@ func TestGetItemFigures(t *testing.T) {
 				"  Time to kill: 1.50 s with 11 body shots",
 				"  Damage per second: 102 with body shots",
 				"  Time to kill and damage per second with precision hits: unknown. " + noPrecisionDamage,
+				"  At 191 Weapons or more: time to kill 1.35 s with 10 body shots",
 			},
 		},
 		"copy without a reload time has no damage per second": {
@@ -248,6 +308,7 @@ func TestGetItemFigures(t *testing.T) {
 				"- Base:",
 				"  Time to kill: 0.87 s with 3 precision hits, 2.17 s with 6 body shots",
 				"  Damage per second: unknown. " + noReloadStat,
+				"  At 168 Weapons or more: time to kill 1.73 s with 5 body shots",
 			},
 		},
 		"perk that raises the Reload Speed stat": {
@@ -257,9 +318,11 @@ func TestGetItemFigures(t *testing.T) {
 				"- Base:",
 				"  Time to kill: 0.80 s with 8 precision hits and 1 body shot, 1.40 s with 15 body shots",
 				"  Damage per second: 158 with precision hits, 90 with body shots",
+				"  At 185 Weapons or more: time to kill 0.80 s with 7 precision hits and 2 body shots",
 				"- With Frenzy:",
 				"  Time to kill: 0.70 s with 7 precision hits and 1 body shot, 1.20 s with 13 body shots",
 				"  Damage per second: 220 with precision hits, 126 with body shots",
+				"  At 167 Weapons or more: time to kill 0.70 s with 6 precision hits and 2 body shots",
 			},
 		},
 		"rate of fire that the data does not give the frame": {
@@ -267,6 +330,22 @@ func TestGetItemFigures(t *testing.T) {
 			want: []string{
 				allFiguresUnknown + " This copy fires 360 rounds per minute, " +
 					"and the community data has no damage for its frame at that rate.",
+			},
+		},
+		"heat weapon with Overclocked Heatsink": {
+			id: "4008",
+			want: []string{
+				figuresHeader,
+				"- Base:",
+				"  Time to kill: 1.00 s with 2 precision hits and 2 body shots, 1.33 s with 5 body shots",
+				"  Damage per second: unknown. " + noHeatModel,
+				"  At 177 Weapons or more: time to kill 0.67 s with 3 precision hits",
+			},
+		},
+		"weapon that uses Special ammo": {
+			id: "4009",
+			want: []string{
+				allFiguresUnknown + " The community data has damage only for weapons that use Primary ammo.",
 			},
 		},
 		"each reason names its values": {
@@ -277,6 +356,7 @@ func TestGetItemFigures(t *testing.T) {
 				"  Time to kill: 1.50 s with 11 body shots",
 				"  Time to kill and damage per second with precision hits: unknown. " + noPrecisionDamage,
 				"  Damage per second with body shots: unknown. " + noReloadStat,
+				"  At 191 Weapons or more: time to kill 1.35 s with 10 body shots",
 			},
 		},
 	}
@@ -400,6 +480,46 @@ func TestWriteFigureLines(t *testing.T) {
 				"  Damage per second: 150 with precision hits, 100 with body shots",
 				"  Time to kill with precision hits: unknown. " + first,
 				"  Time to kill with body shots: unknown. " + second,
+			},
+		},
+		"Weapons stat breakpoints name the kills that change": {
+			figures: damage.Figures{
+				OptimalKill:   known,
+				BodyKill:      body,
+				PrecisionRate: damage.Rate{Value: 150},
+				BodyRate:      damage.Rate{Value: 100},
+				Breakpoints: []damage.Breakpoint{
+					{Weapons: 120, OptimalKill: damage.Kill{Seconds: 1.5, Body: 2}, BodyKill: body},
+					{
+						Weapons:     180,
+						OptimalKill: damage.Kill{Seconds: 1, Precision: 1},
+						BodyKill:    damage.Kill{Seconds: 1, Body: 3},
+					},
+				},
+			},
+			want: []string{
+				"- Base:",
+				"  Time to kill: 1.50 s with 1 precision hit and 1 body shot, 2.00 s with 4 body shots",
+				"  Damage per second: 150 with precision hits, 100 with body shots",
+				"  At 120 Weapons or more: time to kill 1.50 s with 2 body shots",
+				"  At 180 Weapons or more: time to kill 1.00 s with 1 precision hit, 1.00 s with 3 body shots",
+			},
+		},
+		"Weapons stat breakpoint of a kill that is unknown below it": {
+			figures: damage.Figures{
+				OptimalKill:   damage.Kill{Reason: first},
+				BodyKill:      damage.Kill{Reason: first},
+				PrecisionRate: damage.Rate{Value: 150},
+				BodyRate:      damage.Rate{Value: 100},
+				Breakpoints: []damage.Breakpoint{
+					{Weapons: 150, OptimalKill: damage.Kill{Reason: first}, BodyKill: body},
+				},
+			},
+			want: []string{
+				"- Base:",
+				"  Damage per second: 150 with precision hits, 100 with body shots",
+				"  Time to kill: unknown. " + first,
+				"  At 150 Weapons or more: time to kill 2.00 s with 4 body shots",
 			},
 		},
 	}

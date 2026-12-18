@@ -733,7 +733,8 @@
 // its damage per second. The Bungie API publishes neither number, and it
 // does not publish the damage of a shot. The damage package computes the
 // numbers from community measurements and from patch notes. D2Foundry's
-// Oracle Engine and the Clarity database collect the measurements, and
+// Oracle Engine, Hugo's WeaponStat Chart, and the Clarity database
+// collect the measurements, and
 // the patch notes of Bungie state some damage values. The numbers match
 // Update 9.7.0 of the game, and the header of the block names the
 // update.
@@ -741,10 +742,14 @@
 // Every number holds against a Guardian with 230 health, without an
 // overshield and without damage resistance. Every round hits, and the
 // target stands closer than the distance at which the damage falls off.
-// The numbers leave out the Weapons stat of a character. The stat
-// shortens the reload in the game, and a stat of more than 100 raises the
-// damage against players. A combatant takes other damage, which depends
-// on its rank and on the activity, and the server does not model it.
+// The numbers hold at a Weapons stat of 100 or less. A Weapons stat of
+// more than 100 raises the damage against a Guardian, and each point adds
+// the same share, up to 5% at 200. The block gives each Weapons stat from
+// 101 to 200, inclusive, at which a kill takes other hits. A model can
+// then check a change to the armor of a build against the shots to kill
+// of its weapons. The numbers leave out the shorter reload that the
+// Weapons stat gives. A combatant takes other damage, which depends on
+// its rank and on the activity, and the server does not model it.
 //
 // The time to kill runs from the first hit to the last one. The block
 // gives it with precision hits and with body shots alone. The time with
@@ -753,6 +758,23 @@
 // one magazine divided by the time of the magazine and of one reload. It
 // reads the Magazine stat and the reload time of the copy, so two rolls
 // of one weapon can differ in it.
+//
+// A breakpoint line follows the numbers of a state for each Weapons stat
+// at which one of its kills takes other hits. An example is "At 180
+// Weapons or more: time to kill 0.67 s with 3 precision hits". The line
+// names only the kills that change at that stat. A state without such a
+// line keeps its hits up to 200 Weapons.
+//
+// A breakpoint is only as exact as the damage data. An error of 1% in
+// the damage moves a breakpoint by 20 Weapons, and community charts
+// differ from the data by up to 3.4% for some frames. The header of the
+// block and the tool description therefore tell the model to confirm a
+// breakpoint in the game or in a community chart before a build relies
+// on it.
+//
+// A heat weapon vents heat instead of reloading a magazine, and its copy
+// has no Magazine stat. Its time to kill assumes that the copy fires the
+// whole kill without a vent, and its damage per second is unknown.
 //
 // The block gives the base numbers first. No timed perk is active in
 // them. One entry then follows for each state of each active perk whose
@@ -767,13 +789,14 @@
 // last line, so no number ignores a perk without the line.
 //
 // The server has the damage of most legendary frames of auto rifles, hand
-// cannons, pulse rifles, scout rifles, sidearms, and submachine guns. It
-// does not have the damage of these legendary frames:
+// cannons, pulse rifles, scout rifles, sidearms, and submachine guns that
+// use Primary ammo. These frames include the Balanced Heat Weapon and
+// Dynamic Heat Weapon frames. It does not have the damage of these legendary
+// frames:
 //
 //   - The Support Frame of auto rifles.
 //   - The Spread Shot frame of hand cannons.
 //   - The Aggressive Burst frame of submachine guns.
-//   - The Balanced Heat Weapon and Dynamic Heat Weapon frames.
 //   - The Micro-Missile Frame of pulse rifles and sidearms.
 //
 // A weapon without numbers shows one line that reads "unknown" with the
@@ -783,10 +806,11 @@
 //   - The damage data lacks the frame. It lacks the frames of exotic
 //     weapons, the Support Frame of auto rifles, the Spread Shot frame of
 //     hand cannons, and the Aggressive Burst frame of submachine guns. It
-//     also lacks the Balanced Heat Weapon and Dynamic Heat Weapon frames
-//     and the Micro-Missile Frame of pulse rifles and sidearms.
+//     also lacks the Micro-Missile Frame of pulse rifles and sidearms.
+//   - The copy uses Special or Heavy ammo.
 //   - The profile lists no perks for the copy, or no frame among them.
-//   - The copy lacks the Rounds Per Minute stat or the Magazine stat.
+//   - The copy lacks the Rounds Per Minute stat, or a copy of a frame
+//     without heat lacks the Magazine stat.
 //   - The Rounds Per Minute stat of the copy differs from the rate of fire
 //     that the damage data gives the frame. The data then describes
 //     another frame, or the game changed the frame after the measurement.

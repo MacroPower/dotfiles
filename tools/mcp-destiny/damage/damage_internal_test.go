@@ -40,6 +40,8 @@ func TestEmbeddedData(t *testing.T) {
 	}
 
 	checked(f.Health.origin, "health")
+	checked(f.Weapons.Maximum, "Weapons stat, maximum")
+	checked(f.Weapons.Curve, "Weapons stat, curve")
 
 	for _, wt := range f.Types {
 		assert.NotEmpty(t, wt.Frames, wt.Name)
@@ -122,6 +124,7 @@ func TestParse(t *testing.T) {
 			`"innerBurstDelay": 0, "damage": {` + origin + `}, "timing": {` + origin + `}}`
 		perk    = `{"name": "Kill Clip", "states": [{"damage": 1.25}], ` + origin + `}`
 		neutral = `{"reason": "The plug changes only stats.", "names": ["Smallbore"], ` + origin + `}`
+		weapons = `{"floor": 100, "cap": 200, "bonus": 0.05, "maximum": {` + origin + `}, "curve": {` + origin + `}}`
 	)
 
 	// doc returns damage data with one weapon type.
@@ -130,6 +133,7 @@ func TestParse(t *testing.T) {
 			"license": "MIT",
 			"patch": "` + patch + `",
 			"health": ` + health + `,
+			"weapons": ` + weapons + `,
 			"sources": {"oracle": {"title": "Oracle Engine", "url": "https://example.com", "date": "2025-05-06", "patch": "8.2.6"}},
 			"types": [{"name": "Hand Cannon", "frames": [` + frames + `]}],
 			"perks": [` + perks + `],
@@ -170,6 +174,32 @@ func TestParse(t *testing.T) {
 		"health from a source that the file lacks": {
 			data: doc("9.7.0", `{"value": 230, "source": "guess", "checked": "9.7.0.6"}`, frame, perk, neutral),
 			err:  `the health of a Guardian: the source "guess" is not a source of the file`,
+		},
+		"Weapons stat without a bonus": {
+			data: strings.Replace(
+				doc("9.7.0", health, frame, perk, neutral), `"bonus": 0.05`, `"bonus": 0`, 1,
+			),
+			err: "the Weapons stat must raise the damage by a positive bonus from a floor to a higher cap",
+		},
+		"Weapons stat with a cap at its floor": {
+			data: strings.Replace(
+				doc("9.7.0", health, frame, perk, neutral), `"cap": 200`, `"cap": 100`, 1,
+			),
+			err: "the Weapons stat must raise the damage by a positive bonus from a floor to a higher cap",
+		},
+		"Weapons stat with a curve from a source that the file lacks": {
+			data: strings.Replace(
+				doc("9.7.0", health, frame, perk, neutral),
+				`"curve": {"source": "oracle"`, `"curve": {"source": "guess"`, 1,
+			),
+			err: `the curve of the Weapons stat: the source "guess" is not a source of the file`,
+		},
+		"Weapons stat with a maximum without a check": {
+			data: strings.Replace(
+				doc("9.7.0", health, frame, perk, neutral),
+				`"maximum": {`+origin+`}`, `"maximum": {"source": "oracle"}`, 1,
+			),
+			err: "the maximum of the Weapons stat: the value names no game update of its last check",
 		},
 		"two types with one name": {
 			data: strings.Replace(

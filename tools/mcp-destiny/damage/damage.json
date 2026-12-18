@@ -7,6 +7,21 @@
     "checked": "9.7.0.6",
     "note": "Update 9.0.0.1 gives every Guardian the effects of 100 Resilience, at which Oracle Engine gives a Guardian 230 health."
   },
+  "weapons": {
+    "floor": 100,
+    "cap": 200,
+    "bonus": 0.05,
+    "maximum": {
+      "source": "9.0.0.4",
+      "checked": "9.7.0.6",
+      "note": "Update 9.0.0.1 gives the Weapons stat from 100 to 200 a damage bonus against players. Update 9.0.0.4 lowers the largest bonus from 6% to 5%, and Update 9.1.5 corrects the description of the stat to match."
+    },
+    "curve": {
+      "source": "cheatsheet",
+      "checked": "9.7.0.6",
+      "note": "The cheatsheet gives the bonus as (W - 100) * 0.05% for a Weapons stat W, so each point more than 100 adds the same share."
+    }
+  },
   "sources": {
     "oracle": {
       "title": "D2Foundry's Oracle Engine: build_resources/weapon_formulas.json, src/weapons/ttk_calc.rs, src/weapons/dps_calc.rs, and src/perks",
@@ -26,6 +41,12 @@
       "date": "2025-07-15",
       "patch": "9.0.0.1"
     },
+    "9.0.0.4": {
+      "title": "Destiny 2 Update 9.0.0.4",
+      "url": "https://www.bungie.net/7/en/News/Article/destiny_update_9_0_0_4",
+      "date": "2025-07-29",
+      "patch": "9.0.0.4"
+    },
     "9.1.5": {
       "title": "Destiny 2 Update 9.1.5",
       "url": "https://www.bungie.net/7/en/News/Article/destiny_update_9_1_5",
@@ -44,6 +65,12 @@
       "date": "2026-06-09",
       "patch": "9.7.0"
     },
+    "cheatsheet": {
+      "title": "D2 TTK Cheatsheet: Destiny 2 PvP Weapons Stat Breakpoints and Calculator, data v1.2, read on the date of this source",
+      "url": "https://d2-ttk-cheatsheet.vercel.app/",
+      "date": "2026-12-17",
+      "patch": "9.5.0"
+    },
     "clarity": {
       "title": "Clarity database: descriptions/clarity.json, read on the date of this source. A perk names its entry and the upload date of the entry.",
       "url": "https://github.com/Database-Clarity/Live-Clarity-Database",
@@ -55,6 +82,12 @@
       "url": "https://www.bungie.net/Platform/Destiny2/Manifest/",
       "date": "2026-10-13",
       "patch": "9.7.0.5"
+    },
+    "hugo": {
+      "title": "Destiny WeaponStat Chart v1.15 by Hugo of the Destiny Science Community: the body and precision damage and the firing times of each frame, read on the date of this source. The chart warns that some values can be inaccurate while its author updates it.",
+      "url": "https://docs.google.com/spreadsheets/d/1FWMC-Vd_bGEoRkkrn3drWIORCFYyWQVMNlMasa4OE6I/edit?gid=1692216024",
+      "date": "2026-12-17",
+      "patch": "9.7.0.3"
     }
   },
   "types": [
@@ -124,6 +157,23 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        {
+          "names": ["Balanced Heat Weapon"],
+          "body": 20.007,
+          "precision": 33.934,
+          "burstSize": 1,
+          "burstDelay": 4,
+          "innerBurstDelay": 0,
+          "heat": true,
+          "damage": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          },
+          "timing": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          }
         }
       ]
     },
@@ -191,6 +241,24 @@
           },
           "timing": {
             "source": "oracle",
+            "checked": "9.7.0.6"
+          }
+        },
+        {
+          "names": ["Dynamic Heat Weapon"],
+          "body": 46.451,
+          "precision": 72.409,
+          "burstSize": 1,
+          "burstDelay": 10,
+          "innerBurstDelay": 0,
+          "heat": true,
+          "damage": {
+            "source": "hugo",
+            "checked": "9.7.0.6",
+            "note": "The chart gives the frame 2.5% more damage than the Precision Frame against players."
+          },
+          "timing": {
+            "source": "hugo",
             "checked": "9.7.0.6"
           }
         }
@@ -294,6 +362,40 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        {
+          "names": ["Balanced Heat Weapon"],
+          "body": 15.504,
+          "precision": 28.729,
+          "burstSize": 3,
+          "burstDelay": 6,
+          "innerBurstDelay": 2,
+          "heat": true,
+          "damage": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          },
+          "timing": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          }
+        },
+        {
+          "names": ["Dynamic Heat Weapon"],
+          "body": 15.892,
+          "precision": 29.447,
+          "burstSize": 3,
+          "burstDelay": 6,
+          "innerBurstDelay": 2,
+          "heat": true,
+          "damage": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          },
+          "timing": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          }
         }
       ]
     },
@@ -377,6 +479,23 @@
           },
           "timing": {
             "source": "oracle",
+            "checked": "9.7.0.6"
+          }
+        },
+        {
+          "names": ["Balanced Heat Weapon"],
+          "body": 27.323,
+          "precision": 53.307,
+          "burstSize": 1,
+          "burstDelay": 7,
+          "innerBurstDelay": 0,
+          "heat": true,
+          "damage": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          },
+          "timing": {
+            "source": "hugo",
             "checked": "9.7.0.6"
           }
         }
@@ -480,6 +599,23 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        {
+          "names": ["Dynamic Heat Weapon"],
+          "body": 31.796,
+          "precision": 50.812,
+          "burstSize": 1,
+          "burstDelay": 5,
+          "innerBurstDelay": 0,
+          "heat": true,
+          "damage": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          },
+          "timing": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          }
         }
       ]
     },
@@ -549,6 +685,23 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        {
+          "names": ["Balanced Heat Weapon"],
+          "body": 10.6,
+          "precision": 20.057,
+          "burstSize": 1,
+          "burstDelay": 2,
+          "innerBurstDelay": 0,
+          "heat": true,
+          "damage": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          },
+          "timing": {
+            "source": "hugo",
+            "checked": "9.7.0.6"
+          }
         }
       ]
     }
@@ -577,6 +730,24 @@
       "source": "clarity",
       "entry": 4134353779,
       "uploaded": "2024-04-01",
+      "checked": "9.7.0.6"
+    },
+    {
+      "name": "Overclocked Heatsink",
+      "always": {
+        "damage": 1.02
+      },
+      "note": "The perk also lowers the Cooling Efficiency stat by 10, which the numbers do not read. The chart of Hugo gives the same damage bonus.",
+      "enhanced": {
+        "same": true,
+        "source": "clarity",
+        "entry": 226831738,
+        "uploaded": "2025-12-27",
+        "checked": "9.7.0.6"
+      },
+      "source": "clarity",
+      "entry": 1092016998,
+      "uploaded": "2025-12-27",
       "checked": "9.7.0.6"
     },
     {
