@@ -999,7 +999,6 @@ let
           { host = "(.*\\.)?prometheus\\.io"; }
           { host = "(.*\\.)?pypi\\.org"; }
           { host = "(.*\\.)?python\\.org"; }
-          { host = "old\\.reddit\\.com"; }
           { host = "(.*\\.)?redis\\.io"; }
           { host = "(.*\\.)?rfc-editor\\.org"; }
           { host = "(.*\\.)?robusta\\.dev"; }
@@ -4114,23 +4113,9 @@ in
           "WebSearch"
           "WebFetch"
         ];
-        # Reddit's robots.txt is a blanket "Disallow: /" on every host it
-        # serves, aimed at bulk scrapers. These fetches are human-directed
-        # and one page at a time, so the exemption is scoped to reddit.com
-        # rather than turning enforcement off globally.
-        fetchRules.robotsExempt = [ { host = "(.*\\.)?reddit\\.com"; } ];
-        # www.reddit.com answers non-browser clients with a bot-verification
-        # interstitial; old.reddit.com serves the real thread markup.
-        fetchRules.deny = [
-          {
-            host = "(www\\.)?reddit\\.com";
-            reason = "www.reddit.com serves a bot-verification page instead of content. Fetch the same path on old.reddit.com instead.";
-          }
-        ];
         instructions = {
           items = [
             "Use `mcp__fetch__fetch` for fetching known URLs and web page content."
-            "Fetch Reddit threads from `old.reddit.com`; `www.reddit.com` returns a verification page, and the `.json` and `.rss` endpoints are rate-limited."
           ];
         };
       };
@@ -4368,10 +4353,22 @@ in
             path = "/7/[^/]+/[Nn]ews/[Aa]rticle/.*";
             reason = "bungie.net news articles load in the browser, and mcp-fetch cannot render them. Call mcp__kagi__kagi_search_fetch with the article URL as the query and extract_count set to 1 to read the full text.";
           }
+          # Every reddit.com host answers mcp-fetch with a login page or
+          # with a page that needs JavaScript. old.reddit.com, the .json
+          # and .rss endpoints, and render_js all return the login page or
+          # an empty page. Kagi returns the post and its comments when the
+          # query is the full www.reddit.com URL with the title slug. For
+          # an old.reddit.com URL, or for a URL without the slug, Kagi
+          # often ranks the subreddit page first or skips the thread text.
+          {
+            host = "(.*\\.)?reddit\\.com";
+            reason = "reddit.com returns a login page or an empty page to mcp-fetch on every host, including old.reddit.com and the .json and .rss endpoints. Read the thread through mcp__kagi__kagi_search_fetch instead. Rewrite an old.reddit.com host to www.reddit.com, pass that URL as the query, and set extract_count to 3. Read the result whose URL holds the thread id after /comments/. When that result shows only a snippet, query again with its full URL, which ends in the title slug. When no result holds the id, search the thread title.";
+          }
         ];
         instructions = {
           items = [
             "Use `mcp__kagi__kagi_search_fetch` for web searches."
+            "Read Reddit threads through `mcp__kagi__kagi_search_fetch`. Rewrite an `old.reddit.com` host to `www.reddit.com`, pass that URL as the query, and set `extract_count` to 3. Read the result whose URL holds the thread id after `/comments/`. When that result shows only a snippet, query again with its full URL, which ends in the title slug. When no result holds the id, search the thread title. `mcp__fetch__fetch` gets only a login page or an empty page from every reddit.com host, including `old.reddit.com`."
           ];
         };
       };
