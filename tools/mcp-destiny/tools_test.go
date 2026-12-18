@@ -466,6 +466,7 @@ func TestListCharacters(t *testing.T) {
 		"Characters, most recently played first:",
 		"- Hunter | id c1 | power 2000 | last played 2026-11-10 12:00 UTC | " +
 			"2 equipped, 1 in inventory, 1 at the Postmaster",
+		"  Stats: Health 130, Melee 0, Grenade 15, Super 70, Class 115, Weapons 190",
 		"  Slots used: Kinetic Weapons 2/10, Power Weapons 0/10, Helmet 1/10, Engrams 0/10, Postmaster 1/21",
 		"- Titan | id c2 | power 1990 | last played 2026-11-01 12:00 UTC | " +
 			"0 equipped, 0 in inventory, 0 at the Postmaster",
@@ -496,6 +497,7 @@ func TestRenderCharactersWithoutDefinitions(t *testing.T) {
 		"Characters, most recently played first:",
 		"- Hunter | id c1 | power 2000 | last played 2026-11-10 12:00 UTC | " +
 			"2 equipped, 1 in inventory, 1 at the Postmaster",
+		"  Stats: Health 130, Melee 0, Grenade 15, Super 70, Class 115, Weapons 190",
 		"  Slots used: Postmaster 1",
 		"- Titan | id c2 | power 1990 | last played 2026-11-01 12:00 UTC | " +
 			"0 equipped, 0 in inventory, 0 at the Postmaster",

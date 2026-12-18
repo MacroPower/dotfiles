@@ -32,6 +32,10 @@ const PathProfile = "/Destiny2/3/Profile/4611/"
 // the vault location, because Bungie gives that location to every profile
 // item.
 //
+// The character component of the Hunter lists its power and the six stats
+// of the character screen out of the order of the game. The component of
+// the Titan does not list any stat.
+//
 // The Hunter saved three loadouts in the game. The first holds nothing.
 // The second holds the equipped hand cannon and helmet. The third holds the
 // vault hand cannon, the helmet, and an item that left the inventory. The
@@ -64,7 +68,10 @@ const ProfileJSON = `{
 		{"itemHash": 77, "quantity": 3, "location": 1, "bucketHash": 2689798305}
 	]}},
 	"characters": {"data": {
-		"c1": {"characterId": "c1", "classType": 1, "light": 2000, "dateLastPlayed": "2026-11-10T12:00:00Z"},
+		"c1": {"characterId": "c1", "classType": 1, "light": 2000, "dateLastPlayed": "2026-11-10T12:00:00Z", "stats": {
+			"1935470627": 2000, "4244567218": 0, "144602215": 70, "1735777505": 15,
+			"1943323491": 115, "392767087": 130, "2996146975": 190
+		}},
 		"c2": {"characterId": "c2", "classType": 0, "light": 1990, "dateLastPlayed": "2026-11-01T12:00:00Z"}
 	}},
 	"characterInventories": {"data": {

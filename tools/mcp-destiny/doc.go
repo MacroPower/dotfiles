@@ -127,6 +127,22 @@
 // reads "Unknown item <hash>". A line after the tables then gives the
 // reason, such as an item that Bungie classifies or a lookup that failed.
 //
+// # Character Stats
+//
+// The list_characters tool gives the Health, Melee, Grenade, Super,
+// Class, and Weapons stats of each character, in the order and with the
+// values that the character screen of the game shows. The game totals
+// each stat from the equipped armor, its masterwork, tuning, and mods,
+// and the fragments of the equipped subclass. The tool reads the totals
+// from the character component of the Bungie profile and does not add
+// them up itself. The stats count only the equipped gear. A saved
+// loadout or a swap of armor changes them only after the character
+// equips it.
+//
+// The tool reuses a copy of the profile for up to 30 seconds. A change of
+// the equipped gear, in the game or through a tool such as equip_loadout,
+// therefore shows in the stats only after the next fetch of the profile.
+//
 // # Item Lookups
 //
 // The definitions of the service leave out the dummy items, the classified

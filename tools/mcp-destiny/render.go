@@ -138,6 +138,16 @@ func renderCharacters(s *inventory.Snapshot, zone *time.Location) string {
 			"- %s | id %s | power %d | last played %s | %d equipped, %d in inventory, %d at the Postmaster\n",
 			c.Class, c.ID, c.Power, formatTime(c.LastPlayed, zone), equipped, held, postmaster,
 		)
+
+		if len(c.Stats) > 0 {
+			values := make([]string, 0, len(c.Stats))
+			for _, stat := range c.Stats {
+				values = append(values, fmt.Sprintf("%s %d", stat.Name, stat.Value))
+			}
+
+			fmt.Fprintf(&b, "  Stats: %s\n", strings.Join(values, ", "))
+		}
+
 		fmt.Fprintf(
 			&b,
 			"  Slots used: %s\n",

@@ -77,7 +77,31 @@ const (
 	statAttackD1 uint32 = 368428387
 )
 
+// Stat hashes of the stats that the character screen of the game shows.
+// The Edge of Fate expansion renamed them and kept the hashes. Weapons
+// was Mobility, Health was Resilience, and Class was Recovery. Grenade
+// was Discipline, Super was Intellect, and Melee was Strength.
+const (
+	statWeapons uint32 = 2996146975
+	statHealth  uint32 = 392767087
+	statClass   uint32 = 1943323491
+	statGrenade uint32 = 1735777505
+	statSuper   uint32 = 144602215
+	statMelee   uint32 = 4244567218
+)
+
 var (
+	// characterStats lists the stats of the character screen in the
+	// order that the game shows them.
+	characterStats = []Stat{
+		{Name: "Health", Hash: statHealth},
+		{Name: "Melee", Hash: statMelee},
+		{Name: "Grenade", Hash: statGrenade},
+		{Name: "Super", Hash: statSuper},
+		{Name: "Class", Hash: statClass},
+		{Name: "Weapons", Hash: statWeapons},
+	}
+
 	// rarityNames holds the rarity name of DIM for each Bungie TierType
 	// value, by value.
 	rarityNames = []string{
@@ -209,11 +233,17 @@ type Stat struct {
 	Hash  uint32
 }
 
-// Character is one character of the signed-in account.
+// Character is one character of the signed-in account. Stats holds the
+// stats of the character screen of the game in the order that the game
+// shows them, from Health to Weapons. Each value is the total of the
+// equipped armor, its masterwork, tuning, and mods, and the fragments of
+// the subclass. Stats leaves out each stat that the profile does not
+// list.
 type Character struct {
 	LastPlayed time.Time
 	ID         string
 	Class      string
+	Stats      []Stat
 	ClassType  int
 	Power      int
 }
@@ -427,6 +457,7 @@ func NewSnapshot(profile *bungie.Profile, defs *definitions.Defs, fetched time.T
 			ClassType:  c.ClassType,
 			Power:      c.Light,
 			LastPlayed: c.LastPlayed,
+			Stats:      characterStatsOf(c),
 		})
 	}
 
@@ -954,6 +985,24 @@ func isCosmetic(plug definitions.ItemDef) bool {
 	}
 
 	return strings.Contains(plug.TypeName, "Ornament")
+}
+
+// characterStatsOf returns the stats of the character screen that the
+// character component lists, in the order of characterStats.
+func characterStatsOf(c bungie.ProfileCharacter) []Stat {
+	var stats []Stat
+
+	for _, stat := range characterStats {
+		value, ok := c.Stats[stat.Hash]
+		if !ok {
+			continue
+		}
+
+		stat.Value = value
+		stats = append(stats, stat)
+	}
+
+	return stats
 }
 
 func statsOf(profile *bungie.Profile, defs *definitions.Defs, instanceID string) []Stat {

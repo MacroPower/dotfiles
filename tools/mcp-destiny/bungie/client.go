@@ -148,12 +148,16 @@ type ProfileItem struct {
 	Lockable       bool   `json:"lockable"`
 }
 
-// ProfileCharacter is one Bungie DestinyCharacterComponent.
+// ProfileCharacter is one Bungie DestinyCharacterComponent. Stats maps
+// the hash of each stat definition to the value that the character screen
+// of the game shows, such as the Weapons stat. The game computes each
+// value from the equipped gear, its mods, and the subclass.
 type ProfileCharacter struct {
-	LastPlayed time.Time `json:"dateLastPlayed"`
-	ID         string    `json:"characterId"`
-	ClassType  int       `json:"classType"`
-	Light      int       `json:"light"`
+	LastPlayed time.Time      `json:"dateLastPlayed"`
+	Stats      map[uint32]int `json:"stats"`
+	ID         string         `json:"characterId"`
+	ClassType  int            `json:"classType"`
+	Light      int            `json:"light"`
 }
 
 // ProfileInstance is one Bungie DestinyItemInstanceComponent. DamageType

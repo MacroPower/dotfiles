@@ -27,6 +27,42 @@ func ids(items []*Item) []string {
 	return out
 }
 
+func TestCharacterStatsOf(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		stats map[uint32]int
+		want  []Stat
+	}{
+		"every stat in the order of the game": {
+			stats: map[uint32]int{
+				statMelee: 5, statSuper: 4, statGrenade: 3, statClass: 2, statHealth: 1, statWeapons: 200,
+			},
+			want: []Stat{
+				{Name: "Health", Value: 1, Hash: statHealth},
+				{Name: "Melee", Value: 5, Hash: statMelee},
+				{Name: "Grenade", Value: 3, Hash: statGrenade},
+				{Name: "Super", Value: 4, Hash: statSuper},
+				{Name: "Class", Value: 2, Hash: statClass},
+				{Name: "Weapons", Value: 200, Hash: statWeapons},
+			},
+		},
+		"power and unknown stats left out": {
+			stats: map[uint32]int{statPower: 2000, 1: 10, statHealth: 0},
+			want:  []Stat{{Name: "Health", Value: 0, Hash: statHealth}},
+		},
+		"no stats": {},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, characterStatsOf(bungie.ProfileCharacter{Stats: tc.stats}))
+		})
+	}
+}
+
 func TestNewSnapshot(t *testing.T) {
 	t.Parallel()
 
@@ -36,6 +72,15 @@ func TestNewSnapshot(t *testing.T) {
 	assert.Equal(t, bungietest.HunterID, s.Characters[0].ID, "most recently played character comes first")
 	assert.Equal(t, "Hunter", s.Characters[0].Class)
 	assert.Equal(t, "Titan", s.Characters[1].Class)
+	assert.Equal(t, []Stat{
+		{Name: "Health", Value: 130, Hash: statHealth},
+		{Name: "Melee", Value: 0, Hash: statMelee},
+		{Name: "Grenade", Value: 15, Hash: statGrenade},
+		{Name: "Super", Value: 70, Hash: statSuper},
+		{Name: "Class", Value: 115, Hash: statClass},
+		{Name: "Weapons", Value: 190, Hash: statWeapons},
+	}, s.Characters[0].Stats, "the stats of the character screen in the order of the game")
+	assert.Empty(t, s.Characters[1].Stats)
 
 	vaulted, ok := s.Find("1001")
 	require.True(t, ok)

@@ -344,6 +344,9 @@ func newServer(h *handler) *mcp.Server {
 		Name: toolListCharacters,
 		Description: "List the Destiny 2 characters with their ids, classes, power, item counts, " +
 			"and the used and total slots of each bucket, such as kinetic weapons and the Postmaster. " +
+			"Each character also gets the Health, Melee, Grenade, Super, Class, and Weapons stats " +
+			"that the character screen of the game shows. Each stat totals the equipped armor, " +
+			"its masterwork, tuning, and mods, and the fragments of the equipped subclass. " +
 			"The Postmaster slots count only the lost items and leave out the messages. " +
 			"The result also gives the used and total slots of the vault and the account-wide buckets, " +
 			"and the balance of each currency, such as glimmer.",
