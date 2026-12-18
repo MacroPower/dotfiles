@@ -50,7 +50,9 @@ const clarityCredit = `Under each perk, the lines before "Clarity:" are the in-g
 func writePerks(b *strings.Builder, perks []inventory.Perk, tested clarity.State) {
 	credited := false
 
-	for _, perk := range perks {
+	for i := range perks {
+		perk := &perks[i]
+
 		var details []string
 		if perk.Type != "" {
 			details = append(details, perk.Type)

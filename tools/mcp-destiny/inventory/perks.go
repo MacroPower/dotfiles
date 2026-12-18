@@ -158,8 +158,8 @@ func socketsHolding(item *Item, replace string) []int {
 	for _, f := range fold.Passes() {
 		text := f.Text(replace)
 
-		for i, perk := range item.Perks {
-			if replace == "" || text.Equal(perk.Name) {
+		for i := range item.Perks {
+			if replace == "" || text.Equal(item.Perks[i].Name) {
 				sockets = append(sockets, i)
 			}
 		}
@@ -244,8 +244,8 @@ func PerkLabel(perk Perk) string {
 
 func perkNames(perks []Perk) []string {
 	names := make([]string, 0, len(perks))
-	for _, perk := range perks {
-		names = append(names, perk.Name)
+	for i := range perks {
+		names = append(names, perks[i].Name)
 	}
 
 	return names

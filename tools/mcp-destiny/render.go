@@ -305,8 +305,8 @@ func renderItems(
 
 		if perks {
 			names := make([]string, 0, len(item.Perks))
-			for _, perk := range item.Perks {
-				names = append(names, perk.Name)
+			for i := range item.Perks {
+				names = append(names, item.Perks[i].Name)
 			}
 
 			fields = append(fields, strings.Join(names, ", "))
@@ -691,8 +691,8 @@ func renderWeaponGroup(
 		}
 
 		perks := make([]string, 0, len(item.Perks))
-		for _, perk := range item.Perks {
-			perks = append(perks, inventory.PerkLabel(perk))
+		for j := range item.Perks {
+			perks = append(perks, inventory.PerkLabel(item.Perks[j]))
 		}
 
 		fields = append(fields, strings.Join(perks, "; "))
@@ -1276,7 +1276,7 @@ func writeRating(b *strings.Builder, mode string, rating rolls.Rating) {
 
 	tier := roll.Row.Tier
 	if tier == "" {
-		tier = "no tier"
+		tier = noTierLabel
 	}
 
 	fmt.Fprintf(b, "%s on the %s %s", tier, label, sheetPlace(roll.Row))
@@ -1386,6 +1386,14 @@ func ratingCell(source rolls.RatingSource, item *inventory.Item) string {
 	return ratingLabel(rolls.Rate(source, item))
 }
 
+const (
+	// ratingUnavailableLabel fills a rating cell when the game mode has no
+	// ratings.
+	ratingUnavailableLabel = "unavailable"
+	// noTierLabel stands for the tier of a sheet row without a tier.
+	noTierLabel = "no tier"
+)
+
 // ratingLabel returns the text of a rating cell for one [rolls.Rating]. The
 // text names the first of these states that holds:
 //
@@ -1404,11 +1412,11 @@ func ratingLabel(rating rolls.Rating) string {
 
 	switch {
 	case rating.Err != nil:
-		return "unavailable"
+		return ratingUnavailableLabel
 	case roll == nil:
 		return "not listed"
 	case roll.Row.Tier == "":
-		return "no tier"
+		return noTierLabel
 	case roll.Unknown:
 		return fmt.Sprintf("roll unknown (sheet %s)", roll.Row.Tier)
 	case roll.Overall == roll.Row.Tier:
@@ -1756,7 +1764,7 @@ func writeRedBorders(b *strings.Builder, drops []loot.Drop) {
 //   - "S": the best row has the tier S.
 func weaponRatingLabel(state rolls.SheetState, hashes []uint32) string {
 	if state.Err != nil {
-		return "unavailable"
+		return ratingUnavailableLabel
 	}
 
 	row, ok := state.Sheet.BestRow(hashes)
@@ -1765,7 +1773,7 @@ func weaponRatingLabel(state rolls.SheetState, hashes []uint32) string {
 	case !ok:
 		return "not listed"
 	case row.Tier == "":
-		return "no tier"
+		return noTierLabel
 	default:
 		return row.Tier
 	}
@@ -2062,9 +2070,9 @@ func renderActivities(rows []activities.Row, offset, total, kept, listed int, ow
 			focus = lootLabel(*row.Focus)
 		}
 
-		loot := make([]string, 0, len(row.Loot))
+		rewards := make([]string, 0, len(row.Loot))
 		for _, one := range row.Loot {
-			loot = append(loot, lootLabel(one))
+			rewards = append(rewards, lootLabel(one))
 		}
 
 		var flags string
@@ -2079,7 +2087,7 @@ func renderActivities(rows []activities.Row, offset, total, kept, listed int, ow
 			power,
 			drops,
 			focus,
-			strings.Join(loot, ", "),
+			strings.Join(rewards, ", "),
 			flags,
 			strconv.FormatUint(uint64(row.Hash), 10),
 		}, " | "))
@@ -2091,12 +2099,12 @@ func renderActivities(rows []activities.Row, offset, total, kept, listed int, ow
 
 // lootLabel names a reward item, with the quantity when Bungie reports
 // more than one.
-func lootLabel(loot activities.Loot) string {
-	if loot.Quantity > 1 {
-		return fmt.Sprintf("%s x%d", loot.Name, loot.Quantity)
+func lootLabel(reward activities.Loot) string {
+	if reward.Quantity > 1 {
+		return fmt.Sprintf("%s x%d", reward.Name, reward.Quantity)
 	}
 
-	return loot.Name
+	return reward.Name
 }
 
 func renderTags(s *inventory.Snapshot) string {

@@ -226,12 +226,12 @@ func judgeColumn(
 // profile hides. The function then tries no later socket of the
 // definition.
 func columnSocket(defs *definitions.Defs, item *inventory.Item, column []uint32) (inventory.Perk, bool) {
-	for _, perk := range item.Perks {
-		picked := slices.ContainsFunc(socketPlugs(perk), func(plug inventory.Plug) bool {
+	for i := range item.Perks {
+		picked := slices.ContainsFunc(socketPlugs(item.Perks[i]), func(plug inventory.Plug) bool {
 			return slices.Contains(column, plug.Hash)
 		})
 		if picked {
-			return perk, true
+			return item.Perks[i], true
 		}
 	}
 

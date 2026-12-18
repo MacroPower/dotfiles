@@ -66,8 +66,8 @@ func statsOf(item *inventory.Item) map[uint32]int {
 func curvesWeaponOf(item *inventory.Item) curves.Weapon {
 	weapon := curves.Weapon{Type: item.TypeName, Hash: item.Hash, Stats: statsOf(item)}
 
-	for _, perk := range item.Perks {
-		weapon.Plugs = append(weapon.Plugs, perk.Hash)
+	for i := range item.Perks {
+		weapon.Plugs = append(weapon.Plugs, item.Perks[i].Hash)
 	}
 
 	return weapon

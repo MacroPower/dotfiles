@@ -186,8 +186,6 @@ func (p Plug) Enhanced() bool {
 // a subclass from the view of one character of the account. Locked can
 // therefore hold a plug that the account owns.
 type Perk struct {
-	Plug
-
 	Options []Plug
 	Locked  []Plug
 
@@ -197,6 +195,8 @@ type Perk struct {
 	// picks both again, so they match the next profile fetch.
 	Plugs       []Plug
 	LockedPlugs []Plug
+
+	Plug
 
 	Socket  int
 	PlugSet uint32

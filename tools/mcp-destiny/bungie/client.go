@@ -297,12 +297,6 @@ type Profile struct {
 			} `json:"data"`
 		} `json:"reusablePlugs"`
 	} `json:"itemComponents"`
-	ProfileInventory struct {
-		Data ProfileItems `json:"data"`
-	} `json:"profileInventory"`
-	ProfileCurrencies struct {
-		Data ProfileItems `json:"data"`
-	} `json:"profileCurrencies"`
 	ProfileRecords struct {
 		Data ProfileRecords `json:"data"`
 	} `json:"profileRecords"`
@@ -312,6 +306,12 @@ type Profile struct {
 	CharacterPlugSets struct {
 		Data map[string]ProfilePlugSets `json:"data"`
 	} `json:"characterPlugSets"`
+	ProfileInventory struct {
+		Data ProfileItems `json:"data"`
+	} `json:"profileInventory"`
+	ProfileCurrencies struct {
+		Data ProfileItems `json:"data"`
+	} `json:"profileCurrencies"`
 }
 
 // PlugSetPlugs returns the plugs of the plug set with the hash set that

@@ -33,7 +33,8 @@ func reportOf(item *inventory.Item) damage.Report {
 		Reload: func(bonus int) curves.Measure { return reloadOf(item, bonus) },
 	}
 
-	for _, perk := range item.Perks {
+	for i := range item.Perks {
+		perk := &item.Perks[i]
 		weapon.Plugs = append(weapon.Plugs, damage.Plug{Name: perk.Name, Type: perk.Type})
 	}
 
