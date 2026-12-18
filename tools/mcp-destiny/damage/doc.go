@@ -57,15 +57,17 @@
 //
 // A breakpoint is only as exact as the damage of the frame. One point of
 // the stat adds 0.05% to the damage, so an error of 1% in the damage
-// moves a breakpoint by 20 points. Hugo's WeaponStat Chart at Update
-// 9.7.0.3 differs from the data for some frames, as the Data section
-// records. The package reproduces the breakpoints of the chart from the
-// damage of the chart, so the gap comes from the damage alone. With the
-// damage of the data, the breakpoints differ from the chart by up to 59
-// points, as for Rapid-Fire Frame pulse rifles. The heat weapon frames
-// take the damage of the chart and match its breakpoints. Players
-// report a 3-shot kill of the Dynamic Heat Weapon frame of hand cannons
-// with Overclocked Heatsink at a stat of 177, and the package gives 177.
+// moves a breakpoint by 20 points. The package reproduces the
+// breakpoints of Hugo's WeaponStat Chart at Update 9.7.0.3 from the
+// damage of the chart. A gap between the two therefore comes from the
+// damage alone. The frames that take the damage of the chart match its
+// breakpoints to within one point. Players report a 3-shot kill of the
+// Dynamic Heat Weapon frame of hand cannons with Overclocked Heatsink at
+// a stat of 177, and the package gives 177.
+//
+// The chart gives two frames of pulse rifles more precision damage than
+// the data, as the Data section records. Their breakpoints differ from
+// the chart by up to 59 points, as for Rapid-Fire Frame pulse rifles.
 //
 // # Perks
 //
@@ -152,23 +154,33 @@
 // of heat weapons, the damage bonus of 2% that the Clarity database and
 // the chart give it.
 //
-// For the other frames, the chart gives other damage than the file in
-// some cases. Its precision damage differs from the file in these
-// frames:
+// The chart also records measurements of the other frames. Its
+// DamageTests tab records the damage that the game shows at Weapons
+// stats from 101 to 200, which bounds the body damage of a frame. Its
+// Data tab records the body and precision damage that the game shows at
+// a high power level. The two numbers give the precision damage as a
+// scale of the body damage. These measurements differ from Oracle
+// Engine by 0.9% to 3.4% in the precision damage of five frames. The
+// file takes the damage of the chart for them:
 //
-//   - 3.4% less for Adaptive Frame submachine guns.
-//   - 1% less for Lightweight Frame submachine guns.
-//   - 1% more for Precision Frame submachine guns.
-//   - 0.9% more for Rapid-Fire Frame sidearms.
-//   - 1.7% more for Adaptive Burst sidearms.
-//   - 1.1% more for Aggressive Burst pulse rifles.
-//   - 3% more for Rapid-Fire Frame pulse rifles.
+//   - The Adaptive Frame, the Lightweight Frame, and the Precision Frame
+//     of submachine guns.
+//   - The Rapid-Fire Frame and the Adaptive Burst of sidearms.
 //
-// The patch notes of Update 9.5.0 state the precision damage of 27.9
-// that the file gives Rapid-Fire Frame pulse rifles, and the chart gives
-// 28.729. Neither
-// source says why the values differ, so the file keeps the values of
-// Oracle Engine and of the patch notes.
+// The chart gives two frames of pulse rifles more precision damage than
+// the file, and the file keeps its own values:
+//
+//   - The chart gives the Aggressive Burst 1.1% more. Its Data tab
+//     measures the scale of the file, and the chart computes with a
+//     higher scale that none of its tabs measures. Era's Weapons Stat
+//     Calculator gives the scale of the file as well.
+//   - The chart gives the Rapid-Fire Frame 3% more. The patch notes of
+//     Update 9.5.0 state the precision damage of 27.9 that the file
+//     gives. The chart applies the scale that its Data tab measures at
+//     Update 8.2.6 to the body damage of Update 9.5.0. No source of the
+//     file measures the precision damage after Update 9.5.0.
+//
+// The note of each of these frames in the file gives its reason.
 //
 // The file holds no frame of an exotic weapon or of a weapon that uses
 // Special ammo. Pulse rifles and sidearms with the Micro-Missile Frame

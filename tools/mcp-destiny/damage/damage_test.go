@@ -256,11 +256,11 @@ func TestOfFrames(t *testing.T) {
 		},
 		"sidearm, Adaptive Burst": {
 			weapon: "Sidearm", frame: "Adaptive Burst", rate: 491, magazine: 18,
-			optimal: kill(0.7333, 6, 1), precisionRate: 156.17, body: kill(1.2333, 0, 12), bodyRate: 86.10,
+			optimal: kill(0.7333, 6, 1), precisionRate: 158.88, body: kill(1.2333, 0, 12), bodyRate: 85.74,
 		},
 		"sidearm, Adaptive Frame at 491 rounds per minute": {
 			weapon: "Sidearm", frame: "Adaptive Frame", rate: 491, magazine: 18,
-			optimal: kill(0.7333, 6, 1), precisionRate: 156.17, body: kill(1.2333, 0, 12), bodyRate: 86.10,
+			optimal: kill(0.7333, 6, 1), precisionRate: 158.88, body: kill(1.2333, 0, 12), bodyRate: 85.74,
 		},
 		"sidearm, Lightweight Frame": {
 			weapon: "Sidearm", frame: "Lightweight Frame", rate: 360, magazine: 18,
@@ -268,7 +268,7 @@ func TestOfFrames(t *testing.T) {
 		},
 		"sidearm, Rapid-Fire Frame": {
 			weapon: "Sidearm", frame: "Rapid-Fire Frame", rate: 450, magazine: 18,
-			optimal: kill(0.6667, 6, 0), precisionRate: 178.38, body: kill(1.2000, 0, 10), bodyRate: 113.01,
+			optimal: kill(0.6667, 6, 0), precisionRate: 179.92, body: kill(1.2000, 0, 10), bodyRate: 112.59,
 		},
 		"sidearm, Precision Frame": {
 			weapon: "Sidearm", frame: "Precision Frame", rate: 260, magazine: 18,
@@ -280,15 +280,15 @@ func TestOfFrames(t *testing.T) {
 		},
 		"submachine gun, Adaptive Frame": {
 			weapon: "Submachine Gun", frame: "Adaptive Frame", rate: 900, magazine: 30,
-			optimal: kill(0.7333, 12, 0), precisionRate: 147.95, body: kill(1.3333, 0, 21), bodyRate: 86.23,
+			optimal: kill(0.8000, 11, 2), precisionRate: 142.93, body: kill(1.2667, 0, 20), bodyRate: 86.27,
 		},
 		"submachine gun, Lightweight Frame": {
 			weapon: "Submachine Gun", frame: "Lightweight Frame", rate: 900, magazine: 30,
-			optimal: kill(0.7333, 11, 1), precisionRate: 151.99, body: kill(1.4000, 0, 22), bodyRate: 79.50,
+			optimal: kill(0.7333, 11, 1), precisionRate: 150.43, body: kill(1.4000, 0, 22), bodyRate: 79.50,
 		},
 		"submachine gun, MIDA Synergy": {
 			weapon: "Submachine Gun", frame: "MIDA Synergy", rate: 900, magazine: 30,
-			optimal: kill(0.7333, 11, 1), precisionRate: 151.99, body: kill(1.4000, 0, 22), bodyRate: 79.50,
+			optimal: kill(0.7333, 11, 1), precisionRate: 150.43, body: kill(1.4000, 0, 22), bodyRate: 79.50,
 		},
 		"submachine gun, Aggressive Frame": {
 			weapon: "Submachine Gun", frame: "Aggressive Frame", rate: 750, magazine: 30,
@@ -296,7 +296,7 @@ func TestOfFrames(t *testing.T) {
 		},
 		"submachine gun, Precision Frame": {
 			weapon: "Submachine Gun", frame: "Precision Frame", rate: 600, magazine: 30,
-			optimal: kill(0.8000, 9, 0), precisionRate: 158.69, body: kill(1.3000, 0, 14), bodyRate: 99.31,
+			optimal: kill(0.8000, 8, 1), precisionRate: 160.24, body: kill(1.3000, 0, 14), bodyRate: 100.28,
 		},
 	}
 
@@ -789,16 +789,16 @@ func TestOfPerks(t *testing.T) {
 				{
 					state:         "at 1 stack",
 					optimal:       kill(0.7000, 7, 1),
-					precisionRate: 182.50,
-					body:          kill(1.2000, 0, 13),
-					bodyRate:      114.20,
+					precisionRate: 184.28,
+					body:          kill(1.1000, 0, 12),
+					bodyRate:      115.32,
 				},
 				{
 					state:         "at 2 stacks",
 					optimal:       kill(0.6000, 7, 0),
-					precisionRate: 198.37,
+					precisionRate: 200.30,
 					body:          kill(1.1000, 0, 12),
-					bodyRate:      124.13,
+					bodyRate:      125.35,
 				},
 			},
 		},
@@ -809,16 +809,16 @@ func TestOfPerks(t *testing.T) {
 				{
 					state:         "at 1 stack",
 					optimal:       kill(0.7000, 7, 1),
-					precisionRate: 182.50,
-					body:          kill(1.2000, 0, 13),
-					bodyRate:      114.20,
+					precisionRate: 184.28,
+					body:          kill(1.1000, 0, 12),
+					bodyRate:      115.32,
 				},
 				{
 					state:         "at 2 stacks",
 					optimal:       kill(0.6000, 7, 0),
-					precisionRate: 198.37,
+					precisionRate: 200.30,
 					body:          kill(1.1000, 0, 12),
-					bodyRate:      124.13,
+					bodyRate:      125.35,
 				},
 			},
 		},
@@ -828,10 +828,10 @@ func TestOfPerks(t *testing.T) {
 			want: []figures{
 				{
 					state:         "",
-					optimal:       kill(0.5333, 8, 1),
-					precisionRate: 207.13,
+					optimal:       kill(0.5333, 9, 0),
+					precisionRate: 200.11,
 					body:          kill(0.9333, 0, 15),
-					bodyRate:      120.73,
+					bodyRate:      120.78,
 				},
 			},
 		},
@@ -841,10 +841,10 @@ func TestOfPerks(t *testing.T) {
 			want: []figures{
 				{
 					state:         "",
-					optimal:       kill(0.4667, 8, 0),
-					precisionRate: 217.49,
+					optimal:       kill(0.5333, 8, 1),
+					precisionRate: 210.11,
 					body:          kill(0.8667, 0, 14),
-					bodyRate:      126.77,
+					bodyRate:      126.82,
 				},
 			},
 		},
@@ -854,8 +854,8 @@ func TestOfPerks(t *testing.T) {
 			want: []figures{
 				{
 					state:         "",
-					optimal:       kill(0.6667, 10, 1),
-					precisionRate: 175.82,
+					optimal:       kill(0.6667, 11, 0),
+					precisionRate: 174.02,
 					body:          kill(1.2667, 0, 20),
 					bodyRate:      91.97,
 				},
@@ -868,7 +868,7 @@ func TestOfPerks(t *testing.T) {
 				{
 					state:         "",
 					optimal:       kill(0.6667, 10, 1),
-					precisionRate: 180.59,
+					precisionRate: 178.74,
 					body:          kill(1.2667, 0, 20),
 					bodyRate:      94.46,
 				},
@@ -1384,6 +1384,20 @@ func TestOfPlugs(t *testing.T) {
 // with the Balanced Heat Weapon frame and the perk the breakpoints 134
 // and 145 of its optimal kill, and the D2 TTK Cheatsheet gives 145.
 //
+// The chart gives the same breakpoints of the optimal kill for the
+// frames of submachine guns and sidearms that take its measured damage.
+// A submachine gun with the Lightweight Frame kills with 11 precision
+// hits from 185 on, and the chart gives 186. The precision damage of
+// the data, 20.057, rounds the 20.0566 of the chart up, and the gap moves
+// the breakpoint by one point. The D2 TTK Cheatsheet also gives 186.
+//
+// Two frames of pulse rifles keep other damage than the chart, as the
+// data records. The Aggressive Burst kills with 7 precision hits and a
+// body shot from 126 on, as Era's Weapons Stat Calculator gives it, and
+// the chart gives 106. The Rapid-Fire Frame deals 27.9 with a precision
+// hit, as Update 9.5.0 states, so 8 precision hits reach 230 health at
+// 161. The chart gives 102.
+//
 // A hand cannon with the Aggressive Frame kills with 3 precision hits.
 // Two precision hits and a body shot deal 228.9, so a stat of 110 lets
 // a body shot take the place of the last precision hit in the same time.
@@ -1444,6 +1458,55 @@ func TestOfBreakpoints(t *testing.T) {
 				{Weapons: 126, OptimalKill: kill(0.7333, 11, 1), BodyKill: kill(1.3333, 0, 21)},
 				{Weapons: 134, OptimalKill: kill(0.7333, 10, 2), BodyKill: kill(1.3333, 0, 21)},
 				{Weapons: 145, OptimalKill: kill(0.6667, 11, 0), BodyKill: kill(1.3333, 0, 21)},
+			}},
+		},
+		"submachine gun with the Adaptive Frame": {
+			weapon: weapon("Submachine Gun", "Adaptive Frame", 900, 30),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 112, OptimalKill: kill(0.7333, 12, 0), BodyKill: kill(1.2667, 0, 20)},
+				{Weapons: 181, OptimalKill: kill(0.7333, 11, 1), BodyKill: kill(1.2667, 0, 20)},
+			}},
+		},
+		"submachine gun with the Lightweight Frame": {
+			weapon: weapon("Submachine Gun", "Lightweight Frame", 900, 30),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 167, OptimalKill: kill(0.7333, 11, 1), BodyKill: kill(1.3333, 0, 21)},
+				{Weapons: 175, OptimalKill: kill(0.7333, 10, 2), BodyKill: kill(1.3333, 0, 21)},
+				{Weapons: 185, OptimalKill: kill(0.6667, 11, 0), BodyKill: kill(1.3333, 0, 21)},
+			}},
+		},
+		"submachine gun with the Precision Frame": {
+			weapon: weapon("Submachine Gun", "Precision Frame", 600, 30),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 188, OptimalKill: kill(0.8000, 7, 2), BodyKill: kill(1.3000, 0, 14)},
+			}},
+		},
+		"sidearm with the Adaptive Burst": {
+			weapon: weapon("Sidearm", "Adaptive Burst", 491, 18),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 142, OptimalKill: kill(0.7333, 5, 2), BodyKill: kill(1.2333, 0, 12)},
+				{Weapons: 169, OptimalKill: kill(0.5000, 6, 0), BodyKill: kill(1.2333, 0, 12)},
+				{Weapons: 191, OptimalKill: kill(0.5000, 6, 0), BodyKill: kill(1.1667, 0, 11)},
+			}},
+		},
+		"sidearm with the Rapid-Fire Frame": {
+			weapon: weapon("Sidearm", "Rapid-Fire Frame", 450, 18),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 143, OptimalKill: kill(0.6667, 6, 0), BodyKill: kill(1.0667, 0, 9)},
+				{Weapons: 146, OptimalKill: kill(0.6667, 5, 1), BodyKill: kill(1.0667, 0, 9)},
+			}},
+		},
+		"pulse rifle with the Aggressive Burst": {
+			weapon: weapon("Pulse Rifle", "Aggressive Burst", 450, 36),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 126, OptimalKill: kill(0.7333, 7, 1), BodyKill: kill(1.7333, 0, 15)},
+			}},
+		},
+		"pulse rifle with the Rapid-Fire Frame": {
+			weapon: weapon("Pulse Rifle", "Rapid-Fire Frame", 540, 36),
+			want: [][]damage.Breakpoint{{
+				{Weapons: 133, OptimalKill: kill(0.8000, 7, 2), BodyKill: kill(1.4667, 0, 15)},
+				{Weapons: 161, OptimalKill: kill(0.7333, 8, 0), BodyKill: kill(1.4667, 0, 15)},
 			}},
 		},
 		"state of a perk": {

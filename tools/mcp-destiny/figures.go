@@ -81,7 +81,7 @@ func writeFigures(b *strings.Builder, item *inventory.Item) {
 			"up to %s%% at 200. A line that starts with a Weapons stat gives each kill that takes other hits "+
 			"from that stat on, and a state without such a line keeps its hits up to 200. "+
 			"A breakpoint comes from the damage data of the server, and an error of 1%% in the damage moves it "+
-			"by 20 Weapons. Community charts differ from that data by up to 3.4%% for some frames, "+
+			"by 20 Weapons. Community charts differ from that data by up to 3.5%% for some frames, "+
 			"so a breakpoint can be off by 20 Weapons or more. "+
 			"Confirm a breakpoint in the game or in a community chart before a build relies on it:\n",
 		report.Health, report.Patch, strconv.FormatFloat(report.WeaponsBonus*100, 'f', -1, 64),

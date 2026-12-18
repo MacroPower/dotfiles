@@ -783,7 +783,7 @@
 //
 // A breakpoint is only as exact as the damage data. An error of 1% in
 // the damage moves a breakpoint by 20 Weapons, and community charts
-// differ from the data by up to 3.4% for some frames. The header of the
+// differ from the data by up to 3.5% for some frames. The header of the
 // block and the tool description therefore tell the model to confirm a
 // breakpoint in the game or in a community chart before a build relies
 // on it.

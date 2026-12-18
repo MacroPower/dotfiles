@@ -206,7 +206,7 @@ const (
 		"damage against a Guardian by the same share, up to 5% at 200. A line that starts with a Weapons stat " +
 		"gives each kill that takes other hits from that stat on, and a state without such a line keeps its " +
 		"hits up to 200. A breakpoint comes from the damage data of the server, and an error of 1% in the " +
-		"damage moves it by 20 Weapons. Community charts differ from that data by up to 3.4% for some frames, " +
+		"damage moves it by 20 Weapons. Community charts differ from that data by up to 3.5% for some frames, " +
 		"so a breakpoint can be off by 20 Weapons or more. Confirm a breakpoint in the game or in a community " +
 		"chart before a build relies on it:"
 
@@ -220,10 +220,10 @@ const (
 // TestGetItemFigures pins the block of the time to kill and the damage
 // per second that ends the get_item output of a weapon.
 //
-// The submachine gun deals 20.265 with a precision hit and 10.6 with a
+// The submachine gun deals 20.057 with a precision hit and 10.6 with a
 // body shot, and it fires a round every 2 thirtieths of a second. Twelve
 // hits kill, and one of them can be a body shot. Its magazine deals
-// 607.95 with precision hits in two seconds, and its reload takes 2.003
+// 601.71 with precision hits in two seconds, and its reload takes 2.003
 // seconds. Target Lock raises the damage of each hit after the fourth
 // one, so eleven hits kill.
 //
@@ -255,15 +255,16 @@ func TestGetItemFigures(t *testing.T) {
 				figuresHeader,
 				"- Base:",
 				"  Time to kill: 0.73 s with 11 precision hits and 1 body shot, 1.40 s with 22 body shots",
-				"  Damage per second: 152 with precision hits, 79 with body shots",
-				"  At 155 Weapons or more: time to kill 0.73 s with 10 precision hits and 2 body shots",
-				"  At 164 Weapons or more: time to kill 0.67 s with 11 precision hits",
+				"  Damage per second: 150 with precision hits, 79 with body shots",
 				"  At 167 Weapons or more: time to kill 1.33 s with 21 body shots",
+				"  At 175 Weapons or more: time to kill 0.73 s with 10 precision hits and 2 body shots",
+				"  At 185 Weapons or more: time to kill 0.67 s with 11 precision hits",
 				"- With Target Lock:",
-				"  Time to kill: 0.67 s with 10 precision hits and 1 body shot, 1.27 s with 20 body shots",
-				"  Damage per second: 176 with precision hits, 92 with body shots",
+				"  Time to kill: 0.67 s with 11 precision hits, 1.27 s with 20 body shots",
+				"  Damage per second: 174 with precision hits, 92 with body shots",
+				"  At 113 Weapons or more: time to kill 0.67 s with 10 precision hits and 1 body shot",
 				"  At 143 Weapons or more: time to kill 1.20 s with 19 body shots",
-				"  At 180 Weapons or more: time to kill 0.67 s with 9 precision hits and 2 body shots",
+				"  At 200 Weapons or more: time to kill 0.67 s with 9 precision hits and 2 body shots",
 				"- Perks that the numbers leave out: Kinetic Tremors",
 			},
 		},

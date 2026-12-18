@@ -496,7 +496,7 @@ func newServer(h *handler) *mcp.Server {
 			"other hits, such as 'At 180 Weapons or more: time to kill 0.67 s with 3 precision hits'. " +
 			"A state without such a line keeps its hits up to 200 Weapons. " +
 			"A breakpoint comes from the damage data of the server, and an error of 1% in the damage moves it " +
-			"by 20 Weapons. Community charts differ from that data by up to 3.4% for some frames, " +
+			"by 20 Weapons. Community charts differ from that data by up to 3.5% for some frames, " +
 			"so a breakpoint can be off by 20 Weapons or more. " +
 			"Before you advise a change to the Weapons stat of a build, compare the stat with these lines, " +
 			"and tell the user to confirm a breakpoint within 20 Weapons of the new stat in the game " +

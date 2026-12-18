@@ -84,7 +84,7 @@
       "patch": "9.7.0.5"
     },
     "hugo": {
-      "title": "Destiny WeaponStat Chart v1.15 by Hugo of the Destiny Science Community: the body and precision damage and the firing times of each frame, read on the date of this source. The chart warns that some values can be inaccurate while its author updates it.",
+      "title": "Destiny WeaponStat Chart v1.15 by Hugo of the Destiny Science Community: the body and precision damage and the firing times of each frame, read on the date of this source. Its DamageTests tab records the damage that the game shows at each tested Weapons stat. Its Data tab records the body and precision damage that the game shows at a high power level. The chart warns that some values can be inaccurate while its author updates it.",
       "url": "https://docs.google.com/spreadsheets/d/1FWMC-Vd_bGEoRkkrn3drWIORCFYyWQVMNlMasa4OE6I/edit?gid=1692216024",
       "date": "2026-12-17",
       "patch": "9.7.0.3"
@@ -292,7 +292,8 @@
           "innerBurstDelay": 2,
           "damage": {
             "source": "9.5.0",
-            "checked": "9.7.0.6"
+            "checked": "9.7.0.6",
+            "note": "Update 9.5.0 states a precision damage of 27.9. Hugo's chart gives 28.729, the scale of the body damage that its Data tab measures at Update 8.2.6 applied to the body damage of Update 9.5.0. No source of the file measures the precision damage after Update 9.5.0, so the file keeps the value of the patch notes."
           },
           "timing": {
             "source": "oracle",
@@ -340,7 +341,8 @@
           "innerBurstDelay": 2,
           "damage": {
             "source": "oracle",
-            "checked": "9.7.0.6"
+            "checked": "9.7.0.6",
+            "note": "The Data tab of Hugo's chart measures a precision damage of 1.5 + 23/51 times the body damage, which gives the 30.23 of Oracle Engine. The chart computes its breakpoints with 1.5 + 24/51 and gives 30.553, and none of its tabs records a measurement of that scale. Era's Weapons Stat Calculator also gives the frame 30.23 and the 7-hit kill with one body shot at a stat of 126."
           },
           "timing": {
             "source": "oracle",
@@ -522,14 +524,15 @@
         },
         {
           "names": ["Adaptive Burst", "Adaptive Frame"],
-          "body": 20.091,
-          "precision": 36.44,
+          "body": 20.007,
+          "precision": 37.072,
           "burstSize": 3,
           "burstDelay": 7,
           "innerBurstDelay": 2,
           "damage": {
-            "source": "oracle",
-            "checked": "9.7.0.6"
+            "source": "hugo",
+            "checked": "9.7.0.6",
+            "note": "The DamageTests tab of the chart measures the body damage at Weapons stats from 101 to 200. Its Data tab measures the precision damage as a scale of the body damage. Oracle Engine gives 20.091 and 36.44, so it gives a body shot more damage and a precision hit 1.7% less damage than the measurements."
           },
           "timing": {
             "source": "oracle",
@@ -554,14 +557,15 @@
         },
         {
           "names": ["Rapid-Fire Frame"],
-          "body": 25.114,
-          "precision": 39.641,
+          "body": 25.02,
+          "precision": 39.983,
           "burstSize": 1,
           "burstDelay": 4,
           "innerBurstDelay": 0,
           "damage": {
-            "source": "oracle",
-            "checked": "9.7.0.6"
+            "source": "hugo",
+            "checked": "9.7.0.6",
+            "note": "The DamageTests tab of the chart measures the body damage at Weapons stats from 101 to 200. Its Data tab measures the precision damage as a scale of the body damage. Oracle Engine gives 25.114 and 39.641, so it gives a body shot more damage and a precision hit 0.9% less damage than the measurements."
           },
           "timing": {
             "source": "oracle",
@@ -624,14 +628,15 @@
       "frames": [
         {
           "names": ["Adaptive Frame"],
-          "body": 11.498,
-          "precision": 19.727,
+          "body": 11.503,
+          "precision": 19.058,
           "burstSize": 1,
           "burstDelay": 2,
           "innerBurstDelay": 0,
           "damage": {
-            "source": "oracle",
-            "checked": "9.7.0.6"
+            "source": "hugo",
+            "checked": "9.7.0.6",
+            "note": "The DamageTests tab of the chart measures the body damage at Weapons stats from 101 to 200. Its Data tab measures the precision damage as a scale of the body damage. Oracle Engine gives a precision damage of 19.727, 3.5% more than the measured scale gives."
           },
           "timing": {
             "source": "oracle",
@@ -641,13 +646,14 @@
         {
           "names": ["Lightweight Frame", "MIDA Synergy"],
           "body": 10.6,
-          "precision": 20.265,
+          "precision": 20.057,
           "burstSize": 1,
           "burstDelay": 2,
           "innerBurstDelay": 0,
           "damage": {
-            "source": "oracle",
-            "checked": "9.7.0.6"
+            "source": "hugo",
+            "checked": "9.7.0.6",
+            "note": "The DamageTests tab of the chart measures the body damage at Weapons stats from 101 to 200. Its Data tab measures the precision damage as a scale of the body damage. Oracle Engine gives a precision damage of 20.265, 1% more than the measured scale gives."
           },
           "timing": {
             "source": "oracle",
@@ -672,14 +678,15 @@
         },
         {
           "names": ["Precision Frame"],
-          "body": 16.551,
-          "precision": 26.449,
+          "body": 16.713,
+          "precision": 26.707,
           "burstSize": 1,
           "burstDelay": 3,
           "innerBurstDelay": 0,
           "damage": {
-            "source": "oracle",
-            "checked": "9.7.0.6"
+            "source": "hugo",
+            "checked": "9.7.0.6",
+            "note": "The DamageTests tab of the chart measures the body damage at Weapons stats from 101 to 200. Its Data tab measures the precision damage as a scale of the body damage. Oracle Engine gives 16.551 and 26.449, 1% less than the measurements."
           },
           "timing": {
             "source": "oracle",
