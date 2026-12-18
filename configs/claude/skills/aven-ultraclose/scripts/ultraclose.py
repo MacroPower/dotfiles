@@ -534,6 +534,15 @@ failed landing, --next does not run next. When next fails after the
 landing, its error follows the RESULT line, and the command exits with a
 failure status.
 
+A landing that commits fails with the result DIRTY when the main
+checkout holds uncommitted changes before the merge. A landing that
+stops during its squash leaves the change of its task staged there,
+such as when the shell that started the landing exits. When the main
+checkout holds the squash of any task, the action of DIRTY names the
+branch of that squash and the command that discards the squash. When the
+squash belongs to another task, the action also says to land that task
+again.
+
 A landing that commits reads the changes of the main checkout after the
 commit. When the checkout holds a change that the commit did not record,
 such as a file that a commit hook left behind, the landing fails with
@@ -1115,6 +1124,56 @@ def uncommitted(cwd):
         )
 
     return "\n".join(line for line in lines if kept(line))
+
+
+def squash_ref(branch):
+    """The ref of the main checkout that holds a task branch during its squash.
+
+    A landing fetches the task branch into this ref, squashes the ref into
+    the index of the main checkout, and deletes the ref after the commit.
+    So a landing that stops between the fetch and the commit leaves the
+    ref.
+    """
+    return f"refs/ultraclose/{branch}"
+
+
+def stopped_squash(repo, dirty):
+    """What a squash of an earlier landing left in the main checkout.
+
+    The dirty argument holds the changes of the main checkout, as
+    uncommitted() gives them. A landing can stop during its squash, such
+    as when the shell that started it exits. It then leaves the ref of
+    squash_ref() and the squash staged. The next landing to take the
+    lock can be of any task, so the squash can be of another task.
+
+    Return the state and the ref of that squash. The state is "alone"
+    when the index equals the tree of a ref of squash_ref() and the work
+    tree does not hold another change. It is "more" when the index equals
+    that tree and the work tree also holds an unstaged change or an
+    untracked file. A commit hook can write such a file before the stop.
+    Both texts are empty when the index equals HEAD, when the checkout
+    has no such ref, or when the index differs from the tree of each
+    such ref. A landing that stops after its commit and before it
+    deletes its ref leaves that ref with an index that equals HEAD.
+    """
+
+    def staged(tree):
+        """Whether the index differs from a tree."""
+        diff = ("git", "diff", "--cached", "--quiet", tree)
+        return bool(sh(*diff, cwd=repo, check=False).returncode)
+
+    if not staged("HEAD"):
+        return "", ""
+    listed = ("git", "for-each-ref", "--format=%(refname)", squash_ref(""))
+    for ref in sh(*listed, cwd=repo, check=False).stdout.split():
+        if staged(ref):
+            continue
+        # The second status column marks a change of the work tree, and an
+        # untracked file has a question mark there.
+        if any(line[1:2] != " " for line in dirty.splitlines()):
+            return "more", ref
+        return "alone", ref
+    return "", ""
 
 
 def tree_changes(old, new, cwd):
@@ -4844,6 +4903,53 @@ def checkout_action(c):
     )
 
 
+def dirty_action(c):
+    """The action of a main checkout that holds uncommitted changes.
+
+    The stopped and squash facts hold what stopped_squash() found. An
+    earlier landing left such a squash, and it can be a landing of
+    another task. So the action names the branch of that squash, and it
+    names the command that discards the squash. Nothing else reports
+    that the landing of another task did not finish. So when the squash
+    belongs to another task, the action also says to land that task again.
+    """
+    if not c["stopped"]:
+        return checkout_action(c)
+    repo, ref = c["repo"], c["squash"]
+    br = ref.removeprefix(squash_ref(""))
+    discard = " && ".join(
+        shlex.join(cmd)
+        for cmd in (
+            ("git", "-C", repo, "reset", "-q", "--hard"),
+            ("git", "-C", repo, "update-ref", "-d", ref),
+        )
+    )
+    text = (
+        f"An earlier landing stopped during its squash of {br}, such as when"
+        " the shell of a foreground Bash call that started it with & exited."
+        f" That landing left the change of {br} staged in the main checkout"
+        f" {repo}."
+    )
+    land = "land again in a background Bash call."
+    if br != c["branch"]:
+        land += (
+            f" The landing of the task of {br} did not finish, so land that"
+            " task again too."
+        )
+    if c["stopped"] == "alone":
+        return (
+            f"{text} The main checkout holds no other change. Discard the squash"
+            f" with {discard}, and {land}"
+        )
+    return (
+        f"{text} The main checkout also holds changes that the squash did not"
+        " stage, such as a file that a commit hook wrote before the stop. Find"
+        " the cause of each unstaged change and each untracked file in the"
+        " output, and repair the checkout. Then discard the squash and each"
+        f" unstaged change of a tracked file with {discard}, and {land}"
+    )
+
+
 ACTIONS = {
     "OK": passed_action,
     "PR": passed_action,
@@ -4888,7 +4994,7 @@ ACTIONS = {
         " push."
     ),
     "BRANCHTAKEN": branch_taken_action,
-    "DIRTY": checkout_action,
+    "DIRTY": dirty_action,
     "NOTBASE": checkout_action,
     "TREEMISMATCH": checkout_action,
     "POSTDIRTY": lambda c: (
@@ -4983,6 +5089,8 @@ def cmd_land(a):
         "others": [],
         "name": "",
         "dropped": None,
+        "stopped": "",
+        "squash": "",
     }
 
     def place_facts(p):
@@ -5434,7 +5542,7 @@ def cmd_land(a):
         head = out("git", "rev-parse", "HEAD", cwd=repo)
         # The ref of the main checkout that holds the commits of the task
         # branch during the squash.
-        landing_ref = f"refs/ultraclose/{br}"
+        landing_ref = squash_ref(br)
 
         def rollback():
             """Restore the main checkout to the commit before the squash.
@@ -5687,7 +5795,8 @@ def cmd_land(a):
             if out("git", "branch", "--show-current", cwd=repo) != base:
                 fail("NOTBASE", f"the main checkout is not on {base}")
             if dirty := uncommitted(repo):
-                fail("DIRTY", dirty)
+                stopped, squash = stopped_squash(repo, dirty)
+                fail("DIRTY", dirty, stopped=stopped, squash=squash)
         for p in places:
             if not Path(p["wt"]).exists():
                 has = branch_exists(p["repo"], p["branch"])

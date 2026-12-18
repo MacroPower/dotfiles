@@ -1156,6 +1156,14 @@ sets the rest of the landing:
   You push the branch and open the pull request, as the Pull requests
   section says.
 
+Start each landing with `run_in_background`, never with a trailing `&` in
+a foreground Bash call. Some hosts stop each process of a foreground call
+when its shell exits. Landings that stop during their squash leave the
+change of the task staged in the main checkout. The next landing of any
+task then ends with `DIRTY`, and its `ACTION` line names the command that
+discards that squash. When the squash belongs to another task, land that
+task again after you discard the squash.
+
 A landing of a task that changes other repositories takes each
 repository whose branch holds a change of its own, and each repository
 that an earlier landing proposed. It merges the base branch into the

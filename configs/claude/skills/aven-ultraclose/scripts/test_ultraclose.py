@@ -11851,6 +11851,182 @@ class LandActionTest(LandCase):
                 self.assertEqual(self.action(lines), want.replace("REPO", str(repo)))
                 self.assertEqual(self.failures(tmp), {result: 1})
 
+    def test_action_of_squash_that_stopped_landing_left(self):
+        # SIGTERM stops the first landing during its commit hook, as when
+        # the shell of a foreground Bash call that started the landing with
+        # & exits. The squash of the task stays staged in the main checkout,
+        # and the next landing ends with DIRTY. That landing can be of
+        # another task.
+        if signal.getsignal(signal.SIGTERM) == signal.SIG_IGN:
+            self.skipTest("the caller of the test ignores SIGTERM")
+
+        def gen_file(tmp, repo, env):
+            # A file that the hook wrote before the stop.
+            Path(repo, "gen.txt").unlink()
+
+        def staged_file(tmp, repo, env):
+            # A file that an agent staged after the stop.
+            Path(repo, "other.txt").write_text("other\n")
+            git("add", "other.txt", cwd=repo, env=env)
+
+        def committed(tmp, repo, env):
+            # The landing stopped after its commit and before it deleted
+            # the ref of its squash. Then an agent left a file.
+            git("commit", "-q", "--no-verify", "-m", "squash", cwd=repo, env=env)
+            Path(repo, "junk.txt").write_text("junk\n")
+
+        def other_task(tmp, repo, env):
+            # The second task becomes ready, and its landing comes next.
+            self.add_other(tmp, repo, env)
+            self.assertEqual(self.next_refs(repo, env), [self.OTHER])
+            wt = task_worktree(repo, self.OTHER)
+            Path(wt, "b.txt").write_text("b\n")
+            git("add", "-A", cwd=wt, env=env)
+            git("commit", "-q", "--no-verify", "-m", "wip", cwd=wt, env=env)
+            msg = Path(tmp, "run", "tasks", self.OTHER, "msg.txt")
+            msg.write_text("feat: add another file\n")
+
+        # name: (the hook writes, the test changes, git status, the task
+        # that lands next, the action says, the test repairs). The hook
+        # writes before it hangs, and the test changes the main checkout
+        # after the stop. The test repairs the main checkout before it
+        # runs the command of the action. An action of None is the action
+        # of a changed checkout.
+        cases = {
+            "the squash alone": (
+                "",
+                None,
+                [f"A  {self.FILE}"],
+                REF,
+                "The main checkout holds no other change.",
+                None,
+            ),
+            "the squash and a file of the hook": (
+                "echo gen >gen.txt; ",
+                None,
+                [f"A  {self.FILE}", "?? gen.txt"],
+                REF,
+                "The main checkout also holds changes that the squash did not"
+                " stage",
+                gen_file,
+            ),
+            "the squash and a file of an agent": (
+                "",
+                staged_file,
+                [f"A  {self.FILE}", "A  other.txt"],
+                REF,
+                None,
+                None,
+            ),
+            "the squash and a landing of another task": (
+                "",
+                other_task,
+                [f"A  {self.FILE}"],
+                self.OTHER,
+                "The main checkout holds no other change.",
+                None,
+            ),
+            "a committed squash and a file of an agent": (
+                "",
+                committed,
+                ["?? junk.txt"],
+                REF,
+                None,
+                None,
+            ),
+        }
+        for name, case in cases.items():
+            writes, change, status, lands, opening, repair = case
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                hook = f'test -e "$RAN" || {{ touch "$RAN"; {writes}{self.HANG}; }}'
+                repo, env = self.start_task(tmp, hook=hook)
+                p = subprocess.Popen(
+                    [sys.executable, str(SCRIPT), "land", REF],
+                    cwd=repo,
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                try:
+                    process = self.hung_process(env)
+                    p.send_signal(signal.SIGTERM)
+                    p.wait(timeout=60)
+                finally:
+                    p.kill()
+                    p.wait()
+                self.assert_ended(process)
+                if change:
+                    change(tmp, repo, env)
+                self.assertEqual(
+                    git("status", "--porcelain", cwd=repo, env=env).splitlines(),
+                    status,
+                )
+                landing = subprocess.run(
+                    [sys.executable, str(SCRIPT), "land", lands],
+                    cwd=repo,
+                    env=env,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                lines = landing.stdout.splitlines()
+                self.assertEqual(
+                    (landing.returncode, lines[-1]), (2, f"RESULT {lands} DIRTY"), lines
+                )
+                tasks = state_of(Path(tmp, "run"))["tasks"]
+                self.assertEqual(tasks[lands].get("failures"), {"DIRTY": 1})
+                action = self.action(lines)
+                if not opening:
+                    # The index holds more than the squash, or it equals
+                    # HEAD, so the action does not blame the earlier
+                    # landing.
+                    self.assertEqual(action, self.CHECKOUT.format(repo))
+                    continue
+                br = f"task/{REF}"
+                self.assertTrue(
+                    action.startswith(
+                        f"An earlier landing stopped during its squash of {br},"
+                    ),
+                    action,
+                )
+                self.assertIn(
+                    f"the change of {br} staged in the main checkout {repo}.",
+                    action,
+                )
+                self.assertIn(f" {opening}", action)
+                discard = " && ".join(
+                    shlex.join(cmd)
+                    for cmd in (
+                        ["git", "-C", str(repo), "reset", "-q", "--hard"],
+                        [
+                            "git", "-C", str(repo),
+                            "update-ref", "-d", f"refs/ultraclose/{br}",
+                        ],
+                    )
+                )
+                ending = f" with {discard}, and land again in a background Bash call."
+                # A landing of another task says to land the stopped task
+                # again, because nothing else reports that its landing did
+                # not finish.
+                again = (
+                    f" The landing of the task of {br} did not finish, so land"
+                    " that task again too."
+                )
+                if lands != REF:
+                    ending += again
+                else:
+                    self.assertNotIn(again, action)
+                self.assertTrue(action.endswith(ending), action)
+                if repair:
+                    repair(tmp, repo, env)
+                subprocess.run(["sh", "-c", discard], cwd=tmp, env=env, check=True)
+                self.assertEqual(git("status", "--porcelain", cwd=repo, env=env), "")
+                self.assertEqual(
+                    git("for-each-ref", "refs/ultraclose", cwd=repo, env=env), ""
+                )
+                self.assert_landed(repo, env, self.land(repo, env))
+
     def test_action_of_commit_that_did_not_record_staged_tree(self):
         # name: (the hook, the files of the first commit of main)
         cases = {
@@ -12529,6 +12705,8 @@ def landing_facts(code):
         "others": [],
         "name": "",
         "merged": [],
+        "stopped": "",
+        "squash": "",
     }
 
 
