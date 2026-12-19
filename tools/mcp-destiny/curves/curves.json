@@ -24,6 +24,12 @@
       "url": "https://www.bungie.net/7/en/News/Article/destiny_update_9_7_0",
       "date": "2026-06-09",
       "patch": "9.7.0"
+    },
+    "heat": {
+      "title": "The default curves of the weapon type in D2Foundry's Oracle Engine, given to the heat frames. The Game Mechanics tab of the Destiny Data Compendium gives each heat weapon an ordinary frame of its type, and Oracle Engine gives that frame the default curves of the type. Nobody has measured the handling or the falloff of a heat weapon.",
+      "url": "https://docs.google.com/spreadsheets/d/1WaxvbLx7UoSZaBqdFr1u32F2uWVLo-CJunJB4nlGUE4",
+      "date": "2026-12-18",
+      "patch": "9.7.0.6"
     }
   },
   "frames": [
@@ -214,6 +220,37 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.00279338,
+            "constant": 0.51985381,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.00268436,
+            "constant": 0.48414822,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.001875,
+            "constant": 0.38975,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "linear": 0.125,
+            "constant": 10.75,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
@@ -230,6 +267,11 @@
         "sweet-business": {
           "omitted": "Update 9.7.0 left Sweet Business out of its change to the aim-down-sights falloff of High-Impact auto rifles, and no source gives the value of Sweet Business.",
           "source": "9.7.0",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -347,6 +389,12 @@
           "name": "Choir of One",
           "curves": "default",
           "aimScale": "default"
+        },
+        {
+          "hash": 3771737927,
+          "name": "Balanced Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },
@@ -1182,6 +1230,37 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.002942857143,
+            "constant": 0.4782571429,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.002952380952,
+            "constant": 0.5133809524,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.001666666667,
+            "constant": 0.3316666667,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "linear": 0.09,
+            "constant": 16.0,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
@@ -1208,6 +1287,11 @@
         "eriana": {
           "scale": 2.4,
           "source": "oracle",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -1331,6 +1415,12 @@
           "name": "Rose",
           "curves": "default",
           "aimScale": "default"
+        },
+        {
+          "hash": 1611330137,
+          "name": "Dynamic Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },
@@ -1521,12 +1611,48 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.002391721353,
+            "constant": 0.4950499748,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.002041393236,
+            "constant": 0.4547501262,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.001234477537,
+            "constant": 0.4574687027,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "linear": 0.0223,
+            "constant": 28.5,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
         "default": {
           "omitted": "The source marks its aim-down-sights falloff of machine guns as a guess.",
           "source": "oracle",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -1584,6 +1710,12 @@
           "name": "Deterministic Chaos",
           "curves": "default",
           "aimScale": "default"
+        },
+        {
+          "hash": 2732952950,
+          "name": "Balanced Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },
@@ -1622,6 +1754,37 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.00312085,
+            "constant": 0.54370932,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.0035545,
+            "constant": 0.55005845,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.00196208,
+            "constant": 0.4574687,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "linear": 0.075,
+            "constant": 16,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
@@ -1643,6 +1806,11 @@
         "legacy": {
           "scale": 1.7,
           "source": "9.7.0",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -1760,6 +1928,18 @@
           "name": "Heavy Burst",
           "curves": "default",
           "aimScale": "burst"
+        },
+        {
+          "hash": 3771737927,
+          "name": "Balanced Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
+        },
+        {
+          "hash": 2331097520,
+          "name": "Dynamic Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },
@@ -1904,12 +2084,48 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.00285336856,
+            "constant": 0.540561867,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.002941215324,
+            "constant": 0.527217745,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.001693527081,
+            "constant": 0.4114236019,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "linear": 0.1568,
+            "constant": 30.25,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
         "default": {
           "scale": 2.0,
           "source": "oracle",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -1997,6 +2213,12 @@
           "name": "Wicked Implement",
           "curves": "default",
           "aimScale": "default"
+        },
+        {
+          "hash": 1002219198,
+          "name": "Balanced Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },
@@ -2290,6 +2512,37 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.00264010989,
+            "constant": 0.4232582418,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.00197527473,
+            "constant": 0.4298956044,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.0022293956,
+            "constant": 0.3435796703,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "linear": 0.04,
+            "constant": 11,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
@@ -2301,6 +2554,11 @@
         "forerunner": {
           "scale": 2.0,
           "source": "oracle",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -2400,6 +2658,12 @@
           "name": "Rocket-Assisted Frame",
           "curves": "default",
           "aimScale": "default"
+        },
+        {
+          "hash": 4108848057,
+          "name": "Dynamic Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },
@@ -2437,12 +2701,47 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.002623944983,
+            "constant": 0.5079465458,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.002083932479,
+            "constant": 0.4392525789,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.00194998437,
+            "constant": 0.5021325414,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "omitted": "The community data shows that the damage of this weapon does not fall off with distance.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
         "default": {
           "scale": 4.5,
           "source": "oracle",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -2506,6 +2805,12 @@
           "name": "Ice Breaker",
           "curves": "default",
           "aimScale": "default"
+        },
+        {
+          "hash": 1442784346,
+          "name": "Dynamic Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },
@@ -2577,6 +2882,37 @@
             "source": "oracle",
             "checked": "9.7.0.6"
           }
+        },
+        "heat": {
+          "reload": {
+            "omitted": "A heat weapon vents heat instead of reloading, and the community data has no curve for the Vent Speed stat.",
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "ready": {
+            "linear": -0.002376970528,
+            "constant": 0.4710178204,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "stow": {
+            "linear": -0.002547978067,
+            "constant": 0.4481295408,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "aim": {
+            "linear": -0.001873200822,
+            "constant": 0.3581576422,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          },
+          "falloff": {
+            "linear": 0.065,
+            "constant": 10.3,
+            "source": "heat",
+            "checked": "9.7.0.6"
+          }
         }
       },
       "aimScales": {
@@ -2603,6 +2939,11 @@
         "exotic": {
           "omitted": "Updates 9.1.0 and 9.5.0 raised the aim-down-sights falloff of Aggressive and Lightweight submachine guns, and no source says which exotic submachine guns follow them.",
           "source": "9.5.0",
+          "checked": "9.7.0.6"
+        },
+        "heat": {
+          "omitted": "The community data has no scale for the falloff of a heat weapon while it aims down sights.",
+          "source": "heat",
           "checked": "9.7.0.6"
         }
       },
@@ -2672,6 +3013,12 @@
           "name": "The Manticore",
           "curves": "default",
           "aimScale": "exotic"
+        },
+        {
+          "hash": 2167115920,
+          "name": "Balanced Heat Weapon",
+          "curves": "heat",
+          "aimScale": "heat"
         }
       ]
     },

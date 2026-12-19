@@ -623,6 +623,13 @@
 // game. Perks that scale a time or a distance without a stat bonus, such
 // as Snapshot Sights, change them as well.
 //
+// Nobody has measured a weapon of the Balanced Heat Weapon or Dynamic
+// Heat Weapon frame. Such a weapon takes the curves that most frames of
+// its weapon type share, so its times and its falloff from the hip are
+// estimates. The get_item description tells the model to say so. The
+// weapon vents instead of reloading, so it does not show a reload time.
+// It does not show a falloff while it aims down sights either.
+//
 // Oracle Engine describes the game at Update 8.2.6. The patch notes of
 // Bungie from Update 8.2.6.1 to Update 9.7.0.6 change some of its values.
 // The server takes each new value that the notes state. It shows no
@@ -650,6 +657,8 @@
 //     distance of Lord of Wolves.
 //   - Oracle Engine does not say what the value covers. Its reload time
 //     of a shotgun can cover one shell or a full reload.
+//   - The weapon is a heat weapon, and no source gives its vent time or
+//     its falloff while it aims down sights.
 //   - A game update changed the value after the last measurement, or
 //     its patch notes do not say whether a change reaches the weapon.
 //

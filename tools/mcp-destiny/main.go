@@ -475,6 +475,10 @@ func newServer(h *handler) *mcp.Server {
 			"They are the base values of the weapon. " +
 			"The Weapons stat of a character, armor mods, and perks with a timed bonus change them in the game. " +
 			"Perks that scale a time or a distance without a stat bonus, such as Snapshot Sights, change them as well. " +
+			"Nobody has measured a weapon of the Balanced Heat Weapon or Dynamic Heat Weapon frame. " +
+			"Such a weapon takes the curves that most frames of its weapon type share, " +
+			"so its times and its falloff from the hip are estimates, and you must tell the user so. " +
+			"It shows no reload time and no falloff while aiming down sights. " +
 			"A value that the measurements do not give reads 'unknown' with the reason, " +
 			"such as a frame without curves or a game update that changed the value after the last measurement. " +
 			"A weapon also shows its time to kill a Guardian and its damage per second. " +
@@ -541,6 +545,8 @@ func newServer(h *handler) *mcp.Server {
 			"The hip falloff and aim falloff columns hold the distance in meters at which the damage falloff starts, " +
 			"from the hip and while aiming down sights. " +
 			"The values are the community measurements that get_item describes, and not numbers from Bungie. " +
+			"For a weapon of the Balanced Heat Weapon or Dynamic Heat Weapon frame, the values are estimates, " +
+			"as get_item describes, and you must tell the user so. " +
 			"They omit the effect of perks that scale a time or a distance without a stat bonus, such as Snapshot Sights. " +
 			"A cell is empty when the measurements do not give the value. " +
 			"A line after the title of the group then gives the reason. " +

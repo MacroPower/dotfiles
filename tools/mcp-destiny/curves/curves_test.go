@@ -43,6 +43,22 @@ const (
 		"aim-down-sights falloff of Pinpoint slug shotguns, and no source gives the value of The Chaperone."
 	dualityScale = "Update 9.5.0 raised the aim-down-sights falloff of Pinpoint slug shotguns, and no source says " +
 		"whether Duality follows them."
+
+	heatReload = "A heat weapon vents heat instead of reloading, " +
+		"and the community data has no curve for the Vent Speed stat."
+	heatScale = "The community data has no scale for the falloff of a heat weapon while it aims down sights."
+)
+
+// Plug hashes of the heat frames.
+const (
+	// balancedHeat is the Balanced Heat Weapon of auto rifles and of pulse
+	// rifles.
+	balancedHeat uint32 = 3771737927
+	dynamicPulse uint32 = 2331097520
+	dynamicSnipe uint32 = 1442784346
+	// dynamicSpecial is the Dynamic Heat Weapon of Uncivil Discourse, a
+	// hand cannon that uses Special ammo.
+	dynamicSpecial uint32 = 1406835319
 )
 
 // stats returns the stats of a copy with the given Reload Speed, Handling,
@@ -87,6 +103,18 @@ func TestOf(t *testing.T) {
 	with := func(base curves.Measures, hip, aim curves.Measure) curves.Measures {
 		base.HipFalloff = hip
 		base.AimFalloff = aim
+
+		return base
+	}
+
+	// heat returns base as a heat frame of the same weapon type measures
+	// it. A heat frame takes the default curves of its type, but it has no
+	// reload time and no scale for the falloff while it aims.
+	heat := func(base curves.Measures) curves.Measures {
+		base.Reload = none(heatReload)
+		if base.HipFalloff.Known() {
+			base.AimFalloff = none(heatScale)
+		}
 
 		return base
 	}
@@ -393,6 +421,31 @@ func TestOf(t *testing.T) {
 		"submachine gun, Osteo Striga": {
 			weapon: curves.Weapon{Type: "Submachine Gun", Plugs: []uint32{2965975126}, Stats: smg},
 			want:   with(smgBase, known(15.0691), none(exoticScale)),
+		},
+		// The auto rifles and the pulse rifles share the plug of the
+		// Balanced Heat Weapon, and each type gives it its own curves.
+		"auto rifle, Balanced Heat Weapon": {
+			weapon: curves.Weapon{Type: "Auto Rifle", Plugs: []uint32{balancedHeat}, Stats: stats(37, 70, 48)},
+			want:   heat(adaptiveAuto),
+		},
+		"pulse rifle, Balanced Heat Weapon": {
+			weapon: curves.Weapon{Type: "Pulse Rifle", Plugs: []uint32{balancedHeat}, Stats: pulse},
+			want:   heat(pulseBase),
+		},
+		"pulse rifle, Dynamic Heat Weapon": {
+			weapon: curves.Weapon{Type: "Pulse Rifle", Plugs: []uint32{dynamicPulse}, Stats: pulse},
+			want:   heat(pulseBase),
+		},
+		"sniper rifle, Dynamic Heat Weapon": {
+			weapon: curves.Weapon{Type: "Sniper Rifle", Plugs: []uint32{dynamicSnipe}, Stats: stats(39, 52, 61)},
+			want: heat(curves.Measures{
+				Ready: known(0.371501407), Stow: known(0.330888090), Aim: known(0.400733354),
+				HipFalloff: none(flatDamage), AimFalloff: none(flatDamage),
+			}),
+		},
+		"hand cannon, Dynamic Heat Weapon with Special ammo": {
+			weapon: curves.Weapon{Type: "Hand Cannon", Plugs: []uint32{dynamicSpecial}, Stats: cannon},
+			want:   unknown(noFrame),
 		},
 		"trace rifle": {
 			weapon: curves.Weapon{Type: "Trace Rifle", Plugs: []uint32{frameAdaptive}, Stats: stats(60, 45, 72)},

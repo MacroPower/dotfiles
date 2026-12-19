@@ -72,6 +72,25 @@
 // weapons, and the reason of each omission says that the damage does not
 // fall off.
 //
+// The game gained the Balanced Heat Weapon and Dynamic Heat Weapon
+// frames in Update 9.5.0, after the update that Oracle Engine describes.
+// Nobody has measured the curves of a heat weapon. Oracle Engine gives
+// most frames of a weapon type one default set of curves. Only a few
+// frames, such as the Aggressive Frame of hand cannons, take a set of
+// their own. The Destiny Data Compendium names an ordinary frame for each
+// heat weapon, and each of those frames takes the default set of its
+// type. So the file gives each heat frame a copy of the handling curves
+// and the falloff curve of the default set of its type. A source of its
+// own names this inference.
+//
+// The file omits the reload time of a heat frame. A heat weapon vents
+// instead of reloading, and no source gives a curve for the Vent Speed
+// stat. The file also omits the scale of a heat frame while it aims down
+// sights, because the scale differs among the frames of some types. The
+// Dynamic Heat Weapon of Uncivil Discourse has no curves. That hand
+// cannon uses Special ammo, but Oracle Engine measured only hand cannons
+// that use Primary ammo.
+//
 // The file also omits a value that Oracle Engine does not measure. Oracle
 // Engine holds no falloff distance for Cerberus+1 and Lord of Wolves, and
 // it marks its scale for machine guns as a guess. It gives every shotgun
