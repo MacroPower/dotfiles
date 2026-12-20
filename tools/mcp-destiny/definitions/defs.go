@@ -30,7 +30,7 @@ const (
 	// defsCachePrefix names cache files. The digit changes when the fields
 	// of [Defs] change or when the loader fills them in another way. A
 	// process therefore never decodes a stale layout.
-	defsCachePrefix = "defs-v16-"
+	defsCachePrefix = "defs-v17-"
 
 	artifactCore            = "core"
 	artifactDetail          = "detail"
@@ -162,14 +162,15 @@ type VendorDef struct {
 // names the items and currencies that the vendors list. Both name dummy
 // items, which Items leaves out.
 //
-// Sockets maps the item hash of a weapon, an armor piece, or a subclass
-// to one plug set hash for each socket of the item, by socket index. A
-// zero marks a socket without a plug set. PlugSets maps the hash of each
-// plug set that a socket of a weapon names to the hashes of the plugs
-// that the set lists. The roll ratings read both maps to find the socket
-// of a perk column in which a copy rolled no pick. The perks of a
-// subclass and the mods of an armor piece read only Sockets, because the
-// Bungie profile lists the plugs of each such plug set with their state.
+// Sockets maps the item hash of a weapon, an armor piece, a subclass, or
+// an artifact to one plug set hash for each socket of the item, by socket
+// index. A zero marks a socket without a plug set. PlugSets maps the hash
+// of each plug set that a socket of a weapon names to the hashes of the
+// plugs that the set lists. The roll ratings read both maps to find the
+// socket of a perk column in which a copy rolled no pick. The perks of a
+// subclass, the perks of an artifact, and the mods of an armor piece read
+// only Sockets. The Bungie profile lists the plugs of each such plug set
+// with their state.
 //
 // ItemSets maps the hash of each equipable item set to the sandbox perk
 // hashes of the set bonuses of the set, in the order of the definition.
@@ -486,11 +487,12 @@ func (l *Loader) build(ctx context.Context, index dvm.ArtifactIndex) (*Defs, err
 	// The Deepsight flags read the plug category of the crafting plugs,
 	// which only the detail artifact gives.
 	//
-	// The loader also keeps the socket list of each subclass and of each
-	// armor piece. The perks of a subclass and the mods of an armor piece
-	// read those lists without the plugsets artifact. A subclass without a
-	// socket list does not show any swaps, and the mod sockets of an armor
-	// piece without one do not show any.
+	// The loader also keeps the socket list of each subclass, of each
+	// armor piece, and of each artifact. The perks of a subclass and of an
+	// artifact and the mods of an armor piece read those lists without the
+	// plugsets artifact. A subclass or an artifact without a socket list
+	// does not show any swaps, and the mod sockets of an armor piece
+	// without one do not show any.
 	//
 	// Only the detail artifact gives the energy cost of an armor mod.
 	//
@@ -504,7 +506,7 @@ func (l *Loader) build(ctx context.Context, index dvm.ArtifactIndex) (*Defs, err
 		item := defs.Items[raw.Hash]
 
 		kept := item.ItemType == bungie.ItemTypeWeapon || item.ItemType == bungie.ItemTypeArmor ||
-			item.Bucket == bungie.BucketSubclass
+			item.Bucket == bungie.BucketSubclass || item.Bucket == bungie.BucketArtifacts
 		if len(sets) > 0 && kept {
 			defs.Sockets[raw.Hash] = sets
 		}

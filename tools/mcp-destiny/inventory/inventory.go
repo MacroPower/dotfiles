@@ -166,35 +166,53 @@ func (p Plug) Enhanced() bool {
 	return strings.HasPrefix(p.Type, "Enhanced")
 }
 
+// Placeholder reports whether the plug is the placeholder of an empty
+// socket, such as "Empty Fragment Socket" or "Empty Artifact Mod".
+func (p Plug) Placeholder() bool {
+	return strings.HasPrefix(p.Name, "Empty ")
+}
+
 // Perk is the active plug in one visible socket of an item, such as a
-// weapon trait, an armor mod, or an aspect of a subclass. Socket is the
+// weapon trait, an armor mod, an aspect of a subclass, or a perk of an
+// artifact. Socket is the
 // index of the socket in the socket list of the item. Options lists the
 // other plugs that Bungie allows the socket to hold, one for each name. A
 // name that has both a base and an enhanced plug keeps the enhanced one.
 // A name that has armor mods of several energy costs keeps the cheapest.
 //
-// PlugSet is the hash of the plug set of a socket of a subclass or of an
-// armor piece, and zero for every other socket. The mod sockets of an
-// armor piece take their mods from plug sets. The mod sockets of one
-// slot, such as the helmet mod sockets, share a plug set. The two aspect
-// sockets of a subclass share a plug set, and so do its fragment sockets.
+// PlugSet is the hash of the plug set of a socket of a subclass, of an
+// artifact, or of an armor piece, and zero for every other socket. The
+// mod sockets of an armor piece take their mods from plug sets. The mod
+// sockets of one slot, such as the helmet mod sockets, share a plug set.
+// The two aspect sockets of a subclass share a plug set, and so do its
+// fragment sockets.
 //
-// Exclusive marks the sockets of a subclass, which never hold one plug
-// twice in the game. The Options of an exclusive socket therefore leave
-// out the name of each plug that another socket of the set holds. The
-// mod sockets of an armor piece can hold one mod twice, so they are not
-// exclusive.
+// The seven perk sockets of an artifact take their perks from three plug
+// sets, one for each group of sockets. The first two sockets take only
+// the Tier 1 perks of the artifact. The next three also take its Tier 2
+// perks, and the last two take the perks of all three tiers. The sets
+// therefore share perks, and only two sockets can hold a Tier 3 perk.
+//
+// Exclusive marks the sockets of a subclass and of an artifact, which
+// never hold one plug twice in the game. The Options of an exclusive
+// socket therefore leave out the name of each plug that another exclusive
+// socket of the item holds. The plug sets of a subclass do not share any
+// plug. So for a subclass, only the sockets of one set leave out the
+// plugs of each other. The mod sockets of an armor piece can hold one
+// mod twice, so they are not exclusive.
 //
 // An open socket with a plug set counts as a perk even when it holds the
 // placeholder of an empty socket, such as "Empty Fragment Socket" or
 // "Empty Mod Socket". The perk then names the plugs that can fill the
-// socket. The aspects of a subclass open its fragment sockets up to the
-// sum of their fragment slots. Bungie reports each other fragment socket
-// as closed. The game does not apply a plug in a closed socket. A closed
-// socket with a plug set therefore does not count as a perk, whatever
-// plug it holds.
+// socket. Such a socket does not count when the profile does not list
+// any perk of its set, as [perksOf] describes. An example is the socket
+// that resets an artifact. The aspects of a subclass open its fragment
+// sockets up to the sum of their fragment slots. Bungie reports each
+// other fragment socket as closed. The game does not apply a plug in a
+// closed socket. A closed socket with a plug set therefore does not count
+// as a perk, whatever plug it holds.
 //
-// Locked lists the other plugs of the plug set of a subclass socket that
+// Locked lists the other plugs of the plug set of an exclusive socket that
 // Bungie reports as locked, one for each name, by the rules of Options.
 // It leaves out each name that Bungie also lists as unlocked. Bungie
 // reports the unlocks of a subclass from the view of one character of
@@ -848,19 +866,26 @@ func kindOf(def definitions.ItemDef) string {
 // the profile lists give the plugs that Bungie allows the socket to hold.
 //
 // The profile does not list reusable plugs for the sockets of a subclass,
-// such as its super, its abilities, its aspects, and its fragments, or for
-// the mod sockets of an armor piece. Each such socket takes its plugs from
-// the plug set that the definitions name for it. The profile lists the
-// plugs of the set with the profile and with the character that owns the
-// item, as [bungie.Profile.PlugSetPlugs] returns them. A plug of the set
-// that Bungie allows the socket to hold goes to [Perk.Plugs]. Every other
-// plug of the set of a subclass socket goes to [Perk.LockedPlugs], and an
-// armor piece drops every other plug of its sets. Neither list takes the
-// placeholder of an empty socket, so no socket offers a swap that empties
-// it. Neither list takes a stand-in such as "Locked Armor Mod" either. The
-// game does not apply a plug in a socket that Bungie reports as closed.
-// Each closed socket with a plug set therefore stays out of the perks,
-// whatever plug it holds. The open sockets of its set offer that plug.
+// such as its super, its abilities, its aspects, and its fragments, for
+// the perk sockets of an artifact, or for the mod sockets of an armor
+// piece. Each such socket takes its plugs from the plug set that the
+// definitions name for it. The profile lists the plugs of the set with
+// the profile and with the character that owns the item, as
+// [bungie.Profile.PlugSetPlugs] returns them. A plug of the set that
+// Bungie allows the socket to hold goes to [Perk.Plugs]. Every other plug
+// of the set of a subclass socket or of an artifact socket goes to
+// [Perk.LockedPlugs], and an armor piece drops every other plug of its
+// sets. Neither list takes the placeholder of an empty socket, so no
+// socket offers a swap that empties it. Neither list takes a stand-in
+// such as "Locked Armor Mod" either. The game does not apply a plug in a
+// socket that Bungie reports as closed. Each closed socket with a plug
+// set therefore stays out of the perks, whatever plug it holds. The open
+// sockets of its set offer that plug.
+//
+// A socket with a plug set that holds a placeholder stays out of the
+// perks when the profile does not list any perk of its set. An example is the last
+// socket of an artifact, which takes only the plug that resets the
+// artifact and the placeholder "Empty Artifact Mod".
 //
 // Only the plugs of an armor piece keep the energy cost of their
 // definitions, because no other item takes armor energy.
@@ -875,11 +900,14 @@ func perksOf(
 
 	options := profile.ItemComponents.ReusablePlugs.Data[pi.InstanceID].Plugs
 
-	subclass := def.Bucket == bungie.BucketSubclass
+	// The sockets of a subclass and of an artifact never hold one plug
+	// twice, and each plug of their sets that Bungie reports as locked
+	// counts as a locked swap.
+	exclusive := def.Bucket == bungie.BucketSubclass || def.Bucket == bungie.BucketArtifacts
 	armor := def.ItemType == bungie.ItemTypeArmor
 
 	var sets []uint32
-	if subclass || armor {
+	if exclusive || armor {
 		sets = defs.Sockets[pi.Hash]
 	}
 
@@ -907,7 +935,7 @@ func perksOf(
 			continue
 		}
 
-		perk := Perk{Plug: perkPlug(plug, socket.PlugHash), Socket: i, PlugSet: set, Exclusive: subclass && set != 0}
+		perk := Perk{Plug: perkPlug(plug, socket.PlugHash), Socket: i, PlugSet: set, Exclusive: exclusive && set != 0}
 
 		for _, option := range options[strconv.Itoa(i)] {
 			def, ok := defs.Items[option.Hash]
@@ -916,18 +944,28 @@ func perksOf(
 			}
 		}
 
+		listed := false
+
 		if set != 0 {
 			for _, option := range profile.PlugSetPlugs(set, owner) {
 				def, ok := defs.Items[option.Hash]
+				if !ok || !isPerk(def) || isStandIn(def) {
+					continue
+				}
+
+				listed = true
 
 				switch {
-				case !ok || !isPerk(def) || isStandIn(def):
 				case option.CanInsert:
 					perk.Plugs = append(perk.Plugs, perkPlug(def, option.Hash))
-				case subclass:
+				case exclusive:
 					perk.LockedPlugs = append(perk.LockedPlugs, perkPlug(def, option.Hash))
 				}
 			}
+		}
+
+		if isPlaceholder(plug) && !listed {
+			continue
 		}
 
 		perks = append(perks, perk)
@@ -954,7 +992,7 @@ func plugOf(def definitions.ItemDef, hash uint32) Plug {
 // swapsOf returns the [Perk.Options] and the [Perk.Locked] of the socket
 // of perks[i]. Each list holds one plug for each name that the socket
 // does not hold. For an exclusive socket, both lists also leave out the
-// name of each plug that another socket of the set holds, as [Perk]
+// name of each plug that another exclusive socket holds, as [Perk]
 // describes. The locked list leaves out each name of [Perk.Plugs], so a
 // plug that Bungie lists both as unlocked and as locked counts as
 // unlocked.
@@ -964,7 +1002,7 @@ func swapsOf(perks []Perk, i int) ([]Plug, []Plug) {
 
 	if perk.Exclusive {
 		for j := range perks {
-			if perks[j].PlugSet == perk.PlugSet {
+			if perks[j].Exclusive {
 				held = append(held, perks[j].Name)
 			}
 		}

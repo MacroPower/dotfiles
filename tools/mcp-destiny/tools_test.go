@@ -6195,6 +6195,106 @@ func TestSetPerkToolArmorMods(t *testing.T) {
 	assert.Len(t, f.bungie.Calls(http.MethodPost, pathInsert), 1, "a mod that does not fit sends no request")
 }
 
+// withArtifactPerks gives the fake Hunter the artifact of
+// [withArtifactPlugSets] with Radiant Orbs, Void Hegemony, and an empty
+// socket.
+func withArtifactPerks(f *fakes) {
+	withArtifactPlugSets(f, 930, 931, 932)
+}
+
+// withArtifactPlugSets gives the fake Hunter the artifact of
+// [withArtifact], whose three sockets hold the plugs with the given
+// hashes. Socket 0 takes only the Tier 1 perks of plug set 80, Radiant
+// Orbs and Void Hegemony. Sockets 1 and 2 also take the Tier 2 perk
+// Curative Orbs (933) of plug set 81. The Hunter lists both plug sets.
+func withArtifactPlugSets(f *fakes, plugs ...uint32) {
+	withArtifact(f, plugs...)
+
+	f.defs.Items[933] = definitions.ItemDef{
+		Name:      "Curative Orbs",
+		TypeName:  "Artifact Perk",
+		ItemType:  bungie.ItemTypePlug,
+		ClassType: bungie.ClassAny,
+	}
+	f.defs.Sockets = map[uint32][]uint32{410: {80, 81, 81}}
+
+	plugSets := `"characterPlugSets": {"data": {"` + bungietest.HunterID + `": {"plugs": {
+		"80": [{"plugItemHash": 932, "canInsert": true}, {"plugItemHash": 930, "canInsert": true},
+			{"plugItemHash": 931, "canInsert": true}],
+		"81": [{"plugItemHash": 932, "canInsert": true}, {"plugItemHash": 930, "canInsert": true},
+			{"plugItemHash": 931, "canInsert": true}, {"plugItemHash": 933, "canInsert": true}]
+	}}}}, `
+	f.bungie.ProfileBody = strings.Replace(f.bungie.ProfileBody, `"itemComponents": {`,
+		plugSets+`"itemComponents": {`, 1)
+}
+
+func TestSetPerkToolArtifactPerks(t *testing.T) {
+	t.Parallel()
+
+	f := newFakes(t)
+	withArtifactPerks(f)
+
+	// Socket 0 does not offer Void Hegemony, because socket 1 holds it,
+	// and it does not take the Tier 2 perk Curative Orbs.
+	got, isError := call(t, f.h.handleGetItem, GetItemInput{InstanceID: "1008"})
+	require.False(t, isError)
+	assert.Contains(t, got, "- Radiant Orbs (Artifact Perk)\n")
+	assert.Contains(t, got, "- Void Hegemony (Artifact Perk), can swap to Curative Orbs\n")
+	assert.Contains(t, got, "- Empty Artifact Mod, can swap to Curative Orbs\n")
+
+	got, isError = call(t, f.h.handleSetPerk,
+		SetPerkInput{InstanceID: "1008", Perk: "Curative Orbs", Replace: "Void Hegemony"})
+	assert.False(t, isError)
+	assert.Equal(t, "Replaced Void Hegemony with Curative Orbs on Hunter's Journal (1008). "+
+		"Its stats keep their old values until the next inventory fetch.", got)
+
+	inserts := f.bungie.Calls(http.MethodPost, pathInsert)
+	require.Len(t, inserts, 1)
+	assert.Equal(t, map[string]any{
+		"socketIndex":     float64(1),
+		"socketArrayType": float64(0),
+		"plugItemHash":    float64(933),
+	}, inserts[0].Body["plug"])
+
+	got, isError = call(t, f.h.handleGetItem, GetItemInput{InstanceID: "1008"})
+	require.False(t, isError)
+	assert.Contains(t, got, "- Radiant Orbs (Artifact Perk), can swap to Void Hegemony\n",
+		"each socket offers the perk that the swap freed")
+	assert.Contains(t, got, "- Empty Artifact Mod, can swap to Void Hegemony\n")
+}
+
+func TestSetPerkToolArtifactPerksAfterEquip(t *testing.T) {
+	t.Parallel()
+
+	f := newFakes(t)
+	withArtifactPerks(f)
+	withArtifactLoadout(f, []uint32{931, bungie.UnsetPlugHash}, nil)
+
+	_, isError := call(t, f.h.handleEquipLoadout, EquipLoadoutInput{Character: "hunter", Loadout: 2})
+	require.False(t, isError)
+
+	// The snapshot still holds the perks from before the equip, so the
+	// tool cannot tell which socket holds Void Hegemony.
+	got, isError := call(t, f.h.handleSetPerk,
+		SetPerkInput{InstanceID: "1008", Perk: "Curative Orbs", Replace: "Void Hegemony"})
+	assert.True(t, isError)
+	assert.Equal(t, "cannot change the perk: equip_loadout changed the perks of the artifact Hunter's Journal, "+
+		"and the server reads them at its next inventory fetch, up to 30 seconds later", got)
+	assert.Empty(t, f.bungie.Calls(http.MethodPost, pathInsert))
+
+	got, isError = call(t, f.h.handleSetPerk, SetPerkInput{InstanceID: "1008", Perk: "Radiant Orbs"})
+	assert.True(t, isError, "a perk that the stale snapshot shows as active is refused too: %s", got)
+	assert.Empty(t, f.bungie.Calls(http.MethodPost, pathInsert))
+
+	later := bungietest.Now.Add(snapshotTTL)
+	f.h.now = func() time.Time { return later }
+
+	_, isError = call(t, f.h.handleSetPerk,
+		SetPerkInput{InstanceID: "1008", Perk: "Curative Orbs", Replace: "Void Hegemony"})
+	assert.False(t, isError, "the next fetch reads the perks that the equip applied")
+	assert.Len(t, f.bungie.Calls(http.MethodPost, pathInsert), 1)
+}
+
 func TestSetPerkToolSnapshotAge(t *testing.T) {
 	t.Parallel()
 
@@ -6860,6 +6960,9 @@ func TestSaveLoadoutToolArtifactPerks(t *testing.T) {
 	tests := map[string]struct {
 		want  string
 		plugs []uint32
+		// plugSets gives the sockets of the artifact their plug sets,
+		// so that each empty socket counts as a perk of the artifact.
+		plugSets bool
 	}{
 		"artifact with perks": {
 			plugs: []uint32{930, 932, 931},
@@ -6869,6 +6972,16 @@ func TestSaveLoadoutToolArtifactPerks(t *testing.T) {
 			plugs: []uint32{932, 932},
 			want:  saved + " The artifact Hunter's Journal does not hold any perk.",
 		},
+		"empty socket with a plug set": {
+			plugs:    []uint32{930, 932, 931},
+			plugSets: true,
+			want:     saved + " The loadout also holds the perks of the artifact Hunter's Journal: Radiant Orbs, Void Hegemony.",
+		},
+		"only empty sockets with plug sets": {
+			plugs:    []uint32{932, 932, 932},
+			plugSets: true,
+			want:     saved + " The artifact Hunter's Journal does not hold any perk.",
+		},
 	}
 
 	for name, tc := range tests {
@@ -6876,13 +6989,36 @@ func TestSaveLoadoutToolArtifactPerks(t *testing.T) {
 			t.Parallel()
 
 			f := newFakes(t)
-			withArtifact(f, tc.plugs...)
+			if tc.plugSets {
+				withArtifactPlugSets(f, tc.plugs...)
+			} else {
+				withArtifact(f, tc.plugs...)
+			}
 
 			got, isError := call(t, f.h.handleSaveLoadout, SaveLoadoutInput{Character: "hunter", Number: 2})
 			assert.False(t, isError)
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestListItemsToolArtifactPerks checks that the perks column of
+// list_items leaves out the placeholder of an empty artifact socket.
+func TestListItemsToolArtifactPerks(t *testing.T) {
+	t.Parallel()
+
+	f := newFakes(t)
+	withArtifactPerks(f)
+
+	got, isError := call(t, f.h.handleListItems,
+		ListItemsInput{Query: "journal", Kind: inventory.KindAll, IncludePerks: true})
+	assert.False(t, isError)
+	assert.Equal(t, strings.Join([]string{
+		"Items 1-1 of 1.",
+		"",
+		"instance id | name | type | ammo | tier | power | stat total | location | tag | flags | perks",
+		"1008 | Hunter's Journal | Artifact |  | Legendary |  |  | Hunter (equipped) |  |  | Radiant Orbs, Void Hegemony",
+	}, "\n"), got)
 }
 
 func TestSaveLoadoutToolArtifactPerksAfterEquip(t *testing.T) {

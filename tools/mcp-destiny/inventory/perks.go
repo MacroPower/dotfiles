@@ -11,9 +11,15 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/mcp-destiny/fold"
 )
 
-// ErrPerk reports a perk change that the item forbids before any Bungie
-// request, such as a perk that no socket of the item can hold.
-var ErrPerk = errors.New("cannot change the perk")
+var (
+	// ErrPerk reports a perk change that the item forbids before any
+	// Bungie request, such as a perk that no socket of the item can hold.
+	ErrPerk = errors.New("cannot change the perk")
+
+	// ErrPerksPending reports a perk change on an artifact with
+	// [Item.PerksPending]. It wraps [ErrPerk].
+	ErrPerksPending = fmt.Errorf("%w: equip_loadout changed the perks of the artifact", ErrPerk)
+)
 
 // PlugInserter performs the Bungie request that inserts a plug into a
 // socket of an item.
@@ -31,11 +37,14 @@ type PlugInserter interface {
 //
 // A non-empty replace names the active perk of the socket to change, which
 // settles a name that more than one socket can hold. When every socket
-// that can hold name shares one plug set and holds a plug of one name,
-// such as the placeholder "Empty Fragment Socket" or "Empty Mod Socket",
-// SetPerk changes the first of those sockets. A name of [Perk.Locked]
-// sends the insert as well, and Bungie refuses it when the plug is locked
-// for the character in the request.
+// that can hold name holds a plug of one name, such as the placeholder
+// "Empty Fragment Socket" or "Empty Mod Socket", SetPerk changes the first
+// of those sockets. The sockets must share one plug set, or each must be
+// exclusive, as the empty perk sockets of an artifact are. The first
+// empty socket of an artifact that can hold a perk takes the fewest tiers
+// of perks, so the sockets after it stay free for the perks of the higher
+// tiers. A name of [Perk.Locked] sends the insert as well, and Bungie
+// refuses it when the plug is locked for the character in the request.
 //
 // SetPerk returns the plug that the socket held before the change and the
 // plug that it holds after. An empty replace selects every socket, and a
@@ -55,19 +64,31 @@ type PlugInserter interface {
 // When Bungie accepts the change, SetPerk records the new plug in the
 // snapshot, and it also records the energy that the mods take. It then
 // picks the options and the locked plugs of the socket by the rules of
-// [Perk], as a profile fetch does. It also picks both again for each other
-// socket that shares the plug set of a subclass socket. The stats of the
-// item keep their values until the next profile fetch.
+// [Perk], as a profile fetch does. When the socket is exclusive, it also
+// picks both again for each other exclusive socket of the item, such as
+// another perk socket of an artifact. The stats of the item keep their
+// values until the next profile fetch.
 //
 // Bungie requires a character in every insert request. An item in the
 // vault belongs to no character, so SetPerk names the most recently played
 // one, as Destiny Item Manager does.
+//
+// SetPerk refuses every change to an artifact with [Item.PerksPending]
+// and returns [ErrPerksPending]. The perks of such an artifact are the
+// perks from before the change, so SetPerk cannot tell which socket holds
+// a perk.
 func (s *Snapshot) SetPerk(
 	ctx context.Context,
 	inserter PlugInserter,
 	item *Item,
 	name, replace string,
 ) (Plug, Plug, error) {
+	if item.PerksPending {
+		return Plug{}, Plug{}, fmt.Errorf(
+			"%w %s, and the server reads them at its next inventory fetch", ErrPerksPending, item.Name,
+		)
+	}
+
 	if len(item.Perks) == 0 {
 		return Plug{}, Plug{}, fmt.Errorf("%w: %s has no perks", ErrPerk, item.Name)
 	}
@@ -157,10 +178,10 @@ func (s *Snapshot) SetPerk(
 		item.Energy.Used += option.EnergyCost - from.EnergyCost
 	}
 
-	// The other sockets of the plug set of a subclass socket offer the
-	// replaced plug and stop offering the new one.
+	// The other exclusive sockets of the item offer the replaced plug and
+	// stop offering the new one.
 	for i := range item.Perks {
-		if i == changed || (perk.Exclusive && item.Perks[i].PlugSet == perk.PlugSet) {
+		if i == changed || (perk.Exclusive && item.Perks[i].Exclusive) {
 			item.Perks[i].Options, item.Perks[i].Locked = swapsOf(item.Perks, i)
 		}
 	}
@@ -218,12 +239,15 @@ func socketsHolding(item *Item, replace string) []int {
 }
 
 // interchangeable reports whether the perks of item at the indexes perks
-// share one plug set and hold plugs of one name. Sockets that share a plug
-// set hold plugs of one name when each holds the placeholder of an empty
-// socket, or when they are the mod sockets of an armor piece and hold one
-// mod twice. The perks of an item leave out each closed socket with a
-// plug set, so each such socket is open. SetPerk changes the first of
-// them.
+// hold plugs of one name and either share one plug set or are each
+// exclusive. Sockets that share a plug set hold plugs of one name when
+// each holds the placeholder of an empty socket, or when they are the mod
+// sockets of an armor piece and hold one mod twice. Exclusive sockets
+// never hold one plug twice. So they hold plugs of one name only when
+// each holds a placeholder, such as the empty perk sockets of an artifact
+// in their three plug sets. The perks of an item leave out each closed
+// socket with a plug set, so each such socket is open. SetPerk changes
+// the first of them.
 func interchangeable(item *Item, perks []int) bool {
 	first := item.Perks[perks[0]]
 	if first.PlugSet == 0 {
@@ -231,7 +255,10 @@ func interchangeable(item *Item, perks []int) bool {
 	}
 
 	for _, i := range perks[1:] {
-		if item.Perks[i].PlugSet != first.PlugSet || item.Perks[i].Name != first.Name {
+		perk := item.Perks[i]
+		shared := perk.PlugSet == first.PlugSet || (perk.Exclusive && first.Exclusive)
+
+		if !shared || perk.Name != first.Name {
 			return false
 		}
 	}

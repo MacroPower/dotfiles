@@ -414,8 +414,12 @@ func newServer(h *handler) *mcp.Server {
 			"The open fragment sockets offer that fragment. " +
 			"An open empty aspect or fragment socket shows its placeholder, such as 'Empty Fragment Socket', " +
 			"with the plugs that can fill it. " +
-			"No tool of the server picks a single perk of an artifact, " +
-			"so those perks do not show any alternative. " +
+			"Each perk socket of an artifact offers the perks of its tiers that Bungie reports as unlocked, " +
+			"and the perks after 'Bungie reports as locked:' follow them. " +
+			"Tier 1 perks fit every socket, Tier 2 perks fit the last five sockets, " +
+			"and Tier 3 perks fit only the last two. " +
+			"Every socket leaves out each perk that another socket of the artifact holds. " +
+			"An empty perk socket shows 'Empty Artifact Mod' with the perks that can fill it. " +
 			"For an armor piece, the Energy line gives the armor energy that its mods take out of its capacity, " +
 			"such as '7 of 10 used'. " +
 			"Each armor mod, active or an alternative, gives its energy cost, such as 'Stasis Siphon (3 energy)'. " +
@@ -713,21 +717,24 @@ func newServer(h *handler) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolSetPerk,
 		Description: "Make a perk active on an item instance in the live game, " +
-			"such as a weapon trait, a barrel, an aspect of a subclass, or an armor mod. " +
+			"such as a weapon trait, a barrel, an aspect of a subclass, an armor mod, or a perk of an artifact. " +
 			"The perk must be one that get_item lists as a swap for a socket of the item, " +
-			"or a plug of a subclass that get_item lists after 'Bungie reports as locked:'. " +
+			"or a plug of a subclass or of an artifact that get_item lists after 'Bungie reports as locked:'. " +
 			"Bungie refuses a plug that is locked for the character that holds the item. " +
-			"To fill an empty socket of a subclass or of an armor piece, pass its placeholder as replace, " +
-			"such as 'Empty Fragment Socket' or 'Empty Mod Socket'. " +
+			"To fill an empty socket of a subclass, of an armor piece, or of an artifact, pass its placeholder as replace, " +
+			"such as 'Empty Fragment Socket', 'Empty Mod Socket', or 'Empty Artifact Mod'. " +
+			"When several empty perk sockets of an artifact can take the perk, it goes into the first of them, " +
+			"which takes the fewest tiers. " +
+			"After an equip_loadout that applied the perks of an artifact, the tool refuses the perks of that artifact " +
+			"until the next inventory fetch, up to 30 seconds later. " +
+			"Several perk sockets of an artifact can swap to one perk of a low tier, " +
+			"so pass the perk to swap out as replace. " +
 			"Several mod sockets of an armor piece can swap to one mod, so pass the mod to swap out as replace. " +
 			"A mod that one socket holds counts as already active, " +
 			"so pass replace to add a second copy of it in another socket. " +
 			"The tool refuses an armor mod whose energy cost does not fit the energy that the armor piece has free " +
 			"with the replaced mod gone, and get_item shows both. " +
-			"The tool cannot change the perks of an artifact. " +
-			"equip_loadout applies the artifact perks that a loadout saved, " +
-			"and otherwise the user picks them in the game. " +
-			"Bungie refuses a plug that costs materials to insert, and armor mods cost none. " +
+			"Bungie refuses a plug that costs materials to insert, and armor mods and artifact perks cost none. " +
 			"It also allows the change only while the character " +
 			"that holds the item is offline, in orbit, or in a social space. For an item in the vault, " +
 			"that character is the most recently played one. " +
@@ -809,8 +816,7 @@ func newServer(h *handler) *mcp.Server {
 			"up to 30 seconds later. " +
 			"When the result of each equip_loadout since the last inventory fetch said that the equip " +
 			"left the perks of the artifact as they were, the result names those perks without that wait. " +
-			"No tool of the server picks a single perk of an artifact, " +
-			"so the user picks them in the game before the save. " +
+			"set_perk changes a single perk of the artifact before the save. " +
 			"A slot number outside the slots of the character fails with the number of slots, and a name " +
 			"that the game does not offer fails with the list of names. " +
 			"Bungie can refuse the save, such as for a character in an activity, and the result then gives " +

@@ -17,8 +17,8 @@
 // one plug. The list_loadouts tool names the plugs that each loadout
 // saved. It also counts the empty sockets and the saved plugs that the
 // definitions of the server do not know. The save_loadout result names
-// the artifact perks. No tool of the server picks a single perk of an
-// artifact, so the user picks those perks in the game.
+// the artifact perks. The set_perk tool changes a single perk of an
+// artifact, as the section Artifact Swaps describes.
 //
 // Equipping a loadout with equip_loadout applies the plugs that the
 // loadout saved and removes the plug of each socket that it saved empty.
@@ -320,16 +320,46 @@
 // appears under the name of its placeholder, such as "Empty Fragment
 // Socket", with the plugs that can fill it.
 //
-// The sockets of an artifact also take their plugs from plug sets, but
-// the server does not read them. The get_item tool therefore does not
-// list any swap for the perks of an artifact, and set_perk cannot change
-// them.
-//
 // No socket offers a placeholder as a swap, so the server cannot empty a
 // socket. When several empty sockets of one plug set can take a plug, the
 // set_perk tool fills the first of them. An aspect change can open or
 // close fragment sockets. The server shows the open sockets from before
 // the change until its next fetch of the profile.
+//
+// # Artifact Swaps
+//
+// The seven perk sockets of an artifact take their perks from plug sets,
+// as the sockets of a subclass do. Update 9.7.0 of Destiny 2 sorted the
+// perks of an artifact into three tiers. The definitions give the first
+// two sockets a plug set of the Tier 1 perks. The next three sockets take
+// the Tier 1 and Tier 2 perks, and the last two take the perks of all
+// three tiers. So only two sockets can hold a Tier 3 perk. The last
+// socket of an artifact takes only the plug that resets the artifact, and
+// the get_item tool leaves it out.
+//
+// The get_item tool offers each perk of the plug set of a socket that
+// Bungie allows. It lists each other perk of the set after "Bungie
+// reports as locked:". One artifact never holds one perk twice, so the
+// swaps of a socket leave out each perk that another socket of the
+// artifact holds. The set_perk tool accepts a perk that Bungie reports as
+// locked, and Bungie refuses the insert when the perk is locked. Artifact
+// perks do not cost materials to insert. So Bungie accepts the free
+// insert request for them, which Destiny Item Manager (DIM) also sends
+// when it applies a loadout.
+//
+// In get_item, an empty perk socket appears as "Empty Artifact Mod" with
+// the perks that can fill it. The save_loadout result and the perks
+// column of list_items leave out the placeholder of each empty socket.
+// The list_items column does so for every item.
+//
+// When several empty sockets of an artifact can take a perk, the
+// set_perk tool fills the first of them. That socket takes the fewest
+// tiers, so the sockets after it stay free for the perks of the higher
+// tiers.
+//
+// After an equip_loadout that applied the perks of an artifact, the
+// set_perk tool refuses the perks of that artifact until the next fetch
+// of the profile.
 //
 // # Armor Mod Swaps
 //

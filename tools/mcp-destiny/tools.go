@@ -253,8 +253,8 @@ type SetLockInput struct {
 // SetPerkInput is the input schema of the set_perk tool.
 type SetPerkInput struct {
 	InstanceID string `json:"instance_id"      jsonschema:"Instance id from list_items"`
-	Perk       string `json:"perk"             jsonschema:"Perk to make active, in any letter case and with or without accents, such as 'Rampage' or 'Stasis Siphon'. A digit also matches the letter that it stands for, such as 0 for o. get_item lists the perks that each socket can swap to"`
-	Replace    string `json:"replace,omitzero" jsonschema:"Active perk to swap out, in any letter case and with or without accents. A digit also matches the letter that it stands for, such as 0 for o. Pass it when more than one socket can swap to the perk, or to add a second copy of an armor mod that another socket holds. To fill an empty socket of a subclass or of an armor piece, pass its placeholder, such as 'Empty Fragment Socket' or 'Empty Mod Socket'"`
+	Perk       string `json:"perk"             jsonschema:"Perk to make active, in any letter case and with or without accents, such as 'Rampage', 'Stasis Siphon', or 'Curative Orbs'. A digit also matches the letter that it stands for, such as 0 for o. get_item lists the perks that each socket can swap to"`
+	Replace    string `json:"replace,omitzero" jsonschema:"Active perk to swap out, in any letter case and with or without accents. A digit also matches the letter that it stands for, such as 0 for o. Pass it when more than one socket can swap to the perk, or to add a second copy of an armor mod that another socket holds. To fill an empty socket of a subclass, of an armor piece, or of an artifact, pass its placeholder, such as 'Empty Fragment Socket', 'Empty Mod Socket', or 'Empty Artifact Mod'"`
 }
 
 // ListLoadoutsInput is the input schema of the list_loadouts tool.
@@ -1273,6 +1273,10 @@ func (h *handler) handleSetPerk(
 	inserter := bungieMover{h: h, membership: membership}
 
 	from, to, err := s.SetPerk(ctx, inserter, item, name, strings.TrimSpace(in.Replace))
+	if errors.Is(err, inventory.ErrPerksPending) {
+		err = fmt.Errorf("%w, up to %d seconds later", err, int(snapshotTTL/time.Second))
+	}
+
 	if err != nil {
 		return h.toolError(ctx, toolSetPerk, err)
 	}

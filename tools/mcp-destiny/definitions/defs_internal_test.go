@@ -77,6 +77,9 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 				 "equippingBlock": {"ammoType": 0, "equipableItemSetHash": 3727270518}},
 				{"hash": 406, "displayProperties": {"name": "Prismatic Hunter"}, "itemTypeDisplayName": "Hunter Subclass",
 				 "itemType": 16, "classType": 1, "inventory": {"bucketTypeHash": 3284755031}},
+				{"hash": 407, "displayProperties": {"name": "Hunter's Journal"}, "itemTypeDisplayName": "Artifact",
+				 "itemType": 0, "classType": 3,
+				 "inventory": {"tierTypeName": "Legendary", "tierType": 5, "bucketTypeHash": 1506418338}},
 				{"hash": 913, "displayProperties": {"name": "Winter's Shroud", "description": "Your class ability slows."},
 				 "itemTypeDisplayName": "Hunter Aspect", "itemType": 19, "classType": 1,
 				 "investmentStats": [{"statTypeHash": 1, "value": 5},
@@ -100,7 +103,8 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 			// Midnight Coup has no socket entry. The second file holds
 			// the plugs of the two crafting sockets that Deepsight reads,
 			// a plug of another category, and the socket list of the
-			// subclass Prismatic Hunter. It also holds the sandbox perks
+			// subclass Prismatic Hunter and of the artifact Hunter's
+			// Journal. It also holds the sandbox perks
 			// of three plugs without a description and of Firefly, which
 			// has one. Stylish Executioner hides one perk. It shows a
 			// perk that the SandboxPerk table lacks, a perk without a
@@ -139,6 +143,9 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 				{"hash": 912, "plug": {"plugCategoryIdentifier": "frames", "plugCategoryHash": 7906839}},
 				{"hash": 406, "sockets": {"socketEntries": [{"reusablePlugSetHash": 46}, {"socketTypeHash": 2}]},
 				 "perks": [{"perkHash": 70, "perkVisibility": 0}]},
+				{"hash": 407, "sockets": {"socketEntries": [
+					{"socketTypeHash": 6, "reusablePlugSetHash": 49}, {"socketTypeHash": 7, "reusablePlugSetHash": 50}
+				]}},
 				{"hash": 914, "perks": [
 					{"requirementDisplayString": "", "perkHash": 70, "perkVisibility": 0},
 					{"perkHash": 71, "perkVisibility": 2},
@@ -294,7 +301,7 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 // fixtureSockets returns the socket lists that the loader builds from
 // the detail files of [newFakeArtifacts].
 func fixtureSockets() map[uint32][]uint32 {
-	return map[uint32][]uint32{100: {40, 41, 0}, 402: {45}, 405: {47, 48}, 406: {46, 0}}
+	return map[uint32][]uint32{100: {40, 41, 0}, 402: {45}, 405: {47, 48}, 406: {46, 0}, 407: {49, 50}}
 }
 
 func TestLoader(t *testing.T) {
@@ -306,10 +313,10 @@ func TestLoader(t *testing.T) {
 	clock := WithClock(func() time.Time { return now })
 
 	// A cache file of an older layout stays behind after an upgrade. The
-	// layout without the energy costs of the armor mods has the prefix
-	// defs-v15-. Its file holds the manifest version of the service, and
+	// layout without the socket lists of the artifacts has the prefix
+	// defs-v16-. Its file holds the manifest version of the service, and
 	// the loader does not read it.
-	stale := filepath.Join(dir, "defs-v15-245114.26_1.json")
+	stale := filepath.Join(dir, "defs-v16-245114.26_1.json")
 	require.NoError(t, os.WriteFile(stale, []byte(`{"version": "245114.26/1"}`), 0o644))
 
 	loader := NewLoader(source, dir, clock)
@@ -405,6 +412,15 @@ func TestLoader(t *testing.T) {
 				Bucket:    bungie.BucketSubclass,
 				ItemType:  16,
 				ClassType: bungie.ClassHunter,
+			},
+			// The loader keeps the socket list of an artifact.
+			407: {
+				Name:      "Hunter's Journal",
+				TypeName:  "Artifact",
+				Tier:      "Legendary",
+				TierType:  5,
+				Bucket:    bungie.BucketArtifacts,
+				ClassType: bungie.ClassAny,
 			},
 			900: {
 				Name:        "Firefly",
@@ -705,7 +721,7 @@ func TestLoaderWithoutOptionalArtifacts(t *testing.T) {
 			got, err := NewLoader(source, "").Get(t.Context())
 			require.NoError(t, err)
 			assert.Empty(t, tc.field(got))
-			assert.Len(t, got.Items, 14)
+			assert.Len(t, got.Items, 15)
 
 			for _, file := range tc.files {
 				assert.NotContains(t, source.Fetched, file)
@@ -855,7 +871,7 @@ func TestLoaderIgnoresCorruptCache(t *testing.T) {
 
 	got, err := loader.Get(t.Context())
 	require.NoError(t, err)
-	assert.Len(t, got.Items, 14)
+	assert.Len(t, got.Items, 15)
 }
 
 func TestWithLoaded(t *testing.T) {
@@ -905,7 +921,7 @@ func TestWithLoaded(t *testing.T) {
 				assert.Same(t, seed, got)
 			} else {
 				assert.Equal(t, "245114.26/1", got.Version)
-				assert.Len(t, got.Items, 14)
+				assert.Len(t, got.Items, 15)
 			}
 		})
 	}

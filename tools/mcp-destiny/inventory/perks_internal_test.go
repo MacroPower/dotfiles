@@ -3,6 +3,7 @@ package inventory
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,6 +54,24 @@ var (
 	plugDynamo            = Plug{Name: "Dynamo", Type: "Helmet Armor Mod", EnergyCost: 1, Hash: 1115}
 	plugHandsOn           = Plug{Name: "Hands-On", Type: "Helmet Armor Mod", EnergyCost: 3, Hash: 1116}
 	plugLockedHelmetMod   = Plug{Name: "Locked Armor Mod", Type: "Helmet Armor Mod", Hash: 1117}
+
+	// Plugs of the artifact that [artifactDefs] adds to the fixture
+	// definitions. The placeholder of an empty perk socket and the plug that
+	// resets the artifact have no type, as in the Destiny definitions.
+	plugResetArtifact   = Plug{Name: "Reset Artifact", Hash: 1200}
+	plugEmptyArtifact   = Plug{Name: "Empty Artifact Mod", Hash: 1201}
+	plugPowerFromPain   = Plug{Name: "Power from Pain", Type: "Artifact Perk", Hash: 1210}
+	plugWindChill       = Plug{Name: "Wind Chill", Type: "Artifact Perk", Hash: 1211}
+	plugKillingBreeze   = Plug{Name: "Killing Breeze", Type: "Artifact Perk", Hash: 1212}
+	plugFrostRenewal    = Plug{Name: "Frost Renewal", Type: "Artifact Perk", Hash: 1220}
+	plugHailTheStorm    = Plug{Name: "Hail The Storm", Type: "Artifact Perk", Hash: 1221}
+	plugCurativeOrbs    = Plug{Name: "Curative Orbs", Type: "Artifact Perk", Hash: 1222}
+	plugServedCold      = Plug{Name: "Served Cold", Type: "Artifact Perk", Hash: 1230}
+	plugBrainFreeze     = Plug{Name: "Brain Freeze", Type: "Artifact Perk", Hash: 1231}
+	artifactTier1Plugs  = []Plug{plugPowerFromPain, plugWindChill, plugKillingBreeze}
+	artifactTier2Plugs  = append(slices.Clone(artifactTier1Plugs), plugFrostRenewal, plugHailTheStorm, plugCurativeOrbs)
+	artifactTier3Plugs  = append(slices.Clone(artifactTier2Plugs), plugServedCold)
+	artifactLockedPlugs = []Plug{plugBrainFreeze}
 )
 
 // aspectPlug returns the plug of an aspect of the subclass of
@@ -1350,6 +1369,288 @@ func TestSetPerkArmor(t *testing.T) {
 			assert.Equal(t, tc.want, mover.Steps)
 			assert.Equal(t, tc.wantActive, perkNames(item.Perks))
 			assert.Equal(t, tc.wantUsed, item.Energy.Used)
+		})
+	}
+}
+
+// artifactDefs returns the fixture definitions with the artifact Slayer
+// Baron Apothecary Satchel, item 850, and the plugs of its sockets. Like
+// the artifacts of the game, it takes its perks from plug sets that share
+// perks, but it has fewer sockets. Socket 0 takes only the Tier 1 perks
+// of plug set 90. Socket 1 also takes the Tier 2 perks of plug set 91,
+// and socket 2 takes the perks of all three tiers from plug set 92.
+// Socket 3 takes only the plug that resets the artifact and the
+// placeholder of plug set 93.
+func artifactDefs() *definitions.Defs {
+	defs := definitionstest.Defs()
+
+	defs.Items[850] = definitions.ItemDef{
+		Name:       "Slayer Baron Apothecary Satchel",
+		TypeName:   "Artifact",
+		Bucket:     bungie.BucketArtifacts,
+		ClassType:  bungie.ClassAny,
+		Equippable: true,
+	}
+
+	for _, plug := range slices.Concat(
+		[]Plug{plugResetArtifact, plugEmptyArtifact}, artifactTier3Plugs, artifactLockedPlugs,
+	) {
+		defs.Items[plug.Hash] = definitions.ItemDef{
+			Name:      plug.Name,
+			TypeName:  plug.Type,
+			ItemType:  bungie.ItemTypePlug,
+			ClassType: bungie.ClassAny,
+		}
+	}
+
+	defs.Sockets = map[uint32][]uint32{850: {90, 91, 92, 93}}
+
+	return defs
+}
+
+// artifactInstance is the instance id of the artifact of
+// [artifactProfileJSON].
+const artifactInstance = "9"
+
+// artifactProfileJSON is a profile in which the hunter c1 holds the
+// artifact of [artifactDefs] as instance 9. Socket 0 holds Power from
+// Pain, socket 1 Frost Renewal, socket 2 Hail The Storm, and socket 3 the
+// placeholder of an empty perk socket.
+//
+// The character lists the plug sets of the artifact, each with the
+// placeholder. Bungie reports the Tier 3 perk Brain Freeze as locked.
+const artifactProfileJSON = `{
+	"itemComponents": {"sockets": {"data": {"9": {"sockets": [
+		{"plugHash": 1210, "isVisible": true, "isEnabled": true},
+		{"plugHash": 1220, "isVisible": true, "isEnabled": true},
+		{"plugHash": 1221, "isVisible": true, "isEnabled": true},
+		{"plugHash": 1201, "isVisible": true, "isEnabled": true}
+	]}}}},
+	"characterPlugSets": {"data": {"c1": {"plugs": {
+		"90": [{"plugItemHash": 1201, "canInsert": true}, {"plugItemHash": 1210, "canInsert": true},
+			{"plugItemHash": 1211, "canInsert": true}, {"plugItemHash": 1212, "canInsert": true}],
+		"91": [{"plugItemHash": 1201, "canInsert": true}, {"plugItemHash": 1210, "canInsert": true},
+			{"plugItemHash": 1211, "canInsert": true}, {"plugItemHash": 1212, "canInsert": true},
+			{"plugItemHash": 1220, "canInsert": true}, {"plugItemHash": 1221, "canInsert": true},
+			{"plugItemHash": 1222, "canInsert": true}],
+		"92": [{"plugItemHash": 1201, "canInsert": true}, {"plugItemHash": 1210, "canInsert": true},
+			{"plugItemHash": 1211, "canInsert": true}, {"plugItemHash": 1212, "canInsert": true},
+			{"plugItemHash": 1220, "canInsert": true}, {"plugItemHash": 1221, "canInsert": true},
+			{"plugItemHash": 1222, "canInsert": true}, {"plugItemHash": 1230, "canInsert": true},
+			{"plugItemHash": 1231, "canInsert": false}],
+		"93": [{"plugItemHash": 1200, "canInsert": true}, {"plugItemHash": 1201, "canInsert": true}]
+	}}}}
+}`
+
+// artifactProfile decodes [artifactProfileJSON] and then puts the plug
+// with the hash sockets[i] into socket i of the artifact.
+func artifactProfile(t *testing.T, sockets map[int]uint32) *bungie.Profile {
+	t.Helper()
+
+	var profile bungie.Profile
+
+	require.NoError(t, json.Unmarshal([]byte(artifactProfileJSON), &profile))
+
+	state := profile.ItemComponents.Sockets.Data[artifactInstance].Sockets
+
+	for i, hash := range sockets {
+		state[i].PlugHash = hash
+	}
+
+	return &profile
+}
+
+func TestPerksOfArtifact(t *testing.T) {
+	t.Parallel()
+
+	// socket returns the perk of the perk socket socket of the artifact
+	// that holds active, takes the perks plugs from plug set set, and
+	// offers options.
+	socket := func(socket int, active Plug, set uint32, plugs []Plug, options ...Plug) Perk {
+		return Perk{
+			Plug:      active,
+			Options:   options,
+			Plugs:     plugs,
+			Socket:    socket,
+			PlugSet:   set,
+			Exclusive: true,
+		}
+	}
+
+	// tier3 returns the perk of socket 2, which takes the perks of all
+	// three tiers. Bungie reports Brain Freeze as locked there.
+	tier3 := func(active Plug, options ...Plug) Perk {
+		perk := socket(2, active, 92, artifactTier3Plugs, options...)
+		perk.Locked = artifactLockedPlugs
+		perk.LockedPlugs = artifactLockedPlugs
+
+		return perk
+	}
+
+	tests := map[string]struct {
+		sockets map[int]uint32
+		want    []Perk
+	}{
+		// Each socket offers the perks of its tiers that no socket holds.
+		// The socket that resets the artifact does not hold a perk.
+		"artifact offers the perks that each socket takes": {
+			want: []Perk{
+				socket(0, plugPowerFromPain, 90, artifactTier1Plugs, plugWindChill, plugKillingBreeze),
+				socket(1, plugFrostRenewal, 91, artifactTier2Plugs,
+					plugWindChill, plugKillingBreeze, plugCurativeOrbs),
+				tier3(plugHailTheStorm, plugWindChill, plugKillingBreeze, plugCurativeOrbs, plugServedCold),
+			},
+		},
+		"empty sockets offer the perks that fill them": {
+			sockets: map[int]uint32{0: plugEmptyArtifact.Hash, 2: plugEmptyArtifact.Hash},
+			want: []Perk{
+				socket(0, plugEmptyArtifact, 90, artifactTier1Plugs, artifactTier1Plugs...),
+				socket(1, plugFrostRenewal, 91, artifactTier2Plugs,
+					plugPowerFromPain, plugWindChill, plugKillingBreeze, plugHailTheStorm, plugCurativeOrbs),
+				tier3(plugEmptyArtifact,
+					plugPowerFromPain, plugWindChill, plugKillingBreeze, plugHailTheStorm, plugCurativeOrbs,
+					plugServedCold),
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			profile := artifactProfile(t, tc.sockets)
+			pi := bungie.ProfileItem{InstanceID: artifactInstance, Hash: 850}
+			defs := artifactDefs()
+
+			assert.Equal(t, tc.want, perksOf(profile, defs, defs.Items[850], pi, bungietest.HunterID))
+		})
+	}
+}
+
+func TestSetPerkArtifact(t *testing.T) {
+	t.Parallel()
+
+	// Each case sets a perk of the artifact of [artifactProfileJSON], after
+	// it puts the plug with the hash sockets[i] into socket i. wantActive
+	// and wantOptions list the names of the active perk and of the options
+	// of each perk socket after the call.
+	active := []string{"Power from Pain", "Frost Renewal", "Hail The Storm"}
+	options := [][]string{
+		{"Wind Chill", "Killing Breeze"},
+		{"Wind Chill", "Killing Breeze", "Curative Orbs"},
+		{"Wind Chill", "Killing Breeze", "Curative Orbs", "Served Cold"},
+	}
+
+	tests := map[string]struct {
+		sockets     map[int]uint32
+		perk        string
+		replace     string
+		err         error
+		wantErr     string
+		want        []string
+		wantActive  []string
+		wantOptions [][]string
+	}{
+		// Every other socket then offers the replaced perk and stops
+		// offering the new one.
+		"tier 2 perk swap": {
+			perk:       "Curative Orbs",
+			replace:    "Hail The Storm",
+			want:       []string{"insert 1222 into socket 2 of 9 on c1"},
+			wantActive: []string{"Power from Pain", "Frost Renewal", "Curative Orbs"},
+			wantOptions: [][]string{
+				{"Wind Chill", "Killing Breeze"},
+				{"Wind Chill", "Killing Breeze", "Hail The Storm"},
+				{"Wind Chill", "Killing Breeze", "Hail The Storm", "Served Cold"},
+			},
+		},
+		"tier 2 perk that two sockets take": {
+			perk: "Curative Orbs",
+			err:  ErrPerk,
+			wantErr: "2 sockets of Slayer Baron Apothecary Satchel can swap to Curative Orbs, " +
+				"so pass replace with the active perk of one: Frost Renewal, Hail The Storm",
+			wantActive:  active,
+			wantOptions: options,
+		},
+		"tier 2 perk in a tier 1 socket": {
+			perk:    "Curative Orbs",
+			replace: "Power from Pain",
+			err:     ErrPerk,
+			wantErr: `no socket of Slayer Baron Apothecary Satchel that holds Power from Pain can swap to ` +
+				`"Curative Orbs". Sockets that can swap: Power from Pain (can swap to Wind Chill, Killing Breeze)`,
+			wantActive:  active,
+			wantOptions: options,
+		},
+		// Socket 0 holds Power from Pain, so socket 2 does not offer it.
+		"perk that another socket holds": {
+			perk:    "Power from Pain",
+			replace: "Hail The Storm",
+			err:     ErrPerk,
+			wantErr: `no socket of Slayer Baron Apothecary Satchel that holds Hail The Storm can swap to ` +
+				`"Power from Pain"`,
+			wantActive:  active,
+			wantOptions: options,
+		},
+		// Bungie decides whether the account has unlocked the perk, so the
+		// insert goes out.
+		"perk that Bungie reports as locked": {
+			perk:       "Brain Freeze",
+			replace:    "Hail The Storm",
+			want:       []string{"insert 1231 into socket 2 of 9 on c1"},
+			wantActive: []string{"Power from Pain", "Frost Renewal", "Brain Freeze"},
+			wantOptions: [][]string{
+				{"Wind Chill", "Killing Breeze"},
+				{"Wind Chill", "Killing Breeze", "Hail The Storm", "Curative Orbs"},
+				{"Wind Chill", "Killing Breeze", "Hail The Storm", "Curative Orbs", "Served Cold"},
+			},
+		},
+		// The empty sockets take their perks from two plug sets. The perk
+		// goes into the first of them, which takes only Tier 1 perks, so
+		// socket 2 stays free for a perk of a higher tier.
+		"tier 1 perk into the first of two empty sockets": {
+			sockets:    map[int]uint32{0: plugEmptyArtifact.Hash, 2: plugEmptyArtifact.Hash},
+			perk:       "Wind Chill",
+			replace:    "Empty Artifact Mod",
+			want:       []string{"insert 1211 into socket 0 of 9 on c1"},
+			wantActive: []string{"Wind Chill", "Frost Renewal", "Empty Artifact Mod"},
+			wantOptions: [][]string{
+				{"Power from Pain", "Killing Breeze"},
+				{"Power from Pain", "Killing Breeze", "Hail The Storm", "Curative Orbs"},
+				{"Power from Pain", "Killing Breeze", "Hail The Storm", "Curative Orbs", "Served Cold"},
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pi := bungie.ProfileItem{InstanceID: artifactInstance, Hash: 850}
+			item := NewItem(artifactProfile(t, tc.sockets), artifactDefs(), pi, bungietest.HunterID, true)
+			s := fixtureSnapshot(t)
+			mover := &bungietest.StepMover{}
+
+			_, _, err := s.SetPerk(t.Context(), mover, item, tc.perk, tc.replace)
+			if tc.err != nil {
+				require.ErrorIs(t, err, tc.err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tc.want, mover.Steps)
+
+			var gotActive []string
+
+			gotOptions := make([][]string, 0, len(item.Perks))
+
+			for _, perk := range item.Perks {
+				gotActive = append(gotActive, perk.Name)
+				gotOptions = append(gotOptions, perk.OptionNames())
+			}
+
+			assert.Equal(t, tc.wantActive, gotActive)
+			assert.Equal(t, tc.wantOptions, gotOptions)
 		})
 	}
 }

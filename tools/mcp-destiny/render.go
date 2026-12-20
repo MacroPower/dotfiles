@@ -216,7 +216,8 @@ func slotsLabel(used, capacity int) string {
 // without an ammo type, such as armor. The stat total column is empty for
 // every item without a stat total, such as a weapon. A nonempty stat adds
 // a column with the value of that stat, and perks adds a column with the
-// equipped perks.
+// equipped perks. The perks column leaves out each placeholder of an
+// empty socket, such as "Empty Artifact Mod".
 //
 // Sources holds the [rolls.RatingSource] of each game mode, and nil leaves the
 // roll ratings out. With sources, the table gains one rating column for
@@ -306,7 +307,9 @@ func renderItems(
 		if perks {
 			names := make([]string, 0, len(item.Perks))
 			for i := range item.Perks {
-				names = append(names, item.Perks[i].Name)
+				if !item.Perks[i].Placeholder() {
+					names = append(names, item.Perks[i].Name)
+				}
 			}
 
 			fields = append(fields, strings.Join(names, ", "))
@@ -950,9 +953,8 @@ func loadoutPlugs(l inventory.Loadout, id string) string {
 // the reason that the name is unknown.
 //
 // The game saves the perks of the equipped artifact with the loadout,
-// and equip_loadout applies them again. No tool of the server picks a
-// single perk of an artifact, so the result names the saved perks, as
-// [artifactPerks] words them. After an equip_loadout that applied
+// and equip_loadout applies them again. The result names the saved
+// perks, as [artifactPerks] words them. After an equip_loadout that applied
 // artifact perks, the snapshot holds the perks from before the equip.
 // The result then names them only after the next fetch.
 func renderLoadoutSave(
@@ -997,7 +999,9 @@ func renderLoadoutSave(
 
 // artifactPerks words the perks of an equipped artifact that a saved
 // loadout holds. An example is "The loadout also holds the perks of the
-// artifact Hunter's Journal: Radiant Orbs, Void Hegemony." For an
+// artifact Hunter's Journal: Radiant Orbs, Void Hegemony." It leaves out
+// the placeholder of each empty socket. When only placeholders fill the
+// sockets, it says that the artifact does not hold any perk. For an
 // artifact with [inventory.Item.PerksPending], it says when the server
 // reads the perks instead.
 func artifactPerks(artifact *inventory.Item) string {
@@ -1009,13 +1013,15 @@ func artifactPerks(artifact *inventory.Item) string {
 		)
 	}
 
-	if len(artifact.Perks) == 0 {
-		return fmt.Sprintf("The artifact %s does not hold any perk.", artifact.Name)
-	}
-
 	names := make([]string, 0, len(artifact.Perks))
 	for i := range artifact.Perks {
-		names = append(names, artifact.Perks[i].Name)
+		if !artifact.Perks[i].Placeholder() {
+			names = append(names, artifact.Perks[i].Name)
+		}
+	}
+
+	if len(names) == 0 {
+		return fmt.Sprintf("The artifact %s does not hold any perk.", artifact.Name)
 	}
 
 	return fmt.Sprintf(
