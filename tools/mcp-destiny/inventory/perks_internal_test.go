@@ -3,6 +3,7 @@ package inventory
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,20 @@ var (
 	subclassSuperPlugs     = []Plug{plugSilenceAndSquall, plugStormsEdge}
 	subclassAspectPlugs    = []Plug{plugStylishExecutioner, plugWintersShroud, plugAscension}
 	subclassFragmentPlugs  = []Plug{plugFacetOfProtection, plugFacetOfCourage}
+
+	// Plugs of the armor mods that [armorDefs] adds to the fixture
+	// definitions.
+	plugEmptyGeneralMod   = Plug{Name: "Empty Mod Socket", Type: "General Armor Mod", Hash: 1100}
+	plugHealthMod         = Plug{Name: "Health Mod", Type: "General Armor Mod", EnergyCost: 3, Hash: 1101}
+	plugMinorHealthMod    = Plug{Name: "Minor Health Mod", Type: "General Armor Mod", EnergyCost: 1, Hash: 1102}
+	plugEmptyHelmetMod    = Plug{Name: "Empty Mod Socket", Type: "Helmet Armor Mod", Hash: 1110}
+	plugKineticSiphon     = Plug{Name: "Kinetic Siphon", Type: "Helmet Armor Mod", EnergyCost: 2, Hash: 1111}
+	plugStasisSiphon      = Plug{Name: "Stasis Siphon", Type: "Helmet Armor Mod", EnergyCost: 3, Hash: 1112}
+	plugStasisSiphonCheap = Plug{Name: "Stasis Siphon", Type: "Helmet Armor Mod", EnergyCost: 1, Hash: 1113}
+	plugHeavyAmmoFinder   = Plug{Name: "Heavy Ammo Finder", Type: "Helmet Armor Mod", EnergyCost: 3, Hash: 1114}
+	plugDynamo            = Plug{Name: "Dynamo", Type: "Helmet Armor Mod", EnergyCost: 1, Hash: 1115}
+	plugHandsOn           = Plug{Name: "Hands-On", Type: "Helmet Armor Mod", EnergyCost: 3, Hash: 1116}
+	plugLockedHelmetMod   = Plug{Name: "Locked Armor Mod", Type: "Helmet Armor Mod", Hash: 1117}
 )
 
 // aspectPlug returns the plug of an aspect of the subclass of
@@ -213,6 +228,15 @@ func subclassDefs() *definitions.Defs {
 		}
 	}
 
+	// The Destiny definitions give each fragment an energy cost of 1,
+	// though a fragment takes no armor energy. The perks of a subclass
+	// leave the cost out.
+	for _, plug := range []Plug{plugFacetOfProtection, plugFacetOfCourage, plugFacetOfDominance} {
+		def := defs.Items[plug.Hash]
+		def.EnergyCost = 1
+		defs.Items[plug.Hash] = def
+	}
+
 	defs.Sockets = map[uint32][]uint32{800: {60, 61, 61, 62, 62, 0}}
 
 	return defs
@@ -286,11 +310,12 @@ func TestPerksOfSubclass(t *testing.T) {
 	other.Bucket = bungie.BucketKinetic
 
 	super := Perk{
-		Plug:    plugSilenceAndSquall,
-		Options: []Plug{plugStormsEdge},
-		Plugs:   subclassSuperPlugs,
-		Socket:  0,
-		PlugSet: 60,
+		Plug:      plugSilenceAndSquall,
+		Options:   []Plug{plugStormsEdge},
+		Plugs:     subclassSuperPlugs,
+		Socket:    0,
+		PlugSet:   60,
+		Exclusive: true,
 	}
 
 	// aspect returns the perk of the aspect socket socket that holds
@@ -305,6 +330,7 @@ func TestPerksOfSubclass(t *testing.T) {
 			LockedPlugs: []Plug{plugThreadedSpecter},
 			Socket:      socket,
 			PlugSet:     61,
+			Exclusive:   true,
 		}
 	}
 
@@ -320,6 +346,7 @@ func TestPerksOfSubclass(t *testing.T) {
 			LockedPlugs: []Plug{plugFacetOfCourage},
 			Socket:      socket,
 			PlugSet:     62,
+			Exclusive:   true,
 		}
 	}
 
@@ -1051,6 +1078,278 @@ func TestSetPerkRecordsTheSwap(t *testing.T) {
 			assert.Equal(t, tc.wantTo, before)
 			assert.Equal(t, tc.wantBack, to)
 			assert.Equal(t, tc.wantSteps, mover.Steps)
+		})
+	}
+}
+
+// armorInstance is the instance id of the helmet of [armorProfile].
+const armorInstance = "1004"
+
+// armorDefs returns the fixture definitions with the plugs of the armor
+// mods. Socket 0 of the helmet Celestial Nighthawk, item 200, takes a
+// general mod from plug set 70. Sockets 1, 2, and 3 take a helmet mod from
+// plug set 71. Socket 4 has no plug set. The placeholders of empty mod
+// sockets have the type of their socket, as in the Destiny definitions.
+func armorDefs() *definitions.Defs {
+	defs := definitionstest.Defs()
+
+	for _, plug := range []Plug{
+		plugEmptyGeneralMod, plugHealthMod, plugMinorHealthMod,
+		plugEmptyHelmetMod, plugKineticSiphon, plugStasisSiphon, plugStasisSiphonCheap,
+		plugHeavyAmmoFinder, plugDynamo, plugHandsOn, plugLockedHelmetMod,
+	} {
+		defs.Items[plug.Hash] = definitions.ItemDef{
+			Name:       plug.Name,
+			TypeName:   plug.Type,
+			ItemType:   bungie.ItemTypePlug,
+			ClassType:  bungie.ClassAny,
+			EnergyCost: plug.EnergyCost,
+		}
+	}
+
+	defs.Sockets = map[uint32][]uint32{200: {70, 71, 71, 71, 0}}
+
+	return defs
+}
+
+// armorProfile returns the fixture profile in which the helmet 1004 holds
+// Health Mod, Kinetic Siphon, an empty mod socket, Heavy Ammo Finder, and
+// a shader. The mods take 8 of its 10 energy. The plug with the hash
+// sockets[i] then goes into socket i of the helmet.
+//
+// The profile lists the plug sets of the mods with the profile. Each plug
+// set lists the placeholder of its empty socket with canInsert set.
+// Bungie reports Hands-On as locked, and it allows the stand-in Locked
+// Armor Mod. The helmet plug set lists Stasis Siphon at two energy costs.
+// Bungie allows the cheaper one only when artifact is set.
+func armorProfile(t *testing.T, sockets map[int]uint32, artifact bool) *bungie.Profile {
+	t.Helper()
+
+	plugSets := fmt.Sprintf(`"profilePlugSets": {"data": {"plugs": {
+		"70": [{"plugItemHash": 1100, "canInsert": true}, {"plugItemHash": 1101, "canInsert": true},
+			{"plugItemHash": 1102, "canInsert": true}],
+		"71": [{"plugItemHash": 1110, "canInsert": true}, {"plugItemHash": 1111, "canInsert": true},
+			{"plugItemHash": 1112, "canInsert": true}, {"plugItemHash": 1113, "canInsert": %t},
+			{"plugItemHash": 1114, "canInsert": true}, {"plugItemHash": 1115, "canInsert": true},
+			{"plugItemHash": 1116, "canInsert": false}, {"plugItemHash": 1117, "canInsert": true}]
+	}}}, `, artifact)
+
+	body := strings.Replace(bungietest.ProfileJSON, `"itemComponents": {`, plugSets+`"itemComponents": {`, 1)
+	body = strings.Replace(body, `"isEquipped": true},`+"\n\t\t\t\"1005\"",
+		`"isEquipped": true, "energy": {"energyCapacity": 10, "energyUsed": 8, "energyUnused": 2}},`+
+			"\n\t\t\t\"1005\"", 1)
+	body = strings.Replace(body, `"sockets": {"data": {`, `"sockets": {"data": {"1004": {"sockets": [
+		{"plugHash": 1101, "isEnabled": true, "isVisible": true},
+		{"plugHash": 1111, "isEnabled": true, "isVisible": true},
+		{"plugHash": 1110, "isEnabled": true, "isVisible": true},
+		{"plugHash": 1114, "isEnabled": true, "isVisible": true},
+		{"plugHash": 902, "isEnabled": true, "isVisible": true}
+	]}, `, 1)
+
+	var profile bungie.Profile
+
+	require.NoError(t, json.Unmarshal([]byte(body), &profile))
+
+	state := profile.ItemComponents.Sockets.Data[armorInstance].Sockets
+	require.Len(t, state, 5)
+	require.NotNil(t, profile.ItemComponents.Instances.Data[armorInstance].Energy)
+
+	for i, hash := range sockets {
+		state[i].PlugHash = hash
+	}
+
+	return &profile
+}
+
+func TestPerksOfArmor(t *testing.T) {
+	t.Parallel()
+
+	helmetPlugs := []Plug{plugKineticSiphon, plugStasisSiphon, plugHeavyAmmoFinder, plugDynamo}
+	general := Perk{
+		Plug:    plugHealthMod,
+		Options: []Plug{plugMinorHealthMod},
+		Plugs:   []Plug{plugHealthMod, plugMinorHealthMod},
+		Socket:  0,
+		PlugSet: 70,
+	}
+
+	// helmet returns the perk of the helmet mod socket socket that holds
+	// active, with the plugs that Bungie allows it to hold.
+	helmet := func(socket int, active Plug, plugs []Plug, options ...Plug) Perk {
+		return Perk{Plug: active, Options: options, Plugs: plugs, Socket: socket, PlugSet: 71}
+	}
+
+	tests := map[string]struct {
+		defs     *definitions.Defs
+		want     []Perk
+		artifact bool
+	}{
+		// Socket 2 offers Kinetic Siphon and Heavy Ammo Finder, though
+		// other sockets hold them, because a helmet can hold one mod
+		// twice. No socket offers the locked Hands-On, the stand-in
+		// Locked Armor Mod, or a placeholder. The shader socket does not
+		// hold a perk.
+		"armor offers the unlocked mods of each plug set": {
+			defs: armorDefs(),
+			want: []Perk{
+				general,
+				helmet(1, plugKineticSiphon, helmetPlugs, plugStasisSiphon, plugHeavyAmmoFinder, plugDynamo),
+				helmet(2, plugEmptyHelmetMod, helmetPlugs,
+					plugKineticSiphon, plugStasisSiphon, plugHeavyAmmoFinder, plugDynamo),
+				helmet(3, plugHeavyAmmoFinder, helmetPlugs, plugKineticSiphon, plugStasisSiphon, plugDynamo),
+			},
+		},
+		"name with two energy costs keeps the cheaper mod": {
+			defs:     armorDefs(),
+			artifact: true,
+			want: func() []Perk {
+				plugs := []Plug{
+					plugKineticSiphon, plugStasisSiphon, plugStasisSiphonCheap, plugHeavyAmmoFinder, plugDynamo,
+				}
+
+				return []Perk{
+					general,
+					helmet(1, plugKineticSiphon, plugs, plugStasisSiphonCheap, plugHeavyAmmoFinder, plugDynamo),
+					helmet(2, plugEmptyHelmetMod, plugs,
+						plugKineticSiphon, plugStasisSiphonCheap, plugHeavyAmmoFinder, plugDynamo),
+					helmet(3, plugHeavyAmmoFinder, plugs, plugKineticSiphon, plugStasisSiphonCheap, plugDynamo),
+				}
+			}(),
+		},
+		// Without a socket list, the mod sockets do not offer a swap, and the
+		// empty mod socket does not count as a perk.
+		"armor without a socket list does not read a plug set": {
+			defs: func() *definitions.Defs {
+				defs := armorDefs()
+				defs.Sockets = nil
+
+				return defs
+			}(),
+			want: []Perk{
+				{Plug: plugHealthMod, Socket: 0},
+				{Plug: plugKineticSiphon, Socket: 1},
+				{Plug: plugHeavyAmmoFinder, Socket: 3},
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := NewSnapshot(armorProfile(t, nil, tc.artifact), tc.defs, bungietest.Now)
+
+			item, ok := s.Find(armorInstance)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, item.Perks)
+			assert.Equal(t, &Energy{Capacity: 10, Used: 8}, item.Energy)
+		})
+	}
+}
+
+func TestSetPerkArmor(t *testing.T) {
+	t.Parallel()
+
+	// Each case sets a mod of the helmet of [armorProfile], after it puts
+	// the plug with the hash sockets[i] into socket i. The helmet has 2 of
+	// its 10 energy free, or 10 less used when used is set. wantUsed is the
+	// energy that the mods of the helmet take after the call.
+	tests := map[string]struct {
+		sockets    map[int]uint32
+		used       int
+		err        error
+		perk       string
+		replace    string
+		wantErr    string
+		want       []string
+		wantActive []string
+		wantUsed   int
+	}{
+		"mod that fits the energy of the replaced mod": {
+			perk:       "stasis siphon",
+			replace:    "kinetic siphon",
+			want:       []string{"insert 1112 into socket 1 of 1004 on c1"},
+			wantActive: []string{"Health Mod", "Stasis Siphon", "Empty Mod Socket", "Heavy Ammo Finder"},
+			wantUsed:   9,
+		},
+		"mod that costs less frees energy": {
+			perk:       "Minor Health Mod",
+			want:       []string{"insert 1102 into socket 0 of 1004 on c1"},
+			wantActive: []string{"Minor Health Mod", "Kinetic Siphon", "Empty Mod Socket", "Heavy Ammo Finder"},
+			wantUsed:   6,
+		},
+		"mod that another socket holds needs replace": {
+			perk:       "Heavy Ammo Finder",
+			wantActive: []string{"Health Mod", "Kinetic Siphon", "Empty Mod Socket", "Heavy Ammo Finder"},
+			wantUsed:   8,
+		},
+		"replace adds a second copy of a mod": {
+			perk:       "Heavy Ammo Finder",
+			replace:    "Kinetic Siphon",
+			want:       []string{"insert 1114 into socket 1 of 1004 on c1"},
+			wantActive: []string{"Health Mod", "Heavy Ammo Finder", "Empty Mod Socket", "Heavy Ammo Finder"},
+			wantUsed:   9,
+		},
+		"mod that does not fit an empty socket": {
+			perk:       "Stasis Siphon",
+			replace:    "Empty Mod Socket",
+			err:        ErrPerk,
+			wantErr:    "Stasis Siphon costs 3 energy, but Celestial Nighthawk has 2 of 10 energy free",
+			wantActive: []string{"Health Mod", "Kinetic Siphon", "Empty Mod Socket", "Heavy Ammo Finder"},
+			wantUsed:   8,
+		},
+		"mod that does not fit after the replaced mod leaves": {
+			used:    10,
+			perk:    "Stasis Siphon",
+			replace: "Kinetic Siphon",
+			err:     ErrPerk,
+			wantErr: "Stasis Siphon costs 3 energy, but Celestial Nighthawk without Kinetic Siphon (2 energy) " +
+				"has 2 of 10 energy free",
+			wantActive: []string{"Health Mod", "Kinetic Siphon", "Empty Mod Socket", "Heavy Ammo Finder"},
+			wantUsed:   10,
+		},
+		"empty sockets of one plug set take the mod in the first": {
+			sockets:    map[int]uint32{3: plugEmptyHelmetMod.Hash},
+			perk:       "Dynamo",
+			replace:    "Empty Mod Socket",
+			want:       []string{"insert 1115 into socket 2 of 1004 on c1"},
+			wantActive: []string{"Health Mod", "Kinetic Siphon", "Dynamo", "Empty Mod Socket"},
+			wantUsed:   9,
+		},
+		"locked mod": {
+			perk:       "Hands-On",
+			err:        ErrPerk,
+			wantErr:    `no socket of Celestial Nighthawk can swap to "Hands-On"`,
+			wantActive: []string{"Health Mod", "Kinetic Siphon", "Empty Mod Socket", "Heavy Ammo Finder"},
+			wantUsed:   8,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := NewSnapshot(armorProfile(t, tc.sockets, false), armorDefs(), bungietest.Now)
+			mover := &bungietest.StepMover{}
+
+			item, ok := s.Find(armorInstance)
+			require.True(t, ok)
+
+			if tc.used != 0 {
+				item.Energy.Used = tc.used
+			}
+
+			_, _, err := s.SetPerk(t.Context(), mover, item, tc.perk, tc.replace)
+			if tc.err != nil {
+				require.ErrorIs(t, err, tc.err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tc.want, mover.Steps)
+			assert.Equal(t, tc.wantActive, perkNames(item.Perks))
+			assert.Equal(t, tc.wantUsed, item.Energy.Used)
 		})
 	}
 }

@@ -416,6 +416,12 @@ func newServer(h *handler) *mcp.Server {
 			"with the plugs that can fill it. " +
 			"No tool of the server picks a single perk of an artifact, " +
 			"so those perks do not show any alternative. " +
+			"For an armor piece, the Energy line gives the armor energy that its mods take out of its capacity, " +
+			"such as '7 of 10 used'. " +
+			"Each armor mod, active or an alternative, gives its energy cost, such as 'Stasis Siphon (3 energy)'. " +
+			"Each mod socket, such as a Helmet Armor Mod socket, offers the mods that the account has unlocked " +
+			"for it, also a mod that another socket of the piece holds, because one piece can hold a mod twice. " +
+			"An empty mod socket shows 'Empty Mod Socket' with the mods that can fill it. " +
 			"For a craftable weapon, the Pattern line gives the progress of its crafting pattern, " +
 			"such as '3 of 5' extractions, or 'complete'. " +
 			"For a craftable weapon with an incomplete pattern and a source on list_patterns, " +
@@ -707,19 +713,27 @@ func newServer(h *handler) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolSetPerk,
 		Description: "Make a perk active on an item instance in the live game, " +
-			"such as a weapon trait, a barrel, or an aspect of a subclass. " +
+			"such as a weapon trait, a barrel, an aspect of a subclass, or an armor mod. " +
 			"The perk must be one that get_item lists as a swap for a socket of the item, " +
 			"or a plug of a subclass that get_item lists after 'Bungie reports as locked:'. " +
 			"Bungie refuses a plug that is locked for the character that holds the item. " +
-			"To fill an empty socket of a subclass, pass its placeholder as replace, such as 'Empty Fragment Socket'. " +
+			"To fill an empty socket of a subclass or of an armor piece, pass its placeholder as replace, " +
+			"such as 'Empty Fragment Socket' or 'Empty Mod Socket'. " +
+			"Several mod sockets of an armor piece can swap to one mod, so pass the mod to swap out as replace. " +
+			"A mod that one socket holds counts as already active, " +
+			"so pass replace to add a second copy of it in another socket. " +
+			"The tool refuses an armor mod whose energy cost does not fit the energy that the armor piece has free " +
+			"with the replaced mod gone, and get_item shows both. " +
 			"The tool cannot change the perks of an artifact. " +
 			"equip_loadout applies the artifact perks that a loadout saved, " +
 			"and otherwise the user picks them in the game. " +
-			"Bungie refuses a plug that costs materials to insert. It also allows the change only while the character " +
+			"Bungie refuses a plug that costs materials to insert, and armor mods cost none. " +
+			"It also allows the change only while the character " +
 			"that holds the item is offline, in orbit, or in a social space. For an item in the vault, " +
 			"that character is the most recently played one. " +
 			"get_item and list_items show the stats of the item from before the change until the next inventory fetch, " +
 			"up to 30 seconds later. " +
+			"get_item shows the new energy of an armor piece at once. " +
 			"Until that fetch, get_item also shows the open fragment sockets of a subclass from before an aspect change.",
 		Annotations: additive,
 	}, h.handleSetPerk)

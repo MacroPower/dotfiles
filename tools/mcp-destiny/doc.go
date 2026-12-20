@@ -287,9 +287,9 @@
 // # Subclass Swaps
 //
 // The get_item tool lists the plugs that each socket of an item can swap
-// to, and the set_perk tool accepts each of them. For a weapon or an
-// armor piece, the Bungie profile lists those plugs with the item. For a
-// subclass, the profile lists none with the item. The sockets of a
+// to, and the set_perk tool accepts each of them. For a weapon, the
+// Bungie profile lists those plugs with the item. For a subclass, the
+// profile lists none with the item. The sockets of a
 // subclass hold plugs such as its super, its abilities, its aspects, and
 // its fragments. Each of them takes its plugs from a plug set that the
 // Destiny definitions name. The profile lists the plugs of each plug set,
@@ -330,6 +330,32 @@
 // set_perk tool fills the first of them. An aspect change can open or
 // close fragment sockets. The server shows the open sockets from before
 // the change until its next fetch of the profile.
+//
+// # Armor Mod Swaps
+//
+// The mod sockets of an armor piece take their mods from plug sets, as
+// the sockets of a subclass do. Examples are the General Armor Mod socket
+// and the Helmet Armor Mod sockets. The Bungie profile lists the mods of
+// each plug set with the profile and with each character. The get_item
+// tool offers each mod of the set that Bungie allows the socket to hold.
+// It leaves out each mod that Bungie reports as locked. An empty mod
+// socket appears as "Empty Mod Socket" with the mods that can fill it.
+//
+// The mod sockets of one slot share a plug set, and unlike the sockets of
+// a subclass, they can hold one mod twice. The swaps of a mod socket
+// therefore keep each mod that another socket holds. The set_perk tool
+// reports a mod that one socket holds as already active. A caller that
+// adds a second copy therefore names the mod to swap out as replace.
+//
+// Each mod costs armor energy. The get_item tool shows the cost of each
+// mod and the energy that the mods of the piece take out of its capacity.
+// Some plug sets list one mod name at two costs, such as a cheaper copy
+// that the seasonal artifact unlocks. A socket then offers the cheapest
+// copy that Bungie allows. The set_perk tool refuses a mod that does not
+// fit the energy that the piece has free with the replaced mod gone. It
+// does not send a request for such a mod. Armor mods do not cost
+// materials to insert, so Bungie accepts them through the free insert
+// request that set_perk sends.
 //
 // # Roll Ratings
 //

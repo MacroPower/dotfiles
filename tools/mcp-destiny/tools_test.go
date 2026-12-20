@@ -6117,6 +6117,84 @@ func TestSetPerkTool(t *testing.T) {
 	assert.Len(t, f.bungie.Calls(http.MethodPost, pathInsert), 1, "an active perk sends no request")
 }
 
+// withArmorMods makes the profile of the fakes give the mods of the helmet
+// Celestial Nighthawk (1004). Its sockets hold Health Mod, Kinetic Siphon,
+// and an empty helmet mod socket, and the mods take 5 of its 8 energy.
+// The profile lists the plug set of the general mods and the plug set of
+// the helmet mods, which holds Stasis Siphon too.
+func withArmorMods(f *fakes) {
+	mod := func(name, typeName string, cost int) definitions.ItemDef {
+		return definitions.ItemDef{
+			Name:       name,
+			TypeName:   typeName,
+			ItemType:   bungie.ItemTypePlug,
+			ClassType:  bungie.ClassAny,
+			EnergyCost: cost,
+		}
+	}
+
+	f.defs.Items[1101] = mod("Health Mod", "General Armor Mod", 3)
+	f.defs.Items[1110] = mod("Empty Mod Socket", "Helmet Armor Mod", 0)
+	f.defs.Items[1111] = mod("Kinetic Siphon", "Helmet Armor Mod", 2)
+	f.defs.Items[1112] = mod("Stasis Siphon", "Helmet Armor Mod", 3)
+	f.defs.Sockets = map[uint32][]uint32{200: {70, 71, 71}}
+
+	plugSets := `"profilePlugSets": {"data": {"plugs": {
+		"70": [{"plugItemHash": 1101, "canInsert": true}],
+		"71": [{"plugItemHash": 1110, "canInsert": true}, {"plugItemHash": 1111, "canInsert": true},
+			{"plugItemHash": 1112, "canInsert": true}]
+	}}}, `
+	profile := strings.Replace(bungietest.ProfileJSON, `"itemComponents": {`, plugSets+`"itemComponents": {`, 1)
+	profile = strings.Replace(profile, `"value": 2000}, "isEquipped": true}`,
+		`"value": 2000}, "isEquipped": true, "energy": {"energyCapacity": 8, "energyUsed": 5}}`, 1)
+	profile = strings.Replace(profile, `"sockets": {"data": {`, `"sockets": {"data": {"1004": {"sockets": [
+		{"plugHash": 1101, "isEnabled": true, "isVisible": true},
+		{"plugHash": 1111, "isEnabled": true, "isVisible": true},
+		{"plugHash": 1110, "isEnabled": true, "isVisible": true}
+	]}, `, 1)
+	f.bungie.ProfileBody = `{"ErrorCode": 1, "Response": ` + profile + `}`
+}
+
+func TestSetPerkToolArmorMods(t *testing.T) {
+	t.Parallel()
+
+	f := newFakes(t)
+	withArmorMods(f)
+
+	got, isError := call(t, f.h.handleGetItem, GetItemInput{InstanceID: "1004"})
+	require.False(t, isError)
+	assert.Contains(t, got, "Power: 2000\nEnergy: 5 of 8 used\n")
+	assert.Contains(t, got, "Perks:\n"+
+		"- Health Mod (General Armor Mod, 3 energy)\n"+
+		"- Kinetic Siphon (Helmet Armor Mod, 2 energy), can swap to Stasis Siphon (3 energy)\n"+
+		"- Empty Mod Socket (Helmet Armor Mod), can swap to Kinetic Siphon (2 energy), Stasis Siphon (3 energy)\n")
+
+	got, isError = call(t, f.h.handleSetPerk,
+		SetPerkInput{InstanceID: "1004", Perk: "Stasis Siphon", Replace: "Kinetic Siphon"})
+	assert.False(t, isError)
+	assert.Equal(t, "Replaced Kinetic Siphon with Stasis Siphon on Celestial Nighthawk (1004). "+
+		"Its stats keep their old values until the next inventory fetch.", got)
+
+	inserts := f.bungie.Calls(http.MethodPost, pathInsert)
+	require.Len(t, inserts, 1)
+	assert.Equal(t, map[string]any{
+		"socketIndex":     float64(1),
+		"socketArrayType": float64(0),
+		"plugItemHash":    float64(1112),
+	}, inserts[0].Body["plug"])
+
+	got, isError = call(t, f.h.handleGetItem, GetItemInput{InstanceID: "1004"})
+	require.False(t, isError)
+	assert.Contains(t, got, "Energy: 6 of 8 used\n", "the snapshot records the energy of the new mod")
+
+	got, isError = call(t, f.h.handleSetPerk,
+		SetPerkInput{InstanceID: "1004", Perk: "Stasis Siphon", Replace: "Empty Mod Socket"})
+	assert.True(t, isError)
+	assert.Equal(t, "cannot change the perk: Stasis Siphon costs 3 energy, "+
+		"but Celestial Nighthawk has 2 of 8 energy free. Swap a mod that costs more energy for a cheaper one first", got)
+	assert.Len(t, f.bungie.Calls(http.MethodPost, pathInsert), 1, "a mod that does not fit sends no request")
+}
+
 func TestSetPerkToolSnapshotAge(t *testing.T) {
 	t.Parallel()
 

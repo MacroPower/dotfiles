@@ -163,12 +163,22 @@ type ProfileCharacter struct {
 // ProfileInstance is one Bungie DestinyItemInstanceComponent. DamageType
 // is the Bungie DamageType value of the instance. DamageTypeHash is the
 // hash of the damage type definition of the instance, and zero when the
-// instance has none.
+// instance has none. Energy is the armor energy of an armor piece, and nil
+// for an instance without energy, such as a weapon.
 type ProfileInstance struct {
-	PrimaryStat    *ProfileStat `json:"primaryStat"`
-	DamageType     int          `json:"damageType"`
-	DamageTypeHash uint32       `json:"damageTypeHash"`
-	IsEquipped     bool         `json:"isEquipped"`
+	PrimaryStat    *ProfileStat   `json:"primaryStat"`
+	Energy         *ProfileEnergy `json:"energy"`
+	DamageType     int            `json:"damageType"`
+	DamageTypeHash uint32         `json:"damageTypeHash"`
+	IsEquipped     bool           `json:"isEquipped"`
+}
+
+// ProfileEnergy is one Bungie DestinyItemInstanceEnergy. Capacity is the
+// energy that the mods of an armor piece can take in all, and Used is the
+// energy that its mods take.
+type ProfileEnergy struct {
+	Capacity int `json:"energyCapacity"`
+	Used     int `json:"energyUsed"`
 }
 
 // ProfileStat is one Bungie DestinyStat.

@@ -87,7 +87,9 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 				{"hash": 915, "displayProperties": {"name": "Radiant Orbs"},
 				 "itemTypeDisplayName": "Artifact Perk", "itemType": 19, "classType": 3},
 				{"hash": 916, "displayProperties": {"name": "Empty Artifact Mod", "description": ""},
-				 "itemType": 19, "classType": 3}
+				 "itemType": 19, "classType": 3},
+				{"hash": 917, "displayProperties": {"name": "Stasis Siphon", "description": ""},
+				 "itemTypeDisplayName": "Helmet Armor Mod", "itemType": 19, "classType": 3}
 			]`,
 			// The service build splits the detail array across files.
 			// Fatebringer has a socket with only a randomized plug set,
@@ -105,7 +107,11 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 			// text, and two perks with one text. Empty Artifact Mod has
 			// only a hidden perk. The weapon Fatebringer and the subclass
 			// Prismatic Hunter each show a sandbox perk with a text, and
-			// the loader gives that text only to plugs.
+			// the loader gives that text only to plugs. The helmet Iron
+			// Truage Helm has a mod socket with a reusable plug set and a
+			// socket with a randomized one. The mod Stasis Siphon costs 3
+			// energy, and the core artifact lacks the mod 778, which costs
+			// 1. Firefly has a plug block without a cost.
 			"detail-0.json": `[
 				{"hash": 100, "sockets": {"socketEntries": [
 					{"socketTypeHash": 1, "randomizedPlugSetHash": 40},
@@ -116,7 +122,13 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 				 "sockets": {"socketEntries": [{"reusablePlugSetHash": 43}]}},
 				{"hash": 777, "sockets": {"socketEntries": [{"randomizedPlugSetHash": 44}]}},
 				{"hash": 400, "perks": []},
-				{"hash": 401, "sockets": {"socketEntries": []}}
+				{"hash": 401, "sockets": {"socketEntries": []}},
+				{"hash": 405, "sockets": {"socketEntries": [
+					{"socketTypeHash": 4, "reusablePlugSetHash": 47}, {"socketTypeHash": 5, "randomizedPlugSetHash": 48}
+				]}},
+				{"hash": 917, "plug": {"plugCategoryHash": 2912171003,
+				 "energyCost": {"energyCost": 3, "energyTypeHash": 1198124803, "energyType": 0}}},
+				{"hash": 778, "plug": {"energyCost": {"energyCost": 1}}}
 			]`,
 			"detail-1.json": `[
 				{"hash": 402, "sockets": {"socketEntries": [{"socketTypeHash": 1, "reusablePlugSetHash": 45}]}},
@@ -282,7 +294,7 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 // fixtureSockets returns the socket lists that the loader builds from
 // the detail files of [newFakeArtifacts].
 func fixtureSockets() map[uint32][]uint32 {
-	return map[uint32][]uint32{100: {40, 41, 0}, 402: {45}, 406: {46, 0}}
+	return map[uint32][]uint32{100: {40, 41, 0}, 402: {45}, 405: {47, 48}, 406: {46, 0}}
 }
 
 func TestLoader(t *testing.T) {
@@ -294,10 +306,10 @@ func TestLoader(t *testing.T) {
 	clock := WithClock(func() time.Time { return now })
 
 	// A cache file of an older layout stays behind after an upgrade. The
-	// layout without the texts of the sandbox perks has the prefix
-	// defs-v14-. Its file holds the manifest version of the service, and
+	// layout without the energy costs of the armor mods has the prefix
+	// defs-v15-. Its file holds the manifest version of the service, and
 	// the loader does not read it.
-	stale := filepath.Join(dir, "defs-v14-245114.26_1.json")
+	stale := filepath.Join(dir, "defs-v15-245114.26_1.json")
 	require.NoError(t, os.WriteFile(stale, []byte(`{"version": "245114.26/1"}`), 0o644))
 
 	loader := NewLoader(source, dir, clock)
@@ -442,6 +454,15 @@ func TestLoader(t *testing.T) {
 				TierType:  bungie.TierTypeBasic,
 				ItemType:  bungie.ItemTypePlug,
 				ClassType: bungie.ClassAny,
+			},
+			// An armor mod takes the energy cost of its plug block.
+			917: {
+				Name:       "Stasis Siphon",
+				TypeName:   "Helmet Armor Mod",
+				TierType:   bungie.TierTypeBasic,
+				ItemType:   bungie.ItemTypePlug,
+				ClassType:  bungie.ClassAny,
+				EnergyCost: 3,
 			},
 		},
 		Buckets: map[uint32]BucketDef{
@@ -598,6 +619,7 @@ func TestLoaderWithoutOptionalArtifacts(t *testing.T) {
 
 				assert.Empty(t, got.PlugSets)
 				assert.Subset(t, fetched, []string{"plugsets-0.json", "plugsets-1.json"})
+				assert.Zero(t, got.Items[917].EnergyCost, "only the detail artifact gives the energy cost of a mod")
 			},
 		},
 		// The build still records whether the index lists the item sets.
@@ -683,7 +705,7 @@ func TestLoaderWithoutOptionalArtifacts(t *testing.T) {
 			got, err := NewLoader(source, "").Get(t.Context())
 			require.NoError(t, err)
 			assert.Empty(t, tc.field(got))
-			assert.Len(t, got.Items, 13)
+			assert.Len(t, got.Items, 14)
 
 			for _, file := range tc.files {
 				assert.NotContains(t, source.Fetched, file)
@@ -833,7 +855,7 @@ func TestLoaderIgnoresCorruptCache(t *testing.T) {
 
 	got, err := loader.Get(t.Context())
 	require.NoError(t, err)
-	assert.Len(t, got.Items, 13)
+	assert.Len(t, got.Items, 14)
 }
 
 func TestWithLoaded(t *testing.T) {
@@ -883,7 +905,7 @@ func TestWithLoaded(t *testing.T) {
 				assert.Same(t, seed, got)
 			} else {
 				assert.Equal(t, "245114.26/1", got.Version)
-				assert.Len(t, got.Items, 13)
+				assert.Len(t, got.Items, 14)
 			}
 		})
 	}

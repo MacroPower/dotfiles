@@ -32,21 +32,32 @@ type PlugInserter interface {
 // A non-empty replace names the active perk of the socket to change, which
 // settles a name that more than one socket can hold. When every socket
 // that can hold name shares one plug set and holds a plug of one name,
-// such as the placeholder "Empty Fragment Socket", SetPerk changes the
-// first of those sockets. A name of [Perk.Locked] sends the insert as
-// well, and Bungie refuses it when the plug is locked for the character in
-// the request.
+// such as the placeholder "Empty Fragment Socket" or "Empty Mod Socket",
+// SetPerk changes the first of those sockets. A name of [Perk.Locked]
+// sends the insert as well, and Bungie refuses it when the plug is locked
+// for the character in the request.
 //
 // SetPerk returns the plug that the socket held before the change and the
 // plug that it holds after. An empty replace selects every socket, and a
 // non-empty replace selects only the sockets whose active perk it names.
 // When a selected socket already holds name, both plugs are that one, and
-// SetPerk sends no request. When Bungie accepts the change, SetPerk
-// records the new plug in the snapshot. It then picks the options and the
-// locked plugs of the socket by the rules of [Perk], as a profile fetch
-// does. It also picks both again for each other socket that shares the
-// plug set of a subclass socket. The stats of the item keep their values
-// until the next profile fetch.
+// SetPerk does not send a request. The mod sockets of an armor piece can
+// hold one mod twice, so a caller that adds a second copy of a mod passes
+// replace.
+//
+// SetPerk refuses an armor mod whose energy cost does not fit the armor
+// piece. The energy that the mods of the piece take after the change is
+// [Energy.Used] less the cost of the plug that leaves the socket, plus the
+// cost of name. It must not exceed [Energy.Capacity]. A swap that does not
+// raise the energy that the mods take always passes the check, and so
+// does an item without [Item.Energy].
+//
+// When Bungie accepts the change, SetPerk records the new plug in the
+// snapshot, and it also records the energy that the mods take. It then
+// picks the options and the locked plugs of the socket by the rules of
+// [Perk], as a profile fetch does. It also picks both again for each other
+// socket that shares the plug set of a subclass socket. The stats of the
+// item keep their values until the next profile fetch.
 //
 // Bungie requires a character in every insert request. An item in the
 // vault belongs to no character, so SetPerk names the most recently played
@@ -129,7 +140,12 @@ func (s *Snapshot) SetPerk(
 	option := matches[0].plug
 	action := bungie.ItemAction{InstanceID: item.InstanceID, ItemHash: item.Hash, CharacterID: character}
 
-	err := inserter.InsertSocketPlugFree(ctx, action, perk.Socket, option.Hash)
+	err := checkEnergy(item, perk.Plug, option)
+	if err != nil {
+		return Plug{}, Plug{}, err
+	}
+
+	err = inserter.InsertSocketPlugFree(ctx, action, perk.Socket, option.Hash)
 	if err != nil {
 		return Plug{}, Plug{}, fmt.Errorf("inserting %s: %w", option.Name, err)
 	}
@@ -137,15 +153,44 @@ func (s *Snapshot) SetPerk(
 	from := perk.Plug
 	perk.Plug = option
 
+	if item.Energy != nil {
+		item.Energy.Used += option.EnergyCost - from.EnergyCost
+	}
+
 	// The other sockets of the plug set of a subclass socket offer the
 	// replaced plug and stop offering the new one.
 	for i := range item.Perks {
-		if i == changed || (perk.PlugSet != 0 && item.Perks[i].PlugSet == perk.PlugSet) {
+		if i == changed || (perk.Exclusive && item.Perks[i].PlugSet == perk.PlugSet) {
 			item.Perks[i].Options, item.Perks[i].Locked = swapsOf(item.Perks, i)
 		}
 	}
 
 	return from, option, nil
+}
+
+// checkEnergy reports an armor mod to that does not fit the energy of
+// item after it replaces the plug from, as [*Snapshot.SetPerk] describes
+// the check.
+func checkEnergy(item *Item, from, to Plug) error {
+	if item.Energy == nil || to.EnergyCost <= from.EnergyCost {
+		return nil
+	}
+
+	free := item.Energy.Capacity - item.Energy.Used + from.EnergyCost
+	if to.EnergyCost <= free {
+		return nil
+	}
+
+	subject := item.Name
+	if from.EnergyCost > 0 {
+		subject += fmt.Sprintf(" without %s (%d energy)", from.Name, from.EnergyCost)
+	}
+
+	return fmt.Errorf(
+		"%w: %s costs %d energy, but %s has %d of %d energy free. %s",
+		ErrPerk, to.Name, to.EnergyCost, subject, max(free, 0), item.Energy.Capacity,
+		"Swap a mod that costs more energy for a cheaper one first",
+	)
 }
 
 // socketsHolding returns the indexes of the perks of item whose active
@@ -174,8 +219,9 @@ func socketsHolding(item *Item, replace string) []int {
 
 // interchangeable reports whether the perks of item at the indexes perks
 // share one plug set and hold plugs of one name. Sockets that share a plug
-// set hold plugs of one name only when each holds the placeholder of an
-// empty socket. The perks of an item leave out each closed socket with a
+// set hold plugs of one name when each holds the placeholder of an empty
+// socket, or when they are the mod sockets of an armor piece and hold one
+// mod twice. The perks of an item leave out each closed socket with a
 // plug set, so each such socket is open. SetPerk changes the first of
 // them.
 func interchangeable(item *Item, perks []int) bool {

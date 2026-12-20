@@ -30,7 +30,7 @@ const (
 	// defsCachePrefix names cache files. The digit changes when the fields
 	// of [Defs] change or when the loader fills them in another way. A
 	// process therefore never decodes a stale layout.
-	defsCachePrefix = "defs-v15-"
+	defsCachePrefix = "defs-v16-"
 
 	artifactCore            = "core"
 	artifactDetail          = "detail"
@@ -82,6 +82,13 @@ var ErrDefs = errors.New("definitions")
 // its subclass, which the investment stat
 // [bungie.StatAspectEnergyCapacity] of the aspect gives. It is zero for
 // every definition other than an aspect.
+//
+// EnergyCost is the armor energy that a plug takes when a socket of an
+// armor piece holds it, such as 3 for the mod Stasis Siphon. The detail
+// artifact gives the cost. It is zero for a plug without a cost and for
+// every definition when the service index does not list the detail
+// artifact. Some plugs that take no armor energy also carry a cost, such
+// as the fragments of a subclass, which cost 1.
 type ItemDef struct {
 	Name                      string   `json:"name"`
 	Description               string   `json:"description,omitempty"`
@@ -94,6 +101,7 @@ type ItemDef struct {
 	AmmoType                  int      `json:"ammoType,omitempty"`
 	TierType                  int      `json:"tierType,omitempty"`
 	FragmentSlots             int      `json:"fragmentSlots,omitempty"`
+	EnergyCost                int      `json:"energyCost,omitempty"`
 	Bucket                    uint32   `json:"bucket,omitempty"`
 	SetHash                   uint32   `json:"setHash,omitempty"`
 	NonTransferable           bool     `json:"nonTransferable,omitempty"`
@@ -154,14 +162,14 @@ type VendorDef struct {
 // names the items and currencies that the vendors list. Both name dummy
 // items, which Items leaves out.
 //
-// Sockets maps the item hash of a weapon or a subclass to one plug set
-// hash for each socket of the item, by socket index. A zero marks a
-// socket without a plug set. PlugSets maps the hash of each plug set that
-// a socket of a weapon names to the hashes of the plugs that the set
-// lists. The roll ratings read both maps to find the socket of a perk
-// column in which a copy rolled no pick. The perks of a subclass read
-// only Sockets, because the Bungie profile lists the plugs of each plug
-// set of a subclass with their state.
+// Sockets maps the item hash of a weapon, an armor piece, or a subclass
+// to one plug set hash for each socket of the item, by socket index. A
+// zero marks a socket without a plug set. PlugSets maps the hash of each
+// plug set that a socket of a weapon names to the hashes of the plugs
+// that the set lists. The roll ratings read both maps to find the socket
+// of a perk column in which a copy rolled no pick. The perks of a
+// subclass and the mods of an armor piece read only Sockets, because the
+// Bungie profile lists the plugs of each such plug set with their state.
 //
 // ItemSets maps the hash of each equipable item set to the sandbox perk
 // hashes of the set bonuses of the set, in the order of the definition.
@@ -478,9 +486,13 @@ func (l *Loader) build(ctx context.Context, index dvm.ArtifactIndex) (*Defs, err
 	// The Deepsight flags read the plug category of the crafting plugs,
 	// which only the detail artifact gives.
 	//
-	// The loader also keeps the socket list of each subclass, which the
-	// perks of a subclass read without the plugsets artifact. A subclass
-	// without a socket list does not show any swaps.
+	// The loader also keeps the socket list of each subclass and of each
+	// armor piece. The perks of a subclass and the mods of an armor piece
+	// read those lists without the plugsets artifact. A subclass without a
+	// socket list does not show any swaps, and the mod sockets of an armor
+	// piece without one do not show any.
+	//
+	// Only the detail artifact gives the energy cost of an armor mod.
 	//
 	// Only the detail artifact lists the sandbox perks of a plug. Shown
 	// maps each plug whose core record does not hold a description to
@@ -491,8 +503,16 @@ func (l *Loader) build(ctx context.Context, index dvm.ArtifactIndex) (*Defs, err
 		sets := raw.plugSets()
 		item := defs.Items[raw.Hash]
 
-		if len(sets) > 0 && (item.ItemType == bungie.ItemTypeWeapon || item.Bucket == bungie.BucketSubclass) {
+		kept := item.ItemType == bungie.ItemTypeWeapon || item.ItemType == bungie.ItemTypeArmor ||
+			item.Bucket == bungie.BucketSubclass
+		if len(sets) > 0 && kept {
 			defs.Sockets[raw.Hash] = sets
+		}
+
+		_, known := defs.Items[raw.Hash]
+		if cost := raw.energyCost(); cost > 0 && known {
+			item.EnergyCost = cost
+			defs.Items[raw.Hash] = item
 		}
 
 		if item.ItemType == bungie.ItemTypePlug && item.Description == "" {
@@ -777,11 +797,15 @@ func (raw rawItem) item() ItemDef {
 // rawDetail is the subset of a record of the detail artifact that the
 // loader reads. The record holds the socket entries of an item
 // definition, in the order of the sockets of each copy. Plug is the plug
-// block of a plug definition, and nil for every other definition. Perks
+// block of a plug definition, and nil for every other definition. The
+// energy cost of the plug block is nil for a plug without a cost. Perks
 // lists the sandbox perks of the definition, in the order of the
 // definition.
 type rawDetail struct {
 	Plug *struct {
+		EnergyCost *struct {
+			EnergyCost int `json:"energyCost"`
+		} `json:"energyCost"`
 		PlugCategoryHash uint32 `json:"plugCategoryHash"`
 	} `json:"plug"`
 	Sockets struct {
@@ -810,6 +834,16 @@ func (raw rawDetail) shownPerks() []uint32 {
 	}
 
 	return perks
+}
+
+// energyCost returns the energy cost of the plug block of the record, and
+// zero for a record without a plug block or without a cost.
+func (raw rawDetail) energyCost() int {
+	if raw.Plug == nil || raw.Plug.EnergyCost == nil {
+		return 0
+	}
+
+	return raw.Plug.EnergyCost.EnergyCost
 }
 
 // plugSets returns the plug set hash of each socket entry of the record,

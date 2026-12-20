@@ -516,6 +516,7 @@ func renderItem(
 	writeField(&b, "Slot", item.Slot)
 	writeField(&b, "Class", item.Class)
 	writeField(&b, "Power", powerLabel(item))
+	writeField(&b, "Energy", energyLabel(item.Energy))
 
 	fmt.Fprintf(&b, "Location: %s\n", s.LocationLabel(item))
 
@@ -1458,6 +1459,16 @@ func powerLabel(item *inventory.Item) string {
 	}
 
 	return strconv.Itoa(item.Power)
+}
+
+// energyLabel words the armor energy of an armor piece, such as "7 of 10
+// used". It returns an empty string for an item without energy.
+func energyLabel(energy *inventory.Energy) string {
+	if energy == nil {
+		return ""
+	}
+
+	return fmt.Sprintf("%d of %d used", energy.Used, energy.Capacity)
 }
 
 func totalLabel(item *inventory.Item) string {

@@ -1556,6 +1556,65 @@ func TestNewItemElement(t *testing.T) {
 	}
 }
 
+func TestNewItemEnergy(t *testing.T) {
+	t.Parallel()
+
+	// The helmet 120 and the ghost 121 are the items whose instances
+	// carry energy. Only the helmet is an armor piece.
+	defs := definitionstest.Defs()
+	defs.Items[120] = definitions.ItemDef{
+		Name:       "Wild Anthem Helm",
+		TypeName:   "Helmet",
+		Bucket:     bungie.BucketHelmet,
+		ItemType:   bungie.ItemTypeArmor,
+		ClassType:  bungie.ClassHunter,
+		Equippable: true,
+	}
+	defs.Items[121] = definitions.ItemDef{
+		Name:       "Ghost Shell",
+		TypeName:   "Ghost Shell",
+		Bucket:     bungie.BucketGhost,
+		ItemType:   24,
+		ClassType:  bungie.ClassAny,
+		Equippable: true,
+	}
+
+	energy := `{"energy": {"energyCapacity": 10, "energyUsed": 8, "energyUnused": 2}}`
+
+	tests := map[string]struct {
+		instance string
+		want     *Energy
+		hash     uint32
+		bucket   uint32
+	}{
+		"armor piece with energy": {
+			hash:     120,
+			bucket:   bungie.BucketHelmet,
+			instance: energy,
+			want:     &Energy{Capacity: 10, Used: 8},
+		},
+		"armor piece without energy": {
+			hash:     120,
+			bucket:   bungie.BucketHelmet,
+			instance: `{}`,
+		},
+		"item other than armor with energy": {
+			hash:     121,
+			bucket:   bungie.BucketGhost,
+			instance: energy,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			item := instanceItem(t, defs, tc.hash, tc.bucket, tc.instance)
+			assert.Equal(t, tc.want, item.Energy)
+		})
+	}
+}
+
 func TestNewItemPower(t *testing.T) {
 	t.Parallel()
 

@@ -29,7 +29,8 @@ const clarityCredit = `Under each perk, the lines before "Clarity:" are the in-g
 // type, so its item leaves out the type. The in-game text of Bungie
 // follows on indented lines. Each aspect of a subclass, active or a swap,
 // also gives the number of fragment sockets that it opens, as
-// [fragmentSlots] words it.
+// [fragmentSlots] words it. Each armor mod, active or a swap, gives its
+// energy cost, such as "3 energy".
 //
 // A perk that the database in tested describes also shows the
 // description of Clarity. [writeClarity] writes that description under
@@ -58,9 +59,7 @@ func writePerks(b *strings.Builder, perks []inventory.Perk, tested clarity.State
 			details = append(details, perk.Type)
 		}
 
-		if perk.FragmentSlots > 0 {
-			details = append(details, fragmentSlots(perk.FragmentSlots))
-		}
+		details = append(details, plugDetails(perk.Plug)...)
 
 		b.WriteString("- " + perk.Name)
 
@@ -111,19 +110,40 @@ func writePerks(b *strings.Builder, perks []inventory.Perk, tested clarity.State
 // optionLabels names the plugs that a socket can swap to, separated by
 // commas. The label of an aspect also gives the number of fragment
 // sockets that the aspect opens, such as "Winter's Shroud (2 fragment
-// slots)".
+// slots)". The label of an armor mod also gives its energy cost, such as
+// "Stasis Siphon (3 energy)".
 func optionLabels(options []inventory.Plug) string {
 	labels := make([]string, 0, len(options))
 
 	for _, option := range options {
-		if option.FragmentSlots == 0 {
+		details := plugDetails(option)
+		if len(details) == 0 {
 			labels = append(labels, option.Name)
 		} else {
-			labels = append(labels, option.Name+" ("+fragmentSlots(option.FragmentSlots)+")")
+			labels = append(labels, option.Name+" ("+strings.Join(details, ", ")+")")
 		}
 	}
 
 	return strings.Join(labels, ", ")
+}
+
+// plugDetails returns the number of fragment sockets that an aspect opens
+// and the energy cost of a plug of an armor piece, such as an armor mod.
+// It returns nil for every other plug. The perks of an item other than an
+// armor piece carry no energy cost, so a subclass fragment does not show
+// one.
+func plugDetails(plug inventory.Plug) []string {
+	var details []string
+
+	if plug.FragmentSlots > 0 {
+		details = append(details, fragmentSlots(plug.FragmentSlots))
+	}
+
+	if plug.EnergyCost > 0 {
+		details = append(details, fmt.Sprintf("%d energy", plug.EnergyCost))
+	}
+
+	return details
 }
 
 // fragmentSlots words the number of fragment sockets that an aspect

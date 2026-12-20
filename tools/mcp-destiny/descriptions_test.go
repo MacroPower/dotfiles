@@ -198,6 +198,34 @@ func TestWritePerksSubclass(t *testing.T) {
 		"- Empty Fragment Socket, Bungie reports as locked: Facet of Courage, Facet of Dominance\n", b.String())
 }
 
+func TestWritePerksArmorMods(t *testing.T) {
+	t.Parallel()
+
+	mod := func(hash uint32, name string, cost int) inventory.Plug {
+		return inventory.Plug{Hash: hash, Name: name, Type: "Helmet Armor Mod", EnergyCost: cost}
+	}
+
+	// The mods of a helmet. Each mod, active or a swap, gives its energy
+	// cost. The placeholder of an empty mod socket does not cost energy.
+	perks := []inventory.Perk{
+		{
+			Plug:    mod(10, "Kinetic Siphon", 2),
+			Options: []inventory.Plug{mod(11, "Stasis Siphon", 3), mod(12, "Dynamo", 1)},
+		},
+		{
+			Plug:    mod(19, "Empty Mod Socket", 0),
+			Options: []inventory.Plug{mod(10, "Kinetic Siphon", 2)},
+		},
+	}
+
+	var b strings.Builder
+
+	writePerks(&b, perks, clarity.State{})
+	assert.Equal(t, "- Kinetic Siphon (Helmet Armor Mod, 2 energy), "+
+		"can swap to Stasis Siphon (3 energy), Dynamo (1 energy)\n"+
+		"- Empty Mod Socket (Helmet Armor Mod), can swap to Kinetic Siphon (2 energy)\n", b.String())
+}
+
 func TestWritePerksAspectClarity(t *testing.T) {
 	t.Parallel()
 
