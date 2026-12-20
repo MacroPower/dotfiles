@@ -117,8 +117,8 @@ in
       # assertion reads /etc/profile. It also fails when /etc/profile
       # sources the home-manager script before the system environment,
       # because the NixOS script then replaces PATH and EDITOR. The second
-      # assertion reads the home-manager script. The third assertion fails
-      # when CoreDNS does not run as root.
+      # assertion reads the home-manager script. The other assertions
+      # guard the DNS and nftables setup of the terrarium daemon.
       assertions =
         let
           # The line of /etc/profile that sources a script. lib.splitString
@@ -186,6 +186,20 @@ in
               keep the old nameservers after a switch that changes them.
               The DNS proxy then forwards each query to the old
               nameserver.
+            '';
+          }
+          {
+            # The comment on systemd.services.nftables says why a switch
+            # restarts nftables.service.
+            assertion =
+              !config.systemd.services.nftables.reloadIfChanged
+              && lib.elem "nftables.service" terrariumService.partOf
+              && lib.elem "nftables.service" terrariumService.wantedBy;
+            message = ''
+              terrarium: a switch that changes the nftables ruleset
+              replaces the rules of the daemon with the boot-time
+              deny-all table and does not restart the daemon. The VM
+              then loses every outbound connection.
             '';
           }
         ];
@@ -596,6 +610,18 @@ in
           StartLimitBurst = 0;
         };
       };
+
+      # The daemon writes its rules into the inet terrarium table, which
+      # networking.nftables also declares as the boot-time deny-all
+      # table. Each reload of nftables.service deletes every table that
+      # networking.nftables declares and loads it again. The reload then
+      # puts the deny-all table back in place of the rules of the daemon,
+      # and the VM loses every outbound connection. PartOf= stops and
+      # restarts the daemon with nftables.service but does not pass on a
+      # reload. So a switch that changes the ruleset restarts
+      # nftables.service instead of reloading it, and the daemon restarts
+      # with it and writes its rules again.
+      systemd.services.nftables.reloadIfChanged = lib.mkForce false;
 
       # Terrarium egress policy, applied on every boot.
       environment.etc."terrarium/config.yaml".text = builtins.toJSON {
