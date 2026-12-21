@@ -622,20 +622,32 @@ let
       # Host panes carry TMUX_PANE. A sandboxed agent in the Lima guest
       # does not, but each one gets its own WM_RPC_PORT.
       key=''${TMUX_PANE:-''${WM_RPC_PORT:-}}
-      if [ -n "$key" ]; then
-        dir="''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}}/workmux-status"
-        file="$dir/''${key//[^A-Za-z0-9]/_}"
-        printf -v now '%(%s)T' -1
-        last="" ts=""
-        [ -r "$file" ] && { read -r last ts <"$file" || true; }
-        if [ "$dedupe" = --dedupe ] && [ "$last" = "$status" ] &&
-          [[ $ts =~ ^[0-9]+$ ]] && [ $((now - ts)) -lt 30 ]; then
-          exit 0
-        fi
-        [ -d "$dir" ] || mkdir -p "$dir"
-        printf '%s %s\n' "$status" "$now" >"$file"
+      # Outside a workmux pane, workmux has no window to update and exits
+      # 1. Claude Code shows each failure of an async hook, so the script
+      # exits 0 here.
+      [ -n "$key" ] || exit 0
+      dir="''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}}/workmux-status"
+      file="$dir/''${key//[^A-Za-z0-9]/_}"
+      printf -v now '%(%s)T' -1
+      last="" ts=""
+      [ -r "$file" ] && { read -r last ts <"$file" || true; }
+      if [ "$dedupe" = --dedupe ] && [ "$last" = "$status" ] &&
+        [[ $ts =~ ^[0-9]+$ ]] && [ $((now - ts)) -lt 30 ]; then
+        exit 0
       fi
+      [ -d "$dir" ] || mkdir -p "$dir"
+      printf '%s %s\n' "$status" "$now" >"$file"
       exec ${lib.getExe' pkgs.workmux-bin "workmux"} set-window-status "$status"
+    '';
+  };
+
+  # register-agent fails outside a workmux pane, the same way that
+  # workmux-status does, so this wrapper exits 0 there.
+  workmuxRegisterAgent = pkgs.writeShellApplication {
+    name = "workmux-register-agent";
+    text = ''
+      [ -n "''${TMUX_PANE:-''${WM_RPC_PORT:-}}" ] || exit 0
+      exec ${lib.getExe' pkgs.workmux-bin "workmux"} register-agent
     '';
   };
 
@@ -6117,7 +6129,7 @@ in
                     hooks = [
                       {
                         type = "command";
-                        command = "${lib.getExe' pkgs.workmux-bin "workmux"} register-agent";
+                        command = lib.getExe workmuxRegisterAgent;
                         async = true;
                       }
                     ];
