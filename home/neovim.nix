@@ -18,6 +18,22 @@ let
     };
     dependencies = [ pkgs.vimPlugins.smart-splits-nvim ];
   };
+
+  # The main branch of multicursor.nvim, which nixpkgs ships, drives its
+  # cursors from Lua. On Neovim 0.13 with this config, the first key after
+  # v or V moves only the main cursor. The native branch drives the
+  # cursors of Neovim 0.13 itself and does not have that fault. Go back to
+  # the nixpkgs package after main takes the native branch.
+  multicursor-nvim-native = pkgs.vimPlugins.multicursor-nvim.overrideAttrs (old: rec {
+    version = "0-unstable-2026-11-04";
+    name = "vimplugin-${old.pname}-${version}";
+    src = pkgs.fetchFromGitHub {
+      owner = "jake-stewart";
+      repo = "multicursor.nvim";
+      rev = "0d23a6e49cc2bd43566015147b12e204552dc705";
+      hash = "sha256-z3R9hwK+q5PQXd194Sd+oxqrTjMVCmEZAv7Gv2BAhFg=";
+    };
+  });
 in
 {
   programs.neovim = {
@@ -537,7 +553,7 @@ in
         '';
       }
       {
-        plugin = multicursor-nvim;
+        plugin = multicursor-nvim-native;
         type = "lua";
         config = ''
           local mc = require("multicursor-nvim")

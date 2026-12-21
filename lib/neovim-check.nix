@@ -25,6 +25,9 @@
 # - A yank with a motion by line, a search motion, or a textobject of
 #   mini.ai or of treesitter moves the cursor away from where the yank
 #   started. A y in Visual mode does the same.
+# - With a multicursor.nvim cursor on each of three lines, the first
+#   motion in Visual mode moves only some of the cursors. A later d or x
+#   does not act at every cursor.
 # - The tabline does not show one tab for each listed buffer, or marks
 #   another tab than the current buffer as current. It shows a tab for
 #   the buffer of the starter, of neo-tree, or of Telescope. The keys
@@ -72,7 +75,9 @@
 # the window below the cursor on the last line. The run that covers the
 # other yanks types its keys the way a person does and reads the
 # buffer, the cursor, and register "0 after each case. The run that
-# covers the tabline reads the string that mini.tabline draws and the
+# covers multicursor.nvim types its keys the same way and reads the
+# buffer and the number of cursors after each case. The run that covers
+# the tabline reads the string that mini.tabline draws and the
 # highlight groups of the current tab. The run that covers <leader>d
 # reads the windows and the listed buffers after each press. The runs
 # that cover neo-tree and the dash key read the windows, the lines of
@@ -338,6 +343,56 @@ pkgs.runCommand "neovim-headless-check"
     foo(bar,,  baz) x cursor=2:5 yanked=bar,|  baz
     local function f(),  return 1,end cursor=3:2 yanked=local function f()|  return 1|end
     aaa,bbb,ccc cursor=2:1 yanked=aaa|bbb|
+    EOF
+
+    # cursors.lua presses C-A-Down twice, so multicursor.nvim puts a cursor
+    # on each of the first three lines. Then it types the keys of each case
+    # and writes one line to "cursored" with the buffer and the number of
+    # cursors after it. Each
+    # case enters Visual mode in a group of its own, so the first motion in
+    # Visual mode reaches Neovim on its own key press. When that motion
+    # moves only the main cursor, the other two lines keep one more letter.
+    # The keys go one group at a time, as in yank.lua, because
+    # multicursor.nvim applies the keys to its cursors on SafeState.
+    cat >cursors.lua <<'EOF'
+    local cases = {
+      { "v", "l", "d" },
+      { "v", "l", "<Esc>", "x" },
+      { "v", "l", "l", "d" },
+    }
+    local mc = require("multicursor-nvim")
+    local seen, steps = {}, {}
+    for _, keys in ipairs(cases) do
+      table.insert(steps, function()
+        mc.clearCursors()
+        vim.cmd("enew!")
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, { "abcd", "abcd", "abcd", "abcd" })
+      end)
+      for _, k in ipairs({ "<C-A-Down>", "<C-A-Down>", unpack(keys) }) do
+        table.insert(steps, function() vim.api.nvim_input(k) end)
+      end
+      table.insert(steps, function()
+        table.insert(seen, table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), ",")
+          .. " cursors=" .. mc.numCursors())
+      end)
+    end
+    table.insert(steps, function()
+      vim.fn.writefile(seen, "cursored")
+      vim.cmd("qa!")
+    end)
+    local step = 0
+    local function run()
+      step = step + 1
+      steps[step]()
+      if step < #steps then vim.defer_fn(run, 30) end
+    end
+    vim.schedule(run)
+    EOF
+    timeout 60 nvim -i NONE -u $initLua --headless -c 'luafile cursors.lua' </dev/null
+    diff -u --label want --label got - cursored <<'EOF'
+    cd,cd,cd,abcd cursors=3
+    acd,acd,acd,abcd cursors=3
+    d,d,d,abcd cursors=3
     EOF
 
     # tabline.lua writes one line to "tabs" for each state of the tabline:
