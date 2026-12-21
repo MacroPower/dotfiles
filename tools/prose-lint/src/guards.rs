@@ -1,6 +1,7 @@
 //! Steps around Harper that the Weir rules depend on.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -27,6 +28,32 @@ pub fn straighten(text: &str) -> String {
             } else {
                 c
             }
+        })
+        .collect()
+}
+
+static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\w+(?:(?:\.|::)\w+)*\(\)|\w*[^\W_]_+[^\W_]\w*").expect("the pattern is valid")
+});
+
+/// Returns the character range of each code identifier in `text`. An
+/// identifier is a word with an underscore
+/// between two letters or digits (`GONE_SECONDS`, `max_retries`), or a
+/// name right before `()` (`staying()`, `Pool.close()`). Harper splits
+/// such an identifier into words, so without this step a rule reports a
+/// word inside it. A word that underscores only wrap (`_staying_`) is
+/// markdown emphasis and reads as prose.
+pub fn identifiers(text: &str) -> Vec<Range<usize>> {
+    let mut chars = 0;
+    let mut bytes = 0;
+    IDENTIFIER
+        .find_iter(text)
+        .map(|m| {
+            chars += text[bytes..m.start()].chars().count();
+            let start = chars;
+            chars += m.as_str().chars().count();
+            bytes = m.end();
+            start..chars
         })
         .collect()
 }
@@ -213,6 +240,59 @@ mod tests {
         ];
         for case in cases {
             assert_eq!(straighten(case.text), case.want, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn identifiers_in_text() {
+        struct Case {
+            name: &'static str,
+            text: &'static str,
+            want: &'static [(usize, usize)],
+        }
+        let cases = [
+            Case {
+                name: "constant",
+                text: "see GONE_SECONDS for it",
+                want: &[(4, 16)],
+            },
+            Case {
+                name: "snake case",
+                text: "max_retries",
+                want: &[(0, 11)],
+            },
+            Case {
+                name: "call",
+                text: "Return staying() here.",
+                want: &[(7, 16)],
+            },
+            Case {
+                name: "method call",
+                text: "Pool.close() and io::stay()",
+                want: &[(0, 12), (17, 27)],
+            },
+            Case {
+                name: "after a wide character",
+                text: "\u{2019} STAY_UP",
+                want: &[(2, 9)],
+            },
+            Case {
+                name: "emphasis",
+                text: "the _staying_ value and __goes__",
+                want: &[],
+            },
+            Case {
+                name: "call with arguments",
+                text: "staying(x) and (goes)",
+                want: &[],
+            },
+        ];
+        for case in cases {
+            let got: Vec<(usize, usize)> = identifiers(case.text)
+                .into_iter()
+                .map(|r| (r.start, r.end))
+                .collect();
+            assert_eq!(got, case.want, "{}", case.name);
         }
     }
 

@@ -253,15 +253,23 @@ fn lint_source(
 }
 
 /// Returns the findings of the rules on the text of `file`, which
-/// `parser` reads.
+/// `parser` reads. A finding that lies wholly inside a code identifier,
+/// such as `GONE_SECONDS` or `staying()`, does not count, because the
+/// identifier names code and is not prose.
 fn harper(
     rules: &mut Rules,
     file: &Region,
     parser: &impl harper_core::parsers::Parser,
 ) -> Vec<Finding> {
+    let identifiers = guards::identifiers(&file.text);
     rules
         .lint(&file.text, parser)
         .into_iter()
+        .filter(|(_, _, lint)| {
+            !identifiers
+                .iter()
+                .any(|id| id.start <= lint.span.start && lint.span.end <= id.end)
+        })
         .map(|(rule, tier, lint)| {
             let at = file.position(lint.span.start);
             Finding {

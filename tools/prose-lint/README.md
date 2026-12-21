@@ -17,6 +17,14 @@ Required findings first and then by line. The findings of a commit message
 name the path `<stdin>`. When two tiers of one rule report one line with one
 message, only the finding of the higher tier prints.
 
+The Weir rules and the Harper built-ins do not report a finding that lies
+wholly inside a code identifier, in the same way as they skip a code span.
+Identifiers are the words with an underscore between two letters or digits,
+such as `GONE_SECONDS` or `max_retries`, and the names right before `()`, such
+as `staying()` or `Pool.close()`. Words that underscores only wrap, such as
+`_staying_`, are markdown emphasis and read as prose. The native checks read
+the markdown model of `src/markdown.rs` and do not skip identifiers.
+
 Two flags change which rules run and how the findings print:
 
 - `--only RULES` runs only the rules that the comma-separated list names, such

@@ -734,3 +734,30 @@ fn exit_status() {
         .expect("running the binary");
     assert_eq!(output.status.code(), Some(0), "--version");
 }
+
+#[test]
+fn identifiers() {
+    // A rule word inside a code identifier does not draw a finding in a
+    // module docstring, in a comment, or in a markdown file. The same
+    // words as prose on a later line still draw findings.
+    let tmp = TempDir::new("identifiers");
+    let python = tmp.write(
+        "probe.py",
+        "\"\"\"Return the tasks of staying() in the run.\"\"\"\n\
+         # How long END waits, see GONE_SECONDS for the limit.\n\
+         X = 1\n\
+         # The worktree goes, and the clone stays.\n\
+         Y = 2\n",
+    );
+    let output = lint(&python);
+    assert_eq!(lines_of(&output, "ProseGoes"), [4], "python");
+    assert_eq!(lines_of(&output, "ProseStays"), [4], "python");
+    let markdown = tmp.write(
+        "probe.md",
+        "See GONE_SECONDS and staying() here.\n\n\
+         The worktree goes, and the clone stays.\n",
+    );
+    let output = lint(&markdown);
+    assert_eq!(lines_of(&output, "ProseGoes"), [3], "markdown");
+    assert_eq!(lines_of(&output, "ProseStays"), [3], "markdown");
+}
