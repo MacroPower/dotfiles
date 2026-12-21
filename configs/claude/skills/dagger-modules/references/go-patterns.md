@@ -752,14 +752,15 @@ func (m *MyModule) Build(
 ) *dagger.Container {
 ```
 
-Write the description of a module in the comment before the `package` clause. Dagger v1.0.0-beta.33 publishes that comment for a module of each layout. The first comment block becomes the short description, and the blocks after it become the extended documentation:
+Write the description of a module in the comment before the `package` clause of the file that declares the main object. Dagger v1.0.0-beta.33 publishes that comment for a module of each layout. It publishes only the first comment block of that file and drops each block after it, so put the whole description in one block. Blank lines end a comment block, so separate the paragraphs of the description with an empty `//` line:
 
 ```go
 // A simple example module to say hello.
-
+//
 // Further documentation for the module here.
-
 package main
 ```
+
+When that file opens with a license header, Dagger publishes the header as the description.
 
 These comments appear in `dagger functions`, `dagger call --help`, and on daggerverse.dev. LLM integration depends on these comments as well. When `WithTools` binds an object to an LLM, the comment of each function becomes the description of its tool. The model reads those descriptions to choose a tool and its arguments.
