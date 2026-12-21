@@ -195,6 +195,22 @@ tasks:
       - scripts/dagger-engine-ready.sh
       - scripts/staged-tree.sh sh -c 'git init -q . && dagger check'
 
+  # dagger compares HEAD with the working tree and runs only the checks
+  # that differ between the two. The constructor of each toolchain takes
+  # the whole tree as its source. So an edit outside the ignore lists of
+  # `toolchains/nix` and `toolchains/dev`, such as to README.md or to a
+  # module under `home/`, selects every check of that toolchain. The task
+  # saves time mainly when nothing differs or when the edits touch only
+  # files that an ignore list leaves out. `task check:changed -- -l`
+  # lists the selected checks and the reason for each. The commit hook
+  # runs check:staged, because the copy of the staged tree has no commit
+  # to compare with.
+  check:changed:
+    desc: Run the Dagger checks that uncommitted changes affect
+    cmds:
+      - scripts/dagger-engine-ready.sh
+      - dagger check --uncommitted {{.CLI_ARGS}}
+
   # treefmt leaves the Go files of the dev toolchain to the format
   # function of that toolchain, so the task runs both format functions.
   format:

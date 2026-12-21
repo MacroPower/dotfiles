@@ -13,6 +13,9 @@ task update
 # Validate the flake
 task check
 
+# Run the Dagger checks that uncommitted changes affect (most edits select every check)
+task check:changed
+
 # Format all files
 task format
 
