@@ -10,6 +10,7 @@ vim.opt.mouse = "a" -- nvim default is "nvi"; "a" adds command-line mode
 vim.opt.ignorecase = true
 vim.opt.smartcase = true
 vim.opt.scrolloff = 8
+vim.opt.scrolloffpad = 1 -- pad past the last line so scrolloff also holds at the end of the file
 vim.opt.cursorline = true
 vim.opt.wildmode = "longest:full,full"
 -- Headless Linux (SSH into terrarium, container hosts) has no X/Wayland

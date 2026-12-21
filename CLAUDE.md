@@ -31,6 +31,7 @@ task switch
   - Alt with h, j, k, or l does not move the current line in Normal mode or the selection in Visual mode, or a move by one of these keys changes register `"1`.
   - A move that raises an error leaves `eventignore` changed or hides the error.
   - After the moves, a yank to register `z` leaves the cursor on another line or makes a later delete jump there.
+  - With the cursor on the last line of a buffer taller than the window, the window shows fewer than `scrolloff` rows below the cursor.
   - A delete, `x`, `Y` in Normal mode or in Visual mode, `zy`, or `:yank` moves the cursor to where an earlier yank started. The earlier yank is a cancelled yank, a yank that `:normal` leaves incomplete, or a yank to the black hole register. The check types the keys one group at a time. It also runs the yank and the delete in a single `:normal` command, and in the recording and the replay of a macro. It does not test a yank by `:normal!`, which still moves the cursor there in a macro or a `:normal` command.
   - A yank with a motion by line, a search motion, or a textobject of mini.ai or of treesitter moves the cursor away from where the yank started. A `y` in Visual mode does the same.
   - The tabline does not show one tab for each listed buffer, or marks another tab than the current buffer as current. It shows a tab for the buffer of the starter, of neo-tree, or of Telescope. The keys `[b`, `]b`, `[B`, and `]B` do not move to the previous, the next, the first, and the last tab.

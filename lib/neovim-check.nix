@@ -12,6 +12,8 @@
 #   error.
 # - After the moves, a yank to register z leaves the cursor on another line
 #   or makes a later delete jump there.
+# - With the cursor on the last line of a buffer taller than the window,
+#   the window shows fewer than scrolloff rows below the cursor.
 # - A delete, x, Y in Normal mode or in Visual mode, zy, or :yank moves
 #   the cursor to where an earlier yank started. The earlier yank is a
 #   cancelled yank, a yank that :normal leaves incomplete, or a yank to
@@ -66,15 +68,17 @@
 # the output. The run that covers the Alt keys reads the buffer after
 # each key and register "1 after the last one. It also reads the result
 # of a move that raises an error, and the cursor line and the buffer
-# around the yank to z. The run that covers the other yanks types its
-# keys the way a person does and reads the buffer, the cursor, and
-# register "0 after each case. The run that covers the tabline reads
-# the string that mini.tabline draws and the highlight groups of the
-# current tab. The run that covers <leader>d reads the windows and the
-# listed buffers after each press. The runs that cover neo-tree and the
-# dash key read the windows, the lines of the tree, and the entry under
-# the cursor. They also read the session file, the references that
-# vim-illuminate stores, and the errors that mini.notify shows.
+# around the yank to z. The run that covers scrolloff reads the rows of
+# the window below the cursor on the last line. The run that covers the
+# other yanks types its keys the way a person does and reads the
+# buffer, the cursor, and register "0 after each case. The run that
+# covers the tabline reads the string that mini.tabline draws and the
+# highlight groups of the current tab. The run that covers <leader>d
+# reads the windows and the listed buffers after each press. The runs
+# that cover neo-tree and the dash key read the windows, the lines of
+# the tree, and the entry under the cursor. They also read the session
+# file, the references that vim-illuminate stores, and the errors that
+# mini.notify shows.
 #
 # The check needs script of util-linux to give nvim a terminal, so it
 # builds only on Linux.
@@ -198,6 +202,26 @@ pkgs.runCommand "neovim-headless-check"
     failed=true eventignore=
     line=2
     ab,cd
+    EOF
+
+    # scroll.lua presses j until the cursor reaches the last line of a
+    # buffer taller than the window. Then it writes to "scrolled" whether
+    # the window keeps at least scrolloff rows below the cursor. Without
+    # scrolloffpad, the last line sits on the bottom row of the window.
+    cat >scroll.lua <<'EOF'
+    local lines = {}
+    for i = 1, 3 * vim.o.lines do lines[i] = tostring(i) end
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    for _ = 2, #lines do vim.api.nvim_feedkeys("j", "x", false) end
+    local below = vim.fn.winheight(0) - vim.fn.winline()
+    vim.fn.writefile({
+      ("scrolloff=%d last=%s padded=%s"):format(vim.o.scrolloff,
+        tostring(vim.fn.line(".") == #lines), tostring(below >= vim.o.scrolloff)),
+    }, "scrolled")
+    EOF
+    timeout 60 nvim -i NONE -u $initLua --headless -c 'luafile scroll.lua' -c 'qa!' </dev/null
+    diff -u --label want --label got - scrolled <<'EOF'
+    scrolloff=8 last=true padded=true
     EOF
 
     # yank.lua types the keys of each case into a fresh buffer and writes
