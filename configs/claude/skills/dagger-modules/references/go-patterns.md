@@ -60,24 +60,20 @@ test.go     — test-related functions
 
 ### Sub-packages
 
-Access Dagger types from sub-packages by importing the generated package, and call the core constructors there as in the module package:
+In a sub-package, import `dagger.io/dagger/core`, and call the core constructors and name the types there as in the module package:
 
 ```go
 // utils/utils.go
 package utils
 
-import (
-    "dagger.io/dagger/core"
+import "dagger.io/dagger/core"
 
-    "dagger/my-module/internal/dagger"
-)
-
-func DoThing() *dagger.Directory {
+func DoThing() *core.Directory {
     return core.NewContainer().From("golang:1.22").Directory("/src")
 }
 ```
 
-In a module on the Go runtime, `dag` exists only in the main package. So a sub-package of such a module takes a `*dagger.Client` parameter, and the main package passes `dag` to it:
+In a module on the Go runtime, a sub-package imports `dagger/<module>/internal/dagger` for the types, and `dag` exists only in the main package. So a sub-package of such a module takes a `*dagger.Client` parameter, and the main package passes `dag` to it:
 
 ```go
 func DoThing(client *dagger.Client) *dagger.Directory {
@@ -735,7 +731,7 @@ Pass the `ctx` that `Start` returns to each Dagger call of the step, so that Dag
 
 `EndWithCause` ends the span, and it reads the error of the function through the pointer to the named return value `rerr`. When the error is not nil, `EndWithCause` marks the span as failed. The message of the returned error then holds a `[traceparent:<trace-id>-<span-id>]` marker, which names the span where the error began.
 
-Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0-beta.28 and Go SDK v1.7.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
+Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0-beta.33 and Go SDK v1.14.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
 
 ---
 
@@ -756,7 +752,7 @@ func (m *MyModule) Build(
 ) *dagger.Container {
 ```
 
-Write the description of a module in the comment before the `package` clause. Dagger publishes that comment for a module on the Go runtime, and Dagger v1.0.0-beta.28 publishes no description for a module with a generated entrypoint. The first comment block becomes the short description, and the blocks after it become the extended documentation:
+Write the description of a module in the comment before the `package` clause. Dagger v1.0.0-beta.33 publishes that comment for a module of each layout. The first comment block becomes the short description, and the blocks after it become the extended documentation:
 
 ```go
 // A simple example module to say hello.
