@@ -98,7 +98,13 @@ in
             options = { try_as_border = true },
             draw = { animation = require("mini.indentscope").gen_animation.none() },
           })
-          require("mini.bracketed").setup({})
+          -- mini.nvim 0.18 passes the `float` of vim.diagnostic.config() to
+          -- vim.diagnostic.jump, and Neovim 0.13 warns about that option.
+          -- With `float = false`, the jump.on_jump of that config opens the
+          -- float instead.
+          require("mini.bracketed").setup({
+            diagnostic = { options = { float = false } },
+          })
           require("mini.tabline").setup({})
           require("mini.splitjoin").setup({})
           -- :bdelete closes every window that shows the buffer. MiniBufremove
@@ -801,6 +807,13 @@ in
             virtual_text = { prefix = "●" },
             severity_sort = true,
             float = { border = "rounded", source = true },
+            -- Every diagnostic jump opens the float. Neovim 0.13 warns
+            -- when a call to vim.diagnostic.jump passes `float`.
+            jump = {
+              on_jump = function(_, bufnr)
+                vim.diagnostic.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
+              end,
+            },
           })
 
           vim.api.nvim_create_autocmd("LspAttach", {
@@ -820,8 +833,8 @@ in
               map("n", "<leader>e", vim.diagnostic.open_float, "diagnostic float")
               map("n", "<leader>ss", tb.lsp_document_symbols, "document symbols")
               map("n", "<leader>sS", tb.lsp_dynamic_workspace_symbols, "workspace symbols")
-              map("n", "[d", function() vim.diagnostic.jump({ count = -1, float = true }) end, "prev diagnostic")
-              map("n", "]d", function() vim.diagnostic.jump({ count = 1, float = true }) end, "next diagnostic")
+              map("n", "[d", function() vim.diagnostic.jump({ count = -1 }) end, "prev diagnostic")
+              map("n", "]d", function() vim.diagnostic.jump({ count = 1 }) end, "next diagnostic")
             end,
           })
 
