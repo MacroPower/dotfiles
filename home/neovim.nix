@@ -836,7 +836,7 @@ in
             callback = function(ev)
               local tb = require("telescope.builtin")
               local map = function(mode, lhs, rhs, desc)
-                vim.keymap.set(mode, lhs, rhs, { buffer = ev.buf, desc = desc })
+                vim.keymap.set(mode, lhs, rhs, { buf = ev.buf, desc = desc })
               end
               map("n", "gd", tb.lsp_definitions, "definition")
               map("n", "gD", vim.lsp.buf.declaration, "declaration")
