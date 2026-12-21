@@ -28,6 +28,8 @@
 # - With a multicursor.nvim cursor on each of three lines, the first
 #   motion in Visual mode moves only some of the cursors. A later d or x
 #   does not act at every cursor.
+# - <leader>ti does not run :Inspect at the cursor in Normal mode, or does
+#   not pass the lines of a Visual selection to :Inspect as its range.
 # - The tabline does not show one tab for each listed buffer, or marks
 #   another tab than the current buffer as current. It shows a tab for
 #   the buffer of the starter, of neo-tree, or of Telescope. The keys
@@ -77,13 +79,14 @@
 # buffer, the cursor, and register "0 after each case. The run that
 # covers multicursor.nvim types its keys the same way and reads the
 # buffer and the number of cursors after each case. The run that covers
-# the tabline reads the string that mini.tabline draws and the
-# highlight groups of the current tab. The run that covers <leader>d
-# reads the windows and the listed buffers after each press. The runs
-# that cover neo-tree and the dash key read the windows, the lines of
-# the tree, and the entry under the cursor. They also read the session
-# file, the references that vim-illuminate stores, and the errors that
-# mini.notify shows.
+# <leader>ti reads the arguments that :Inspect passes to vim.show_pos.
+# The run that covers the tabline reads the string that mini.tabline
+# draws and the highlight groups of the current tab. The run that covers
+# <leader>d reads the windows and the listed buffers after each press.
+# The runs that cover neo-tree and the dash key read the windows, the
+# lines of the tree, and the entry under the cursor. They also read the
+# session file, the references that vim-illuminate stores, and the
+# errors that mini.notify shows.
 #
 # The check needs script of util-linux to give nvim a terminal, so it
 # builds only on Linux.
@@ -393,6 +396,31 @@ pkgs.runCommand "neovim-headless-check"
     cd,cd,cd,abcd cursors=3
     acd,acd,acd,abcd cursors=3
     d,d,d,abcd cursors=3
+    EOF
+
+    # inspect.lua presses <leader>ti in Normal mode and from a Visual
+    # selection of two lines. It writes one line to "inspected" for the
+    # arguments that each press passes to vim.show_pos. :Inspect calls
+    # vim.show_pos, so the script replaces it to record the call. A row
+    # of nil means the cursor position, and end_row is exclusive.
+    cat >inspect.lua <<'EOF'
+    local seen = {}
+    vim.show_pos = function(_, row, col, opts)
+      table.insert(seen, ("row=%s col=%s end_row=%s end_col=%s"):format(
+        row, col, opts and opts.end_row, opts and opts.end_col))
+    end
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "ab", "cd", "ef" })
+    for _, keys in ipairs({ "<Space>ti", "Vj<Space>ti" }) do
+      vim.api.nvim_feedkeys(vim.keycode(keys), "x", false)
+    end
+    table.insert(seen, "mode=" .. vim.api.nvim_get_mode().mode)
+    vim.fn.writefile(seen, "inspected")
+    EOF
+    timeout 60 nvim -i NONE -u $initLua --headless -c 'luafile inspect.lua' -c 'qa!' </dev/null
+    diff -u --label want --label got - inspected <<'EOF'
+    row=nil col=nil end_row=nil end_col=nil
+    row=0 col=0 end_row=2 end_col=0
+    mode=n
     EOF
 
     # tabline.lua writes one line to "tabs" for each state of the tabline:

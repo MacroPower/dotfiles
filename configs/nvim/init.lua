@@ -50,6 +50,9 @@ vim.g.maplocalleader = " "
 
 -- Treesitter inspection (nvim core commands)
 vim.keymap.set("n", "<leader>ti", "<cmd>Inspect<cr>", { desc = "inspect highlight" })
+-- From Visual mode, the colon passes the lines of the selection to
+-- :Inspect as a range. Neovim 0.13 and later inspect each of those lines.
+vim.keymap.set("x", "<leader>ti", ":Inspect<cr>", { desc = "inspect highlight" })
 vim.keymap.set("n", "<leader>tt", "<cmd>InspectTree<cr>", { desc = "inspect tree" })
 
 -- Neovim 0.13 maps Q to add a core multicursor, and CTRL-L clears those
