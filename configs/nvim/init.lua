@@ -51,6 +51,21 @@ vim.g.maplocalleader = " "
 vim.keymap.set("n", "<leader>ti", "<cmd>Inspect<cr>", { desc = "inspect highlight" })
 vim.keymap.set("n", "<leader>tt", "<cmd>InspectTree<cr>", { desc = "inspect tree" })
 
+-- Neovim 0.13 maps Q to add a core multicursor, and CTRL-L clears those
+-- cursors. This config maps CTRL-L to smart-splits and gets its cursors
+-- from multicursor.nvim, so Q keeps replaying the last recorded macro.
+-- These maps come from `:help news` of Neovim 0.13.
+vim.keymap.set("n", "Q", function()
+  local reg = vim.fn.reg_recorded()
+  return reg == "" and "" or ("@" .. reg)
+end, { expr = true, desc = "replay last macro" })
+vim.keymap.set("x", "Q", function()
+  if vim.fn.mode() == "V" then
+    return ":normal! @" .. vim.fn.reg_recorded() .. "<CR>"
+  end
+  return "Q"
+end, { silent = true, expr = true, desc = "replay last macro on each line" })
+
 -- Persistent undo
 local undodir = vim.fn.expand("~/.local/state/nvim/undo")
 vim.fn.mkdir(undodir, "p")
