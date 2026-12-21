@@ -5684,6 +5684,17 @@ in
               # and aven-ultrareview skills record their runs. The
               # comment on skillRunsDir describes it.
               DOTFILES_SKILL_RUNS_DIR = skillRunsDir;
+              # Keep the nix commands of Claude Code off the flake eval
+              # cache. Lix 2.95.4 and 2.96.0 write the string context of
+              # a cached string with a space between its elements but
+              # split it on a semicolon when they read it. Some strings
+              # refer to more than one store path, such as the text of a
+              # generated config file. A repeated nix eval of such a
+              # string reads it from the cache and fails with "store
+              # path ... contains illegal character ' '". The
+              # lix-eval-cache flake check fails
+              # when a Lix bump fixes the bug. Remove this variable then.
+              NIX_CONFIG = "eval-cache = false";
             }
             // lib.optionalAttrs daggerSandboxEngine {
               DAGGER_ENGINE = "unix://${config.dotfiles.lima.daggerEngineSocket}";
