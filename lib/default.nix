@@ -152,25 +152,8 @@ let
 
   # workmux from llm-agents plus local patches. The patches force a local
   # build, so workmux never substitutes from cache.numtide.com.
-  workmuxOverlay = system: final: _prev: {
+  workmuxOverlay = system: _final: _prev: {
     workmux-bin = llm-agents.packages.${system}.workmux.overrideAttrs (old: {
-      # nixpkgs' classic open-source ld64 crashes (Trace/BPT trap: 5) in
-      # its stubs pass when linking the mac-notification-sys Objective-C
-      # object pulled in via notify-rust. Link with LLVM ld64.lld instead,
-      # mirroring nixpkgs' own workaround for starship
-      # (NixOS/nixpkgs#540463). Drop once the cctools fix
-      # (NixOS/nixpkgs#536365) reaches llm-agents' nixpkgs pin.
-      nativeBuildInputs =
-        old.nativeBuildInputs
-        ++ final.lib.optionals final.stdenv.hostPlatform.isDarwin [
-          llm-agents.inputs.nixpkgs.legacyPackages.${system}.llvmPackages.lld
-        ];
-      env =
-        (old.env or { })
-        // final.lib.optionalAttrs final.stdenv.hostPlatform.isDarwin {
-          NIX_CFLAGS_LINK = "-fuse-ld=lld";
-        };
-
       # mcp-kubectx-host, the only entry of workmux host_commands, reads
       # ~/.kube/config. Upstream's host-exec sandbox unconditionally denies
       # ~/.kube. Drop that single entry from DENY_READ_DIRS. So every
