@@ -45,7 +45,7 @@ Additional utilities:
 - `core.NewDirectory()`: creates an empty directory to build up incrementally
 - `core.SetSecret(name, value)`: creates a secret programmatically
 
-Options structs follow the naming convention `dagger.TypeMethodOpts` (for example, `dagger.ContainerAsServiceOpts`, `dagger.ContainerWithExecOpts`, and `dagger.ServiceEndpointOpts`).
+Options structs follow the naming convention `dagger.TypeMethodOpts` (for example, `dagger.ContainerAsServiceOpts` and `dagger.ContainerWithExecOpts`).
 
 ---
 
@@ -228,21 +228,30 @@ func (m *MyModule) Test(ctx context.Context, src *dagger.Directory) (string, err
 
 ### Service endpoints
 
-Get the service URL programmatically:
+Each service has named endpoints. Dagger names the endpoint of an exposed port after its protocol and its number, so `WithExposedPort(8080)` gives the endpoint `tcp-8080`. `svc.Endpoints(ctx)` lists the names of the endpoints of a service.
+
+To pass the URL of an endpoint to a container, bind the service and set a variable to the URL:
 
 ```go
 func (m *MyModule) Fetch(ctx context.Context) (string, error) {
-    svc := m.HttpServer()
-    endpoint, err := svc.Endpoint(ctx, dagger.ServiceEndpointOpts{
-        Scheme: "http",
-        Port:   8080,
-    })
-    if err != nil {
-        return "", err
-    }
-    return core.HTTP(endpoint).Contents(ctx)
+    return core.NewContainer().
+        From("alpine:3.22").
+        WithServiceBinding("www", m.HttpServer()).
+        WithServiceEndpointVariable("WWW_URL", "www", "tcp-8080", dagger.ContainerWithServiceEndpointVariableOpts{
+            Scheme: "http",
+        }).
+        WithExec([]string{"sh", "-c", `wget -qO- "$WWW_URL"`}).
+        Stdout(ctx)
 }
 ```
+
+`WithServiceEndpointVariable` takes the name of the variable, the alias of the binding, and the name of the endpoint. The variable holds a URL such as `http://tcp-8080.www:8080`. Without `Scheme`, the URL takes the app protocol of the endpoint as its scheme, and the value is `host:port` when the endpoint has no app protocol.
+
+`svc.EndpointByName("tcp-8080")` returns the `*dagger.ServiceEndpoint` with that name. `EndpointByPort(8080)` and `EndpointByPath(path)` return the endpoint at a TCP port or at a Unix socket path. They fail when no endpoint or more than one endpoint matches.
+
+A Dagger client that runs on the host reaches a service through a tunnel. `Host().Tunnel(svc)` returns a `*dagger.HostTunnel`, and its `Address(ctx, "tcp-8080")` starts the tunnel and returns the `host:port` of the endpoint on the host. The tunnel listens on 127.0.0.1 at the port of each TCP endpoint. Pass `svc.WithTCPPort("tcp-8080", 0)` to `Tunnel` to take a free host port, and call `Stop` on the tunnel after you use it.
+
+Dagger serves these calls to each module and client at v1.0.0-beta.33 or a later version. A module at an earlier version, such as a module that Go SDK v1.7.0 generates, gets `svc.Endpoint(ctx, dagger.ServiceEndpointOpts{Scheme: "http", Port: 8080})` in their place. That call returns the URL of a port of the service, and `Host().Tunnel` returns a `*dagger.Service` at that version.
 
 ### Exposing to host
 
@@ -485,6 +494,8 @@ func (m *MyModule) Generate() *dagger.Changeset {
 ```
 
 The `// +generate` annotation registers the function with the `dagger generate` command, which runs every generator and merges all of their changesets into the source directory. Each `// +generate` function also gets a matching check automatically, so `dagger check` reports whether generated files are stale (committed output drifted from a fresh run). Use `dagger check --generated=false` to run only the explicit checks. To suppress the generated check of one generator, list the generator under `check.skip` in the `[modules.<name>]` entry of its module in `dagger.toml`. `check-generated = false` at the top of `dagger.toml` suppresses the generated checks of every module. 0.x projects list the checks to suppress in the `ignoreChecks` of each toolchain entry in `dagger.json`.
+
+A caller at v1.0.0-beta.33 or a later version gets a `Generator` from a `// +generate` function that returns a `*dagger.Changeset`, and the Go function keeps its signature. The `Changeset()` method of the generator runs the function and returns its changes. Its `Stale()` method returns a check that fails when the function changes a file. The `dagger` CLI calls each module at the version of the CLI. So with the v1.0.0-beta.33 CLI, `dagger call generate -y` exits 0 and does not write any file. To apply the changes of one generator, run `dagger generate <module>:<function> -y`, such as `dagger generate my-module:generate -y`.
 
 For changesets returned without `// +generate`, the CLI prompts the user to apply them. Use `-y` / `--auto-apply` to apply automatically (useful in CI). Functions can return an array of changesets for multiple independent sets of changes.
 
@@ -1125,7 +1136,7 @@ At each generation, the SDK writes the whole manifest again from the name of the
 
 - `engineVersion`: the manifest declares none. Dagger v1.0.0-beta.28 ignores the field there and reads the version of the module from `dang.toml`, as [Entrypoint version](#entrypoint-version) describes. The SDK removes the field when it generates the module again.
 - `disableDefaultFunctionCaching`: Go SDK v1.7.0 refuses to generate a module whose manifest holds the flag, and the error says that `dagger-module.toml has settings a Dang entrypoint cannot carry`. Dagger v1.0.0-beta.28 ignores the flag in that manifest. The version in `dang.toml` sets the caching default, so at the version that the SDK writes, each function without a `+cache` annotation takes the 7-day default.
-- `include`: the SDK writes the list, and the next `dagger generate` replaces a manual edit. [File/directory filters](#filedirectory-filters) covers the files that such a module loads.
+- `include`: the Dagger v1.0.0-beta.33 engine ignores the key in this manifest while the manifest does not hold any pre-v2 key, such as `engineVersion` or `disableDefaultFunctionCaching`. The engine then loads the files that the `sources` member of the generated entrypoint returns. Go SDK v1.7.0 writes the same files to `include` and to `sources`, and the next `dagger generate` replaces a manual edit of either. Go SDK v1.14.0 does not write the key. [File/directory filters](#filedirectory-filters) covers the files that such a module loads.
 - `[[dependencies]]`: the SDK lists the `go` module, `github.com/dagger/go`, which builds the module. The manifest lists no dependency that `dagger module client add` records. The SDK generates a client package for each one, and [Module Dependencies](#module-dependencies) covers those packages.
 
 #### Entrypoint version
@@ -1276,7 +1287,7 @@ include = ["**/*.go", "go.mod", "go.sum", "!**/*_test.go"]
 
 Adding `!` exclusion patterns is useful to avoid uploading large cache or generated files that the Dagger Engine does not need.
 
-A module with a generated entrypoint takes no such list, because the SDK writes the `include` field of its manifest. Dagger loads the directory of that module without its `.git` directory and without the files that `.gitignore` ignores. It also loads the files outside the directory that the build reads through a local `replace` directive of `go.mod`.
+A module with a generated entrypoint does not take such a list. The Dagger v1.0.0-beta.33 engine ignores the `include` field of a manifest that has an `[entrypoint]` table and no pre-v2 key, such as `engineVersion` or `disableDefaultFunctionCaching`. A manifest that still holds such a key keeps the meaning of its `include`. Dagger loads the directory of that module without its `.git` directory and without the files that `.gitignore` ignores. It also loads the files that the `sources` member of the generated entrypoint returns. The SDK lists there the files outside the directory that the build reads through a local `replace` directive of `go.mod`.
 
 ### Go version
 

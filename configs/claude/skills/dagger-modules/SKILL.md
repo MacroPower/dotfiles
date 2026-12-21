@@ -517,7 +517,7 @@ Key patterns:
 - **Accept host services**: `dagger call test --db=tcp://localhost:5432`
 - **Custom hostnames**: `svc.WithHostname("mydb")` for service-to-service communication
 - **Explicit lifecycle**: `svc.Start(ctx)` / `svc.Stop(ctx)` for precise control
-- **Endpoints**: `svc.Endpoint(ctx, dagger.ServiceEndpointOpts{Scheme: "http", Port: 8080})`
+- **Endpoints**: `ctr.WithServiceBinding("api", svc).WithServiceEndpointVariable("API_URL", "api", "tcp-8080", dagger.ContainerWithServiceEndpointVariableOpts{Scheme: "http"})` sets `API_URL` to the URL of port 8080 of the service. A module at a version earlier than v1.0.0-beta.33 calls `svc.Endpoint(ctx, dagger.ServiceEndpointOpts{Scheme: "http", Port: 8080})` instead
 - **Persistent state**: mount cache volumes on service containers for data that should survive restarts
 
 See [architecture.md](references/architecture.md) for advanced patterns (interdependent services, host services, persistent state, explicit lifecycle, endpoints).
@@ -706,6 +706,8 @@ func (m *MyModule) Generate() *dagger.Changeset {
 ```
 
 `dagger generate` runs every `// +generate` function and merges their changesets into the source directory. Each `// +generate` function also gets a matching check automatically, so `dagger check` reports stale generated files. To run only the explicit checks, run `dagger check --generated=false`. To suppress the generated check of one generator, list the generator under `check.skip` in the `[modules.<name>]` entry of its module in `dagger.toml`. `check-generated = false` at the top of `dagger.toml` suppresses the generated checks of every module. 0.x projects list the checks to suppress in the `ignoreChecks` of each toolchain entry in `dagger.json`.
+
+A caller at v1.0.0-beta.33 or a later version gets a `Generator` from a `// +generate` function that returns a `*dagger.Changeset`, and the Go function keeps its signature. The `Changeset()` method of the generator runs the function and returns its changes. Its `Stale()` method returns a check that fails when the function changes a file. The `dagger` CLI calls each module at the version of the CLI. So with the v1.0.0-beta.33 CLI, `dagger call generate -y` exits 0 and does not write any file. To apply the changes of one generator, run `dagger generate <module>:<function> -y`, such as `dagger generate my-module:generate -y`.
 
 When a function returns a changeset directly (not via `// +generate`), the CLI flag `-y` / `--auto-apply` applies it to the source directory. Functions can also return `[]*dagger.Changeset` for multiple sets of changes.
 
