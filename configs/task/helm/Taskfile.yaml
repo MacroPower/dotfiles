@@ -1,12 +1,6 @@
 version: "3"
 
 tasks:
-  values:
-    desc: Helm release values
-    requires:
-      vars: [CONTEXT, NAMESPACE, RELEASE]
-    cmd: helm get values {{.RELEASE}} -n {{.NAMESPACE}} --kube-context {{.CONTEXT}} | less -K
-
   default-values:
     desc: Chart default values
     requires:

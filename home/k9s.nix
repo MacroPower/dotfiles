@@ -155,21 +155,6 @@
           };
 
           # Helm plugins
-          helm_values = {
-            shortCut = "v";
-            confirm = false;
-            description = "Values";
-            scopes = [ "helm" ];
-            command = "task";
-            background = false;
-            args = [
-              "-g"
-              "helm:values"
-              "CONTEXT=$CONTEXT"
-              "NAMESPACE=$NAMESPACE"
-              "RELEASE=$COL-NAME"
-            ];
-          };
           helm_default_values = {
             shortCut = "Shift-V";
             confirm = false;
