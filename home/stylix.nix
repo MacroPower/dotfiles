@@ -14,5 +14,9 @@
     starship.enable = lib.mkDefault false;
     # Tmux: themed explicitly in tools.nix with stylix palette
     tmux.enable = lib.mkDefault false;
+    # River: no host runs it. The stylix target sets
+    # wayland.windowManager.river.settings, which home-manager renamed to
+    # river-classic, so every NixOS evaluation warns about the rename.
+    river.enable = lib.mkDefault false;
   };
 }
