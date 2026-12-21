@@ -116,12 +116,15 @@ func monitoringCall(args []string) bool {
 			return !slices.ContainsFunc(args[2:], func(a string) bool {
 				return a == "--pr" || strings.HasPrefix(a, "--pr=")
 			})
+
 		default:
 			return false
 		}
+
 	case "tmux":
 		return slices.Equal(args, []string{"tmux", "display-message", "-p"}) ||
 			slices.Equal(args, []string{"tmux", "display-message", "-p", "ok"})
+
 	case "printenv":
 		return slices.Equal(args, []string{"printenv", unsandboxedEnv})
 	default:

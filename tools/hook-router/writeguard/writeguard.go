@@ -238,7 +238,10 @@ func (p *Policy) Check(path string) (string, bool) {
 		}
 	}
 
-	return fmt.Sprintf("The sandbox does not let commands write %s, because it is outside every sandbox write path.", path), true
+	return fmt.Sprintf(
+		"The sandbox does not let commands write %s, because it is outside every sandbox write path.",
+		path,
+	), true
 }
 
 // protected returns a [rule] for each of names under dir.

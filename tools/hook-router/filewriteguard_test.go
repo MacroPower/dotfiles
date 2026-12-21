@@ -54,7 +54,10 @@ func TestHandleFileWritePre(t *testing.T) {
 
 	broken, _, brokenProject := guardFixture(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(brokenProject, ".claude"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(brokenProject, ".claude", "settings.json"), []byte(`{"sandbox":`), 0o644))
+	require.NoError(
+		t,
+		os.WriteFile(filepath.Join(brokenProject, ".claude", "settings.json"), []byte(`{"sandbox":`), 0o644),
+	)
 
 	failing := config{
 		writeGuardDirs: func(string) (writeguard.Dirs, error) { return writeguard.Dirs{}, errNoDirs },

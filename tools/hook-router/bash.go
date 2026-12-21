@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"strings"
 	"unicode/utf8"
 
@@ -61,19 +62,13 @@ func truncateHeadTail(s string, head, tail int) string {
 		return s
 	}
 
-	headEnd := head
-	if headEnd > len(s) {
-		headEnd = len(s)
-	}
+	headEnd := min(head, len(s))
 
 	for headEnd > 0 && !utf8.RuneStart(s[headEnd]) {
 		headEnd--
 	}
 
-	tailStart := len(s) - tail
-	if tailStart < 0 {
-		tailStart = 0
-	}
+	tailStart := max(len(s)-tail, 0)
 
 	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
 		tailStart++
@@ -104,16 +99,16 @@ func handleBash(input []byte, stdout io.Writer, cfg config, logger *slog.Logger)
 func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Info("invalid JSON, falling through", slog.Any("error", err))
+		logger.InfoContext(ctx, "invalid JSON, falling through", slog.Any("error", err))
 		return nil
 	}
 
-	command, _ := h.ToolInput["command"].(string)
+	command := field[string](h.ToolInput, "command")
 	if command == "" {
 		return nil
 	}
 
-	logger.Info("checking command",
+	logger.InfoContext(ctx, "checking command",
 		slog.String("tool_name", h.ToolName),
 		slog.String("command", command),
 		slog.String("permission_mode", h.PermissionMode),
@@ -124,7 +119,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 
 	prog, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {
-		logger.Warn(
+		logger.WarnContext(ctx,
 			"parse error, falling through",
 			slog.String("command", command),
 			slog.Any("error", err),
@@ -143,8 +138,8 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 			decision, ruleKind = "ask", "command-ask"
 		}
 
-		logger.Info(
-			decision,
+		logger.InfoContext(ctx,
+			decision, //nolint:sloglint // the message names the decision, which is "denied" or "ask"
 			slog.String("rule", ruleKind),
 			slog.String("command", rule.Command),
 			slog.String("args", strings.Join(rule.Args, " ")),
@@ -165,7 +160,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// runs every Monitor script in the background, so the sleep guard
 	// treats it like a background Bash call.
 	monitor := h.ToolName == "Monitor"
-	background, _ := h.ToolInput["run_in_background"].(bool)
+	background := field[bool](h.ToolInput, "run_in_background")
 	background = background || monitor
 
 	// Deny foreground sleep waits. The check runs after cmdrules
@@ -174,7 +169,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// kubectl get po` would escape), and before searchrewrite/autoAllow
 	// so the deny beats the sandbox auto-allow.
 	if reason, deny := sleepguard.Check(prog, command, background, cfg.sleepGuard); deny {
-		logger.Info(
+		logger.InfoContext(ctx,
 			"denied",
 			slog.String("rule", "foreground-sleep"),
 			slog.String("command", command),
@@ -194,7 +189,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// once-per-message waiver.
 	if cfg.rmGuard {
 		if reason, deny := rmguard.Check(prog, command); deny {
-			logger.Info(
+			logger.InfoContext(ctx,
 				"denied",
 				slog.String("rule", "rm-unresolvable-target"),
 				slog.String("command", command),
@@ -210,8 +205,9 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// committing it. Runs after the sleep guard for the same ordering
 	// reasons. A linter crash logs at warn and the command falls
 	// through, since a broken linter must never block a commit.
-	if reason, deny := lintMessages(ctx, msglint.Messages(prog), slog.String("command", command), h.SessionID, cfg, logger); deny {
-		logger.Info(
+	subject := slog.String("command", command)
+	if reason, deny := lintMessages(ctx, msglint.Messages(prog), subject, h.SessionID, cfg, logger); deny {
+		logger.InfoContext(ctx,
 			"denied",
 			slog.String("rule", "message-lint"),
 			slog.String("command", command),
@@ -225,7 +221,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 		if cfg.kubeconfigPath == "" {
 			reason := "No kubeconfig selected. Use mcp__kubectx__select to choose a context first."
 
-			logger.Info(
+			logger.InfoContext(ctx,
 				"denied",
 				slog.String("rule", "kubectl-no-kubeconfig"),
 				slog.String("command", command),
@@ -236,7 +232,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 		}
 
 		if reason, overridden := kubectx.KubeconfigOverride(prog); overridden {
-			logger.Info(
+			logger.InfoContext(ctx,
 				"denied",
 				slog.String("rule", "kubectl-kubeconfig-override"),
 				slog.String("command", command),
@@ -246,7 +242,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 			return writeDecision(stdout, hook.Deny(reason))
 		}
 
-		logger.Info(
+		logger.InfoContext(ctx,
 			"allow",
 			slog.String("rule", "kubectl"),
 			slog.String("command", command),
@@ -268,7 +264,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// settings allow rule runs it outside the sandbox without a prompt.
 	if cfg.unsandboxed {
 		if monitoringOnly(prog) {
-			logger.Info(
+			logger.InfoContext(ctx,
 				"pass",
 				slog.String("rule", "unsandboxed-monitoring"),
 				slog.String("command", command),
@@ -289,17 +285,16 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// runs as plain find rather than being unsafely auto-approved.
 	// Monitor commands keep their text. A Monitor script filters a
 	// stream, and Claude Code turns each line it prints into an event.
-	if newCmd, readOnly, changed := searchrewrite.Rewrite(prog, command, cfg.searchRewrite); changed && readOnly && !monitor {
+	newCmd, readOnly, changed := searchrewrite.Rewrite(prog, command, cfg.searchRewrite)
+	if changed && readOnly && !monitor {
 		updated := make(map[string]any, len(h.ToolInput))
-		for k, v := range h.ToolInput {
-			updated[k] = v
-		}
+		maps.Copy(updated, h.ToolInput)
 
 		updated["command"] = newCmd
 
 		reason := "Rewrote search command (grep->rg, find->bfs) to skip ignored dirs and limit output."
 
-		logger.Info(
+		logger.InfoContext(ctx,
 			"allow",
 			slog.String("rule", "search-rewrite"),
 			slog.String("command", command),
@@ -363,11 +358,11 @@ func handlePostBash(
 ) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
-	command, _ := h.ToolInput["command"].(string)
+	command := field[string](h.ToolInput, "command")
 	if command == "" {
 		return nil
 	}
@@ -376,8 +371,8 @@ func handlePostBash(
 		return nil
 	}
 
-	isError, _ := h.ToolResponse["is_error"].(bool)
-	interrupted, _ := h.ToolResponse["interrupted"].(bool)
+	isError := field[bool](h.ToolResponse, "is_error")
+	interrupted := field[bool](h.ToolResponse, "interrupted")
 
 	var exitCode *int
 	if v, ok := h.ToolResponse["exit_code"].(float64); ok {
@@ -387,12 +382,12 @@ func handlePostBash(
 
 	failure := isError || interrupted || (exitCode != nil && *exitCode != 0)
 	if !failure {
-		logger.Debug("bash command succeeded", slog.String("command", command))
+		logger.DebugContext(ctx, "bash command succeeded", slog.String("command", command))
 		return nil
 	}
 
-	stdout, _ := h.ToolResponse["stdout"].(string)
-	stderr, _ := h.ToolResponse["stderr"].(string)
+	stdout := field[string](h.ToolResponse, "stdout")
+	stderr := field[string](h.ToolResponse, "stderr")
 
 	err = store.RecordBashFailure(ctx, state.BashFailure{
 		SessionID:      h.SessionID,
@@ -407,7 +402,7 @@ func handlePostBash(
 		ExitCode:       exitCode,
 	})
 	if err != nil {
-		logger.Warn("recording bash failure",
+		logger.WarnContext(ctx, "recording bash failure",
 			slog.String("command", command),
 			slog.Any("error", err),
 		)
@@ -415,7 +410,7 @@ func handlePostBash(
 		return nil
 	}
 
-	logger.Info("recorded bash failure",
+	logger.InfoContext(ctx, "recorded bash failure",
 		slog.String("command", command),
 		slog.Bool("is_error", isError),
 		slog.Bool("interrupted", interrupted),
@@ -475,9 +470,7 @@ func handlePostBashCompact(
 	}
 
 	updated := make(map[string]any, len(h.ToolResponse))
-	for k, v := range h.ToolResponse {
-		updated[k] = v
-	}
+	maps.Copy(updated, h.ToolResponse)
 
 	changed := false
 
@@ -517,7 +510,7 @@ func handlePostBashCompact(
 		return nil
 	}
 
-	command, _ := h.ToolInput["command"].(string)
+	command := field[string](h.ToolInput, "command")
 
 	err = writeDecision(stdout, hook.UpdatedOutput(updated))
 	if err != nil {

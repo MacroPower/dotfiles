@@ -149,7 +149,7 @@ import (
 // false, a Workflow agent's call prompts like any other, so a bare
 // config{} test literal is a no-op.
 type config struct {
-	agentScope     agentScope
+	openStore      func(context.Context) (*state.Store, error)
 	postImpl       *postimpl.Catalog
 	commandRules   *cmdrules.Engine
 	formatterRules *formatter.Engine
@@ -157,14 +157,14 @@ type config struct {
 	mcpRules       *mcprules.Ruleset
 	compactor      *compact.Compactor
 	outputArchive  *archive.Archive
-	searchRewrite  searchrewrite.Config
-	sleepGuard     sleepguard.Config
-	messageLint    msglint.Config
-	openStore      func(context.Context) (*state.Store, error)
 	writeGuardDirs func(cwd string) (writeguard.Dirs, error)
-	commitSkills   []string
 	kubeconfigPath string
 	claudePID      string
+	agentScope     agentScope
+	messageLint    msglint.Config
+	commitSkills   []string
+	searchRewrite  searchrewrite.Config
+	sleepGuard     sleepguard.Config
 	autoAllow      bool
 	unsandboxed    bool
 	rmGuard        bool
@@ -198,6 +198,15 @@ func configFromEnv() config {
 
 // eventPostToolUse is the --event value of a PostToolUse hook.
 const eventPostToolUse = "PostToolUse"
+
+// Tool names that [run] routes on.
+const (
+	// toolAskUserQuestion is the tool name of the AskUserQuestion tool.
+	toolAskUserQuestion = "AskUserQuestion"
+
+	// toolBash is the tool name of the Bash tool.
+	toolBash = "Bash"
+)
 
 // errUnknownAgentScope reports an --agent-scope value that names no
 // [agentScope].
@@ -268,24 +277,88 @@ func main() {
 		"",
 		"hook event (PreToolUse, PostToolUse, PermissionRequest, Stop, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, TeammateIdle, PreCompact)",
 	)
-	tool := flag.String("tool", "", "tool name (Bash, ExitPlanMode, EnterPlanMode, AskUserQuestion, or a routing sentinel: MCP, FileWrite, or CreatePullRequest)")
+	tool := flag.String(
+		"tool",
+		"",
+		"tool name (Bash, ExitPlanMode, EnterPlanMode, AskUserQuestion, or a routing sentinel: MCP, FileWrite, or CreatePullRequest)",
+	)
 	dbPath := flag.String("db", "", "path to SQLite state database")
 	postImplSkills := flag.String("post-impl-skills", "", "JSON array of {label, description} entries")
-	commitSkills := flag.String("commit-skills", "", "JSON array of skill names whose invocation clears plan-guard state")
-	commandRules := flag.String("command-rules", "", "JSON array of command deny/ask rules ({command, args, except, exceptBare, onlyRemoteURL, exceptLocalPath, exceptLocalRemote, action, reason})")
-	mcpRules := flag.String("mcp-rules", "", "JSON object of MCP tool allow/ask/deny pattern lists and conditional allow rules ({allow, ask, deny, conditional}); patterns are exact names, bare server names, or trailing-* globs, and each conditional rule ({tool, conditions}) allows a call of one tool whose arguments meet every condition ({field, test, pattern, repoField})")
-	formatterRules := flag.String("formatter-rules", "", "JSON array of file-formatter routing rules ({pathGlob, command, timeout})")
-	linterRules := flag.String("linter-rules", "", "JSON array of file-linter routing rules ({pathGlob, command, timeout}); findings block PostToolUse:Write/Edit/MultiEdit through exit code 2")
-	compactionConfig := flag.String("compaction-config", "", "JSON object configuring PostToolUse:Bash output compaction ({enable, stripAnsi, minRunLength, minBytes, streams})")
-	compactionOutputDir := flag.String("compaction-output-dir", "", "directory to archive a compacted Bash stream's uncompacted content to (\"\" disables archiving)")
-	searchRewriteConfig := flag.String("search-rewrite-config", "", "JSON object configuring PreToolUse:Bash search rewriting ({grep, find, findExcludes})")
-	sleepGuardConfig := flag.String("sleep-guard-config", "", "JSON object configuring the PreToolUse:Bash foreground-sleep guard ({enable, maxSeconds})")
-	messageLintConfig := flag.String("message-lint-config", "", "JSON object configuring the PreToolUse:Bash commit-message and pull-request lint ({command, timeout}); the message arrives on the command's stdin")
-	autoAllow := flag.Bool("auto-allow", false, "emit PreToolUse \"allow\" on fall-through (use only when a sandbox is enforcing containment; ignored when $DOTFILES_CLAUDE_UNSANDBOXED is not empty)")
-	skipPlanReview := flag.Bool("skip-plan-review", false, "skip the first-call ExitPlanMode deny that forces plan-reviewer (plan-guard bookkeeping still runs)")
-	rmGuard := flag.Bool("rm-guard", false, "deny a PreToolUse:Bash rm or rmdir whose target Claude Code would stop on a permission prompt (variable-leading or statically unresolvable)")
-	agentScope := flag.String("agent-scope", "", "handle only payloads from the main conversation (\"main\", no agent_id) or only payloads from a subagent (\"subagent\", agent_id set); \"\" handles every payload")
-	writeGuard := flag.Bool("write-guard", false, "ask before a Write, Edit, MultiEdit, or NotebookEdit call in plan or bypassPermissions mode writes a path the sandbox denies to commands (use only where Claude Code's sandbox is on)")
+	commitSkills := flag.String(
+		"commit-skills",
+		"",
+		"JSON array of skill names whose invocation clears plan-guard state",
+	)
+	commandRules := flag.String(
+		"command-rules",
+		"",
+		"JSON array of command deny/ask rules ({command, args, except, exceptBare, onlyRemoteURL, exceptLocalPath, exceptLocalRemote, action, reason})",
+	)
+	mcpRules := flag.String(
+		"mcp-rules",
+		"",
+		"JSON object of MCP tool allow/ask/deny pattern lists and conditional allow rules ({allow, ask, deny, conditional}); patterns are exact names, bare server names, or trailing-* globs, and each conditional rule ({tool, conditions}) allows a call of one tool whose arguments meet every condition ({field, test, pattern, repoField})",
+	)
+	formatterRules := flag.String(
+		"formatter-rules",
+		"",
+		"JSON array of file-formatter routing rules ({pathGlob, command, timeout})",
+	)
+	linterRules := flag.String(
+		"linter-rules",
+		"",
+		"JSON array of file-linter routing rules ({pathGlob, command, timeout}); findings block PostToolUse:Write/Edit/MultiEdit through exit code 2",
+	)
+	compactionConfig := flag.String(
+		"compaction-config",
+		"",
+		"JSON object configuring PostToolUse:Bash output compaction ({enable, stripAnsi, minRunLength, minBytes, streams})",
+	)
+	compactionOutputDir := flag.String(
+		"compaction-output-dir",
+		"",
+		"directory to archive a compacted Bash stream's uncompacted content to (\"\" disables archiving)",
+	)
+	searchRewriteConfig := flag.String(
+		"search-rewrite-config",
+		"",
+		"JSON object configuring PreToolUse:Bash search rewriting ({grep, find, findExcludes})",
+	)
+	sleepGuardConfig := flag.String(
+		"sleep-guard-config",
+		"",
+		"JSON object configuring the PreToolUse:Bash foreground-sleep guard ({enable, maxSeconds})",
+	)
+	messageLintConfig := flag.String(
+		"message-lint-config",
+		"",
+		"JSON object configuring the PreToolUse:Bash commit-message and pull-request lint ({command, timeout}); the message arrives on the command's stdin",
+	)
+	autoAllow := flag.Bool(
+		"auto-allow",
+		false,
+		"emit PreToolUse \"allow\" on fall-through (use only when a sandbox is enforcing containment; ignored when $DOTFILES_CLAUDE_UNSANDBOXED is not empty)",
+	)
+	skipPlanReview := flag.Bool(
+		"skip-plan-review",
+		false,
+		"skip the first-call ExitPlanMode deny that forces plan-reviewer (plan-guard bookkeeping still runs)",
+	)
+	rmGuard := flag.Bool(
+		"rm-guard",
+		false,
+		"deny a PreToolUse:Bash rm or rmdir whose target Claude Code would stop on a permission prompt (variable-leading or statically unresolvable)",
+	)
+	agentScope := flag.String(
+		"agent-scope",
+		"",
+		"handle only payloads from the main conversation (\"main\", no agent_id) or only payloads from a subagent (\"subagent\", agent_id set); \"\" handles every payload",
+	)
+	writeGuard := flag.Bool(
+		"write-guard",
+		false,
+		"ask before a Write, Edit, MultiEdit, or NotebookEdit call in plan or bypassPermissions mode writes a path the sandbox denies to commands (use only where Claude Code's sandbox is on)",
+	)
 	promptGuard := flag.Bool(
 		"prompt-guard",
 		false,
@@ -409,18 +482,35 @@ func mainErr(
 		if err != nil {
 			return fmt.Errorf("opening store: %w", err)
 		}
-		defer store.Close()
 
-		if ran, err := store.MaybePruneStale(ctx); ran {
-			if err != nil {
-				logger.Debug("prune stale sessions failed", slog.Any("error", err))
-			} else {
-				logger.Debug("pruned stale sessions")
-			}
-		}
+		defer closeStore(ctx, store, logger)
+
+		pruneStale(ctx, store, logger)
 	}
 
 	return run(ctx, bytes.NewReader(input), os.Stdout, event, tool, store, cfg, logger)
+}
+
+// closeStore closes store and logs the error of the close, which no
+// caller can act on.
+func closeStore(ctx context.Context, store *state.Store, logger *slog.Logger) {
+	err := store.Close()
+	if err != nil {
+		logger.WarnContext(ctx, "closing store", slog.Any("error", err))
+	}
+}
+
+// pruneStale runs [*state.Store.MaybePruneStale] and logs its result.
+func pruneStale(ctx context.Context, store *state.Store, logger *slog.Logger) {
+	ran, err := store.MaybePruneStale(ctx)
+
+	switch {
+	case !ran:
+	case err != nil:
+		logger.DebugContext(ctx, "prune stale sessions failed", slog.Any("error", err))
+	default:
+		logger.DebugContext(ctx, "pruned stale sessions")
+	}
 }
 
 // configFlags holds the values of the flags that configure the
@@ -613,7 +703,7 @@ func eventNeedsStore(event, tool string, input []byte) bool {
 			return true
 		}
 
-		return toolName == "AskUserQuestion" || toolName == "Bash"
+		return toolName == toolAskUserQuestion || toolName == toolBash
 	}
 
 	return false
@@ -633,7 +723,7 @@ func run(
 		return fmt.Errorf("reading stdin: %w", err)
 	}
 
-	logger.Info("dispatch",
+	logger.InfoContext(ctx, "dispatch",
 		slog.String("event", event),
 		slog.String("tool", tool),
 		slog.Int("ppid", os.Getppid()),
@@ -656,7 +746,7 @@ func run(
 	switch event {
 	case "PreToolUse":
 		switch tool {
-		case "Bash":
+		case toolBash:
 			return handleBashCtx(ctx, input, stdout, cfg, logger)
 		case "MCP":
 			// Routing sentinel from the mcp__.* hook matcher; the
@@ -685,6 +775,7 @@ func run(
 		default:
 			return nil
 		}
+
 	case eventPostToolUse:
 		// The PostToolUse hook entries of home/claude.nix pass no
 		// --tool for the tools of Claude Code, and hook-router routes
@@ -702,25 +793,27 @@ func run(
 		}
 
 		switch toolName {
-		case "AskUserQuestion":
+		case toolAskUserQuestion:
 			if store == nil {
 				return nil
 			}
 
 			return handlePostAskUserQuestion(ctx, input, store, cfg, logger)
 
-		case "Bash":
+		case toolBash:
 			// The recorder is store-gated; the edit formatter and the
 			// compactor are store-independent. All three run, but only
 			// handlePostBashCompact writes to stdout, so there is at
 			// most one updatedToolOutput decision.
 			if store != nil {
-				if err := handlePostBash(ctx, input, store, logger); err != nil {
+				err := handlePostBash(ctx, input, store, logger)
+				if err != nil {
 					return err
 				}
 			}
 
-			if err := handlePostBashEdits(ctx, input, cfg, logger); err != nil {
+			err := handlePostBashEdits(ctx, input, cfg, logger)
+			if err != nil {
 				return err
 			}
 
@@ -809,7 +902,7 @@ func run(
 		// through to handleBash would run the command-rule engine over
 		// a payload that carries no command, so a newly wired event
 		// whose handler is missing would be judged by Bash rules.
-		logger.Debug("unhandled event", slog.String("event", event))
+		logger.DebugContext(ctx, "unhandled event", slog.String("event", event))
 
 		return nil
 	}

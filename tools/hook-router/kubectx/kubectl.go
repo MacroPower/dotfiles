@@ -1,6 +1,7 @@
 package kubectx
 
 import (
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -74,11 +75,9 @@ func KubeconfigOverride(prog *syntax.File) (string, bool) {
 			}
 		}
 
-		for _, arg := range call.Args[1:] {
-			if wordIsKubeconfigFlag(arg) {
-				overridden = true
-				return false
-			}
+		if slices.ContainsFunc(call.Args[1:], wordIsKubeconfigFlag) {
+			overridden = true
+			return false
 		}
 
 		return true

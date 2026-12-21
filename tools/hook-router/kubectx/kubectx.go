@@ -35,7 +35,7 @@ type kubeconfigContexts struct {
 // loadKubeconfigContexts reads and parses the named kubeconfig into
 // a [kubeconfigContexts].
 func loadKubeconfigContexts(path string) (*kubeconfigContexts, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G703: the path comes from the environment of the session.
 	if err != nil {
 		return nil, fmt.Errorf("read kubeconfig: %w", err)
 	}
@@ -89,13 +89,17 @@ func Selected() string {
 		return local
 	}
 
-	if sidecar := os.Getenv("CLAUDE_KUBECTX_SIDECAR"); sidecar != "" {
-		if _, err := os.Lstat(sidecar); err == nil {
-			return local
-		}
+	sidecar := os.Getenv("CLAUDE_KUBECTX_SIDECAR")
+	if sidecar == "" {
+		return ""
 	}
 
-	return ""
+	_, err = os.Lstat(sidecar) //nolint:gosec // G703: the path comes from the environment of the session.
+	if err != nil {
+		return ""
+	}
+
+	return local
 }
 
 // contextInUnion reports whether name is defined in the local
@@ -168,7 +172,7 @@ func RemoveSessionDir(logger *slog.Logger) error {
 		return nil
 	}
 
-	err := os.RemoveAll(dir)
+	err := os.RemoveAll(dir) //nolint:gosec // G703: isSessionDir checked the path from the environment.
 	if err != nil {
 		logger.Warn("remove session kubectx dir",
 			slog.String("dir", dir),

@@ -283,13 +283,13 @@ func TestSweepKubectxDirs(t *testing.T) {
 		kubectx.SweepOrphans(parent, logger)
 
 		_, err := os.Stat(liveDir)
-		assert.NoError(t, err, "live PID dir must be preserved")
+		require.NoError(t, err, "live PID dir must be preserved")
 
 		_, err = os.Stat(orphanDir)
 		assert.True(t, os.IsNotExist(err), "orphan PID dir must be removed")
 
 		_, err = os.Stat(unrelatedDir)
-		assert.NoError(t, err, "unrelated dir must be preserved")
+		require.NoError(t, err, "unrelated dir must be preserved")
 
 		_, err = os.Stat(malformedDir)
 		assert.NoError(t, err, "malformed PID suffix must not match the sweep")
@@ -348,7 +348,7 @@ func TestSweepKubectxDirs_OnlyMatchingPrefix(t *testing.T) {
 	kubectx.SweepOrphans(parent, slog.New(slog.DiscardHandler))
 
 	_, err := os.Stat(siblingPrefixed)
-	assert.NoError(t, err, "directory must not be removed unless basename has the kubectx prefix")
+	require.NoError(t, err, "directory must not be removed unless basename has the kubectx prefix")
 
 	// Defensive: explicitly confirm the test pinned the right pattern.
 	require.True(t, strings.HasPrefix(filepath.Base(siblingPrefixed), "claude-"))

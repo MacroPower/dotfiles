@@ -374,14 +374,14 @@ func CheckConfigEnv(t *testing.T, setup func(t *testing.T)) {
 		// attributes file of the case. It is empty when the case
 		// writes a config file or a template directory.
 		content string
-		// template is true when env names a template directory. The
-		// case then writes only the hooks of that directory, and no
-		// config file, ignore file, or attributes file.
-		template bool
 		// value is the value that the case gives to env. It is empty
 		// when env names the file or the template directory of the
 		// case. A case with a value writes no file.
 		value string
+		// template is true when env names a template directory. The
+		// case then writes only the hooks of that directory, and no
+		// config file, ignore file, or attributes file.
+		template bool
 	}{
 		"system config": {
 			env: "GIT_CONFIG_SYSTEM",

@@ -90,7 +90,7 @@ func TestOutputArchiveAnnotate(t *testing.T) {
 			var a *archive.Archive
 
 			assert.True(t, a.Empty())
-			assert.Equal(t, "", a.Dir())
+			assert.Empty(t, a.Dir())
 
 			annotated, ok := a.Annotate("s", "stdout", original, "short", logger)
 			assert.False(t, ok)
@@ -103,7 +103,7 @@ func TestOutputArchiveAnnotate(t *testing.T) {
 			a := archive.New("")
 
 			assert.True(t, a.Empty())
-			assert.Equal(t, "", a.Dir())
+			assert.Empty(t, a.Dir())
 
 			annotated, ok := a.Annotate("s", "stdout", original, "short", logger)
 			assert.False(t, ok)

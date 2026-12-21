@@ -58,6 +58,9 @@ var (
 	// line, so a list item that mdformat renumbered keeps its anchor
 	// text.
 	anchorIndent = regexp.MustCompile(`^\s*(?:(?:\d+[.)]|[-*+])\s+)?`)
+
+	// Tiers lists every tier in the order [Format] groups them.
+	Tiers = []Tier{Required, Recommended, Optional}
 )
 
 // Tier is how hard a finding pushes. prose-lint tags each finding with
@@ -80,9 +83,6 @@ const (
 	// denies a command for one.
 	Optional
 )
-
-// Tiers lists every tier in the order [Format] groups them.
-var Tiers = []Tier{Required, Recommended, Optional}
 
 // String returns the tier's name as prose-lint prints it.
 func (t Tier) String() string {
@@ -133,8 +133,8 @@ func parseTier(s string) Tier {
 // emits attribute names verbatim.
 type Rule struct {
 	PathGlob string   `json:"pathGlob"`
-	Command  []string `json:"command"`
 	Timeout  string   `json:"timeout,omitempty"`
+	Command  []string `json:"command"`
 }
 
 // Finding is one line of linter output. Text is the output line with
@@ -201,6 +201,7 @@ func (r Rule) Run(ctx context.Context, filePath string) ([]Finding, error) {
 
 	var stdout, stderr bytes.Buffer
 
+	//nolint:gosec // G204: the rule comes from the hook-router config, not from the tool call.
 	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

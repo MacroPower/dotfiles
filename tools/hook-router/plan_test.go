@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -73,15 +72,16 @@ func TestHandleExitPlanModePre_FirstCallDenies(t *testing.T) {
 
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
-	hso := result["hookSpecificOutput"].(map[string]any)
+	hso, ok := result["hookSpecificOutput"].(map[string]any)
+	require.True(t, ok)
 	assert.Equal(t, "deny", hso["permissionDecision"])
 	assert.Contains(t, hso["permissionDecisionReason"], "plan-reviewer")
 	assert.Contains(t, hso["permissionDecisionReason"], "/path/plan.md")
 
 	// plan_path should NOT be set yet (only on allow).
-	_, planPath, _, err := store.Session(context.Background(), "s1")
+	_, planPath, _, err := store.Session(t.Context(), "s1")
 	require.NoError(t, err)
-	assert.Equal(t, "", planPath)
+	assert.Empty(t, planPath)
 }
 
 func TestHandleExitPlanModePre_SecondCallAllowsAndRecords(t *testing.T) {
@@ -111,7 +111,7 @@ func TestHandleExitPlanModePre_SecondCallAllowsAndRecords(t *testing.T) {
 	assert.Empty(t, stdout.Bytes())
 
 	// Verify plan_path and base_sha are now recorded.
-	_, planPath, baseSHA, err := store.Session(context.Background(), "s1")
+	_, planPath, baseSHA, err := store.Session(t.Context(), "s1")
 	require.NoError(t, err)
 	assert.Equal(t, "/path/plan.md", planPath)
 	assert.Len(t, baseSHA, 40)
@@ -144,7 +144,7 @@ func TestHandleExitPlanModePre_SkipPlanReviewAllowsFirstCall(t *testing.T) {
 	assert.Empty(t, stdout.Bytes(), "skip-plan-review must allow the first ExitPlanMode call")
 
 	// Bookkeeping still ran: plan_path and base_sha are recorded.
-	_, planPath, baseSHA, err := store.Session(context.Background(), "s1")
+	_, planPath, baseSHA, err := store.Session(t.Context(), "s1")
 	require.NoError(t, err)
 	assert.Equal(t, "/path/plan.md", planPath)
 	assert.Len(t, baseSHA, 40)
@@ -229,7 +229,8 @@ func TestHandleExitPlanModePre_NoPlanPath(t *testing.T) {
 
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
-	hso := result["hookSpecificOutput"].(map[string]any)
+	hso, ok := result["hookSpecificOutput"].(map[string]any)
+	require.True(t, ok)
 	assert.Contains(t, hso["permissionDecisionReason"], "plan-reviewer")
 }
 
@@ -260,19 +261,20 @@ func TestHandleEnterPlanMode_ResetsSession(t *testing.T) {
 	ctx := t.Context()
 
 	// Set some state.
-	_, _ = store.IncrementExitPlanCount(ctx, "s1")
-	_ = store.SetPlanPath(ctx, "s1", "/plan.md", "sha1")
+	_, err := store.IncrementExitPlanCount(ctx, "s1")
+	require.NoError(t, err)
+	require.NoError(t, store.SetPlanPath(ctx, "s1", "/plan.md", "sha1"))
 
 	input := makeHookJSON(t, hook.Input{SessionID: "s1"})
 
-	err := handleEnterPlanMode(t.Context(), input, store, testPID, logger)
+	err = handleEnterPlanMode(t.Context(), input, store, testPID, logger)
 	require.NoError(t, err)
 
 	count, planPath, baseSHA, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
-	assert.Equal(t, "", planPath)
-	assert.Equal(t, "", baseSHA)
+	assert.Empty(t, planPath)
+	assert.Empty(t, baseSHA)
 }
 
 func TestEnterPlanMode_SetsInPlanMode(t *testing.T) {
@@ -346,6 +348,7 @@ func TestBugFix_OnlyDenied_StopAllowsThrough(t *testing.T) {
 	// Stop fires -- should allow through because plan_path is empty
 	// (only recorded on allow, not on deny).
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
+
 	stdout.Reset()
 
 	err := handleStop(t.Context(), stopInput, &stdout, store, cfg, logger)
@@ -373,7 +376,7 @@ func TestStopBlocksWithChanges(t *testing.T) {
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
 
 	// Get the baseSHA that was recorded.
-	_, _, baseSHA, err := store.Session(context.Background(), "s1")
+	_, _, baseSHA, err := store.Session(t.Context(), "s1")
 	require.NoError(t, err)
 
 	// Make a code change and commit.
@@ -383,7 +386,7 @@ func TestStopBlocksWithChanges(t *testing.T) {
 		{"git", "add", "."},
 		{"git", "commit", "-m", "implement plan"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -391,6 +394,7 @@ func TestStopBlocksWithChanges(t *testing.T) {
 	}
 
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
+
 	stdout.Reset()
 
 	err = handleStop(t.Context(), stopInput, &stdout, store, cfg, logger)
@@ -427,6 +431,7 @@ func TestStop_BlocksImplementationWithNoChanges(t *testing.T) {
 	// No changes -- Stop now blocks; the unified message must offer
 	// both branches so Claude can either confirm done or ask for input.
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
+
 	stdout.Reset()
 
 	err := handleStop(t.Context(), stopInput, &stdout, store, cfg, logger)
@@ -473,7 +478,7 @@ func TestStop_AllowsAfterPostImplAUQ(t *testing.T) {
 		{"git", "add", "."},
 		{"git", "commit", "-m", "implement"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -485,6 +490,7 @@ func TestStop_AllowsAfterPostImplAUQ(t *testing.T) {
 	require.NoError(t, handlePostAskUserQuestion(t.Context(), askInput, store, cfg, logger))
 
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
+
 	stdout.Reset()
 
 	err := handleStop(t.Context(), stopInput, &stdout, store, cfg, logger)
@@ -589,8 +595,8 @@ func TestUserPromptSubmit_CommitClearsSession(t *testing.T) {
 	count, planPath, baseSHA, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
-	assert.Equal(t, "", planPath)
-	assert.Equal(t, "", baseSHA)
+	assert.Empty(t, planPath)
+	assert.Empty(t, baseSHA)
 
 	inPlanMode, err := store.InPlanMode(ctx, "s1")
 	require.NoError(t, err)
@@ -613,7 +619,7 @@ func TestUserPromptSubmit_CommitWithArgsClears(t *testing.T) {
 
 	_, planPath, _, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
-	assert.Equal(t, "", planPath)
+	assert.Empty(t, planPath)
 }
 
 func TestUserPromptSubmit_CommitPushPrAlsoClears(t *testing.T) {
@@ -632,7 +638,7 @@ func TestUserPromptSubmit_CommitPushPrAlsoClears(t *testing.T) {
 
 	_, planPath, _, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
-	assert.Equal(t, "", planPath)
+	assert.Empty(t, planPath)
 }
 
 func TestUserPromptSubmit_MergeAlsoClears(t *testing.T) {
@@ -651,7 +657,7 @@ func TestUserPromptSubmit_MergeAlsoClears(t *testing.T) {
 
 	_, planPath, _, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
-	assert.Equal(t, "", planPath)
+	assert.Empty(t, planPath)
 }
 
 func TestUserPromptSubmit_NonCommitIsNoop(t *testing.T) {
@@ -698,7 +704,7 @@ func TestStopHookActive_ClearsAndAllows(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	ctx := t.Context()
 
-	_ = store.SetPlanPath(ctx, "s1", "/path/plan.md", "sha1")
+	require.NoError(t, store.SetPlanPath(ctx, "s1", "/path/plan.md", "sha1"))
 
 	stopInput := makeHookJSON(t, hook.Input{
 		SessionID:      "s1",
@@ -714,7 +720,7 @@ func TestStopHookActive_ClearsAndAllows(t *testing.T) {
 	// Session should be cleared.
 	_, planPath, _, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
-	assert.Equal(t, "", planPath)
+	assert.Empty(t, planPath)
 }
 
 // askInputWithLabel builds an AskUserQuestion PostToolUse input whose
@@ -757,7 +763,7 @@ func TestHandlePostAskUserQuestion_MatchingLabelClearsSession(t *testing.T) {
 	// Session row is cleared: plan_path is gone...
 	_, planPath, _, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
-	assert.Equal(t, "", planPath)
+	assert.Empty(t, planPath)
 
 	// ...so a subsequent Stop allows through.
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
@@ -803,7 +809,7 @@ func TestHandlePostAskUserQuestion_EmptySessionIsNoop(t *testing.T) {
 	// Session() would itself INSERT a row.
 	var count int
 
-	require.NoError(t, store.DB().QueryRowContext(context.Background(),
+	require.NoError(t, store.DB().QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM sessions`).Scan(&count))
 	assert.Equal(t, 0, count)
 }
@@ -851,7 +857,7 @@ func TestHandlePostAskUserQuestion_MalformedToolInputIsNoop(t *testing.T) {
 			err := handlePostAskUserQuestion(t.Context(), input, store, cfg, logger)
 			require.NoError(t, err)
 
-			_, planPath, _, err := store.Session(context.Background(), sessionID)
+			_, planPath, _, err := store.Session(t.Context(), sessionID)
 			require.NoError(t, err)
 			assert.Equal(t, "/plan.md", planPath, "malformed tool_input must not clear the session")
 		})
@@ -888,7 +894,7 @@ func TestStop_AllowsAfterAsk_DespiteCommittedEdits(t *testing.T) {
 		{"git", "add", "."},
 		{"git", "commit", "-m", "implement"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -906,7 +912,7 @@ func TestStop_AllowsAfterAsk_DespiteCommittedEdits(t *testing.T) {
 		{"git", "add", "."},
 		{"git", "commit", "-m", "fix reviewer feedback"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -915,6 +921,7 @@ func TestStop_AllowsAfterAsk_DespiteCommittedEdits(t *testing.T) {
 
 	// Stop must still allow: the gate fired once this cycle.
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
+
 	stdout.Reset()
 
 	err := handleStop(t.Context(), stopInput, &stdout, store, cfg, logger)
@@ -951,7 +958,7 @@ func TestStop_AllowsAfterAsk_DespiteUncommittedEdits(t *testing.T) {
 		{"git", "add", "."},
 		{"git", "commit", "-m", "implement"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -967,6 +974,7 @@ func TestStop_AllowsAfterAsk_DespiteUncommittedEdits(t *testing.T) {
 
 	// Stop must still allow: the gate fired once this cycle.
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
+
 	stdout.Reset()
 
 	err := handleStop(t.Context(), stopInput, &stdout, store, cfg, logger)
@@ -1002,6 +1010,7 @@ func TestStop_ReArmsOnNextPlanCycle(t *testing.T) {
 	require.NoError(t, handlePostAskUserQuestion(t.Context(), askInput, store, cfg, logger))
 
 	stopInput := makeHookJSON(t, hook.Input{SessionID: "s1"})
+
 	stdout.Reset()
 	require.NoError(t, handleStop(t.Context(), stopInput, &stdout, store, cfg, logger))
 	assert.Empty(t, stdout.Bytes(), "Stop must allow after the post-impl AUQ")

@@ -163,7 +163,11 @@ func ghRedirectRules() *cmdrules.Engine {
 			Args:    []string{"api"},
 			Reason:  ghAPIDeniedReason,
 		},
-		redirect("mcp__github__get_discussion (+ mcp__github__get_discussion_comments for the thread)", "discussion", "view"),
+		redirect(
+			"mcp__github__get_discussion (+ mcp__github__get_discussion_comments for the thread)",
+			"discussion",
+			"view",
+		),
 		redirect("mcp__github__list_discussions", "discussion", "list"),
 		redirect("mcp__github__get_gist", "gist", "view"),
 		redirect("mcp__github__list_gists", "gist", "list"),
@@ -217,7 +221,11 @@ func ghWriteRedirectRules() *cmdrules.Engine {
 		redirect("mcp__github__update_pull_request (state: open)", "pr", "reopen"),
 		redirect("mcp__github__update_pull_request (draft: false)", "pr", "ready"),
 		redirect("mcp__github__merge_pull_request", "pr", "merge"),
-		redirect("mcp__github__pull_request_review_write (+ add_comment_to_pending_review for inline comments)", "pr", "review"),
+		redirect(
+			"mcp__github__pull_request_review_write (+ add_comment_to_pending_review for inline comments)",
+			"pr",
+			"review",
+		),
 		redirect("mcp__github__update_pull_request_branch", "pr", "update-branch"),
 		redirect("mcp__github__actions_run_trigger (rerun_workflow_run / rerun_failed_jobs)", "run", "rerun"),
 		redirect("mcp__github__actions_run_trigger (cancel_workflow_run)", "run", "cancel"),
@@ -253,6 +261,7 @@ func ghCloneRedirectRules() *cmdrules.Engine {
 func ghRules() *cmdrules.Engine {
 	rules := append(ghRedirectRules().Rules(), ghWriteRedirectRules().Rules()...)
 	rules = append(rules, ghCloneRedirectRules().Rules()...)
+
 	return cmdrules.New(append(rules, ghAskRules().Rules()...))
 }
 
@@ -285,7 +294,7 @@ func initTestRepo(t *testing.T) string {
 		{"git", "config", "user.email", "test@test.com"},
 		{"git", "config", "user.name", "Test"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -298,7 +307,7 @@ func initTestRepo(t *testing.T) string {
 		{"git", "add", "."},
 		{"git", "commit", "-m", "initial"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()

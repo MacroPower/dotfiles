@@ -21,100 +21,103 @@ import (
 // '!**/<entry>'` variant since rg anchors globs containing a slash);
 // otherwise it is a basename (bfs `-name <entry>`, rg `-g '!<entry>'`).
 type Config struct {
+	FindExcludes []string `json:"findExcludes"`
 	Grep         bool     `json:"grep"`
 	Find         bool     `json:"find"`
-	FindExcludes []string `json:"findExcludes"`
 }
 
-// readOnlyCommands is the allowlist of command words that keep a
-// statement read-only: the search tools (both the original `grep`/`find`
-// and their `rg`/`bfs` rewrites) plus common filters and pagers. A
-// pipeline is read-only only when every stage's command word is in this
-// set.
-var readOnlyCommands = map[string]bool{
-	"grep":   true,
-	"rg":     true,
-	"find":   true,
-	"bfs":    true,
-	"head":   true,
-	"tail":   true,
-	"wc":     true,
-	"sort":   true,
-	"uniq":   true,
-	"cut":    true,
-	"cat":    true,
-	"bat":    true,
-	"less":   true,
-	"column": true,
-}
+var (
+	// readOnlyCommands is the allowlist of command words that keep a
+	// statement read-only: the search tools (both the original `grep`/`find`
+	// and their `rg`/`bfs` rewrites) plus common filters and pagers. A
+	// pipeline is read-only only when every stage's command word is in this
+	// set.
+	readOnlyCommands = map[string]bool{
+		"grep":   true,
+		"rg":     true,
+		"find":   true,
+		"bfs":    true,
+		"head":   true,
+		"tail":   true,
+		"wc":     true,
+		"sort":   true,
+		"uniq":   true,
+		"cut":    true,
+		"cat":    true,
+		"bat":    true,
+		"less":   true,
+		"column": true,
+	}
 
-// findActionWords are find/bfs primaries that run a command or mutate the
-// filesystem. Their presence disqualifies a find/bfs stage from being
-// read-only, so a `find ... -delete` or `-exec` is never auto-approved.
-var findActionWords = map[string]bool{
-	"-exec":    true,
-	"-execdir": true,
-	"-ok":      true,
-	"-okdir":   true,
-	"-delete":  true,
-	"-fprint":  true,
-	"-fprintf": true,
-	"-fprint0": true,
-	"-fls":     true,
-}
+	// findActionWords are find/bfs primaries that run a command or mutate the
+	// filesystem. Their presence disqualifies a find/bfs stage from being
+	// read-only, so a `find ... -delete` or `-exec` is never auto-approved.
+	findActionWords = map[string]bool{
+		"-exec":    true,
+		"-execdir": true,
+		"-ok":      true,
+		"-okdir":   true,
+		"-delete":  true,
+		"-fprint":  true,
+		"-fprintf": true,
+		"-fprint0": true,
+		"-fls":     true,
+	}
 
-// grepShortFlags maps a bundled grep short-flag character to its rg
-// token. An empty string drops the flag. rg is recursive by default, so
-// -r and -R vanish. rg's default dialect already accepts ERE syntax, so
-// -E vanishes too. rg reads -E as --encoding, which takes a value, so
-// keeping -E makes rg read the pattern as an encoding name. A character
-// absent from this map makes the whole grep rewrite fall through. The
-// rewrite never guesses at an unmapped or value-taking short flag such
-// as -A, -e, or -m.
-var grepShortFlags = map[rune]string{
-	'r': "",
-	'R': "",
-	'i': "-i",
-	'n': "-n",
-	'v': "-v",
-	'w': "-w",
-	'x': "-x",
-	'o': "-o",
-	'c': "-c",
-	'l': "-l",
-	'H': "-H",
-	'F': "-F",
-	'E': "",
-}
+	// grepShortFlags maps a bundled grep short-flag character to its rg
+	// token. An empty string drops the flag. rg is recursive by default, so
+	// -r and -R vanish. rg's default dialect already accepts ERE syntax, so
+	// -E vanishes too. rg reads -E as --encoding, which takes a value, so
+	// keeping -E makes rg read the pattern as an encoding name. A character
+	// absent from this map makes the whole grep rewrite fall through. The
+	// rewrite never guesses at an unmapped or value-taking short flag such
+	// as -A, -e, or -m.
+	grepShortFlags = map[rune]string{
+		'r': "",
+		'R': "",
+		'i': "-i",
+		'n': "-n",
+		'v': "-v",
+		'w': "-w",
+		'x': "-x",
+		'o': "-o",
+		'c': "-c",
+		'l': "-l",
+		'H': "-H",
+		'F': "-F",
+		'E': "",
+	}
 
-// grepLongFlags maps a grep long flag to its rg token, with the same
-// drop-on-empty and fall-through-on-absent semantics as
-// [grepShortFlags].
-var grepLongFlags = map[string]string{
-	"--recursive":          "",
-	"--ignore-case":        "-i",
-	"--line-number":        "-n",
-	"--invert-match":       "-v",
-	"--word-regexp":        "-w",
-	"--line-regexp":        "-x",
-	"--only-matching":      "-o",
-	"--count":              "-c",
-	"--files-with-matches": "-l",
-	"--with-filename":      "-H",
-	"--fixed-strings":      "-F",
-	"--extended-regexp":    "",
-}
+	// grepLongFlags maps a grep long flag to its rg token, with the same
+	// drop-on-empty and fall-through-on-absent semantics as
+	// [grepShortFlags].
+	grepLongFlags = map[string]string{
+		"--recursive":          "",
+		"--ignore-case":        "-i",
+		"--line-number":        "-n",
+		"--invert-match":       "-v",
+		"--word-regexp":        "-w",
+		"--line-regexp":        "-x",
+		"--only-matching":      "-o",
+		"--count":              "-c",
+		"--files-with-matches": "-l",
+		"--with-filename":      "-H",
+		"--fixed-strings":      "-F",
+		"--extended-regexp":    "",
+	}
 
-// breConstructs are BRE backslash sequences that mean something different
-// in rg's default (ERE-like) dialect: in BRE `\(` groups, in rg it is a
-// literal paren. A pattern carrying any of these with no -E/-F suppresses
-// the grep rewrite.
-var breConstructs = []string{`\(`, `\)`, `\{`, `\}`, `\+`, `\?`, `\|`}
+	// breConstructs are BRE backslash sequences that mean something different
+	// in rg's default (ERE-like) dialect: in BRE `\(` groups, in rg it is a
+	// literal paren. A pattern carrying any of these with no -E/-F suppresses
+	// the grep rewrite.
+	breConstructs = []string{`\(`, `\)`, `\{`, `\}`, `\+`, `\?`, `\|`}
+)
 
 // edit is a byte-offset splice: replace command[start:end] with replace.
 type edit struct {
-	start, end int
-	replace    string
+	replace string
+	start   int
+	end     int
 }
 
 // Rewrite takes the already-parsed prog of command and returns the
@@ -124,12 +127,12 @@ type edit struct {
 // changed and readOnly hold. readOnly reflects the original program and
 // is meaningful only alongside changed; it is reported false when both
 // rewrites are disabled.
-func Rewrite(prog *syntax.File, command string, cfg Config) (newCmd string, readOnly bool, changed bool) {
+func Rewrite(prog *syntax.File, command string, cfg Config) (string, bool, bool) {
 	if !cfg.Grep && !cfg.Find {
 		return command, false, false
 	}
 
-	readOnly = isReadOnly(prog)
+	readOnly := isReadOnly(prog)
 
 	var edits []edit
 
@@ -148,8 +151,8 @@ func Rewrite(prog *syntax.File, command string, cfg Config) (newCmd string, read
 		case cfg.Find && name == "find":
 			word := call.Args[0]
 			edits = append(edits, edit{
-				start:   int(word.Pos().Offset()),
-				end:     int(word.End().Offset()),
+				start:   offset(word.Pos()),
+				end:     offset(word.End()),
 				replace: findPrefix(cfg.FindExcludes),
 			})
 
@@ -160,8 +163,8 @@ func Rewrite(prog *syntax.File, command string, cfg Config) (newCmd string, read
 			}
 
 			edits = append(edits, edit{
-				start:   int(call.Args[0].Pos().Offset()),
-				end:     int(call.End().Offset()),
+				start:   offset(call.Args[0].Pos()),
+				end:     offset(call.End()),
 				replace: span,
 			})
 
@@ -195,6 +198,12 @@ func findPrefix(excludes []string) string {
 	}
 
 	return `bfs -exclude \( ` + expr + ` \)`
+}
+
+// offset returns the byte offset of p in the command. The parser read
+// the command from a Go string, so the offset fits in an int.
+func offset(p syntax.Pos) int {
+	return int(p.Offset()) //nolint:gosec // G115: see the doc comment
 }
 
 // excludeExpr renders excludes as a bfs prune expression: basename
@@ -378,6 +387,7 @@ func applyEdits(command string, edits []edit) string {
 	for _, e := range edits {
 		b.WriteString(command[last:e.start])
 		b.WriteString(e.replace)
+
 		last = e.end
 	}
 
@@ -420,6 +430,7 @@ func readOnlyStmt(stmt *syntax.Stmt) bool {
 
 		// && and || sequence commands; not read-only.
 		return false
+
 	default:
 		return false
 	}

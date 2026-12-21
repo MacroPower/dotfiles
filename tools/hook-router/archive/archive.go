@@ -97,14 +97,14 @@ func (a *Archive) Annotate(
 	// below clears once and no remint can invalidate it. Reused for the
 	// initial draw and each O_EXCL collision, so the filename layout lives
 	// in exactly one place.
-	mint := func() (path, marker string, ok bool) {
+	mint := func() (string, string, bool) {
 		suffix, err := randHex()
 		if err != nil {
 			logger.Warn("minting compaction output filename", slog.Any("error", err))
 			return "", "", false
 		}
 
-		path = filepath.Join(a.dir, prefix+suffix+".log")
+		path := filepath.Join(a.dir, prefix+suffix+".log")
 
 		return path, PointerMarker(stream, path, len(original)), true
 	}
@@ -122,7 +122,8 @@ func (a *Archive) Annotate(
 		return "", false
 	}
 
-	if err := os.MkdirAll(a.dir, 0o755); err != nil {
+	err := os.MkdirAll(a.dir, 0o755)
+	if err != nil {
 		logger.Warn("creating compaction output dir",
 			slog.String("dir", a.dir),
 			slog.Any("error", err),
@@ -157,9 +158,11 @@ func (a *Archive) Annotate(
 		}
 	}
 
-	if _, err := f.WriteString(original); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
+	_, err = f.WriteString(original)
+	if err != nil {
+		// Best-effort cleanup: the write error is the one to report.
+		_ = f.Close()       //nolint:errcheck // see comment above
+		_ = os.Remove(path) //nolint:errcheck // see comment above
 
 		logger.Warn("writing compaction output file",
 			slog.String("path", path),
@@ -169,8 +172,9 @@ func (a *Archive) Annotate(
 		return "", false
 	}
 
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
+	err = f.Close()
+	if err != nil {
+		_ = os.Remove(path) //nolint:errcheck // best-effort cleanup; the close error is the one to report
 
 		logger.Warn("closing compaction output file",
 			slog.String("path", path),
@@ -232,7 +236,8 @@ func sanitizeForFilename(s string) string {
 func randHex() (string, error) {
 	var buf [8]byte
 
-	if _, err := rand.Read(buf[:]); err != nil {
+	_, err := rand.Read(buf[:])
+	if err != nil {
 		return "", fmt.Errorf("reading random bytes: %w", err)
 	}
 

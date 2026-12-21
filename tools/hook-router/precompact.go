@@ -11,7 +11,7 @@ import (
 // handlePreCompact stamps the session row with the compaction trigger
 // and the time it fired.
 //
-// The handler takes no io.Writer on purpose. PreCompact can block
+// The handler takes no [io.Writer] on purpose. PreCompact can block
 // compaction, and it parses stdout that opens with "{" as a decision
 // document, so a stray write either cancels the compaction or raises a
 // hook error. Having no writer makes that unreachable.

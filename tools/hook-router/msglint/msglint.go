@@ -25,11 +25,37 @@ import (
 // hook-router's 45s budget.
 const DefaultTimeout = 15 * time.Second
 
-// ErrLintFailed reports a linter that did not follow the exit-code
-// contract: an exit code of 2 or more, a signal, a timeout, or a
-// missing binary. Callers log it and let the command through, since a
-// broken linter must never block a commit.
-var ErrLintFailed = errors.New("message lint failed")
+var (
+	// ErrLintFailed reports a linter that did not follow the exit-code
+	// contract: an exit code of 2 or more, a signal, a timeout, or a
+	// missing binary. Callers log it and let the command through, since a
+	// broken linter must never block a commit.
+	ErrLintFailed = errors.New("message lint failed")
+
+	// gitGlobalValueFlags lists git's top-level options that take a
+	// separate value, so the walk to the subcommand skips it.
+	gitGlobalValueFlags = map[string]bool{
+		"-C": true, "-c": true, "--git-dir": true, "--work-tree": true,
+		"--namespace": true, "--exec-path": true, "--config-env": true,
+	}
+
+	// gitCommitValueFlags lists commit options that take a separate value
+	// but carry no message text.
+	gitCommitValueFlags = map[string]bool{
+		"-C": true, "-c": true, "--reuse-message": true, "--reedit-message": true,
+		"--fixup": true, "--squash": true, "--author": true, "--date": true,
+		"--cleanup": true, "-t": true, "--template": true, "--trailer": true,
+		"--pathspec-from-file": true,
+	}
+
+	// ghValueFlags lists `gh pr create` options that take a separate value
+	// but carry no message text.
+	ghValueFlags = map[string]bool{
+		"-B": true, "--base": true, "-H": true, "--head": true, "-a": true, "--assignee": true,
+		"-l": true, "--label": true, "-m": true, "--milestone": true, "-p": true, "--project": true,
+		"-r": true, "--reviewer": true, "-R": true, "--repo": true, "-T": true, "--template": true,
+	}
+)
 
 // Config declares the message linter. Command runs with the message on
 // stdin. ToolFields names the MCP tool arguments that [Config.ToolMessages]
@@ -112,6 +138,7 @@ func (c Config) Lint(ctx context.Context, text string) ([]linter.Finding, error)
 
 	var stdout, stderr bytes.Buffer
 
+	//nolint:gosec // G204: the command comes from the hook-router config, not from the tool call.
 	cmd := exec.CommandContext(runCtx, c.Command[0], c.Command[1:]...)
 	cmd.Stdin = strings.NewReader(text)
 	cmd.Stdout = &stdout
@@ -228,6 +255,8 @@ func Check(ctx context.Context, msgs []Message, cfg Config) (Result, error) {
 			res.Deny = true
 		case linter.Recommended:
 			waivers = append(waivers, waiverKey(m))
+		case linter.Optional:
+			// An Optional finding neither denies nor needs a waiver.
 		}
 	}
 
@@ -249,7 +278,9 @@ func Check(ctx context.Context, msgs []Message, cfg Config) (Result, error) {
 		// a rerun of the whole call is what clears it.
 		res.WaiverKey = joinKeys(waivers)
 
-		b.WriteString("A Recommended finding that misreads its sentence passes when the same tool call runs again unchanged.\n")
+		b.WriteString(
+			"A Recommended finding that misreads its sentence passes when the same tool call runs again unchanged.\n",
+		)
 	}
 
 	res.Reason = strings.TrimRight(b.String(), "\n")
@@ -265,8 +296,13 @@ func writeReason(b *strings.Builder, kind string, findings []linter.Finding) {
 		noun = "finding"
 	}
 
-	fmt.Fprintf(b, "prose-lint: %d %s in the %s. Line numbers count from the first line of the message. Fix each and run the tool call again with the corrected text.\n",
-		len(findings), noun, kind)
+	fmt.Fprintf(
+		b,
+		"prose-lint: %d %s in the %s. Line numbers count from the first line of the message. Fix each and run the tool call again with the corrected text.\n",
+		len(findings),
+		noun,
+		kind,
+	)
 
 	for _, tier := range linter.Tiers {
 		header := false
@@ -344,6 +380,7 @@ func Messages(prog *syntax.File) []Message {
 			if m, ok := gitCommit(call, stmt); ok {
 				msgs = append(msgs, m)
 			}
+
 		case "gh":
 			if m, ok := ghPRCreate(call, stmt); ok {
 				msgs = append(msgs, m)
@@ -354,22 +391,6 @@ func Messages(prog *syntax.File) []Message {
 	})
 
 	return msgs
-}
-
-// gitGlobalValueFlags lists git's top-level options that take a
-// separate value, so the walk to the subcommand skips it.
-var gitGlobalValueFlags = map[string]bool{
-	"-C": true, "-c": true, "--git-dir": true, "--work-tree": true,
-	"--namespace": true, "--exec-path": true, "--config-env": true,
-}
-
-// gitCommitValueFlags lists commit options that take a separate value
-// but carry no message text.
-var gitCommitValueFlags = map[string]bool{
-	"-C": true, "-c": true, "--reuse-message": true, "--reedit-message": true,
-	"--fixup": true, "--squash": true, "--author": true, "--date": true,
-	"--cleanup": true, "-t": true, "--template": true, "--trailer": true,
-	"--pathspec-from-file": true,
 }
 
 // gitCommit extracts the message of a `git commit` call. Several -m
@@ -429,6 +450,7 @@ func gitCommit(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 
 			parts = append(parts, text)
 			j++
+
 		case strings.HasPrefix(s, "--message="):
 			parts = append(parts, strings.TrimPrefix(s, "--message="))
 		case s == "-F" || s == "--file":
@@ -439,6 +461,7 @@ func gitCommit(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 
 			parts = append(parts, text)
 			j++
+
 		case strings.HasPrefix(s, "--file="):
 			text, ok := fileText(strings.TrimPrefix(s, "--file="), stmt)
 			if !ok {
@@ -446,6 +469,7 @@ func gitCommit(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 			}
 
 			parts = append(parts, text)
+
 		case gitCommitValueFlags[s]:
 			j++
 		case len(s) > 1 && s[0] == '-' && s[1] != '-':
@@ -504,14 +528,6 @@ func gitCommit(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 	return Message{Kind: "commit message", Text: strings.Join(parts, "\n\n")}, true
 }
 
-// ghValueFlags lists `gh pr create` options that take a separate value
-// but carry no message text.
-var ghValueFlags = map[string]bool{
-	"-B": true, "--base": true, "-H": true, "--head": true, "-a": true, "--assignee": true,
-	"-l": true, "--label": true, "-m": true, "--milestone": true, "-p": true, "--project": true,
-	"-r": true, "--reviewer": true, "-R": true, "--repo": true, "-T": true, "--template": true,
-}
-
 // ghPRCreate extracts the title and body of a `gh pr create` call as
 // one text, title first and a blank line between, so the linter sees
 // the same layout as a commit message.
@@ -548,6 +564,7 @@ func ghPRCreate(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 
 			title = text
 			j++
+
 		case strings.HasPrefix(s, "--title="):
 			title = strings.TrimPrefix(s, "--title=")
 		case s == "-b" || s == "--body":
@@ -558,6 +575,7 @@ func ghPRCreate(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 
 			body = text
 			j++
+
 		case strings.HasPrefix(s, "--body="):
 			body = strings.TrimPrefix(s, "--body=")
 		case s == "-F" || s == "--body-file":
@@ -568,6 +586,7 @@ func ghPRCreate(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 
 			body = text
 			j++
+
 		case strings.HasPrefix(s, "--body-file="):
 			text, ok := fileText(strings.TrimPrefix(s, "--body-file="), stmt)
 			if !ok {
@@ -575,6 +594,7 @@ func ghPRCreate(call *syntax.CallExpr, stmt *syntax.Stmt) (Message, bool) {
 			}
 
 			body = text
+
 		case ghValueFlags[s]:
 			j++
 		}
@@ -693,6 +713,7 @@ func partLiteral(p syntax.WordPart) (string, bool) {
 		}
 
 		return b.String(), true
+
 	case *syntax.CmdSubst:
 		return catHeredoc(x)
 	default:

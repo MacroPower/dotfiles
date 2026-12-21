@@ -70,7 +70,7 @@ var (
 func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Info("invalid JSON, falling through", slog.Any("error", err))
+		logger.InfoContext(ctx, "invalid JSON, falling through", slog.Any("error", err))
 		return nil
 	}
 
@@ -87,7 +87,7 @@ func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, 
 		if len(msgs) > 0 {
 			reason, deny := lintMessages(ctx, msgs, slog.String("tool", tool), h.SessionID, cfg, logger)
 			if deny {
-				logger.Info(
+				logger.InfoContext(ctx,
 					"denied",
 					slog.String("rule", "message-lint"),
 					slog.String("tool", tool),
@@ -107,8 +107,8 @@ func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, 
 		return writeConditionalDecision(ctx, stdout, h, res, cfg, logger)
 	}
 
-	logger.Info(
-		decision,
+	logger.InfoContext(ctx,
+		decision, //nolint:sloglint // the message names the decision of the MCP rules
 		slog.String("rule", "mcp-"+decision),
 		slog.String("tool", tool),
 		slog.String("pattern", pattern),

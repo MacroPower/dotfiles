@@ -22,7 +22,9 @@ func subagentRows(t *testing.T, store *state.Store, session string) [][2]string 
 		 WHERE session_id = ? ORDER BY id`, session)
 	require.NoError(t, err)
 
-	defer rows.Close()
+	defer func() {
+		assert.NoError(t, rows.Close())
+	}()
 
 	var got [][2]string
 

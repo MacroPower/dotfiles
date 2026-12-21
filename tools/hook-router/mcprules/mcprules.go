@@ -225,7 +225,7 @@ func MatchPattern(pattern, tool string) bool {
 // and for a conditional rule that [NewRule] rejects, such as one whose
 // regular expression does not compile. The error makes wrapper
 // misconfiguration loud. Like the other hook-router JSON flag parsers,
-// Parse drops unknown fields without a report (lenient json.Unmarshal).
+// Parse drops unknown fields without a report (lenient [json.Unmarshal]).
 func Parse(s string, opts ...Option) (*Ruleset, error) {
 	if s == "" {
 		return New(nil, nil, nil, opts...), nil

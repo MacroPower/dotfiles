@@ -1241,7 +1241,11 @@ func ghRedirectRules() *cmdrules.Engine {
 			Args:    []string{"api"},
 			Reason:  ghAPIDeniedReason,
 		},
-		redirect("mcp__github__get_discussion (+ mcp__github__get_discussion_comments for the thread)", "discussion", "view"),
+		redirect(
+			"mcp__github__get_discussion (+ mcp__github__get_discussion_comments for the thread)",
+			"discussion",
+			"view",
+		),
 		redirect("mcp__github__list_discussions", "discussion", "list"),
 		redirect("mcp__github__get_gist", "gist", "view"),
 		redirect("mcp__github__list_gists", "gist", "list"),
@@ -1295,7 +1299,11 @@ func ghWriteRedirectRules() *cmdrules.Engine {
 		redirect("mcp__github__update_pull_request (state: open)", "pr", "reopen"),
 		redirect("mcp__github__update_pull_request (draft: false)", "pr", "ready"),
 		redirect("mcp__github__merge_pull_request", "pr", "merge"),
-		redirect("mcp__github__pull_request_review_write (+ add_comment_to_pending_review for inline comments)", "pr", "review"),
+		redirect(
+			"mcp__github__pull_request_review_write (+ add_comment_to_pending_review for inline comments)",
+			"pr",
+			"review",
+		),
 		redirect("mcp__github__update_pull_request_branch", "pr", "update-branch"),
 		redirect("mcp__github__actions_run_trigger (rerun_workflow_run / rerun_failed_jobs)", "run", "rerun"),
 		redirect("mcp__github__actions_run_trigger (cancel_workflow_run)", "run", "cancel"),
@@ -1332,6 +1340,7 @@ func ghCloneRedirectRules() *cmdrules.Engine {
 func ghRules() *cmdrules.Engine {
 	rules := append(ghRedirectRules().Rules(), ghWriteRedirectRules().Rules()...)
 	rules = append(rules, ghCloneRedirectRules().Rules()...)
+
 	return cmdrules.New(append(rules, ghAskRules().Rules()...))
 }
 
@@ -1511,7 +1520,9 @@ func TestCommandRulesCheck_Redirect(t *testing.T) {
 		},
 		"gh search redirects to MCP": {
 			input: "gh search repos foo",
-			want:  ghRedirectReason("mcp__github__search_code / search_issues / search_pull_requests / search_repositories"),
+			want: ghRedirectReason(
+				"mcp__github__search_code / search_issues / search_pull_requests / search_repositories",
+			),
 		},
 		"gh pr checks stays on gh (no MCP equivalent)": {
 			input: "gh pr checks 1",
@@ -1573,7 +1584,9 @@ func TestCommandRulesCheck_Redirect(t *testing.T) {
 		},
 		"gh pr review redirects to MCP": {
 			input: "gh pr review 1 --approve",
-			want:  ghWriteRedirectReason("mcp__github__pull_request_review_write (+ add_comment_to_pending_review for inline comments)"),
+			want: ghWriteRedirectReason(
+				"mcp__github__pull_request_review_write (+ add_comment_to_pending_review for inline comments)",
+			),
 		},
 		"gh pr update-branch redirects to MCP": {
 			input: "gh pr update-branch 1",
@@ -1826,6 +1839,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 		t.Parallel()
 
 		var rules *cmdrules.Engine
+
 		prog := mustParse(t, "git stash")
 		_, _, denied := rules.Check(t.Context(), prog, "")
 		assert.False(t, denied)

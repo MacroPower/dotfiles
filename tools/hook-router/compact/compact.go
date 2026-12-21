@@ -19,19 +19,21 @@ const (
 	DefaultMinBytes     = 2048
 )
 
-// compactStreams is the set of tool_response stream names the compactor
-// recognizes and the single source of truth for what [Parse]
-// accepts in [Config.Streams]. Adding an entry here is all it takes
-// to make a stream selectable.
-var compactStreams = []string{"stdout", "stderr"}
+var (
+	// compactStreams is the set of tool_response stream names the compactor
+	// recognizes and the single source of truth for what [Parse]
+	// accepts in [Config.Streams]. Adding an entry here is all it takes
+	// to make a stream selectable.
+	compactStreams = []string{"stdout", "stderr"}
 
-// ansiRegexp matches a single ANSI/VT escape sequence: an OSC string
-// (ESC ] ... terminated by BEL, ST, or the 8-bit ST), or a CSI/SGR-style
-// sequence introduced by ESC or the 8-bit CSI byte. Adapted from
-// chalk/ansi-regex; RE2-safe (no backreferences), so it compiles under
-// Go's stdlib regexp.
-var ansiRegexp = regexp.MustCompile(
-	`\x1b\][\s\S]*?(?:\x07|\x1b\\|\x9c)|[\x1b\x9b][\[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]`,
+	// ansiRegexp matches a single ANSI/VT escape sequence: an OSC string
+	// (ESC ] ... terminated by BEL, ST, or the 8-bit ST), or a CSI/SGR-style
+	// sequence introduced by ESC or the 8-bit CSI byte. Adapted from
+	// chalk/ansi-regex; RE2-safe (no backreferences), so it compiles under
+	// Go's stdlib regexp.
+	ansiRegexp = regexp.MustCompile(
+		`\x1b\][\s\S]*?(?:\x07|\x1b\\|\x9c)|[\x1b\x9b][\[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]`,
+	)
 )
 
 // Config declares the PostToolUse:Bash output-compaction knobs.
@@ -44,11 +46,11 @@ var ansiRegexp = regexp.MustCompile(
 // entry must be one of [compactStreams] ("stdout", "stderr"). An empty
 // Streams list compacts nothing (so the compactor reports [*Compactor.Empty]).
 type Config struct {
-	Enable       bool     `json:"enable"`
-	StripAnsi    bool     `json:"stripAnsi"`
+	Streams      []string `json:"streams"`
 	MinRunLength int      `json:"minRunLength"`
 	MinBytes     int      `json:"minBytes"`
-	Streams      []string `json:"streams"`
+	Enable       bool     `json:"enable"`
+	StripAnsi    bool     `json:"stripAnsi"`
 }
 
 // Compactor rewrites verbose-but-successful Bash output by stripping

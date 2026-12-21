@@ -24,22 +24,22 @@ import (
 // an MCP tool, and ToolContent holds that list. [ParseInput] leaves
 // both empty for a tool_response of any other form.
 type Input struct {
-	SessionID      string         `json:"session_id"`
-	HookEventName  string         `json:"hook_event_name"`
-	ToolName       string         `json:"tool_name"`
 	ToolInput      map[string]any `json:"tool_input"`
 	ToolResponse   map[string]any `json:"tool_response"`
-	ToolContent    []ContentBlock `json:"-"`
+	AgentID        string         `json:"agent_id"`
+	Cwd            string         `json:"cwd"`
+	HookEventName  string         `json:"hook_event_name"`
+	Trigger        string         `json:"trigger"`
 	TranscriptPath string         `json:"transcript_path"`
 	Prompt         string         `json:"prompt"`
-	StopHookActive bool           `json:"stop_hook_active"`
-	Cwd            string         `json:"cwd"`
+	TeammateName   string         `json:"teammate_name"`
+	ToolName       string         `json:"tool_name"`
 	PermissionMode string         `json:"permission_mode"`
 	Source         string         `json:"source"`
-	AgentID        string         `json:"agent_id"`
+	SessionID      string         `json:"session_id"`
 	AgentType      string         `json:"agent_type"`
-	TeammateName   string         `json:"teammate_name"`
-	Trigger        string         `json:"trigger"`
+	ToolContent    []ContentBlock `json:"-"`
+	StopHookActive bool           `json:"stop_hook_active"`
 }
 
 // ContentBlock is one block of the result of an MCP tool call. Type
@@ -62,9 +62,9 @@ func ParseInput(data []byte) (Input, error) {
 	// the same key, because encoding/json prefers the field that is
 	// less nested.
 	var payload struct {
-		Input
-
 		ToolResponse json.RawMessage `json:"tool_response"`
+
+		Input
 	}
 
 	err := json.Unmarshal(data, &payload)

@@ -229,7 +229,11 @@ func TestHandleMCPProseLint(t *testing.T) {
 		{Tool: "mcp__chat__send", Fields: []string{"text"}},
 	}
 
-	flagDeliberate := []string{"sh", "-c", `grep -q deliberate && { echo '<stdin>:1:1: Style::ProseReassurance: reassurance'; exit 1; }; exit 0`}
+	flagDeliberate := []string{
+		"sh",
+		"-c",
+		`grep -q deliberate && { echo '<stdin>:1:1: Style::ProseReassurance: reassurance'; exit 1; }; exit 0`,
+	}
 	flagAll := []string{"sh", "-c", `echo '<stdin>:1:1: Style::ProseReassurance: reassurance'; exit 1`}
 	crash := []string{"sh", "-c", `exit 2`}
 
@@ -1268,7 +1272,11 @@ func TestHandleMCPProseLintWaiver(t *testing.T) {
 	cfg := config{
 		mcpRules: mcprules.New(nil, []string{"mcp__github__create_pull_request"}, nil),
 		messageLint: msglint.Config{
-			Command:    []string{"sh", "-c", `grep -q passive && { echo '<stdin>:1:1: [Recommended] Style::ProsePassive: passive'; exit 1; }; exit 0`},
+			Command: []string{
+				"sh",
+				"-c",
+				`grep -q passive && { echo '<stdin>:1:1: [Recommended] Style::ProsePassive: passive'; exit 1; }; exit 0`,
+			},
 			ToolFields: []msglint.ToolField{{Tool: "mcp__github__create_pull_request", Fields: []string{"body"}}},
 		},
 		openStore: func(ctx context.Context) (*state.Store, error) {
@@ -1295,7 +1303,12 @@ func TestHandleMCPProseLintWaiver(t *testing.T) {
 	var rerun bytes.Buffer
 
 	require.NoError(t, handleMCP(t.Context(), call("This is passive."), &rerun, cfg, logger))
-	assert.Equal(t, "ask", preToolDecision(t, &rerun)["permissionDecision"], "the identical rerun reaches the ask decision")
+	assert.Equal(
+		t,
+		"ask",
+		preToolDecision(t, &rerun)["permissionDecision"],
+		"the identical rerun reaches the ask decision",
+	)
 
 	var changed bytes.Buffer
 

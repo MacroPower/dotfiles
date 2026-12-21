@@ -80,7 +80,7 @@ func handleExitPlanModePre(
 ) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
@@ -105,23 +105,14 @@ func handleExitPlanModePre(
 		if err != nil {
 			// Fail-closed: silently swallowing this error would let the first
 			// ExitPlanMode call through without ever invoking plan-reviewer.
-			logger.Error("failed to increment exit plan count", slog.Any("error", err))
+			logger.ErrorContext(ctx, "failed to increment exit plan count", slog.Any("error", err))
 			return writeDecision(stdout, hook.Deny("plan-guard store unavailable, please retry"))
 		}
 
 		if count == 1 {
-			reason := "Before exiting plan mode, run the plan-reviewer agent to review the plan"
-			if planPath != "" {
-				reason += " at " + planPath + ". Pass it the plan file path."
-			} else {
-				reason += "."
-			}
+			logger.InfoContext(ctx, "denied ExitPlanMode (first call)", slog.String("session", h.SessionID))
 
-			reason += " After review is complete and any feedback has been addressed, call ExitPlanMode again."
-
-			logger.Info("denied ExitPlanMode (first call)", slog.String("session", h.SessionID))
-
-			return writeDecision(stdout, hook.Deny(reason))
+			return writeDecision(stdout, hook.Deny(planReviewReason(planPath)))
 		}
 	}
 
@@ -132,7 +123,7 @@ func handleExitPlanModePre(
 
 	baseSHA, err := g.HeadSHA(ctx)
 	if err != nil {
-		logger.Warn("failed to get HEAD SHA", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to get HEAD SHA", slog.Any("error", err))
 	}
 
 	err = store.SetPlanPath(ctx, h.SessionID, planPath, baseSHA)
@@ -141,7 +132,7 @@ func handleExitPlanModePre(
 		// won't know a plan is pending and won't ask for implementation
 		// review. The counter is already bumped; the user's retry will
 		// reach count == 3 and re-attempt SetPlanPath.
-		logger.Error("failed to set plan path", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to set plan path", slog.Any("error", err))
 		return writeDecision(stdout, hook.Deny("plan-guard store unavailable, please retry"))
 	}
 
@@ -150,7 +141,7 @@ func handleExitPlanModePre(
 	// is the stop_hook_active escape hatch in handleStop.
 	err = store.SetInPlanMode(ctx, h.SessionID, false)
 	if err != nil {
-		logger.Error("failed to clear in_plan_mode", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to clear in_plan_mode", slog.Any("error", err))
 	}
 
 	// Fail-open: pending_plans is the claude_pid-keyed handoff that
@@ -164,7 +155,9 @@ func handleExitPlanModePre(
 		if err != nil {
 			logger.ErrorContext(ctx, "failed to set pending plan", slog.Any("error", err))
 		} else if overwroteFresh {
-			logger.InfoContext(ctx, "overwrote fresh pending plan; same window re-planned within 60s without consuming previous handoff",
+			logger.InfoContext(
+				ctx,
+				"overwrote fresh pending plan; same window re-planned within 60s without consuming previous handoff",
 				slog.String("session", h.SessionID),
 				slog.String("claude_pid", cfg.claudePID),
 				slog.String("plan_path", planPath),
@@ -172,7 +165,7 @@ func handleExitPlanModePre(
 		}
 	}
 
-	logger.Info("allowed ExitPlanMode, recorded plan path",
+	logger.InfoContext(ctx, "allowed ExitPlanMode, recorded plan path",
 		slog.String("session", h.SessionID),
 		slog.Int("count", count),
 		slog.String("plan_path", planPath),
@@ -180,6 +173,19 @@ func handleExitPlanModePre(
 	)
 
 	return nil
+}
+
+// planReviewReason is the deny reason of the first ExitPlanMode call of
+// a plan cycle. It names planPath when the call carries one.
+func planReviewReason(planPath string) string {
+	reason := "Before exiting plan mode, run the plan-reviewer agent to review the plan"
+	if planPath != "" {
+		reason += " at " + planPath + ". Pass it the plan file path."
+	} else {
+		reason += "."
+	}
+
+	return reason + " After review is complete and any feedback has been addressed, call ExitPlanMode again."
 }
 
 // handlePostAskUserQuestion runs on PostToolUse:AskUserQuestion.
@@ -193,7 +199,7 @@ func handleExitPlanModePre(
 // write errors all return nil; Stop will re-block on the next
 // attempt, which is the recovery path.
 //
-// The signature deliberately omits an io.Writer: this handler must
+// The signature deliberately omits an [io.Writer]: this handler must
 // never produce updatedInput, because workmux's PostToolUse entry
 // runs concurrently and only one hook per tool may mutate input.
 // Expected tool_input structure (walk defensively with comma-ok):
@@ -208,7 +214,7 @@ func handlePostAskUserQuestion(
 ) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
@@ -218,7 +224,7 @@ func handlePostAskUserQuestion(
 
 	// Belt-and-suspenders against a misconfigured matcher that routes a
 	// non-AskUserQuestion event here.
-	if h.ToolName != "" && h.ToolName != "AskUserQuestion" {
+	if h.ToolName != "" && h.ToolName != toolAskUserQuestion {
 		return nil
 	}
 
@@ -230,7 +236,7 @@ func handlePostAskUserQuestion(
 	// question, which is the recovery path.
 	err = store.ClearSession(ctx, h.SessionID)
 	if err != nil {
-		logger.Error("failed to clear session for post-impl AUQ", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to clear session for post-impl AUQ", slog.Any("error", err))
 		return nil
 	}
 
@@ -238,7 +244,7 @@ func handlePostAskUserQuestion(
 	// for this claude_pid is no longer needed.
 	dropPendingPlan(ctx, store, cfg.claudePID, "post-impl AUQ", logger)
 
-	logger.Info("cleared session for post-impl AUQ, Stop gate released",
+	logger.InfoContext(ctx, "cleared session for post-impl AUQ, Stop gate released",
 		slog.String("session", h.SessionID),
 	)
 
@@ -290,10 +296,16 @@ func hasPostImplLabel(toolInput map[string]any, cat *postimpl.Catalog) bool {
 	return false
 }
 
-func handleEnterPlanMode(ctx context.Context, input []byte, store *state.Store, claudePID string, logger *slog.Logger) error {
+func handleEnterPlanMode(
+	ctx context.Context,
+	input []byte,
+	store *state.Store,
+	claudePID string,
+	logger *slog.Logger,
+) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
@@ -306,7 +318,7 @@ func handleEnterPlanMode(ctx context.Context, input []byte, store *state.Store, 
 	// flow. Fail-closed would prevent the user from entering plan mode.
 	err = store.ResetSession(ctx, h.SessionID)
 	if err != nil {
-		logger.Error("failed to reset session", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to reset session", slog.Any("error", err))
 	}
 
 	// Fail-open: if the bit doesn't get set, Stop falls through to the
@@ -314,14 +326,14 @@ func handleEnterPlanMode(ctx context.Context, input []byte, store *state.Store, 
 	// still gets the deny-on-EnterPlanMode workflow.
 	err = store.SetInPlanMode(ctx, h.SessionID, true)
 	if err != nil {
-		logger.Error("failed to set in_plan_mode", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to set in_plan_mode", slog.Any("error", err))
 	}
 
 	// EnterPlanMode signals a fresh plan; abandon this window's stale
 	// handoff. Fail-open — see SetPendingPlan rationale.
 	dropPendingPlan(ctx, store, claudePID, "EnterPlanMode", logger)
 
-	logger.Info("reset session for plan mode", slog.String("session", h.SessionID))
+	logger.InfoContext(ctx, "reset session for plan mode", slog.String("session", h.SessionID))
 
 	return nil
 }
@@ -344,7 +356,7 @@ func handleUserPromptSubmit(
 ) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
@@ -361,7 +373,7 @@ func handleUserPromptSubmit(
 	if err != nil {
 		// Fail-open: leaves the user behind a still-active gate, but
 		// stop_hook_active in handleStop is the documented recovery.
-		logger.Error("failed to clear session for wrap-up skill",
+		logger.ErrorContext(ctx, "failed to clear session for wrap-up skill",
 			slog.String("session", h.SessionID),
 			slog.String("skill", skill),
 			slog.Any("error", err),
@@ -374,7 +386,7 @@ func handleUserPromptSubmit(
 	// handoff so it cannot leak onto the next session.
 	dropPendingPlan(ctx, store, cfg.claudePID, "wrap-up skill", logger)
 
-	logger.Info("cleared session for wrap-up skill",
+	logger.InfoContext(ctx, "cleared session for wrap-up skill",
 		slog.String("session", h.SessionID),
 		slog.String("skill", skill),
 	)
@@ -449,7 +461,7 @@ func handleStop(
 ) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
@@ -461,7 +473,7 @@ func handleStop(
 	// ClearSession is fail-open so the escape hatch works even when the
 	// store is unavailable — the user has explicitly overridden the guard.
 	if h.StopHookActive {
-		logger.Info("stop_hook_active, clearing session", slog.String("session", h.SessionID))
+		logger.InfoContext(ctx, "stop_hook_active, clearing session", slog.String("session", h.SessionID))
 
 		err := store.ClearSession(ctx, h.SessionID)
 		if err != nil {
@@ -479,7 +491,7 @@ func handleStop(
 		// Fail-closed: today this silently allows Stop through, bypassing
 		// the post-impl review guard. Block instead so the user retries.
 		// The stop_hook_active escape hatch above is preserved.
-		logger.Error("failed to read session", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to read session", slog.Any("error", err))
 		return writeDecision(stdout, hook.Block("plan-guard store unavailable, please retry"))
 	}
 
@@ -487,7 +499,7 @@ func handleStop(
 	// store should produce a block + retry, not a silent allow.
 	inPlanMode, err := store.InPlanMode(ctx, h.SessionID)
 	if err != nil {
-		logger.Error("failed to read in_plan_mode", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to read in_plan_mode", slog.Any("error", err))
 		return writeDecision(stdout, hook.Block("plan-guard store unavailable, please retry"))
 	}
 
@@ -496,7 +508,7 @@ func handleStop(
 	// the second/approved ExitPlanMode call), so falling through here
 	// would silently allow Stop in plan mode.
 	if inPlanMode {
-		logger.Info("blocking stop in plan mode", slog.String("session", h.SessionID))
+		logger.InfoContext(ctx, "blocking stop in plan mode", slog.String("session", h.SessionID))
 		return writeDecision(stdout, hook.Block(planModeBlockReason))
 	}
 
@@ -504,13 +516,13 @@ func handleStop(
 	// clears the session row, so Session() re-INSERTs it with an empty
 	// plan_path and Stop allows for the rest of the plan cycle.
 	if planPath == "" {
-		logger.Info("no plan path, allowing through", slog.String("session", h.SessionID))
+		logger.InfoContext(ctx, "no plan path, allowing through", slog.String("session", h.SessionID))
 		return nil
 	}
 
 	reason := cfg.postImpl.BuildAskReason(planPath, baseSHA)
 
-	logger.Info("blocking stop for post-impl question",
+	logger.InfoContext(ctx, "blocking stop for post-impl question",
 		slog.String("session", h.SessionID),
 		slog.String("plan_path", planPath),
 		slog.String("base_sha", baseSHA),

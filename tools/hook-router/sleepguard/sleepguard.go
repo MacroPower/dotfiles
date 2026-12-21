@@ -20,28 +20,30 @@ const DefaultMaxSeconds = 10
 // in the deny reason.
 const callSrcMaxBytes = 60
 
-// suffixes maps a GNU sleep duration suffix to its multiplier in
-// seconds.
-var suffixes = map[byte]float64{
-	's': 1,
-	'm': 60,
-	'h': 3600,
-	'd': 86400,
-}
+var (
+	// suffixes maps a GNU sleep duration suffix to its multiplier in
+	// seconds.
+	suffixes = map[byte]float64{
+		's': 1,
+		'm': 60,
+		'h': 3600,
+		'd': 86400,
+	}
 
-// trivial names commands that do no real work on their own, so their
-// presence does not stop a command from reading as pure time-passing.
-// `echo` and `printf` only narrate, `true`/`:` are no-ops, and
-// `jobs`/`wait` inspect a job table that is empty in a fresh tool-call
-// shell.
-var trivial = map[string]bool{
-	"echo":   true,
-	"printf": true,
-	"true":   true,
-	":":      true,
-	"jobs":   true,
-	"wait":   true,
-}
+	// trivial names commands that do no real work on their own, so their
+	// presence does not stop a command from reading as pure time-passing.
+	// `echo` and `printf` only narrate, `true`/`:` are no-ops, and
+	// `jobs`/`wait` inspect a job table that is empty in a fresh tool-call
+	// shell.
+	trivial = map[string]bool{
+		"echo":   true,
+		"printf": true,
+		"true":   true,
+		":":      true,
+		"jobs":   true,
+		"wait":   true,
+	}
+)
 
 // Config declares the foreground-sleep guard knobs. JSON tags are
 // camelCase because builtins.toJSON in home/claude.nix emits attribute
@@ -181,6 +183,7 @@ func fillerSleep(prog *syntax.File) (*syntax.CallExpr, bool) {
 			if readable && secs > 0 && first == nil {
 				first = call
 			}
+
 		case trivial[base]:
 		default:
 			substantive = true
@@ -218,7 +221,9 @@ func isSleep(call *syntax.CallExpr) bool {
 // only flags (--help, --version) are skipped; negative values clamp to
 // zero. Any operand that is not a literal or does not parse as an
 // interval makes the whole call unreadable.
-func total(call *syntax.CallExpr) (secs float64, readable bool) {
+func total(call *syntax.CallExpr) (float64, bool) {
+	var secs float64
+
 	for _, arg := range call.Args[1:] {
 		lit, ok := literalWord(arg)
 		if !ok {
@@ -296,6 +301,7 @@ func literalWord(word *syntax.Word) (string, bool) {
 
 				b.WriteString(lit.Value)
 			}
+
 		default:
 			return "", false
 		}
@@ -331,7 +337,11 @@ func reason(src string, secs float64, readable bool, limit float64) string {
 
 	switch {
 	case !readable:
-		clause = fmt.Sprintf("has a duration this hook cannot read, so it cannot be shown to be under the %ss limit", maxStr)
+		clause = fmt.Sprintf(
+			"has a duration this hook cannot read, so it cannot be shown to be under the %ss limit",
+			maxStr,
+		)
+
 	case math.IsInf(secs, 1):
 		clause = "blocks this session indefinitely"
 	default:
@@ -345,7 +355,10 @@ func reason(src string, secs float64, readable bool, limit float64) string {
 // that passes time in the foreground without doing real work, at any
 // duration.
 func fillerReason(src string) string {
-	return fmt.Sprintf("Filler wait denied: `%s` does nothing but pass time in the foreground.", src) + "\n\n" + guidance()
+	return fmt.Sprintf(
+		"Filler wait denied: `%s` does nothing but pass time in the foreground.",
+		src,
+	) + "\n\n" + guidance()
 }
 
 // guidance is the shared deny-message body: it names the waiting

@@ -37,7 +37,7 @@ func handlePostFileWrite(
 
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
@@ -86,7 +86,7 @@ func handlePostBashEdits(
 
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Warn("failed to parse hook input", slog.Any("error", err))
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
 		return nil
 	}
 
@@ -102,8 +102,8 @@ func handlePostBashEdits(
 
 	for _, entry := range changed {
 		if ctx.Err() != nil {
-			logger.Warn("stopped formatting bash edits", slog.Any("error", ctx.Err()))
-			return nil
+			logger.WarnContext(ctx, "stopped formatting bash edits", slog.Any("error", ctx.Err()))
+			return nil //nolint:nilerr // formatting is best-effort, so a canceled run does not fail the hook
 		}
 
 		filePath, ok := entry.(string)
@@ -154,7 +154,7 @@ func formatPath(ctx context.Context, cfg config, filePath string, logger *slog.L
 
 	err = rule.Run(ctx, filePath)
 	if err != nil {
-		logger.Warn("formatter run failed",
+		logger.WarnContext(ctx, "formatter run failed",
 			slog.String("file_path", filePath),
 			slog.String("formatter", rule.Command[0]),
 			slog.Any("error", err),
@@ -163,7 +163,7 @@ func formatPath(ctx context.Context, cfg config, filePath string, logger *slog.L
 		return
 	}
 
-	logger.Info("formatted file",
+	logger.InfoContext(ctx, "formatted file",
 		slog.String("file_path", filePath),
 		slog.String("formatter", rule.Command[0]),
 	)
@@ -188,7 +188,7 @@ func lintPath(ctx context.Context, cfg config, h hook.Input, filePath string, lo
 
 	findings, err := rule.Run(ctx, filePath)
 	if err != nil {
-		logger.Warn("linter run failed",
+		logger.WarnContext(ctx, "linter run failed",
 			slog.String("file_path", filePath),
 			slog.String("linter", rule.Command[0]),
 			slog.Any("error", err),
@@ -205,7 +205,7 @@ func lintPath(ctx context.Context, cfg config, h hook.Input, filePath string, lo
 		reported, fresh = editFindings(ctx, rule, h, filePath, findings, logger)
 	}
 
-	logger.Info("linted file",
+	logger.InfoContext(ctx, "linted file",
 		slog.String("file_path", filePath),
 		slog.String("linter", rule.Command[0]),
 		slog.String("tool", h.ToolName),
@@ -235,7 +235,7 @@ func editFindings(
 ) ([]linter.Finding, int) {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
-		logger.Warn("reading linted file",
+		logger.WarnContext(ctx, "reading linted file",
 			slog.String("file_path", filePath),
 			slog.Any("error", err),
 		)
@@ -271,16 +271,16 @@ func touchedFindings(
 
 	switch h.ToolName {
 	case "Edit":
-		needles = append(needles, stringField(h.ToolInput, "new_string"))
+		needles = append(needles, field[string](h.ToolInput, "new_string"))
 	case "MultiEdit":
-		edits, _ := h.ToolInput["edits"].([]any)
+		edits := field[[]any](h.ToolInput, "edits")
 		for _, edit := range edits {
 			fields, ok := edit.(map[string]any)
 			if !ok {
 				continue
 			}
 
-			needles = append(needles, stringField(fields, "new_string"))
+			needles = append(needles, field[string](fields, "new_string"))
 		}
 
 	default:
@@ -336,7 +336,7 @@ func freshFindings(
 
 	dir, err := os.MkdirTemp("", "hook-router-lint-")
 	if err != nil {
-		logger.Warn("creating pre-edit lint dir", slog.Any("error", err))
+		logger.WarnContext(ctx, "creating pre-edit lint dir", slog.Any("error", err))
 		return nil
 	}
 
@@ -351,13 +351,17 @@ func freshFindings(
 
 	err = os.WriteFile(copyPath, []byte(original), 0o600)
 	if err != nil {
-		logger.Warn("writing pre-edit copy", slog.String("file_path", filePath), slog.Any("error", err))
+		logger.WarnContext(ctx, "writing pre-edit copy",
+			slog.String("file_path", filePath),
+			slog.Any("error", err),
+		)
+
 		return nil
 	}
 
 	before, err := rule.Run(ctx, copyPath)
 	if err != nil {
-		logger.Warn("pre-edit linter run failed",
+		logger.WarnContext(ctx, "pre-edit linter run failed",
 			slog.String("file_path", filePath),
 			slog.String("linter", rule.Command[0]),
 			slog.Any("error", err),
@@ -403,9 +407,14 @@ func mergeFindings(all, a, b []linter.Finding) []linter.Finding {
 	return merged
 }
 
-// stringField returns fields[key] when it is a string, else "".
-func stringField(fields map[string]any, key string) string {
-	s, _ := fields[key].(string)
+// field returns fields[key] when it holds a T, else the zero T.
+func field[T any](fields map[string]any, key string) T {
+	v, ok := fields[key].(T)
+	if !ok {
+		var zero T
 
-	return s
+		return zero
+	}
+
+	return v
 }

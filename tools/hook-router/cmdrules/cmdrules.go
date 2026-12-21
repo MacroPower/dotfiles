@@ -108,14 +108,14 @@ const (
 // either long name, such as --mul, counts as that name.
 type Rule struct {
 	Command           string   `json:"command"`
+	Action            string   `json:"action,omitempty"`
+	Reason            string   `json:"reason"`
 	Args              []string `json:"args,omitempty"`
 	Except            []string `json:"except,omitempty"`
 	ExceptBare        bool     `json:"exceptBare,omitempty"`
 	OnlyRemoteURL     bool     `json:"onlyRemoteURL,omitempty"`
 	ExceptLocalPath   bool     `json:"exceptLocalPath,omitempty"`
 	ExceptLocalRemote bool     `json:"exceptLocalRemote,omitempty"`
-	Action            string   `json:"action,omitempty"`
-	Reason            string   `json:"reason"`
 }
 
 // Ask reports whether the rule resolves to an "ask" decision rather
@@ -523,7 +523,7 @@ func leadingLit(word *syntax.Word) string {
 // into a [*Engine]. Empty input yields an empty engine; malformed
 // JSON or an unknown rule action returns an error so wrapper
 // misconfiguration is loud. Unknown fields are silently dropped
-// (lenient json.Unmarshal), matching the other hook-router JSON flag
+// (lenient [json.Unmarshal]), matching the other hook-router JSON flag
 // parsers.
 func Parse(s string, opts ...Option) (*Engine, error) {
 	if s == "" {

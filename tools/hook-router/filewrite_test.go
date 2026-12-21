@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,9 +148,7 @@ func TestHandlePostFileWriteLint(t *testing.T) {
 			logger := slog.New(slog.DiscardHandler)
 
 			toolInput := map[string]any{"file_path": target}
-			for k, v := range tc.toolInput {
-				toolInput[k] = v
-			}
+			maps.Copy(toolInput, tc.toolInput)
 
 			input, err := json.Marshal(map[string]any{
 				"tool_name":     tc.toolName,
@@ -192,7 +191,12 @@ func TestHandlePostFileWriteFormatsBeforeLinting(t *testing.T) {
 	}
 	countLines := linter.Rule{
 		PathGlob: filepath.Join(tmp, "*.md"),
-		Command:  []string{"sh", "-c", `printf '%s:%s:1: Style::Test: lines\n' "$1" "$(wc -l < "$1" | tr -d ' ')"; exit 1`, "sh"},
+		Command: []string{
+			"sh",
+			"-c",
+			`printf '%s:%s:1: Style::Test: lines\n' "$1" "$(wc -l < "$1" | tr -d ' ')"; exit 1`,
+			"sh",
+		},
 	}
 
 	cfg := config{
@@ -229,6 +233,7 @@ func TestHandlePostFileWriteLinterFailureSwallowed(t *testing.T) {
 	cfg := config{formatterRules: formatter.New(nil), linterRules: linter.New([]linter.Rule{rule})}
 
 	var buf bytes.Buffer
+
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	input, err := json.Marshal(map[string]any{
@@ -289,7 +294,7 @@ func TestHandlePostFileWriteTools(t *testing.T) {
 	t.Parallel()
 
 	tmp := t.TempDir()
-	target := filepath.Join(tmp, "doc.md")
+
 	const before = "# t\n\n\n\nbar\n"
 
 	rule := formatter.Rule{
@@ -304,6 +309,9 @@ func TestHandlePostFileWriteTools(t *testing.T) {
 
 	for _, toolName := range []string{"Write", "Edit", "MultiEdit"} {
 		t.Run(toolName, func(t *testing.T) {
+			t.Parallel()
+
+			target := filepath.Join(tmp, toolName+".md")
 			require.NoError(t, os.WriteFile(target, []byte(before), 0o644))
 
 			input, err := json.Marshal(map[string]any{
@@ -328,11 +336,11 @@ func TestHandlePostFileWriteToolsDoublestar(t *testing.T) {
 	tmp := t.TempDir()
 	subDir := filepath.Join(tmp, "sub")
 	require.NoError(t, os.MkdirAll(subDir, 0o755))
-	target := filepath.Join(subDir, "doc.md")
+
 	const before = "# t\n\n\n\nbar\n"
 
 	rule := formatter.Rule{
-		PathGlob: filepath.Join(tmp, "**/*.md"),
+		PathGlob: filepath.Join(tmp, "**", "*.md"),
 		Command:  []string{"sh", "-c", `tr -s '\n' < "$1" > "$1.tmp" && mv "$1.tmp" "$1"`, "sh"},
 	}
 
@@ -341,6 +349,9 @@ func TestHandlePostFileWriteToolsDoublestar(t *testing.T) {
 
 	for _, toolName := range []string{"Write", "Edit", "MultiEdit"} {
 		t.Run(toolName, func(t *testing.T) {
+			t.Parallel()
+
+			target := filepath.Join(subDir, toolName+".md")
 			require.NoError(t, os.WriteFile(target, []byte(before), 0o644))
 
 			input, err := json.Marshal(map[string]any{
@@ -364,6 +375,7 @@ func TestHandlePostFileWriteNoMatch(t *testing.T) {
 
 	tmp := t.TempDir()
 	target := filepath.Join(tmp, "doc.md")
+
 	const before = "# t\n\n\n\nbar\n"
 	require.NoError(t, os.WriteFile(target, []byte(before), 0o644))
 
@@ -500,6 +512,7 @@ func TestHandlePostBashEdits(t *testing.T) {
 			for file := range tc.files {
 				p := filepath.Join(tmp, file)
 				require.NoError(t, os.WriteFile(p, []byte(before), 0o644))
+
 				paths[file] = p
 			}
 
@@ -568,6 +581,7 @@ func TestHandlePostFileWriteFormatterFailureSwallowed(t *testing.T) {
 	cfg := config{formatterRules: formatter.New([]formatter.Rule{rule})}
 
 	var buf bytes.Buffer
+
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	input, err := json.Marshal(map[string]any{

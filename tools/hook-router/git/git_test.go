@@ -323,7 +323,7 @@ func initTestRepo(t *testing.T) string {
 		{"git", "config", "user.email", "test@test.com"},
 		{"git", "config", "user.name", "Test"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -336,7 +336,7 @@ func initTestRepo(t *testing.T) string {
 		{"git", "add", "."},
 		{"git", "commit", "-m", "initial"},
 	} {
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 		cmd.Dir = dir
 
 		out, err := cmd.CombinedOutput()
@@ -351,7 +351,7 @@ func TestHeadSHA(t *testing.T) {
 
 	dir := initTestRepo(t)
 	runner := &git.Runner{Dir: dir}
-	ctx := context.Background()
+	ctx := t.Context()
 
 	sha, err := runner.HeadSHA(ctx)
 	require.NoError(t, err)

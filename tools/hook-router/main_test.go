@@ -600,7 +600,7 @@ func TestRun(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		target := filepath.Join(dir, "doc.md")
+
 		const before = "# t\n\n\n\nbar\n"
 
 		rule := formatter.Rule{
@@ -615,6 +615,9 @@ func TestRun(t *testing.T) {
 
 		for _, toolName := range []string{"Write", "Edit", "MultiEdit"} {
 			t.Run(toolName, func(t *testing.T) {
+				t.Parallel()
+
+				target := filepath.Join(dir, toolName+".md")
 				require.NoError(t, os.WriteFile(target, []byte(before), 0o644))
 
 				input, err := json.Marshal(map[string]any{
@@ -774,7 +777,7 @@ func TestRun(t *testing.T) {
 
 		_, planPath, _, err := store.Session(ctx, "s1")
 		require.NoError(t, err)
-		assert.Equal(t, "", planPath, "session must be cleared after /commit")
+		assert.Empty(t, planPath, "session must be cleared after /commit")
 	})
 
 	t.Run("PreToolUse unknown tool is noop", func(t *testing.T) {

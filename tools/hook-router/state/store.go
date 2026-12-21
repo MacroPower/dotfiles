@@ -68,7 +68,7 @@ var migrations = []string{
 	    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
 	    PRIMARY KEY (cwd, claude_pid)
 	)`,
-	// bash_failures: commands whose PostToolUse payload signalled failure.
+	// bash_failures: commands whose PostToolUse payload signaled failure.
 	// WARNING: command/stdout/stderr can contain secrets (URLs with tokens,
 	// env vars echoed by shells). The DB stays local; treat it accordingly.
 	// stderr is kept verbatim (tail-biased 16 KiB) for human analysis only;
@@ -251,7 +251,10 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("acquiring migration conn: %w", err)
 	}
-	defer conn.Close()
+
+	// The migration has committed or rolled back by the time the conn
+	// closes, so a close error has nothing left to report.
+	defer conn.Close() //nolint:errcheck // see comment above
 
 	_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
 	if err != nil {
@@ -267,8 +270,8 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 
 		// Connection-scoped rollback; the conn is closing via the
 		// deferred conn.Close above, so a failed ROLLBACK has nowhere
-		// to surface anyway.
-		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		// to surface anyway. The rollback runs even when ctx is done.
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK") //nolint:errcheck // see comment above
 	}()
 
 	err = conn.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version)
@@ -387,7 +390,12 @@ func (s *Store) PruneStale(ctx context.Context) error {
 
 // Close releases the database connection.
 func (s *Store) Close() error {
-	return s.db.Close()
+	err := s.db.Close()
+	if err != nil {
+		return fmt.Errorf("closing database: %w", err)
+	}
+
+	return nil
 }
 
 // DB returns the underlying database handle. It is an escape hatch for
@@ -399,13 +407,19 @@ func (s *Store) DB() *sql.DB {
 	return s.db
 }
 
-// Session returns the state for a session, creating it if it does not exist.
-func (s *Store) Session(ctx context.Context, id string) (exitPlanCount int, planPath string, baseSHA string, err error) {
-	_, err = s.db.ExecContext(ctx,
+// Session returns the exit-plan count, the plan path, and the base SHA
+// of a session, creating the session if it does not exist.
+func (s *Store) Session(ctx context.Context, id string) (int, string, string, error) {
+	_, err := s.db.ExecContext(ctx,
 		`INSERT OR IGNORE INTO sessions (session_id) VALUES (?)`, id)
 	if err != nil {
 		return 0, "", "", fmt.Errorf("ensuring session: %w", err)
 	}
+
+	var (
+		exitPlanCount     int
+		planPath, baseSHA string
+	)
 
 	err = s.db.QueryRowContext(ctx,
 		`SELECT exit_plan_count, plan_path, base_sha FROM sessions WHERE session_id = ?`, id).
@@ -678,6 +692,7 @@ func boolToInt(b bool) int {
 // ExitCode is a pointer because Claude Code does not always include
 // exit_code on the tool_response payload; nil maps to SQL NULL.
 type BashFailure struct {
+	ExitCode       *int
 	SessionID      string
 	TranscriptPath string
 	HookEventName  string
@@ -687,7 +702,6 @@ type BashFailure struct {
 	Stderr         string
 	IsError        bool
 	Interrupted    bool
-	ExitCode       *int
 }
 
 // RecordBashFailure appends a row to bash_failures. The failure

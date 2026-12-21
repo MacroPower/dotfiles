@@ -11,13 +11,13 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/state"
 )
 
-// seedPlan gives a session the plan_path that arms the post-impl gate,
-// standing in for the ExitPlanMode approval that writes it in
+// seedPlan gives session s1 the plan_path that arms the post-impl
+// gate, standing in for the ExitPlanMode approval that writes it in
 // production.
-func seedPlan(t *testing.T, store *state.Store, session string) {
+func seedPlan(t *testing.T, store *state.Store) {
 	t.Helper()
 
-	require.NoError(t, store.SetPlanPath(t.Context(), session, "/plans/p.md", "abc123"))
+	require.NoError(t, store.SetPlanPath(t.Context(), "s1", "/plans/p.md", "abc123"))
 }
 
 func TestHandleTeammateIdle_AllowsThrough(t *testing.T) {
@@ -55,7 +55,7 @@ func TestHandleTeammateIdle_BlocksOncePerTeammate(t *testing.T) {
 	store := newTestStore(t)
 	logger := slog.New(slog.DiscardHandler)
 
-	seedPlan(t, store, "s1")
+	seedPlan(t, store)
 
 	input := makeHookJSON(t, hook.Input{SessionID: "s1", TeammateName: "researcher"})
 
@@ -78,7 +78,7 @@ func TestHandleTeammateIdle_GatesEachTeammateSeparately(t *testing.T) {
 	store := newTestStore(t)
 	logger := slog.New(slog.DiscardHandler)
 
-	seedPlan(t, store, "s1")
+	seedPlan(t, store)
 
 	var blocked *blockError
 
@@ -97,7 +97,7 @@ func TestHandleTeammateIdle_ClearSessionRearmsGate(t *testing.T) {
 	store := newTestStore(t)
 	logger := slog.New(slog.DiscardHandler)
 
-	seedPlan(t, store, "s1")
+	seedPlan(t, store)
 
 	input := makeHookJSON(t, hook.Input{SessionID: "s1", TeammateName: "researcher"})
 
@@ -107,7 +107,7 @@ func TestHandleTeammateIdle_ClearSessionRearmsGate(t *testing.T) {
 	require.NoError(t, store.ClearSession(t.Context(), "s1"))
 
 	// The next plan cycle re-arms the gate for the same teammate.
-	seedPlan(t, store, "s1")
+	seedPlan(t, store)
 	require.ErrorAs(t, handleTeammateIdle(t.Context(), input, store, cfg, logger), &blocked)
 }
 
@@ -117,7 +117,7 @@ func TestHandleTeammateIdle_StoreErrorAllowsThrough(t *testing.T) {
 	store := newTestStore(t)
 	logger := slog.New(slog.DiscardHandler)
 
-	seedPlan(t, store, "s1")
+	seedPlan(t, store)
 	require.NoError(t, store.Close())
 
 	input := makeHookJSON(t, hook.Input{SessionID: "s1", TeammateName: "researcher"})

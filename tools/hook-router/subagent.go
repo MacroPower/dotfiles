@@ -13,7 +13,7 @@ import (
 // The handler is observational. SubagentStart cannot block a spawn, and
 // exit-2 stderr surfaces only as a hook-error notice in the subagent's
 // own transcript, so there is nothing useful to emit. It takes no
-// io.Writer for that reason, the way [handlePostAskUserQuestion] does.
+// [io.Writer] for that reason, the way [handlePostAskUserQuestion] does.
 //
 // Every store operation is fail-open: a spawn that goes unrecorded
 // costs a row of history, while a returned error would exit 1 and put a

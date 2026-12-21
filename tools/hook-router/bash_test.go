@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,9 +42,7 @@ func toolInput(t *testing.T, toolName, command string, extra map[string]any) []b
 	t.Helper()
 
 	ti := map[string]any{"command": command}
-	for k, v := range extra {
-		ti[k] = v
-	}
+	maps.Copy(ti, extra)
 
 	payload := map[string]any{"tool_input": ti}
 	if toolName != "" {
@@ -268,7 +267,12 @@ func TestHandleBashAutoAllow(t *testing.T) {
 
 		var stdout bytes.Buffer
 
-		err := handleBash(bashInput(t, "git remote set-url origin https://example.com/repo.git", nil), &stdout, cfg, logger)
+		err := handleBash(
+			bashInput(t, "git remote set-url origin https://example.com/repo.git", nil),
+			&stdout,
+			cfg,
+			logger,
+		)
 		require.NoError(t, err)
 
 		var result map[string]any
@@ -626,7 +630,7 @@ func TestHandleBashSearchRewrite(t *testing.T) {
 		// Sibling tool_input fields must carry over: updatedInput replaces
 		// the entire input object.
 		assert.Equal(t, "find go files", updated["description"])
-		assert.Equal(t, float64(5000), updated["timeout"])
+		assert.InDelta(t, 5000, updated["timeout"], 0)
 	})
 
 	t.Run("read-only grep: allow with rewritten updatedInput", func(t *testing.T) {
@@ -983,9 +987,27 @@ func TestHandleBashMessageLint(t *testing.T) {
 
 	logger := slog.New(slog.DiscardHandler)
 
-	flagDeliberate := msglint.Config{Command: []string{"sh", "-c", `grep -q deliberate && { echo '<stdin>:3:1: Style::ProseReassurance: reassurance'; exit 1; }; exit 0`}}
-	flagPassive := msglint.Config{Command: []string{"sh", "-c", `grep -q passive && { echo '<stdin>:3:1: [Recommended] Style::ProsePassive: passive'; exit 1; }; exit 0`}}
-	flagThat := msglint.Config{Command: []string{"sh", "-c", `grep -q thatthat && { echo '<stdin>:3:1: [Optional] Repetition::RedundantThat: that'; exit 1; }; exit 0`}}
+	flagDeliberate := msglint.Config{
+		Command: []string{
+			"sh",
+			"-c",
+			`grep -q deliberate && { echo '<stdin>:3:1: Style::ProseReassurance: reassurance'; exit 1; }; exit 0`,
+		},
+	}
+	flagPassive := msglint.Config{
+		Command: []string{
+			"sh",
+			"-c",
+			`grep -q passive && { echo '<stdin>:3:1: [Recommended] Style::ProsePassive: passive'; exit 1; }; exit 0`,
+		},
+	}
+	flagThat := msglint.Config{
+		Command: []string{
+			"sh",
+			"-c",
+			`grep -q thatthat && { echo '<stdin>:3:1: [Optional] Repetition::RedundantThat: that'; exit 1; }; exit 0`,
+		},
+	}
 
 	cases := map[string]struct {
 		command   string
@@ -1091,7 +1113,13 @@ func TestHandleBashMessageLintWaiver(t *testing.T) {
 
 	cfg := config{
 		commandRules: canonicalRules(),
-		messageLint:  msglint.Config{Command: []string{"sh", "-c", `grep -q passive && { echo '<stdin>:3:1: [Recommended] Style::ProsePassive: passive'; exit 1; }; exit 0`}},
+		messageLint: msglint.Config{
+			Command: []string{
+				"sh",
+				"-c",
+				`grep -q passive && { echo '<stdin>:3:1: [Recommended] Style::ProsePassive: passive'; exit 1; }; exit 0`,
+			},
+		},
 		openStore: func(ctx context.Context) (*state.Store, error) {
 			return state.Open(ctx, dbPath)
 		},
@@ -1432,7 +1460,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		// Sibling fields survive the shallow copy.
 		assert.Equal(t, false, updated["interrupted"])
 		assert.Equal(t, false, updated["isImage"])
-		assert.Equal(t, float64(0), updated["exit_code"])
+		assert.InDelta(t, 0, updated["exit_code"], 0)
 	})
 
 	t.Run("disabled compactor emits nothing", func(t *testing.T) {
@@ -1506,6 +1534,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		t.Parallel()
 
 		var buf bytes.Buffer
+
 		warnLogger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 		var stdout bytes.Buffer

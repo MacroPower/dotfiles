@@ -59,8 +59,8 @@ func TestStoreSession(t *testing.T) {
 	count, planPath, baseSHA, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
-	assert.Equal(t, "", planPath)
-	assert.Equal(t, "", baseSHA)
+	assert.Empty(t, planPath)
+	assert.Empty(t, baseSHA)
 }
 
 func TestStoreSession_Idempotent(t *testing.T) {
@@ -136,8 +136,9 @@ func TestStoreResetSession(t *testing.T) {
 	store := newTestStore(t)
 	ctx := t.Context()
 
-	_, _ = store.IncrementExitPlanCount(ctx, "s1")
-	_ = store.SetPlanPath(ctx, "s1", "/plan.md", "sha1")
+	_, err := store.IncrementExitPlanCount(ctx, "s1")
+	require.NoError(t, err)
+	require.NoError(t, store.SetPlanPath(ctx, "s1", "/plan.md", "sha1"))
 
 	claimed, err := store.MarkTeammateIdleBlocked(ctx, "s1", "researcher")
 	require.NoError(t, err)
@@ -149,8 +150,8 @@ func TestStoreResetSession(t *testing.T) {
 	count, planPath, baseSHA, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
 	assert.Equal(t, 0, count)
-	assert.Equal(t, "", planPath)
-	assert.Equal(t, "", baseSHA)
+	assert.Empty(t, planPath)
+	assert.Empty(t, baseSHA)
 
 	// A new plan cycle re-arms the TeammateIdle gate.
 	claimed, err = store.MarkTeammateIdleBlocked(ctx, "s1", "researcher")
@@ -181,7 +182,8 @@ func TestStoreClearSession(t *testing.T) {
 	store := newTestStore(t)
 	ctx := t.Context()
 
-	_, _ = store.IncrementExitPlanCount(ctx, "s1")
+	_, err := store.IncrementExitPlanCount(ctx, "s1")
+	require.NoError(t, err)
 
 	claimed, err := store.MarkTeammateIdleBlocked(ctx, "s1", "researcher")
 	require.NoError(t, err)
@@ -225,9 +227,10 @@ func TestStoreIndependentSessions(t *testing.T) {
 	store := newTestStore(t)
 	ctx := t.Context()
 
-	_, _ = store.IncrementExitPlanCount(ctx, "s1")
-	_, _ = store.IncrementExitPlanCount(ctx, "s1")
-	_, _ = store.IncrementExitPlanCount(ctx, "s2")
+	for _, session := range []string{"s1", "s1", "s2"} {
+		_, err := store.IncrementExitPlanCount(ctx, session)
+		require.NoError(t, err)
+	}
 
 	count1, _, _, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
@@ -810,7 +813,9 @@ func TestEnsureSchema_UpgradesFromV4(t *testing.T) {
 	rows, err := store.DB().QueryContext(t.Context(), `PRAGMA table_info(pending_plans)`)
 	require.NoError(t, err)
 
-	defer rows.Close()
+	defer func() {
+		assert.NoError(t, rows.Close())
+	}()
 
 	pkCols := map[string]int{}
 
@@ -923,7 +928,9 @@ func TestEnsureSchema_UpgradesFromV6(t *testing.T) {
 	rows, err := store.DB().QueryContext(t.Context(), `PRAGMA table_info(pending_plans)`)
 	require.NoError(t, err)
 
-	defer rows.Close()
+	defer func() {
+		assert.NoError(t, rows.Close())
+	}()
 
 	pkCols := map[string]int{}
 
@@ -990,7 +997,8 @@ func TestEnsureSchema_ConcurrentOpensConverge(t *testing.T) {
 			}
 
 			defer func() {
-				if closeErr := store.Close(); closeErr != nil {
+				closeErr := store.Close()
+				if closeErr != nil {
 					errs <- fmt.Errorf("Close: %w", closeErr)
 				}
 			}()
@@ -1154,7 +1162,9 @@ func TestRecordBashFailure_AppendOrdering(t *testing.T) {
 		`SELECT id, command FROM bash_failures ORDER BY id`)
 	require.NoError(t, err)
 
-	defer rows.Close()
+	defer func() {
+		assert.NoError(t, rows.Close())
+	}()
 
 	var (
 		lastID   int64
@@ -1169,7 +1179,9 @@ func TestRecordBashFailure_AppendOrdering(t *testing.T) {
 
 		require.NoError(t, rows.Scan(&id, &command))
 		assert.Greater(t, id, lastID, "id must be strictly increasing")
+
 		lastID = id
+
 		commands = append(commands, command)
 	}
 
@@ -1212,7 +1224,9 @@ func TestPruneStale_BashFailures30DayCutoff(t *testing.T) {
 		`SELECT command FROM bash_failures ORDER BY command`)
 	require.NoError(t, err)
 
-	defer rows.Close()
+	defer func() {
+		assert.NoError(t, rows.Close())
+	}()
 
 	var got []string
 
@@ -1220,6 +1234,7 @@ func TestPruneStale_BashFailures30DayCutoff(t *testing.T) {
 		var c string
 
 		require.NoError(t, rows.Scan(&c))
+
 		got = append(got, c)
 	}
 

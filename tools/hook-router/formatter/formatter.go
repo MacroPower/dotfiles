@@ -32,8 +32,8 @@ const DefaultTimeout = 5 * time.Second
 // emits attribute names verbatim.
 type Rule struct {
 	PathGlob string   `json:"pathGlob"`
-	Command  []string `json:"command"`
 	Timeout  string   `json:"timeout,omitempty"`
+	Command  []string `json:"command"`
 }
 
 // ResolveTimeout returns the parsed [time.Duration] for
@@ -82,6 +82,7 @@ func (r Rule) Run(ctx context.Context, filePath string) error {
 	argv := append([]string(nil), r.Command...)
 	argv = append(argv, filePath)
 
+	//nolint:gosec // G204: the rule comes from the hook-router config, not from the tool call.
 	err = exec.CommandContext(runCtx, argv[0], argv[1:]...).Run()
 	if err != nil {
 		return fmt.Errorf("running %s: %w", argv[0], err)

@@ -141,8 +141,11 @@ func TestParse(t *testing.T) {
 		err  bool
 		want msglint.Config
 	}{
-		"empty is disabled":      {in: "", want: msglint.Config{}},
-		"command and timeout":    {in: `{"command":["prose-lint","--commit"],"timeout":"3s"}`, want: msglint.Config{Command: []string{"prose-lint", "--commit"}, Timeout: "3s"}},
+		"empty is disabled": {in: "", want: msglint.Config{}},
+		"command and timeout": {
+			in:   `{"command":["prose-lint","--commit"],"timeout":"3s"}`,
+			want: msglint.Config{Command: []string{"prose-lint", "--commit"}, Timeout: "3s"},
+		},
 		"malformed JSON errors":  {in: `{"command":`, err: true},
 		"empty command disables": {in: `{"command":[]}`, want: msglint.Config{Command: []string{}}},
 		"tool fields": {
@@ -334,7 +337,13 @@ func tierLinter() msglint.Config {
 func TestCheck(t *testing.T) {
 	t.Parallel()
 
-	untagged := msglint.Config{Command: []string{"sh", "-c", `grep -q deliberate && { echo '<stdin>:3:1: Style::ProseReassurance: reassurance'; exit 1; }; exit 0`}}
+	untagged := msglint.Config{
+		Command: []string{
+			"sh",
+			"-c",
+			`grep -q deliberate && { echo '<stdin>:3:1: Style::ProseReassurance: reassurance'; exit 1; }; exit 0`,
+		},
+	}
 
 	cases := map[string]struct {
 		command     string
@@ -368,10 +377,15 @@ func TestCheck(t *testing.T) {
 			cfg:     tierLinter(),
 		},
 		"Required beside Recommended and Optional denies and lists all three": {
-			command:     `git commit -m "deliberate passive thatthat"`,
-			cfg:         tierLinter(),
-			wantDeny:    true,
-			wantReason:  []string{"3 findings", "Required: Fix each.\n<stdin>:3:1:", "Recommended: Fix each unless the finding misreads the sentence.\n<stdin>:4:1:", "Optional: Fix each where the rewrite reads better.\n<stdin>:5:1:"},
+			command:  `git commit -m "deliberate passive thatthat"`,
+			cfg:      tierLinter(),
+			wantDeny: true,
+			wantReason: []string{
+				"3 findings",
+				"Required: Fix each.\n<stdin>:3:1:",
+				"Recommended: Fix each unless the finding misreads the sentence.\n<stdin>:4:1:",
+				"Optional: Fix each where the rewrite reads better.\n<stdin>:5:1:",
+			},
 			absentLines: []string{"runs again unchanged"},
 		},
 		"Recommended beside Optional waives and lists both": {

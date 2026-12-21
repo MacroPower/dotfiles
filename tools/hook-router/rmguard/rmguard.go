@@ -23,64 +23,66 @@ const UnresolvablePrefix = "Unresolvable rm target is denied:"
 // quoted back in the deny reason.
 const srcMaxBytes = 60
 
-// commands names the executables the guard inspects.
-var commands = map[string]bool{
-	"rm":    true,
-	"rmdir": true,
-}
+var (
+	// commands names the executables the guard inspects.
+	commands = map[string]bool{
+		"rm":    true,
+		"rmdir": true,
+	}
 
-// shells names the executables that run a script passed with `-c`.
-var shells = map[string]bool{
-	"sh":   true,
-	"bash": true,
-	"zsh":  true,
-	"dash": true,
-	"ksh":  true,
-	"ash":  true,
-}
+	// shells names the executables that run a script passed with `-c`.
+	shells = map[string]bool{
+		"sh":   true,
+		"bash": true,
+		"zsh":  true,
+		"dash": true,
+		"ksh":  true,
+		"ash":  true,
+	}
 
-// optionArg matches the shell options that take the next word as
-// their argument: a short cluster holding `o` or `O`, or one of the
-// long options that name a file.
-var optionArg = regexp.MustCompile(`^(?:[-+][A-Za-z]*[oO][A-Za-z]*|--rcfile|--init-file)$`)
+	// optionArg matches the shell options that take the next word as
+	// their argument: a short cluster holding `o` or `O`, or one of the
+	// long options that name a file.
+	optionArg = regexp.MustCompile(`^(?:[-+][A-Za-z]*[oO][A-Za-z]*|--rcfile|--init-file)$`)
 
-// commandFlag matches a short option cluster that holds `c`, which
-// makes the shell read its script from the next operand.
-var commandFlag = regexp.MustCompile(`^-[A-Za-z]*c[A-Za-z]*$`)
+	// commandFlag matches a short option cluster that holds `c`, which
+	// makes the shell read its script from the next operand.
+	commandFlag = regexp.MustCompile(`^-[A-Za-z]*c[A-Za-z]*$`)
 
-// positional matches a positional parameter or one that expands to
-// all of them.
-var positional = regexp.MustCompile(`^(?:\d+|[@*])$`)
+	// positional matches a positional parameter or one that expands to
+	// all of them.
+	positional = regexp.MustCompile(`^(?:\d+|[@*])$`)
 
-// rootChild matches the text after the leading `$VAR/` when it names a
-// top-level directory, optionally followed by glob segments. The
-// directory list comes from the Claude Code binary.
-var rootChild = regexp.MustCompile(
-	`^(?:bin|boot|dev|etc|home|lib|lib32|lib64|libx32|media|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var|snap|nix|lost\+found|private|cores|Applications|Library|System|Users|Volumes|Windows|ProgramData|cygdrive)(?:/+\*+)*/*$`,
+	// rootChild matches the text after the leading `$VAR/` when it names a
+	// top-level directory, optionally followed by glob segments. The
+	// directory list comes from the Claude Code binary.
+	rootChild = regexp.MustCompile(
+		`^(?:bin|boot|dev|etc|home|lib|lib32|lib64|libx32|media|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var|snap|nix|lost\+found|private|cores|Applications|Library|System|Users|Volumes|Windows|ProgramData|cygdrive)(?:/+\*+)*/*$`,
+	)
+
+	// plainName matches a parameter that is an ordinary variable name.
+	plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+	// guardable matches the parameters the guard treats as possibly empty:
+	// variable names, positional parameters, and `@`, `*`, `!`.
+	guardable = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|[@*!])$`)
+
+	// changeDir names the commands that move the shell to another
+	// directory, which makes a later relative target unresolvable.
+	changeDir = map[string]bool{
+		"cd":    true,
+		"pushd": true,
+		"popd":  true,
+	}
+
+	// globTail matches the trailing `/*` segments of a target pattern and
+	// captures them.
+	globTail = regexp.MustCompile(`((?:/\*+)+)/*$`)
+
+	// parentsFlag matches the rmdir flag that also removes parent
+	// directories.
+	parentsFlag = regexp.MustCompile(`^(?:--p|-[a-z]*p)`)
 )
-
-// plainName matches a parameter that is an ordinary variable name.
-var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// guardable matches the parameters the guard treats as possibly empty:
-// variable names, positional parameters, and `@`, `*`, `!`.
-var guardable = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*!])$`)
-
-// changeDir names the commands that move the shell to another
-// directory, which makes a later relative target unresolvable.
-var changeDir = map[string]bool{
-	"cd":    true,
-	"pushd": true,
-	"popd":  true,
-}
-
-// globTail matches the trailing `/*` segments of a target pattern and
-// captures them.
-var globTail = regexp.MustCompile(`((?:/\*+)+)/*$`)
-
-// parentsFlag matches the rmdir flag that also removes parent
-// directories.
-var parentsFlag = regexp.MustCompile(`^(?:--p|-[a-z]*p)`)
 
 // kind names the rule an operand trips.
 type kind int
@@ -259,6 +261,7 @@ func scriptWord(call *syntax.CallExpr) (*syntax.Word, string, []*syntax.Word) {
 			}
 
 			continue
+
 		case isFlag(args[i]), ok && len(lit) > 1 && lit[0] == '+':
 			continue
 		}
@@ -324,6 +327,7 @@ func (s script) render(word *syntax.Word) (string, bool, bool) {
 			}
 
 			b.WriteString(p.Value)
+
 		case *syntax.DblQuoted:
 			for _, dp := range p.Parts {
 				if lit, ok := dp.(*syntax.Lit); ok {
@@ -332,6 +336,7 @@ func (s script) render(word *syntax.Word) (string, bool, bool) {
 					expansion(dp)
 				}
 			}
+
 		default:
 			expansion(part)
 		}
@@ -542,6 +547,7 @@ func shape(word *syntax.Word) string {
 
 				b.WriteByte(p.Value[i])
 			}
+
 		case *syntax.SglQuoted:
 			quoted(p.Value)
 		case *syntax.DblQuoted:
@@ -552,6 +558,7 @@ func shape(word *syntax.Word) string {
 					b.WriteByte('$')
 				}
 			}
+
 		case *syntax.ExtGlob:
 			b.WriteByte('*')
 		default:
@@ -800,12 +807,15 @@ func (s script) reason(call *syntax.CallExpr, operand *syntax.Word, k kind) stri
 	case kindSubstitution:
 		why = "is the output of a command substitution, so nothing can check it before the command runs"
 		fix = "Run the substitution on its own first, then remove the literal paths it prints."
+
 	case kindChangeDir:
 		why = "is a relative glob after a directory change, so the directory it expands in is not known before the command runs"
 		fix = "Drop the directory change and give the glob an absolute directory, e.g. `rm -rf /abs/dir/*`."
+
 	case kindDepth:
 		why = "is a glob that spans more than one directory level, so the directories it reaches are not known before the command runs"
 		fix = "List the matching paths first and remove them by literal path, or use one target per directory with a single trailing `/*`."
+
 	default:
 		why = "is a glob in a directory that is not a literal path (a variable, a substitution, `~`, `..`, a glob, or rmdir with `-p`)"
 		fix = "Write the directory as a literal absolute path. To empty a directory, remove the directory itself and recreate it."

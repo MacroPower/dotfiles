@@ -17,10 +17,17 @@ import (
 // a PreToolUse hot path pays for SQLite only when a waiver is in play.
 // No opener, a store error, and a linter crash all fail open with a log
 // line, because a broken hook must never block a commit or a message.
-func lintMessages(ctx context.Context, msgs []msglint.Message, subject slog.Attr, sessionID string, cfg config, logger *slog.Logger) (string, bool) {
+func lintMessages(
+	ctx context.Context,
+	msgs []msglint.Message,
+	subject slog.Attr,
+	sessionID string,
+	cfg config,
+	logger *slog.Logger,
+) (string, bool) {
 	res, err := msglint.Check(ctx, msgs, cfg.messageLint)
 	if err != nil {
-		logger.Warn("message lint failed",
+		logger.WarnContext(ctx, "message lint failed",
 			subject,
 			slog.Any("error", err),
 		)
@@ -37,25 +44,26 @@ func lintMessages(ctx context.Context, msgs []msglint.Message, subject slog.Attr
 	}
 
 	if cfg.openStore == nil {
-		logger.Warn("message lint waiver skipped: no store configured", subject)
+		logger.WarnContext(ctx, "message lint waiver skipped: no store configured", subject)
 
 		return "", false
 	}
 
 	store, err := cfg.openStore(ctx)
 	if err != nil {
-		logger.Warn("message lint waiver skipped: opening store",
+		logger.WarnContext(ctx, "message lint waiver skipped: opening store",
 			subject,
 			slog.Any("error", err),
 		)
 
 		return "", false
 	}
-	defer store.Close()
+
+	defer closeStore(ctx, store, logger)
 
 	claimed, err := store.MarkMessageLintWarned(ctx, sessionID, res.WaiverKey)
 	if err != nil {
-		logger.Warn("message lint waiver skipped: claiming waiver",
+		logger.WarnContext(ctx, "message lint waiver skipped: claiming waiver",
 			subject,
 			slog.Any("error", err),
 		)
@@ -64,7 +72,7 @@ func lintMessages(ctx context.Context, msgs []msglint.Message, subject slog.Attr
 	}
 
 	if !claimed {
-		logger.Info("message lint waived on rerun",
+		logger.InfoContext(ctx, "message lint waived on rerun",
 			subject,
 			slog.String("message_hash", res.WaiverKey),
 		)
