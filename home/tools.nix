@@ -20,7 +20,7 @@ let
   # loopback. The terrarium Lima VM reaches it through the Lima host
   # gateway (host.lima.internal), which under vmType=vz proxies the
   # guest's connection to the host's loopback. Hosts with no local server
-  # (TrueNAS, OrbStack, the Nix container) are left unsynced.
+  # (TrueNAS, OrbStack, the Nix container) set sync.mode to "off".
   atuinPort = 8888;
   atuinSyncAddress =
     if config.dotfiles.hostname == "terrarium" then
@@ -286,6 +286,12 @@ in
         # daemon.sync_frequency. The top-level sync_frequency applies only
         # when the daemon is off.
         daemon.sync_frequency = "5m";
+      }
+      // lib.optionalAttrs (atuinSyncAddress == null) {
+        # atuin 18.26 and later read sync.mode. "off" turns off record
+        # sync on the hosts without a local sync server. The synced hosts
+        # keep the default, "full".
+        sync.mode = "off";
       }
       // lib.optionalAttrs (config.dotfiles.hostname == "terrarium") {
         # Read the encryption key straight from the macOS host's atuin data
