@@ -1291,10 +1291,6 @@ func TestMainErrCheckFlags(t *testing.T) {
 			flags: configFlags{messageLintConfig: "{"},
 			err:   "parsing --message-lint-config",
 		},
-		"malformed --escape-restore-config": {
-			flags: configFlags{escapeRestoreConfig: "{"},
-			err:   "parsing --escape-restore-config",
-		},
 		"unknown --agent-scope": {
 			flags: configFlags{agentScope: "teammate"},
 			is:    errUnknownAgentScope,

@@ -135,11 +135,6 @@ import (
 // payloads from a subagent (see [agentScope]). Its zero value handles
 // every payload, so a bare config{} test literal is unaffected.
 //
-// escapeRestore configures the [handlePostFileWrite] step that puts
-// back the `\uXXXX` escapes that Claude Code decoded in a Write or an
-// Edit (see [restoreDecodedEscapes]). Its zero value leaves the file as
-// the tool wrote it, so a bare config{} test literal is a no-op.
-//
 // writeGuardDirs, when non-nil, turns on the [handleFileWritePre] guard
 // and returns the directories its sandbox write policy resolves against
 // for a session in cwd. mainErr sets it to [writeguard.DirsFromEnv]
@@ -163,7 +158,6 @@ type config struct {
 	compactor      *compact.Compactor
 	outputArchive  *archive.Archive
 	searchRewrite  searchrewrite.Config
-	escapeRestore  escapeRestore
 	sleepGuard     sleepguard.Config
 	messageLint    msglint.Config
 	openStore      func(context.Context) (*state.Store, error)
@@ -297,11 +291,6 @@ func main() {
 		false,
 		"deny each call of a Workflow agent that needs a permission prompt, on PreToolUse and on PermissionRequest, because no one answers the prompt",
 	)
-	escapeRestoreConfig := flag.String(
-		"escape-restore-config",
-		"",
-		"JSON object configuring the PostToolUse:Write and Edit step that puts back the \\uXXXX escapes Claude Code decoded in the call's text ({enable, maxWaitSeconds})",
-	)
 	checkFlags := flag.Bool(
 		"check-flags",
 		false,
@@ -327,7 +316,6 @@ func main() {
 			searchRewriteConfig: *searchRewriteConfig,
 			sleepGuardConfig:    *sleepGuardConfig,
 			messageLintConfig:   *messageLintConfig,
-			escapeRestoreConfig: *escapeRestoreConfig,
 			agentScope:          *agentScope,
 			autoAllow:           *autoAllow,
 			skipPlanReview:      *skipPlanReview,
@@ -411,10 +399,7 @@ func mainErr(
 
 	// 45s > 30s busy_timeout leaves headroom for JSON encode + git calls
 	// even when a single DB call burns the full busy_timeout budget.
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		45*time.Second+cfg.escapeRestore.waitFor(event, tool, input),
-	)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
 	var store *state.Store
@@ -453,7 +438,6 @@ type configFlags struct {
 	searchRewriteConfig string
 	sleepGuardConfig    string
 	messageLintConfig   string
-	escapeRestoreConfig string
 	agentScope          string
 	autoAllow           bool
 	skipPlanReview      bool
@@ -476,15 +460,6 @@ func (f configFlags) parse(
 	openStore func(context.Context) (*state.Store, error),
 	logger *slog.Logger,
 ) (config, error) {
-	escapes, err := parseEscapeRestore(f.escapeRestoreConfig)
-	if err != nil {
-		return config{}, fmt.Errorf("parsing --escape-restore-config: %w", err)
-	}
-
-	if !escapes.Enable {
-		logger.Debug("escape restore is disabled")
-	}
-
 	catalog, err := postimpl.Parse(f.postImplSkills)
 	if err != nil {
 		return config{}, fmt.Errorf("parsing --post-impl-skills: %w", err)
@@ -593,7 +568,6 @@ func (f configFlags) parse(
 	cfg.outputArchive = archive.New(f.compactionOutputDir)
 	cfg.searchRewrite = searchRewrite
 	cfg.sleepGuard = sleepGuard
-	cfg.escapeRestore = escapes
 	cfg.messageLint = messageLint
 	cfg.autoAllow = f.autoAllow && !cfg.unsandboxed
 	cfg.rmGuard = f.rmGuard

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -145,9 +146,13 @@ func TestHandlePostFileWriteFormatsUnderTheLock(t *testing.T) {
 		Command:  []string{"sh", "-c", `printf 'formatted\n' > "$1"`, "sh"},
 	}
 	cfg := config{formatterRules: formatter.New([]formatter.Rule{rule}), linterRules: linter.New(nil)}
-	input := escapePayload(t, "", "", "", "Write", map[string]any{"file_path": target, "content": "raw\n"}, nil)
+	input, err := json.Marshal(map[string]any{
+		"tool_name":  "Write",
+		"tool_input": map[string]any{"file_path": target, "content": "raw\n"},
+	})
+	require.NoError(t, err)
 
-	// The holder stands for the restore in the hook of another call.
+	// The holder stands for the formatter in the hook of another call.
 	holder, err := lockFile(t.Context(), target, os.O_RDWR)
 	require.NoError(t, err)
 

@@ -18,11 +18,11 @@ const lockPollInterval = 10 * time.Millisecond
 //
 // The hooks of the calls in one message can work on one file at the
 // same time. In the main conversation each hook runs in its own process
-// in the background. The hooks of a message wake together when Claude
-// Code writes the transcript entries of that message. Each step that
-// reads the file and writes it back holds the lock, so the restore of
-// the escapes and the formatter take turns. One hook then cannot write
-// back text that another hook has not restored yet.
+// in the background. The hook of one call can still be running when
+// the hook of a later call to the same file starts. Each formatter
+// holds the lock while it reads the file and writes it back, so the
+// formatters of two calls take turns. One hook then cannot write back
+// text from before the write of another hook.
 //
 // A writer that replaced the file through a rename left the lock on the
 // file that the path named before. The function then locks the file

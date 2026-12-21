@@ -24,11 +24,6 @@ import (
 // linter crashes at warn and swallows them, so a wedged or missing tool
 // never reaches the hook JSON channel.
 //
-// Under cfg.escapeRestore, [restoreDecodedEscapes] runs before the
-// formatter and puts back the `\uXXXX` escapes that Claude Code decoded
-// in the call. Its notice about an escape that it could not put back
-// leads the [*blockError], ahead of the linter findings.
-//
 // Emits no hookSpecificOutput.
 func handlePostFileWrite(
 	ctx context.Context,
@@ -36,7 +31,7 @@ func handlePostFileWrite(
 	cfg config,
 	logger *slog.Logger,
 ) error {
-	if cfg.formatterRules.Empty() && cfg.linterRules.Empty() && !cfg.escapeRestore.Enable {
+	if cfg.formatterRules.Empty() && cfg.linterRules.Empty() {
 		return nil
 	}
 
@@ -51,30 +46,9 @@ func handlePostFileWrite(
 		return nil
 	}
 
-	notice := ""
-	if cfg.escapeRestore.Enable {
-		h, notice = restoreDecodedEscapes(ctx, h, filePath, cfg.escapeRestore, logger)
-	}
-
 	formatPath(ctx, cfg, filePath, logger)
 
-	return withNotice(notice, lintPath(ctx, cfg, h, filePath, logger))
-}
-
-// withNotice puts notice ahead of the linter findings in err, the
-// result of [lintPath]. An empty notice returns err unchanged, and a
-// notice without findings blocks on its own.
-func withNotice(notice string, err error) error {
-	if notice == "" {
-		return err
-	}
-
-	var blocked *blockError
-	if errors.As(err, &blocked) {
-		return &blockError{Reason: notice + "\n\n" + blocked.Reason}
-	}
-
-	return &blockError{Reason: notice}
+	return lintPath(ctx, cfg, h, filePath, logger)
 }
 
 // handlePostBashEdits runs the matching formatter rule against every
@@ -149,7 +123,8 @@ func handlePostBashEdits(
 //
 // The formatter runs under the lock of the file, see [lockFile]. A
 // formatter reads the file and writes it back. Without the lock, it can
-// write back the file from before the restore of another call's hook.
+// write back the file from before the formatter of another call's hook
+// wrote it.
 func formatPath(ctx context.Context, cfg config, filePath string, logger *slog.Logger) {
 	rule, ok := cfg.formatterRules.Match(filePath)
 	if !ok {
