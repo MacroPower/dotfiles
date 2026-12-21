@@ -53,8 +53,8 @@
 //! False Positives
 //!
 //! `then` alone narrates (`Then the pod restarts`), so two `then`
-//! sentences pass. `now` stays out, because it marks a turn in an
-//! argument (`Now say you have ten pods`).
+//! sentences pass. The check leaves out `now`, because it marks a turn in
+//! an argument (`Now say you have ten pods`).
 //!
 //! A `Finally` that continues a list from an earlier paragraph draws a
 //! finding when another sentence of the paragraph opens with a sequence
@@ -71,7 +71,7 @@
 //! end the sentence, so `"A lease," the guide says` opens with `a` for
 //! both rules, and this rule skips it.
 //!
-//! A sentence that opens with a quotation and goes on past a quoted `.`,
+//! A sentence that opens with a quotation and continues past a quoted `.`,
 //! `?`, or `!` keeps its key, even when the quotation opens with `a` or
 //! `an` (`"A lease?" the guide asks`). ProseIndefiniteOpener stops its
 //! subject scan at the closing quote. It does not count such a sentence
@@ -145,8 +145,8 @@ struct Paragraph {
     best: usize,
     /// The first two words of the open sentence.
     key: Vec<String>,
-    /// Whether the open sentence opens with a quote, and whether it goes
-    /// on past a quoted mark.
+    /// Whether the open sentence opens with a quote, and whether it
+    /// continues past a quoted mark.
     quoted: bool,
     quote_opener: bool,
 }
@@ -161,8 +161,8 @@ impl Paragraph {
             self.key.join(" ")
         };
         // ProseIndefiniteOpener reports the sentences that open with `a`
-        // or `an`. A sentence that opens with a quotation and goes on past
-        // a quoted mark keeps its key.
+        // or `an`. A sentence that opens with a quotation and continues
+        // past a quoted mark keeps its key.
         if (key.starts_with("a ") || key.starts_with("an ")) && !self.quote_opener {
             key.clear();
         }

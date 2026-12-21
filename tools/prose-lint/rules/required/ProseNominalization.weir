@@ -29,10 +29,11 @@
 #
 # False Positives
 #
-# `make a request` stays out, because the bare verb reads worse in most
-# hits (`to make a request with custom headers`). `gain access to`
-# counts, though in the security sense (`an attacker exploits a flaw to
-# gain access`) the verb `access` loses the sense of obtaining.
+# The rule leaves out `make a request`, because the bare verb reads
+# worse in most hits (`to make a request with custom headers`). `gain
+# access to` counts, though in the security sense (`an attacker exploits
+# a flaw to gain access`) the verb `access` loses the sense of
+# obtaining.
 #
 # Measurement
 #

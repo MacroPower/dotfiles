@@ -2,7 +2,7 @@
 #
 # Broad reference is the grammar term for a `this`, `that`, or `which`
 # that points at a whole earlier statement instead of at one noun (`This
-# means the cache stays warm`, `, which means the pool is empty`). The
+# means the cache remains warm`, `, which means the pool is empty`). The
 # reader has to pick which part of the last sentence the pronoun names.
 # The fix names the noun (`This retry means`) or joins the two claims.
 # The rule sits at Recommended, because the `that` branch also reports
@@ -30,10 +30,10 @@
 # False Positives
 #
 # `This is` alone also names a field or a section (`this is set to
-# True`), so it stays out unless `because`, `why`, or `how` follows.
-# `, which allows` and its kin stay out, because in about half of the
-# sampled hits `which` pointed at the noun before the comma (`the
-# mirroring feature, which allows`).
+# True`), so the rule reports it only when `because`, `why`, or `how`
+# follows. The rule leaves out `, which allows` and its kin, because in
+# about half of the sampled hits `which` pointed at the noun before the
+# comma (`the mirroring feature, which allows`).
 #
 # The `that` branch also matches a `that` that points at the noun
 # before it (`a value that means no value is present`). The rule
@@ -84,7 +84,7 @@ let description "Flags `this`, `that`, and `which` used as a pronoun for a whole
 let becomes ""
 let kind "Style"
 let scope "Sentence"
-allows "This retry means the cache stays warm."
+allows "This retry means the cache remains warm."
 allows "This retry leads to a second write."
 allows "This field holds the name."
 allows "This change fixes the race."

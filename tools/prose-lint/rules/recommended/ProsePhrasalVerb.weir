@@ -23,10 +23,10 @@
 #
 # False Positives
 #
-# Phrases that docs use as technical terms or in their literal sense
-# stay out: `fall back` (`fallback`), `go through` (`the request goes
-# through the proxy`), `make up`, `leave out`, `lay out`, `carry over`,
-# and `call out` (`calls out to a subprocess`).
+# The rule leaves out the phrases that docs use as technical terms or in
+# their literal sense: `fall back` (`fallback`), `go through` (`the
+# cables go through the wall`), `make up`, `leave out`, `lay out`,
+# `carry over`, and `call out` (`calls out to a subprocess`).
 #
 # Related Rules
 #
@@ -80,6 +80,6 @@ let description "Flags idiomatic phrasal verbs, such as `figure out` and `kick o
 let becomes ""
 let kind "Style"
 allows "The finder returns the first match."
-allows "The request goes through the proxy."
+allows "The cables go through the wall."
 allows "The client falls back to the default."
 allows "The end of the list holds the newest entry."

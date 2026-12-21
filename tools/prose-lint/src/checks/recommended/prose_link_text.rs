@@ -3,7 +3,7 @@
 //! Reports link text that does not name a destination in markdown prose
 //! (`[here](url)`, `[this page][ref]`, `[more info](url)`, `[this
 //! section](#x)`). A reader who scans the links sees `here` with no hint
-//! of where it goes. The fix names the page or the section that the link
+//! of its destination. The fix names the page or the section that the link
 //! opens, as the technical-writing skill asks. The rule sits at
 //! Recommended, because a listed word can also be the name of the
 //! destination.

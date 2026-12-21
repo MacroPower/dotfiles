@@ -1,0 +1,76 @@
+# Overview
+#
+# `stays` says that an object does not change, but not who leaves it
+# alone or why (`the clone stays`, `an unset bool stays false`). Most
+# often the system does not act on the object, the action changes
+# nothing, or a repeated call returns the same result. The fix names the
+# actor and what it does (`the command does not change the file`, `a
+# second call returns the same result`). The rule sits at Recommended,
+# because it also reports `stay` in text about people (`helps members
+# stay engaged`).
+#
+# When the object is the one that the system did not delete, the
+# sentence adds nothing but reassurance, and the fix deletes it. After
+# `the command discards the cache`, the reader does not need `the other
+# files stay`. When no more accurate verb fits, the fix writes `keeps`
+# with the actor as the subject (`the command keeps the lock file`), or
+# `remains` for a state that no actor holds (`the socket remains open`).
+#
+# Expression
+#
+# `word` holds `stay`, `stays`, `stayed`, and `staying`. Weir has no
+# lookbehind, so the filter consumes the word before `stays` and narrows
+# the finding back to `stays`. A sentence that opens with `Stays`
+# therefore passes. A space in a pattern is a whitespace token, so the
+# guard sits glued to `stays` and reads the tokens right after it.
+#
+# The first branch skips `on the same page` after every form, and two
+# more branches report the forms that ProseIdiom leaves to this rule.
+# The second branch reports `stay` and `stays` before the phrase unless
+# a word from `people` comes before them. `people` holds the words that
+# ProseIdiom lists there. The third branch reports `stayed` and
+# `staying` before the phrase, because ProseIdiom does not list either
+# form.
+#
+# False Positives
+#
+# `you`, `we`, or `I` right before the verb passes (`you stay in your
+# own checkout`), because the sentence does not describe a system. The
+# rule still reports a person after a helping verb or under another
+# pronoun or noun (`you can stay in the checkout`, `the user stays
+# signed in`). `stay tuned` and `stay informed` pass, because they
+# address the reader. An instruction that opens a sentence passes too
+# (`Stay in the repository root`).
+#
+# Related Rules
+#
+# ProseIdiom reports `stay` and `stays` before `on the same page` after
+# a word for people, such as `team`, so the second branch skips them
+# and only ProseIdiom reports them. ProseGoes reports `goes`, which
+# hides the action that moves or changes an object.
+#
+# Measurement
+#
+# The rule hit 41 lines in the measure.py corpus. In 23 of 25 sampled
+# hits, `stays` hid that an object did not change or that no actor
+# touched it. The 2 misfires described people (`helps members stay
+# engaged`, `help Kubernetes stay on supported versions of Go`).
+expr person [you, we, I]
+expr word [stay, stays, stayed, staying]
+expr after [tuned, informed, (on( )the( )same( )page)]
+expr people [@person, everyone, everybody, team, teams, they]
+expr main [
+    <(!@person @word!(( )@after)), @word>,
+    <(!@people [stay, stays] on the same page), [stay, stays]>,
+    <(!@person [stayed, staying] on the same page), [stayed, staying]>
+]
+let message "`stays`. Name the actor and what it does, delete a sentence that only reassures, or write `keeps` or `remains`."
+let description "Flags `stay`, `stays`, `stayed`, and `staying` where they hide what a system does."
+let becomes ""
+let kind "Style"
+let scope "Sentence"
+allows "The command keeps the lock file."
+allows "The socket remains open."
+allows "You stay in your own checkout."
+allows "Stay tuned for the next release."
+allows "The team stays on the same page."

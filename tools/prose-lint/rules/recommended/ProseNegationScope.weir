@@ -25,8 +25,8 @@
 #
 # Only plural verbs count after `all` and `both`, because a singular
 # verb means that `all` sits in a phrase of its own (`a check across all
-# claims does not run`). `each` stays out, because `each node does not
-# run the agent` reads only as none.
+# claims does not run`). The rule leaves out `each`, because `each node
+# does not run the agent` reads only as none.
 #
 # A `not` that belongs to `not only` denies neither `all` nor the verb
 # (`all nodes can not only read but also write`), and the rule still

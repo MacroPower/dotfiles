@@ -21,15 +21,16 @@
 //!
 //! `difference between` and `distinction between` pass, because they
 //! compare two values (`the distinction between 1 and 2`). A range of dates
-//! passes too (`between 2022-11 and 2024-05`). `from N to M` without
-//! `range` stays out, because it often describes a change (`the replicas
-//! drop from 3 to 1`).
+//! passes too (`between 2022-11 and 2024-05`). The check leaves out `from N
+//! to M` without `range`, because it often describes a change (`the
+//! replicas drop from 3 to 1`).
 //!
 //! A range that an estimate word opens passes (`typically between 0.5 and
 //! 1.5`), because an estimate has no exact ends. The estimate words are
 //! `typically`, `usually`, `roughly`, `approximately`, and `generally` in
-//! the three words before `between`. `about` and `around` stay out, because
-//! they also open phrases such as `learn about values between 1 and 100`.
+//! the three words before `between`. The check leaves out `about` and
+//! `around`, because they also open phrases such as `learn about values
+//! between 1 and 100`.
 //!
 //! Measurement
 //!

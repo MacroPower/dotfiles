@@ -5,9 +5,9 @@
 # describes a verb, an adjective, or a whole sentence, such as `safely`
 # or `also`. An intensifier raises a claim without measuring it, so the
 # reader cannot tell how much the word adds. The fix drops the word
-# (`significantly faster` becomes `faster`), or gives a number that
-# stays true, such as a limit that a protocol sets. The rule sits at
-# Recommended, because `significantly` also matches a statistical claim.
+# (`significantly faster` becomes `faster`), or gives a fixed number,
+# such as a limit that a protocol sets. The rule sits at Recommended,
+# because `significantly` also matches a statistical claim.
 #
 # Expression
 #
@@ -21,8 +21,8 @@
 # adjective (`statistically significant`) passes.
 #
 # `highly available` names a redundant deployment, so it passes.
-# `exponentially` stays out, because each of its 3 corpus hits states a
-# growth rate (`increase exponentially by 2x`).
+# The rule leaves out `exponentially`, because each of its 3 corpus hits
+# states a growth rate (`increase exponentially by 2x`).
 #
 # Related Rules
 #
@@ -53,7 +53,7 @@ expr main [
     exceedingly,
     (highly !available)
 ]
-let message "Intensifier. Delete the word, or give a number that stays true, such as a protocol limit."
+let message "Intensifier. Delete the word, or give a fixed number, such as a protocol limit."
 let description "Flags adverbs that intensify a claim without measuring it."
 let becomes ""
 let kind "Style"

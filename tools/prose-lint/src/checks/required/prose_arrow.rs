@@ -22,8 +22,8 @@
 //! `KEYNAME` takes an arrow as a key name after a modifier glyph or a
 //! `Ctrl+` style prefix (`⌘→`, `Ctrl+→`) and before the word `key` (`the
 //! → key`). It also takes an arrow that sits alone in a table cell. The
-//! up, down, and northeast arrows stay out, because docs use them as a
-//! link icon or a UI glyph.
+//! check leaves out the up, down, and northeast arrows, because docs use
+//! them as a link icon or a UI glyph.
 //!
 //! Related Rules
 //!

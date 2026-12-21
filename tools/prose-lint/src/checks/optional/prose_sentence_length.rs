@@ -34,9 +34,9 @@
 //! False Positives
 //!
 //! A colon closer to the start of the sentence ends a label (`**Note**:`,
-//! `Step 3:`), so it does not count as a join. `, or` stays out of
-//! `JOINERS`, because it mostly ends a serial list (`AVIF, PNG, or WebP`).
-//! `, then` after a sentence that opens with `If` or `When` stays out too,
+//! `Step 3:`), so it does not count as a join. `JOINERS` leaves out `, or`,
+//! because it mostly ends a serial list (`AVIF, PNG, or WebP`). It also
+//! leaves out `, then` after a sentence that opens with `If` or `When`,
 //! because it closes the condition.
 //!
 //! Related Rules

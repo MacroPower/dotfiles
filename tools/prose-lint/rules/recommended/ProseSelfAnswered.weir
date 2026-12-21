@@ -19,7 +19,7 @@
 #
 # False Positives
 #
-# Nouns that end a real question stay out of `setup` (`What's the
+# `setup` leaves out the nouns that end a real question (`What's the
 # difference?`, `What is the fix?`, `What was the outcome?`). A real
 # question that ends on a listed noun still matches (`What was the
 # result?`), because a rule cannot see the start of the sentence.

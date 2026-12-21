@@ -24,8 +24,8 @@
 //!
 //! The character before the abbreviation lets a path (`/etc/i.e./x`) or a
 //! name (`foo_e.g.`) pass, and the character after it lets a file name or
-//! a field pass (`cf.go`, `cf.Name`). `vs.` stays out, because it has one
-//! reading, and Go code often names a variable `vs`.
+//! a field pass (`cf.go`, `cf.Name`). The check leaves out `vs.`, because
+//! it has one reading, and Go code often names a variable `vs`.
 //!
 //! A sentence that ends on a variable named `cf` still matches (`then
 //! closes cf.`).

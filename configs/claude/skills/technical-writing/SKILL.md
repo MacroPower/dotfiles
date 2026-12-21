@@ -136,7 +136,7 @@ under it holds the cases.
 | A flow that branches, merges, or loops                | Mermaid diagram |
 | Cause, consequence, trade-off, or judgment            | Prose           |
 
-A series of short items stays in its sentence. Prose hides the other forms in a
+Leave a series of short items in its sentence. Prose hides the other forms in a
 few recognizable ways. Rewrite the passage when you find one.
 
 - Sentences that walk through steps with `first`, `then`, and `finally` hide a
@@ -277,8 +277,8 @@ the script's real name replaces "ratchet" (`prose`, Specificity). The rewrite
 breaks the five-noun string into clauses, and "if exceeded" gains its subject,
 the count (Ambiguity). The failure condition moves ahead of the step it
 explains, and "only" sits beside the verb it changes (Reader, Load). The rewrite
-grades the restriction instead of leaving it bare (Obligations). The filler is
-gone (`prose`, Concision).
+grades the restriction instead of leaving it bare (Obligations). It also
+deletes the filler (`prose`, Concision).
 
 Before:
 

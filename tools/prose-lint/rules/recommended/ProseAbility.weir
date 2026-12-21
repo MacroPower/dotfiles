@@ -14,8 +14,8 @@
 # Related Rules
 #
 # ProseIntent reports the phrases that wrap a behavior in its purpose
-# instead (`is designed to`). `is used to`, `are used to`, and `can be
-# used to` stay out, because ProsePassive reports them.
+# instead (`is designed to`). The rule leaves out `is used to`, `are
+# used to`, and `can be used to`, because ProsePassive reports them.
 # ProseBroadReference skips `allows`, `lets`, and `gives` before `you`,
 # and `makes` before `it`, so a phrase such as `this lets you` draws one
 # finding. The Recommended ProseHedge leaves `should help` out, because

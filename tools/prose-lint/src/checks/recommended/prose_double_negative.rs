@@ -24,29 +24,29 @@
 //! - `unless` with a negative word in the eight words before it. The scan
 //!   stops at `and`, `but`, `so`, `or`, and `yet`, which open a new
 //!   clause, and it skips the words inside parentheses, whose negation
-//!   stays inside them. It also stops at a word that ends in a period, a
-//!   question mark, or an exclamation mark and a closing quote (`says
-//!   "Never!" unless the lock is held`). The quotation holds a clause of
-//!   its own. The scan also stops at the closing quote of a quotation that
-//!   opens the sentence, such as the text of a sign (`"Do not disturb"
-//!   stays on the door unless the room is free`). The negation of that
-//!   quotation stays inside it. A sentence that opens with `Do not`,
-//!   `Don't`, or `Never` negates every step in it, so any `unless` outside
-//!   parentheses counts, at any distance. The opener does not count when it
-//!   sits inside a quotation that opens the sentence and closes before the
-//!   `unless` (`"Don't panic!" appears in the log unless the run fails`).
-//!   `quoted_opening` in `src/checks/sentences.rs` finds that quotation.
-//!   In single quotes, the closing quote is the same mark as an apostrophe.
-//!   `quotation_end` there can therefore end a quotation early at a word
-//!   inside it that ends in an apostrophe, and an `unless` after that word
-//!   passes.
+//!   covers only the words inside them. It also stops at a word that ends
+//!   in a period, a question mark, or an exclamation mark and a closing
+//!   quote (`says "Never!" unless the lock is held`). The quotation holds a
+//!   clause of its own. The scan also stops at the closing quote of a
+//!   quotation that opens the sentence, such as the text of a sign (`"Do
+//!   not disturb" stays on the door unless the room is free`). The negation
+//!   of that quotation covers only its own words. A sentence that opens
+//!   with `Do not`, `Don't`, or `Never` negates every step in it, so any
+//!   `unless` outside parentheses counts, at any distance. The opener does
+//!   not count when it sits inside a quotation that opens the sentence and
+//!   closes before the `unless` (`"Don't panic!" appears in the log unless
+//!   the run fails`). `quoted_opening` in `src/checks/sentences.rs` finds
+//!   that quotation. In single quotes, the closing quote is the same mark
+//!   as an apostrophe. `quotation_end` there can therefore end a quotation
+//!   early at a word inside it that ends in an apostrophe, and an `unless`
+//!   after that word passes.
 //!
 //!   An attribution can split the quotation that opens the sentence
 //!   (`"Copy nothing," the guide says, "unless the tests pass."`). An
 //!   `unless` in the second part then belongs to the quoted speech, so the
 //!   opener counts for it. The scan from that `unless` skips the
-//!   attribution and goes on into the first part, so the eight words count
-//!   only the words of the quotation. `split_quotation` in
+//!   attribution and continues into the first part, so the eight words
+//!   count only the words of the quotation. `split_quotation` in
 //!   `src/checks/sentences.rs` finds the second part, and its doc comment
 //!   lists the tests that the words between the two parts must pass.
 //! - `without` or `except` with a negative word in the six words before it
@@ -64,8 +64,9 @@
 //!
 //! False Positives
 //!
-//! `no matter` is not a negation, so it stays out. The prefix list leaves
-//! out `unknown`, which names a value (`means zero, not unknown`).
+//! `no matter` is not a negation, so the check leaves it out. The prefix
+//! list leaves out `unknown`, which names a value (`means zero, not
+//! unknown`).
 //!
 //! A `without` that names a property of the noun before it (`nodes without
 //! swap`) still fires, because a word list cannot tell it from `cannot
@@ -90,9 +91,9 @@
 //! ProseNotOnly reports `not only` and `not just` and their contracted
 //! forms (`doesn't just`), so neither `not` nor such a contraction counts
 //! as a negative word before `only` or `just`. `SHORT` holds the
-//! contractions of the `short` list in ProseNotOnly. `can't` stays out of
-//! both, because ProseNotOnly passes `can't just`, so `can't just run make
-//! without the docs` still counts.
+//! contractions of the `short` list in ProseNotOnly. Neither list holds
+//! `can't`, because ProseNotOnly passes `can't just`, so `can't just run
+//! make without the docs` still counts.
 //!
 //! The built-in LitotesDirectPositive reports `not` before `unusual`,
 //! `unreasonable`, `unlikely`, `unimportant`, `infrequent`, `inaccurate`,
@@ -259,7 +260,7 @@ fn sentence(tokens: &[Token]) -> Option<usize> {
                         break;
                     }
                     // Skip back over the words in parentheses, whose
-                    // negation stays inside them.
+                    // negation covers only the words inside them.
                     if closes_paren(&tokens[ju].text) {
                         while j > 0 && !tokens[j as usize].text.contains('(') {
                             j -= 1;

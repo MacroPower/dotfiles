@@ -33,12 +33,13 @@
 #
 # `modality` is left out, because machine-learning docs use it for an
 # input type (`an image modality`). `vantage` names a cost tool, and
-# `locus` is a term in genetics and in math, so both stay out too. Other
-# words stay out because each names something in code or operations.
-# `vector` names a math type, `primitive` names a language built-in, and
-# `surface` names an attack surface. `harness` names a test harness, and
-# `scaffolding` names a code generator. `ratchet` names a lint baseline
-# that only tightens, and `evacuate` names a node drain.
+# `locus` is a term in genetics and in math, so the rule leaves out both
+# too. It also leaves out other words, because each names something in
+# code or operations. `vector` names a math type, `primitive` names a
+# language built-in, and `surface` names an attack surface. `harness`
+# names a test harness, and `scaffolding` names a code generator.
+# `ratchet` names a lint baseline that only tightens, and `evacuate`
+# names a node drain.
 #
 # Measurement
 #
@@ -66,7 +67,7 @@ let becomes ""
 let kind "Style"
 let scope "Sentence"
 allows "Deploy the model on Amazon Bedrock in us-east-1."
-allows "The response goes back to Amazon Bedrock for further processing."
+allows "The client sends the response back to Amazon Bedrock for further processing."
 allows "Push the artifact to Nexus before the release job runs."
 allows "The model accepts an image modality and a text modality."
 allows "Go supports more than one programming paradigm."

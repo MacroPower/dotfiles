@@ -6,9 +6,9 @@
 //! to a line on a branch (`blob/main/cli.go#L264`). The numbers move when
 //! someone edits the file, and nothing points the editor at the
 //! reference. The reader then lands on the wrong line. The fix names the
-//! function or the section, or links a commit permalink, whose lines stay
-//! put. The rule sits at Recommended, because a line number also appears
-//! where no edit moves it, such as in a backtrace.
+//! function or the section, or links a commit permalink, whose lines no
+//! later edit moves. The rule sits at Recommended, because a line number
+//! also appears where no edit moves it, such as in a backtrace.
 //!
 //! Expression
 //!
@@ -28,8 +28,8 @@
 //!
 //! A host and port passes (`example.com:443`), because a file reference
 //! needs an extension from the list. A link to a commit hash of six or
-//! more hex digits or to a version tag (`v1.2.3`) passes too. `step N`
-//! stays out, because the skills cite their own steps on purpose.
+//! more hex digits or to a version tag (`v1.2.3`) passes too. The check
+//! leaves out `step N`, because the skills cite their own steps on purpose.
 //!
 //! Measurement
 //!

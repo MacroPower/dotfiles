@@ -13,10 +13,10 @@
 # count only with a glued comma (`Frankly, the flag is redundant`).
 #
 # A transcript marks each speaker with a label. Harper's markdown
-# parser drops the emphasis, and a Weir match stays inside one sentence,
-# so the pattern cannot find the label. prose-lint reads the markdown
-# file itself and drops each finding inside a speaker's turn, and
-# measure.py drops the same hits.
+# parser drops the emphasis, and a Weir match never crosses the end of a
+# sentence, so the pattern cannot find the label. prose-lint reads the
+# markdown file itself and drops each finding inside a speaker's turn,
+# and measure.py drops the same hits.
 #
 # A speaker label opens a paragraph and takes one of two forms. The
 # first is a name of one to three words in `**` marks, and its colon
@@ -62,8 +62,8 @@
 #
 # Related Rules
 #
-# `I would argue` stays out, because Harper's built-in Hedging rule
-# reports it.
+# The rule leaves out `I would argue`, because Harper's built-in Hedging
+# rule reports it.
 #
 # Measurement
 #

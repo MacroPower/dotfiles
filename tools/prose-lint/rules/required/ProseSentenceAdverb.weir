@@ -42,9 +42,9 @@
 # clearly, consider the listing`). The word that the pattern needs after
 # the comma keeps that sense out.
 #
-# `Ideally,` stays out, because it marks a goal that the system can miss
-# (`Ideally, every controller fits the specification`). Deleting it
-# turns the goal into a claim.
+# The rule leaves out `Ideally,`, because it marks a goal that the
+# system can miss (`Ideally, every controller fits the specification`).
+# Deleting it turns the goal into a claim.
 #
 # `Ultimately,` can also mark the last event of a sequence (`The client
 # retries twice. Ultimately, it gives up`). The adverb still fires in

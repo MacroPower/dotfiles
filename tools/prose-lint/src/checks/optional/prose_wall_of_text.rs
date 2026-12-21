@@ -30,7 +30,7 @@
 //! The rule hit 126 lines in the measure.py docs corpus. In 10 of 20
 //! sampled hits, the run hid steps, parallel items, or a comparison. The
 //! other 10 were interviews, stories, or arguments, which belong in prose,
-//! so the finding stays a suggestion.
+//! so the finding remains a suggestion.
 
 use crate::checks::Hit;
 use crate::checks::recommended::prose_wall_of_text::message;

@@ -41,8 +41,9 @@
 # False Positives
 #
 # Bare `currently` is too common as runtime state (`the currently
-# selected row`, `whether the item is currently available`), so it stays
-# out. `TODO` stays out, because a code comment uses it as a marker.
+# selected row`, `whether the item is currently available`), so the rule
+# leaves it out. The rule also leaves out `TODO`, because a code comment
+# uses it as a marker.
 #
 # `For now,` before a tutorial's own next step defers a topic and dates
 # nothing (`For now, let's focus on the parser`, `For now, all you need

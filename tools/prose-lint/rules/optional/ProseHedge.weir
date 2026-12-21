@@ -22,8 +22,9 @@
 #
 # Harper's part-of-speech tagger marks each word with a tag for its word
 # class. The word before `should` must carry `NOUN`, the tag for a noun,
-# and must not carry `PRON`, the tag for a pronoun. It must also stay
-# out of `person`, which lists the words for a person, such as `caller`.
+# and must not carry `PRON`, the tag for a pronoun. It must also fall
+# outside `person`, which lists the words for a person, such as
+# `caller`.
 #
 # False Positives
 #
@@ -37,14 +38,14 @@
 # `practically` means `almost` or `in practice`. The plain sense is
 # sometimes the one meant.
 #
-# `effectively` stays out. In 29 of its 39 hits in the measure.py corpus
-# it meant `in effect` (`higher values are effectively ignored`), where
-# dropping it makes the claim false, and in the other 10 it named a
-# manner (`use labels effectively`).
+# The rule leaves out `effectively`. In 29 of its 39 hits in the
+# measure.py corpus it meant `in effect` (`higher values are effectively
+# ignored`), where dropping it makes the claim false, and in the other
+# 10 it named a manner (`use labels effectively`).
 #
 # After a person such as `caller`, `should` gives advice (`the caller
 # should pass a listener`), so the `should` branch skips the words in
-# `person`. `return`, `contain`, and `include` stay out of `result`,
+# `person`. `result` leaves out `return`, `contain`, and `include`,
 # because API docs state a requirement with them (`implementations
 # should return a copy`).
 #
@@ -56,8 +57,8 @@
 # other hedge. It reports `it should work`, so the `should` branch here
 # skips a pronoun.
 #
-# `potentially` stays out, because ProseDoubleHedge reports `could
-# potentially`.
+# The rule leaves out `potentially`, because ProseDoubleHedge reports
+# `could potentially`.
 #
 # Measurement
 #

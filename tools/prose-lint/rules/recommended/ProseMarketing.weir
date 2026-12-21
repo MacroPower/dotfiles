@@ -27,8 +27,8 @@
 # jumps`).
 #
 # `first class` and `super` are left out, because each names something
-# in code (a first-class function, a superclass call). `enduring` stays
-# out too (`enduring storage outlives the pod`).
+# in code (a first-class function, a superclass call). The rule also
+# leaves out `enduring` (`enduring storage outlives the pod`).
 #
 # Related Rules
 #

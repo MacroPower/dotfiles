@@ -35,18 +35,19 @@
 #
 # The rule counts references to a passage, not to a block beside the
 # sentence. `the example below` and `the table above` usually sit next
-# to their block, the way `the following` does, so they stay out. A bare
-# `the above` stays out too, because it usually points at the code block
-# right above it (`The above produces the same output`).
+# to their block, the way `the following` does, so the rule leaves them
+# out. It also leaves out a bare `the above`, because it usually points
+# at the code block right above it (`The above produces the same
+# output`).
 #
-# `the paragraph above` and its kin stay out before `it` and `them`,
-# because the pronoun names a nearby line or block, not the reader's
-# place in the document. A comment can then describe the layout of an
-# input (`a line that opens with a colon makes the paragraph above it a
-# term`).
+# The rule passes `the paragraph above` and its kin before `it` and
+# `them`, because the pronoun names a nearby line or block, not the
+# reader's place in the document. A comment can then describe the layout
+# of an input (`a line that opens with a colon makes the paragraph above
+# it a term`).
 #
-# `introduced` and `listed` stay out of `since`, because they name when
-# a feature arrived (`Generics were introduced later`) or where an item
+# `since` leaves out `introduced` and `listed`, because they name when a
+# feature arrived (`Generics were introduced later`) or where an item
 # sits (`variants listed later in the enum`).
 #
 # Related Rules

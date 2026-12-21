@@ -1,5 +1,5 @@
 Deploy the model on Amazon Bedrock in us-east-1.
-The response goes back to Amazon Bedrock for further processing.
+The client sends the response back to Amazon Bedrock for further processing.
 Push the artifact to Nexus before the release job runs.
 The model accepts an image modality.
 Go supports more than one programming paradigm.

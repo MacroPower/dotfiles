@@ -14,24 +14,24 @@
 # a helping verb such as `is`, `has`, or `can` (`can only run`, `has
 # only seen`). The filter narrows the finding to `only` and the verb.
 #
-# A progressive, a form of `be` plus an `-ing` verb (`is only running`),
-# stays out, because Harper's part-of-speech tagger reads it as part of
-# the verb phrase. A verb phrase is a verb together with its helping
-# verbs.
+# The rule leaves out a progressive, a form of `be` plus an `-ing` verb
+# (`is only running`), because Harper's part-of-speech tagger reads it
+# as part of the verb phrase. A verb phrase is a verb together with its
+# helping verbs.
 #
 # False Positives
 #
-# `that`, `which`, and `who` before `only` stay out. In `requests that
-# only read objects`, `only` limits the requests to the ones that read,
-# so moving it changes the meaning.
+# The rule passes `that`, `which`, and `who` before `only`. In `requests
+# that only read objects`, `only` limits the requests to the ones that
+# read, so moving it changes the meaning.
 #
 # Some writers mean the verb itself (`references only borrow`), and the
 # rule misfires there.
 #
 # Related Rules
 #
-# `need` stays out, because the Recommended ProseObligation reports
-# `needs to`.
+# The rule leaves out `need`, because the Recommended ProseObligation
+# reports `needs to`.
 #
 # Measurement
 #

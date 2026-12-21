@@ -52,12 +52,13 @@
 # Docs use `kind of` and `sort of` as nouns (`the kind of diff`, `a sort
 # of index`), so both pass before a noun and after a determiner.
 #
-# `in a way` stays out, because it also names a manner (`in a way that
-# keeps the order`). `a bit` is left out, because a mask sets a bit, and
-# `a little bit` stays. `possibly` is left out, because it gives the
-# range of a value (`a non-nil, possibly empty map`). `rather` is left
-# out, because `rather than` is a contrast and a `!than` guard misses it
-# when a comment line breaks between the two words.
+# The rule leaves out `in a way`, because it also names a manner (`in a
+# way that keeps the order`). `a bit` is left out, because a mask sets a
+# bit, and the rule keeps `a little bit`. `possibly` is left out,
+# because it gives the range of a value (`a non-nil, possibly empty
+# map`). `rather` is left out, because `rather than` is a contrast and a
+# `!than` guard misses it when a comment line breaks between the two
+# words.
 #
 # `more likely` and `less likely` state a comparison (`cold caches are
 # more likely to miss`), and `how likely` asks for a degree (`without
@@ -81,9 +82,9 @@
 #
 # Harper's Hedging rule matches three phrases, so this list carries the
 # rest. ProseOpinion holds the phrases that frame a claim as someone's
-# view. `should help` stays out, because ProseAbility reports `help
-# you`. ProseExpletive reports `it is likely that`, so `likely that`
-# passes here.
+# view. The rule leaves out `should help`, because ProseAbility reports
+# `help you`. ProseExpletive reports `it is likely that`, so `likely
+# that` passes here.
 #
 # Measurement
 #

@@ -25,8 +25,8 @@
 #
 # False Positives
 #
-# `is meant for` stays out, because it names a use (`the flag is meant
-# for testing`).
+# The rule leaves out `is meant for`, because it names a use (`the flag
+# is meant for testing`).
 #
 # Measurement
 #

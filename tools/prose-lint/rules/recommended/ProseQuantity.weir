@@ -4,8 +4,8 @@
 # styles`), so the reader learns neither the items nor their number. The
 # fix names the items or writes `many` or `several` (`the serif, sans,
 # and mono styles`). The fix does not give the count, because a count of
-# a set that can grow goes stale. The rule sits at Recommended, because
-# `a variety of` also names a kind or means `different`.
+# a set that can grow becomes stale. The rule sits at Recommended,
+# because `a variety of` also names a kind or means `different`.
 #
 # Expression
 #
@@ -17,16 +17,16 @@
 # False Positives
 #
 # `a host of` before a determiner names a machine (`a host of the
-# cluster`). `a certain number of` and `a limited number of` stay out,
-# because `many` changes or reverses their meaning. `a large amount of`
-# stays out, because `many` does not fit a noun with no plural
-# (`memory`).
+# cluster`). The rule leaves out `a certain number of` and `a limited
+# number of`, because `many` changes or reverses their meaning. It also
+# leaves out `a large amount of`, because `many` does not fit a noun
+# with no plural (`memory`).
 #
 # Related Rules
 #
-# `a large number of` stays out, because the Required ProseWordy reports
-# it. The Optional ProseQuantity holds `various`, which also means
-# `different`.
+# The rule leaves out `a large number of`, because the Required
+# ProseWordy reports it. The Optional ProseQuantity holds `various`,
+# which also means `different`.
 #
 # Measurement
 #

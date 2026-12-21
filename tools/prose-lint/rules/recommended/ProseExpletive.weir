@@ -39,7 +39,7 @@
 #
 # Related Rules
 #
-# `it is advisable that` stays out, because the Recommended
+# The rule leaves out `it is advisable that`, because the Recommended
 # ProseObligation reports `it is advisable`.
 #
 # Measurement

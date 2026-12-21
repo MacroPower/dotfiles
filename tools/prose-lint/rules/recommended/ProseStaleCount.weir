@@ -1,12 +1,13 @@
 # Overview
 #
 # A stale count is a count of a set that the system can grow (`supports
-# two modes`). The count goes stale when someone adds a third item, and
-# nothing points the editor at the sentence, so the reader gets a wrong
-# number. The fix drops the number (`supports these modes`), names each
-# item (`supports the single and all modes`), or gives the command that
-# lists them (`kubectl api-resources lists the kinds`). The rule sits at
-# Recommended, because a count that splits a set in two also matches.
+# two modes`). The count becomes stale when someone adds a third item,
+# and nothing points the editor at the sentence, so the reader gets a
+# wrong number. The fix drops the number (`supports these modes`), names
+# each item (`supports the single and all modes`), or gives the command
+# that lists them (`kubectl api-resources lists the kinds`). The rule
+# sits at Recommended, because a count that splits a set in two also
+# matches.
 #
 # Expression
 #
@@ -21,9 +22,9 @@
 # False Positives
 #
 # `set` leaves out the sets whose nature fixes their size (`ends`,
-# `halves`, `parameters`). `the three modes` and `both backends` stay
-# out, because in 12 of 14 sampled hits they pointed back at items that
-# the same paragraph had listed.
+# `halves`, `parameters`). The rule leaves out `the three modes` and
+# `both backends`, because in 12 of 14 sampled hits they pointed back at
+# items that the same paragraph had listed.
 #
 # Measurement
 #
@@ -69,7 +70,7 @@ expr set [
 ]
 expr main (@verbs @count [@set, (* @set)])
 let message "Stale count. Drop the number, name each item, or give the command that lists them."
-let description "Flags a count of a set that can grow, such as `supports two modes`, which goes stale when the set grows."
+let description "Flags a count of a set that can grow, such as `supports two modes`, which becomes stale when the set grows."
 let becomes ""
 let kind "Style"
 allows "The API supports the single and all disruption modes."

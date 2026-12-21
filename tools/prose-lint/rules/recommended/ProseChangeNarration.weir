@@ -51,17 +51,17 @@
 #
 # `time.Now returns`, a sentence that opens with `Now returns`, and
 # `deadline after now uses` pass, because no subject word comes before
-# `now`. `is now` and `now has` stay out, because a test comment
-# narrates runtime state with them (`the row is now consumed`, `the
-# store now has two rows`).
+# `now`. The rule leaves out `is now` and `now has`, because a test
+# comment narrates runtime state with them (`the row is now consumed`,
+# `the store now has two rows`).
 #
 # In `the previously cached value`, `previously` orders events at run
 # time, so the phrase passes. Before a word outside `named`, `was
 # previously` and `were previously` describe runtime state (`the
 # connections that were previously connected`).
 #
-# `than previously` stays out, because a Go doc uses it for a value set
-# earlier at run time (`larger than previously set with
+# The rule leaves out `than previously`, because a Go doc uses it for a
+# value set earlier at run time (`larger than previously set with
 # SetMaxReadFrameSize`). Go doc prose uses `the old` and `the previous`
 # for runtime order (`unlike the previous call`, `greater than the old
 # value`), so both pass before a word outside `versions`. `returns the

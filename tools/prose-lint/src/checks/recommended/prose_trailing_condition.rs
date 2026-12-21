@@ -45,8 +45,8 @@
 //!
 //! An attribution can split a quotation that opens the sentence (`"Copy the
 //! files," the guide says, "then restart the job if it hangs."`). The
-//! second part goes on with the quoted speech, so the check reads the words
-//! of both parts, each up to its closing quote. The check skips the
+//! second part continues the quoted speech, so the check reads the words of
+//! both parts, each up to its closing quote. The check skips the
 //! attribution, so the last word of the first part counts as the word
 //! before the second part. An `if` right after the opening quote of the
 //! second part counts too (`"if they changed."`), and its finding names the

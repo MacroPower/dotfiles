@@ -18,15 +18,15 @@
 #
 # False Positives
 #
-# `enhanced` stays out, because it opens feature names (`Enhanced
-# Networking`, `Security Enhanced Linux`). `additionally` needs its
-# comma, because mid-sentence it modifies a verb (`the flag additionally
-# checks the signature`). Neither `moreover` nor `furthermore` modifies
-# a verb, so both count without the comma.
+# The rule leaves out `enhanced`, because it opens feature names
+# (`Enhanced Networking`, `Security Enhanced Linux`). `additionally`
+# needs its comma, because mid-sentence it modifies a verb (`the flag
+# additionally checks the signature`). Neither `moreover` nor
+# `furthermore` modifies a verb, so both count without the comma.
 #
-# `per` alone stays out, because it also names a rate (`requests per
-# user`). `as such` needs its comma, because without one it names a role
-# (`the value is treated as such`).
+# The rule leaves out `per` alone, because it also names a rate
+# (`requests per user`). `as such` needs its comma, because without one
+# it names a role (`the value is treated as such`).
 #
 # Related Rules
 #

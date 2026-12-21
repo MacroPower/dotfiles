@@ -41,19 +41,20 @@
 #
 # `failing` before a noun names the output (`failing test output`), and
 # `contributing` before a noun names a document (`contributing guide`),
-# so both pass. `adding` stays out, because it more often opens a gerund
-# subject after an opener (`For example, adding one month yields`).
+# so both pass. The rule leaves out `adding`, because it more often
+# opens a gerund subject after an opener (`For example, adding one month
+# yields`).
 #
-# A participle phrase bracketed by commas stays flagged on purpose (`The
-# scheduler, allowing for clock skew, waits five seconds`). A word rule
-# cannot tell it from a trailing participial phrase, and it rewrites
-# cleanly.
+# The rule reports a participle phrase bracketed by commas on purpose
+# (`The scheduler, allowing for clock skew, waits five seconds`). A word
+# rule cannot tell it from a trailing participial phrase, and it
+# rewrites cleanly.
 #
 # Related Rules
 #
-# `fostering` and `showcasing` stay out, because the Recommended
-# ProseFancyWord reports every form of both words and one word should
-# draw one finding.
+# The rule leaves out `fostering` and `showcasing`, because the
+# Recommended ProseFancyWord reports every form of both words and one
+# word should draw one finding.
 #
 # Measurement
 #
@@ -62,10 +63,10 @@
 # a list of gerunds, a gerund subject after an opener, and a phrase that
 # describes the noun before it (`an ok value, indicating success`).
 #
-# A gerund subject after a clause that opens the sentence stays flagged
-# on purpose too (`If the file is missing, creating it is the caller's
-# job`). A word rule cannot tell it from a trailing participial phrase,
-# and it rewrites cleanly.
+# On purpose, the rule also reports a gerund subject after a clause that
+# opens the sentence (`If the file is missing, creating it is the
+# caller's job`). A word rule cannot tell it from a trailing participial
+# phrase, and it rewrites cleanly.
 expr plain [
     ensuring,
     allowing,

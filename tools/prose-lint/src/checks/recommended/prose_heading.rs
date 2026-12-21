@@ -34,7 +34,7 @@
 //! check drops it first. The word count treats a code span as one word
 //! and skips a token with no letter or digit, such as a lone `-`. A
 //! heading that holds a code span prints in a double-backtick span, so
-//! its own backticks stay inside the quote.
+//! its own backticks do not end the quote.
 //!
 //! The check does not use Harper's part-of-speech tagger, because a
 //! heading has no sentence around it and the tagger reads `works` and

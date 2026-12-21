@@ -5,9 +5,9 @@
 # an adjective, or a whole sentence, such as `safely` or `also`. An
 # intensifier raises a claim without measuring it, so the reader cannot
 # tell how much the word adds. The fix drops the word (`a very large
-# file` becomes `a large file`), or gives a number that stays true, such
-# as a limit that a protocol sets. The rule sits at Optional, because
-# each word here sometimes carries meaning.
+# file` becomes `a large file`), or gives a fixed number, such as a
+# limit that a protocol sets. The rule sits at Optional, because each
+# word here sometimes carries meaning.
 #
 # Expression
 #
@@ -18,8 +18,9 @@
 # False Positives
 #
 # After `the`, `this`, or `that`, `very` means exact (`the very first
-# entry`), so it passes. The adjective `genuine` stays out, because it
-# usually means authentic (`the badge in the footer is genuine`).
+# entry`), so it passes. The rule leaves out the adjective `genuine`,
+# because it usually means authentic (`the badge in the footer is
+# genuine`).
 #
 # `genuinely` sometimes separates a real case from an apparent one (`a
 # line is added only when the file genuinely ends in a blank line`), so
@@ -42,7 +43,7 @@
 # real contrast with what the reader expects (`the number of bytes
 # actually written`), as in `the file is actually a symlink`.
 expr main [genuinely, <(![the, this, that] very), very>, really, truly, actually]
-let message "Intensifier. Delete the word, or give a number that stays true, such as a protocol limit."
+let message "Intensifier. Delete the word, or give a fixed number, such as a protocol limit."
 let description "Flags `genuinely`, `very`, `really`, `truly`, and `actually`, which usually raise a claim without informing."
 let becomes ""
 let kind "Style"

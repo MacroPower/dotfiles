@@ -26,9 +26,9 @@
 //!
 //! False Positives
 //!
-//! `one` stays out, because it also names a member of a group (`below one
-//! of the panes`). `the above` and `the below` point at a passage (`the
-//! above two keys`), so the check skips them.
+//! The check leaves out `one`, because it also names a member of a group
+//! (`below one of the panes`). `the above` and `the below` point at a
+//! passage (`the above two keys`), so the check skips them.
 //!
 //! The check also skips three phrases where the word has one reading.
 //! `generic over` names the type parameters of a generic type (`generic

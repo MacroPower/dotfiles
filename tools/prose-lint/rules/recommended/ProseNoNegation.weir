@@ -42,13 +42,13 @@
 #
 # False Positives
 #
-# `be` and `have` stay out. `There is no cache` and `has no header`
-# state that a thing is absent, and `does not have a header` is longer
-# and no clearer.
+# The rule leaves out `be` and `have`. `There is no cache` and `has no
+# header` state that a thing is absent, and `does not have a header` is
+# longer and no clearer.
 #
-# `mean`, `indicate`, `signal`, `imply`, `ensure`, `guarantee`,
-# `assume`, `assert`, `verify`, `check`, `confirm`, and `expect` stay
-# out, because the `no` after them opens a clause of its own (`zero
+# The rule leaves out `mean`, `indicate`, `signal`, `imply`, `ensure`,
+# `guarantee`, `assume`, `assert`, `verify`, `check`, `confirm`, and
+# `expect`, because the `no` after them opens a clause of its own (`zero
 # means no limit`, `ensure no value has been sent`). The negation
 # belongs to that clause, so moving it onto the verb changes the claim.
 #
@@ -83,5 +83,5 @@ let kind "Style"
 allows "The check does not match any check."
 allows "The file has no header."
 allows "Zero means no limit."
-allows "A path no rule matches stays untouched."
+allows "A path no rule matches remains untouched."
 allows "The user says no to the prompt."

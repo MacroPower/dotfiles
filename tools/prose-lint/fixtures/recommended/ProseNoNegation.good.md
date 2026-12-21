@@ -8,7 +8,7 @@ Zero means no limit.
 
 Ensure no value has been sent.
 
-A path no rule matches stays untouched.
+A path no rule matches remains untouched.
 
 The landing stops a step no sooner than one timeout.
 

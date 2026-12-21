@@ -44,7 +44,7 @@
 //! `a` or `an` in one paragraph (`A task is a unit of work. A task runs
 //! on one worker.`). It catches openers that the verb test misses. Each
 //! run reports once however long it grows, and its later sentences skip
-//! the verb test. A sentence that opens with a quotation and goes on past
+//! the verb test. A sentence that opens with a quotation and continues past
 //! a quoted `.`, `?`, or `!` does not open a run (`"A lease?" the guide
 //! asks.`). The subject of such a sentence follows the quotation.
 //!
@@ -73,9 +73,9 @@
 //!
 //! The check reports a run at the first word of its second sentence,
 //! before it reads the rest of that sentence. A sentence that opens with
-//! a quotation and goes on after it therefore still draws the run
-//! finding when it follows a sentence that opens with `a` or `an` (`A
-//! lease is a lock. "A lease?" the guide asks.`).
+//! a quotation and continues after it therefore still draws the run finding
+//! when it follows a sentence that opens with `a` or `an` (`A lease is a
+//! lock. "A lease?" the guide asks.`).
 //!
 //! A sentence that opens with a quotation that ends in a comma still
 //! opens a run, although its subject follows the quotation. Two such
@@ -91,7 +91,7 @@
 //! ProseHiddenList reports three sentences in a row that open with the
 //! same two words. It skips openings with `a` or `an`, so only this rule
 //! reports those sentences. A sentence that opens with a quotation and
-//! goes on past a quoted `.`, `?`, or `!` does not open a run here (`"A
+//! continues past a quoted `.`, `?`, or `!` does not open a run here (`"A
 //! lease?" the guide asks`). ProseHiddenList therefore compares its
 //! opening too. Three sentences in a row that open with `"A lease?"` draw
 //! a finding only from ProseHiddenList, unless a sentence that opens with
@@ -317,7 +317,7 @@ fn paragraph(model: &Markdown, block: &Block) -> Vec<Hit> {
                 }
             }
             // The closing quote also ends the subject, whether or not the
-            // sentence goes on after it (`"A lease?" the guide asks`).
+            // sentence continues after it (`"A lease?" the guide asks`).
             let end = ends_sentence(token);
             if end != End::No {
                 scan = 0;

@@ -49,8 +49,8 @@
 #
 # A `while` after a comma that marks time still draws a finding when a
 # subject follows it (`It is served anyway, while the refresher catches
-# up`). That sentence reads one way after the comma goes. `PROG` does
-# not match every `-ing` word, so `, while encoding` still draws a
+# up`). That sentence reads one way after you delete the comma. `PROG`
+# does not match every `-ing` word, so `, while encoding` still draws a
 # finding. The `verb` branch also reports a verb of two words that has
 # no subject (`, while let go by the scheduler`).
 #

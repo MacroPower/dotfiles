@@ -1,0 +1,79 @@
+# Overview
+#
+# `goes` says that something moves or changes, but not what the system
+# does to it (`the worktree goes`, `the request goes through the proxy`,
+# `the task goes back to pending`). The fix names the action, such as
+# `deletes`, `discards`, `removes`, `changes`, `sends`, `writes`, or
+# `continues` (`the command deletes the worktree`, `the client sends the
+# request through the proxy`). Fixed phrases hide the action in the same
+# way and take a one-word fix, so the rule reports them too (`goes
+# stale` becomes `becomes stale`, and `goes on` becomes `continues`).
+# The rule sits at Recommended, because it also reports `goes` in text
+# about people or time, where no system acts.
+#
+# Expression
+#
+# `word` holds `goes`, `went`, and `gone`. `before` lists the words for
+# a person and `thanks`, and `after` lists the phrases that the rule
+# leaves out in every form. Weir has no lookbehind, so the filter
+# consumes the word before `goes` and narrows the finding back to
+# `goes`. A sentence that opens with `Goes` or `Gone` therefore passes.
+# A space in a pattern is a whitespace token, so the `after` guard sits
+# glued to `goes` and reads the tokens right after it.
+#
+# Each form takes its own guard, so the rule skips a phrase only in the
+# forms that another rule reports. The first branch skips `ahead and`
+# after `goes` and `went`, and `without saying` after `goes`. The second
+# branch reports `goes without saying` unless `it` comes before it.
+#
+# The rule leaves out `go`, because it also names the Go language and
+# gives a person an instruction (`go to the settings page`). It also
+# leaves out `going`, because `going to` marks a later event. `the logs
+# should go to stderr` and `the server is going down` therefore pass.
+#
+# False Positives
+#
+# `you`, `we`, or `I` right before the verb passes (`you went back to
+# the menu`, `we went with SQLite`), because the sentence does not
+# describe a system. The rule still reports a person after a helping
+# verb or under another pronoun or noun (`you have gone too far`, `he
+# went to the store`). `thanks goes out to` passes, because it thanks
+# people. `goes out of scope` passes, because the Rust docs use it as
+# the term for the end of the lifetime of a variable.
+#
+# Related Rules
+#
+# ProsePhrasalVerb reports `goes over`, `goes ahead and`, and `went
+# ahead and`, and the Required ProseFiller reports `it goes without
+# saying`. The guards skip these phrases, so only those rules report
+# them. ProsePassive counts
+# `gone` as a state and does not report `is gone`, so only this rule
+# reports it. ProseStays reports `stays`, which says that an object
+# does not change.
+#
+# Measurement
+#
+# The rule hit 69 lines in the measure.py corpus, and in 21 of 25
+# sampled hits `goes` hid what a system did. Three misfires described
+# people or time (`the effort that goes into evolving this ecosystem`,
+# `SIG Windows went down the path`, `weeks have gone by`), and one
+# described a restaurant in a metaphor (`What goes on in there`).
+expr before [you, we, I, thanks]
+expr word [goes, went, gone]
+expr after [over, (out( )of( )scope)]
+expr main [
+    <(!@before [(goes!(( )[@after, (ahead( )and), (without( )saying)])), (went!(( )[@after, (ahead( )and)])), (gone!(( )@after))]), @word>,
+    <(![@before, it] goes without saying), goes>
+]
+let message "`goes`. Name the action, such as `deletes`, `sends`, `writes`, `changes`, or `continues`."
+let description "Flags `goes`, `went`, and `gone` where they hide what a system does."
+let becomes ""
+let kind "Style"
+let scope "Sentence"
+allows "The command deletes the worktree."
+allows "You went back to the menu."
+allows "When the value goes out of scope, Rust frees it."
+allows "A special thanks goes out to the release team."
+allows "The agent goes over the list."
+allows "It goes without saying that the cache is warm."
+allows "The logs should go to stderr."

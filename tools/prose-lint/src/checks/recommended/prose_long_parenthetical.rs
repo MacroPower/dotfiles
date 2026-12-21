@@ -25,7 +25,7 @@
 //! and column where the aside opens.
 //!
 //! A parenthesized aside counts when a lowercase word follows it, a sign
-//! that the sentence goes on.
+//! that the sentence continues.
 //!
 //! A comma aside needs a short subject at the start of the sentence, with
 //! its comma within five words. The subject opens with a capitalized

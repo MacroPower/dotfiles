@@ -10,7 +10,8 @@
 # Expression
 #
 # `$utilize` and `$utilise` expand to every form of the word through
-# Harper's dictionary. They never misfire, so every form stays.
+# Harper's dictionary. They never misfire, so the rule reports every
+# form.
 #
 # `leverage` counts only as a verb with an object (`leverage the cache`,
 # `leveraged its position`). The branch takes `leverage`, `leverages`,
@@ -49,7 +50,7 @@ let description "Flags `leverage` as a verb and every form of `utilize`."
 let becomes ""
 let kind "Style"
 allows "We use the cache."
-allows "The fund's leverage ratio must stay below four after the acquisition closes."
+allows "The fund's leverage ratio must remain below four after the acquisition closes."
 allows "The fund closed a leveraged buyout of the target."
 allows "A longer handle gives the wrench more leverage."
 allows "The leverage parameter accepts values from 1 to 125."

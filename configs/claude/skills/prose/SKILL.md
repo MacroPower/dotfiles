@@ -63,7 +63,7 @@ with a period, or join the clauses with `because` or `so`.
 State each claim in its plain form.
 
 - Do not end a sentence on a participle tacked on after a comma (`,
-  returning an error`, `, ensuring the cache stays warm`).
+  returning an error`, `, keeping the cache warm`).
 - Do not wrap a claim in `not only X but Y`.
 - Do not hedge a claim. State it or drop it.
 - Put a negation on the verb, so `does not need npm` rather than `needs
@@ -137,6 +137,21 @@ that second one.
   format. The reader has to guess which one it means. Name it, so
   `implements Duck` rather than `Duck-shaped`, and `the same fields as
   the v1 response` rather than `the same shape as the v1 response`.
+- Never write `goes` for what a system does, because it hides the
+  action. Name the action, such as `deletes`, `discards`, `removes`,
+  `changes`, `sends`, `writes`, or `continues`. `The worktree goes`
+  becomes `the command deletes the worktree`, and `the count goes stale`
+  becomes `the count becomes stale`.
+- Never write `stays` for what a system does. When nothing acts on the
+  object or a repeated call changes nothing, name the actor and what it
+  does (`the command does not change the file`, `a second call returns
+  the same result`). When the object is
+  the one that the system did not delete, delete the sentence, because
+  the Specificity section counts it as reassurance. After `the command
+  discards the cache`, the reader does not need `the other files stay`.
+  When no more accurate verb fits, write `keeps` with the actor as the
+  subject (`the command keeps the lock file`), or `remains` for a state
+  that no actor holds (`the socket remains open`).
 - Name the destination in link text (`the installation guide`), never
   `here` or `this page`.
 - Spell out every negation, so `do not` rather than `don't`. A reader
@@ -206,8 +221,8 @@ their contents to the reader.
 
 ## Durability
 
-Docs and comments stay in place while the code under them changes, so
-write each sentence to stay true through those changes. Commit
+Docs and comments outlive many changes to the code under them, so
+write each sentence to remain true through those changes. Commit
 messages describe one change, and this section does not apply to them.
 
 One fact per sentence also means that a change to the system edits or
@@ -216,7 +231,7 @@ own (`unlike the v1 API`, `faster than the old path`) only when the
 comparison is the point. Do not date a claim (`currently`, `new`, `no
 longer`). Name the version instead of `older`, `newer`, `recent`, or
 `modern` (`kernels 5.8 and later`). Counts of things the system can
-grow (`the three modes`, `both backends`) go stale when the system
+grow (`the three modes`, `both backends`) become stale when the system
 adds one more. Give the command that regenerates the count, name each
 item, or drop the count.
 

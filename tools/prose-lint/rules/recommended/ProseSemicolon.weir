@@ -24,8 +24,8 @@
 # introduces a noun, such as `the`, `a`, or `this`.
 #
 # The tagger does not tag a digit glued to a semicolon as a number, so
-# `5;` passes either way. `NUM`, the tag for a number word such as
-# `three`, therefore stays out of the list.
+# `5;` passes either way. The list therefore leaves out `NUM`, the tag
+# for a number word such as `three`.
 #
 # False Positives
 #

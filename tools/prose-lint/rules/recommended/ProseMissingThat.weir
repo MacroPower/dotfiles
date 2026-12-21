@@ -37,8 +37,9 @@
 # out `changed` and `finished`, because after a noun they describe the
 # noun (`check the files changed in the PR`).
 #
-# `specify`, `see`, `states`, and `find` stay out, because a noun and a
-# description of it follow them more often than a clause does.
+# The rule leaves out `specify`, `see`, `states`, and `find`, because a
+# noun and a description of it follow them more often than a clause
+# does.
 #
 # Related Rules
 #

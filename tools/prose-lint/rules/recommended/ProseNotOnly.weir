@@ -45,12 +45,12 @@
 # make`). The first branch reports the full form of that sentence for
 # the same reason.
 #
-# `can't` stays out of `short`, because its full form `cannot` has no
-# separate `not`, and the rule passes `cannot just`. Rarer contractions
-# such as `mightn't` and `shan't` stay out too, so `mightn't just`
-# passes but `might not just` counts. The fourth branch needs `only` or
-# `just` right after the contraction, so the question `isn't it just a
-# cache` passes but `is it not just a cache` counts.
+# `short` leaves out `can't`, because its full form `cannot` has no
+# separate `not`, and the rule passes `cannot just`. `short` also leaves
+# out rarer contractions such as `mightn't` and `shan't`, so `mightn't
+# just` passes but `might not just` counts. The fourth branch needs
+# `only` or `just` right after the contraction, so the question `isn't
+# it just a cache` passes but `is it not just a cache` counts.
 #
 # The third branch takes a contraction from `short` in place of `not`
 # too, so the paired form draws the same finding in both spellings. Only

@@ -39,10 +39,10 @@
 //!
 //! False Positives
 //!
-//! `CRITICAL` stays out, because it also names a severity or a log level
-//! (`HIGH or CRITICAL`). A word alone in a table cell passes, because an
-//! options table labels a column or a value with it. Words glued to an
-//! underscore, a hyphen, or a digit are identifiers (`MAY_FAIL`,
+//! The check leaves out `CRITICAL`, because it also names a severity or a
+//! log level (`HIGH or CRITICAL`). A word alone in a table cell passes,
+//! because an options table labels a column or a value with it. Words glued
+//! to an underscore, a hyphen, or a digit are identifiers (`MAY_FAIL`,
 //! `X-NOT-CACHED`) and pass too. Some fixed phrases keep their capitals
 //! for a reason of their own: a GitHub alert (`> [!IMPORTANT]`), the
 //! marker on generated code (`DO NOT EDIT`), and the SQL constraint `NOT

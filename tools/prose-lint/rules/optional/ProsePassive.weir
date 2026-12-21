@@ -84,9 +84,9 @@
 # is set`, `is enabled by default`, `the port is stuck`) and the naming
 # idioms (`is called name`, `is known as a handle`, `is meant for
 # testing`). `live` is stative because the tagger marks it as a verb (`a
-# caller whose context is live`). `exported` and `deprecated` stay out
-# of `missed`, because a Go doc uses each to name a state (`the field is
-# exported`, `the method is deprecated`).
+# caller whose context is live`). `missed` leaves out `exported` and
+# `deprecated`, because a Go doc uses each to name a state (`the field
+# is exported`, `the method is deprecated`).
 #
 # A `by` that does not name an actor passes. The filter on the first
 # word of the `by` form skips a degree (`off by one`) and a deadline
@@ -94,28 +94,28 @@
 # dimension (`64 by 64`), a criterion (`keyed by path`), and the phrases
 # `by default`, `by design`, and `by hand`.
 #
-# Forms of `get` stay out on purpose. Matching ignores case, so a
-# `get VERB` branch fires on `Get returns the value` in a Go doc
-# comment. The tagger also rarely marks the participle after `gets`
-# (`gets flushed` goes unflagged either way).
+# The rule leaves out the forms of `get` on purpose. Matching ignores
+# case, so a `get VERB` branch fires on `Get returns the value` in a Go
+# doc comment. The tagger also rarely marks the participle after `gets`
+# (the rule passes `gets flushed` either way).
 #
 # Matching ignores case, so a Go method named `Is` also reads as the
 # verb (`errors.Is matches when any error in the tree matches`). The
 # period filter in `main` skips it.
 #
-# Two forms stay flagged on purpose. One is an identifier used as a noun
-# after `is` (`The default is print`), which belongs in a code span. The
-# other is a participle that names the state an event leaves behind
-# (`The issue is closed`). The tagger cannot tell it from the event, and
-# the prose skill rewrites it anyway.
+# The rule reports two forms on purpose. One is an identifier used as a
+# noun after `is` (`The default is print`), which belongs in a code
+# span. The other is a participle that names the state an event leaves
+# behind (`The issue is closed`). The tagger cannot tell it from the
+# event, and the prose skill rewrites it anyway.
 #
 # Related Rules
 #
 # The Recommended ProsePassive reports a passive after a modal verb
 # (`the timeout can be configured`), and this tier reports every other
 # passive. The filter on `bare` skips the word `be` after a modal verb,
-# `not`, or an adverb, so the two tiers never report the same span. A
-# passive after `to` stays in this tier (`to be configured`).
+# `not`, or an adverb, so the two tiers never report the same span. This
+# tier reports a passive after `to` (`to be configured`).
 #
 # ProseFutureTense reports the `will` in `will be` plus a participle.
 # `modal` holds `will`, so this tier skips that passive.

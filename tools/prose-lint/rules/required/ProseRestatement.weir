@@ -32,8 +32,8 @@
 #
 # Related Rules
 #
-# `That is,` stays out, because ProseLatinAbbreviation offers it as the
-# fix for `i.e.`.
+# The rule leaves out `That is,`, because ProseLatinAbbreviation offers
+# it as the fix for `i.e.`.
 #
 # The Recommended ProseRestatement holds `In short,`, because the opener
 # also leads a point that the text has not made yet.

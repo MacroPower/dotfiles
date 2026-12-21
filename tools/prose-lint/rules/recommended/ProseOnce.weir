@@ -19,11 +19,11 @@
 #
 # False Positives
 #
-# `a`, `an`, `every`, `each`, `per`, `more`, and `again` after `once`
-# stay out, because each makes `once` a count (`once a day`, `once
+# The rule passes `a`, `an`, `every`, `each`, `per`, `more`, and `again`
+# after `once`, because each makes `once` a count (`once a day`, `once
 # more`), and so do `or`, `and`, `in`, and `for` (`once or twice`, `once
-# in a while`). A `once` that opens a sentence or follows a comma stays
-# out too, because there it can only open a clause.
+# in a while`). The rule also passes a `once` that opens a sentence or
+# follows a comma, because there it can only open a clause.
 #
 # `once` before `this` or `that` can still be a count (`the job runs
 # once this week`). The rule accepts that misfire.

@@ -31,8 +31,8 @@
 # After a comma, `as` counts only before a word from `subject` and a
 # verb from `verb` (`, as it is deprecated`, `, as there is no owner`).
 # `subject` holds `it`, `they`, `this`, `these`, and `there`, and `verb`
-# holds verbs that carry a tense. `I`, `he`, and `she` stay out of
-# `subject`, so `, as he is the owner` passes. In the measure.py corpus,
+# holds verbs that carry a tense. `subject` leaves out `I`, `he`, and
+# `she`, so `, as he is the owner` passes. In the measure.py corpus,
 # none of them sits between `, as` and a word from `verb`, so a sample
 # cannot show how often that `as` marks a cause.
 #
@@ -45,15 +45,16 @@
 # event (`since the upgrade landed`) or a version (`Since v2.3, the flag
 # ...`), so it has no present-tense auxiliary.
 #
-# `do` and `does` stay out of `verb`, because `, as it does for any key`
+# `verb` leaves out `do` and `does`, because `, as it does for any key`
 # compares.
 #
 # Related Rules
 #
-# `needs` and `will` stay out of `aux`, because the Required ProseNoNegation,
-# ProseFutureTense, and the Recommended ProseObligation report the words
-# after them. `you` and `we` stay out of `subject`, because the Required
-# ProseFiller reports the filler `as you can see` and `as we have seen`.
+# `aux` leaves out `needs` and `will`, because the Required
+# ProseNoNegation, ProseFutureTense, and the Recommended ProseObligation
+# report the words after them. `subject` leaves out `you` and `we`,
+# because the Required ProseFiller reports the filler `as you can see`
+# and `as we have seen`.
 #
 # Measurement
 #

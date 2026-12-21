@@ -46,11 +46,11 @@
 //!
 //! False Positives
 //!
-//! The U+2600 to U+27BF block stays out as a range, because a plain check
-//! mark in a table cell or a prompt glyph is text, not decoration. The
-//! model blanks the `:name: value` option lines under the opening line
-//! of a MyST directive (`:::{note}`), so an option such as `:class: tip`
-//! does not count as a shortcode.
+//! The check leaves out the U+2600 to U+27BF block as a range, because a
+//! plain check mark in a table cell or a prompt glyph is text, not
+//! decoration. The model blanks the `:name: value` option lines under the
+//! opening line of a MyST directive (`:::{note}`), so an option such as
+//! `:class: tip` does not count as a shortcode.
 //!
 //! An emoji that the text names is the subject of the sentence and not
 //! decoration, so it passes. `named` takes an emoji as named when the

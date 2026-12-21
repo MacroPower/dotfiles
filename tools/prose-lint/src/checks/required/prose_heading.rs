@@ -27,7 +27,7 @@
 //! heading with a list of wrap-ups, in any letter case. A trailing
 //! attribute list (`{#linux-security}`) is markup, so the check drops it
 //! first. A heading that holds a code span prints in a double-backtick
-//! span, so its own backticks stay inside the quote.
+//! span, so its own backticks do not end the quote.
 //!
 //! False Positives
 //!
@@ -161,7 +161,8 @@ pub fn reports(text: &str) -> bool {
 }
 
 /// Returns the heading text as a code span. A heading that holds a code
-/// span gets a double-backtick span, so its own backticks stay inside.
+/// span gets a double-backtick span, so its own backticks do not end the
+/// span.
 pub fn quote(text: &str) -> String {
     if text.contains('`') {
         format!("`` {text} ``")

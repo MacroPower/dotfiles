@@ -13,8 +13,8 @@
 # names a unit (`the cost is expressed in terms of bytes`), and `with
 # respect to` names a variable (`the derivative with respect to x`).
 #
-# `on the order of` stays out, because it also names a sequence (`depend
-# on the order of the members`).
+# The rule leaves out `on the order of`, because it also names a
+# sequence (`depend on the order of the members`).
 #
 # Related Rules
 #

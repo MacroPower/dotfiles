@@ -107,7 +107,7 @@ fn native_checks() {
     let tmp = TempDir::new("native");
     let path = tmp.write(
         "native.md",
-        "The request goes client \u{2192} proxy.\n\nRun `a \u{2192} b` to print the mapping.\n",
+        "The request runs client \u{2192} proxy.\n\nRun `a \u{2192} b` to print the mapping.\n",
     );
     let output = lint(&path);
     assert_eq!(output.status.code(), Some(1));
@@ -364,7 +364,7 @@ fn only() {
     let path = tmp.write(
         "only.md",
         "In my opinion, the plan holds.\n\nPass the host and/or the port.\n\n\
-         The request goes client \u{2192} proxy.\n\nRead the the file.\n",
+         The request runs client \u{2192} proxy.\n\nRead the the file.\n",
     );
     struct Case {
         name: &'static str,

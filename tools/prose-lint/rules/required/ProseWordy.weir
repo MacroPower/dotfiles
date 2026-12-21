@@ -19,8 +19,9 @@
 # `regardless of whether` (`renders the path whether or not the binding
 # has a location`), and `whether` alone does not carry that sense. After
 # `must` or `should`, `be able to` has no short form (`the caller must
-# be able to cancel`), so it passes there. `at the same time as` stays
-# out, because its one-word form `while` also reads as a contrast.
+# be able to cancel`), so it passes there. The rule leaves out `at the
+# same time as`, because its one-word form `while` also reads as a
+# contrast.
 #
 # Related Rules
 #

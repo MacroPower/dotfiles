@@ -16,8 +16,8 @@
 #
 # False Positives
 #
-# A bare `older versions` often means any earlier version, so it stays
-# out.
+# A bare `older versions` often means any earlier version, so the rule
+# leaves it out.
 #
 # Related Rules
 #
