@@ -28,8 +28,9 @@ Caveats:
 - `-r`, `-R`, `-i`, and `-d` parse but do nothing, and gomi always recurses.
 - `-f` ignores nonexistent files, as `rm -f` does, and skips the confirmation of `--prune`.
   A file that exists but that gomi cannot move still fails.
-- gomi refuses each path in `forbidden_paths` of the config and everything under it, such as `/etc`, `/usr`, and the trash directories.
+- gomi refuses each path in `forbidden_paths` of the config and everything under it, such as `/usr` and the trash directories.
   The entry `/` matches only `/` itself.
+  The entries for `/etc` and `/var` set `recursive: false`, so gomi refuses each of those directories but trashes the files in it.
 - To restore a file, move it from `files/` back to the `Path=` of its `.trashinfo`, then delete the `.trashinfo`.
   Do not use `gomi -b`, because it opens an interactive picker.
 

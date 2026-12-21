@@ -49,9 +49,14 @@ let
         strategy = if pkgs.stdenv.hostPlatform.isDarwin then "auto" else "xdg";
         home_fallback = config.dotfiles.gomi.homeFallback;
         # gomi refuses to trash each of these paths and everything under
-        # it, but / matches only itself. Without this list, gomi refuses
-        # only /, ., .., and //. The list copies the upstream default of
-        # gomi 1.10.1. gomi expands $HOME and $XDG_DATA_HOME when it runs.
+        # it, but / matches only itself. An entry with recursive set to
+        # false protects only the directory itself, so gomi trashes the
+        # files in /etc and /var. gomi resolves symlinks, so on macOS the
+        # /var entry also covers /private/var. When a listed path holds
+        # $TMPDIR, gomi refuses $TMPDIR itself but trashes the files in
+        # it. With an empty list, gomi refuses only /, ., .., and //. The
+        # list copies the upstream default of gomi 1.14.1. gomi expands
+        # $HOME and $XDG_DATA_HOME when it runs.
         forbidden_paths = [
           "$HOME/.local/share/Trash"
           "$HOME/.trash"
@@ -60,9 +65,15 @@ let
           "/var/tmp/Trash"
           "$HOME/.gomi"
           "/"
-          "/etc"
+          {
+            path = "/etc";
+            recursive = false;
+          }
           "/usr"
-          "/var"
+          {
+            path = "/var";
+            recursive = false;
+          }
           "/bin"
           "/sbin"
           "/lib"
