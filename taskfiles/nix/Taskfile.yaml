@@ -9,7 +9,7 @@ tasks:
   format:
     desc: Apply all auto-fixes (formatting and lint via treefmt)
     cmds:
-      - dagger call nix format -y
+      - dagger generate nix:format -y
 
   build:
     desc: Evaluate every darwin, NixOS, and home-manager configuration

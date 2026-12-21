@@ -198,7 +198,7 @@ tasks:
     desc: Apply all auto-fixes (formatting and lint via treefmt, and golangci-lint --fix on the dev toolchain)
     cmds:
       - task: nix:format
-      - dagger call dev format -y
+      - dagger generate dev:format -y
 
   lint:
     desc: Check formatting and lint (nixfmt, deadnix, statix, shfmt, prettier, gofmt, rustfmt via treefmt)
