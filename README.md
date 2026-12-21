@@ -665,3 +665,5 @@ DAGGER_ENGINE= dagger call -m toolchains/dev/tests test-sandbox-network
 ```
 
 The engine reaches every host, because the terrarium daemon logs each connection of the VM and filters none. Its cache volume `dagger-sandbox-engine` counts against the VM disk on top of the volumes of the engines in [Dagger engines](#dagger-engines). The garbage collector bounds that volume at about a fifth of the disk.
+
+A stop of the service gives the engine 5 minutes to save its cache, so the next start reads that cache instead of starting cold. So `systemctl --user stop dagger-sandbox-engine` can take that long. A stop of the VM gives the engine less time, because Lima on the Mac waits only 30 seconds for the VM to shut down.

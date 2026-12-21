@@ -67,6 +67,16 @@ let
     security.insecureRootCapabilities = false;
   };
 
+  # The seconds that a stopping engine gets to save its cache, so that
+  # its next start reads the cache instead of starting cold. A stop
+  # ends a running garbage collection and skips the prune, so the save
+  # gets the budget. Each grace that wraps the engine is longer
+  # than this budget. So the engine exits by itself before `docker stop`
+  # sends SIGKILL and before systemd kills the stop. On the Mac, Lima
+  # waits only 30 seconds for the VM to shut down, so a stop of the VM
+  # can still cut the save short.
+  stopBudget = 300;
+
   docker = lib.getExe' config.virtualisation.docker.rootless.package "docker";
 
   # The file that holds the name of the Lima instance.
@@ -150,13 +160,45 @@ in
           image
           "--addr"
           "tcp://0.0.0.0:${toString port}"
+          "--graceful-stop-timeout"
+          "${toString stopBudget}s"
         ];
-        ExecStop = "${docker} stop ${name}";
+        ExecStop = "${docker} stop --timeout ${toString (stopBudget + 30)} ${name}";
+        TimeoutStopSec = "${toString (stopBudget + 60)}s";
         Restart = "on-failure";
         RestartSec = "10s";
       };
     };
   };
+
+  # The evaluation fails when the engine does not get the stop budget,
+  # when `docker stop` sends SIGKILL within the budget, or when systemd
+  # kills the stop before the grace of `docker stop` ends.
+  assertions =
+    let
+      service = config.systemd.user.services.${name}.serviceConfig;
+      grace = builtins.match ".* --timeout ([0-9]+) .*" service.ExecStop;
+      timeout = builtins.match "([0-9]+)s" service.TimeoutStopSec;
+    in
+    [
+      {
+        assertion =
+          lib.hasInfix (lib.escapeShellArgs [
+            "--graceful-stop-timeout"
+            "${toString stopBudget}s"
+          ]) service.ExecStart
+          && grace != null
+          && timeout != null
+          && lib.toInt (lib.head grace) > stopBudget
+          && lib.toInt (lib.head timeout) > lib.toInt (lib.head grace);
+        message = ''
+          ${name} must pass --graceful-stop-timeout ${toString stopBudget}s to the engine,
+          give `docker stop --timeout` more than ${toString stopBudget} seconds, and set
+          TimeoutStopSec in seconds to more than that grace. ExecStop is
+          "${service.ExecStop}", and TimeoutStopSec is "${toString service.TimeoutStopSec}".
+        '';
+      }
+    ];
 
   # The check fails the system build when write-lima-instance does not
   # record the instance name of a lima.env, or when is-workmux-instance
