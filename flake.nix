@@ -206,6 +206,19 @@
                       ];
                     };
 
+                  # Only the Macs run k9s, and every Mac takes its k9s
+                  # settings from home/k9s.nix, so the check reads them
+                  # from one Mac.
+                  tmux-k9s-copy =
+                    let
+                      mac = builtins.head (lib.attrValues self.darwinConfigurations);
+                    in
+                    import ./lib/tmux-k9s-copy-check.nix {
+                      inherit (host) pkgs;
+                      tmuxConf = home.xdg.configFile."tmux/tmux.conf".source;
+                      k9sSettings = mac.config.home-manager.users.${mac.config.system.primaryUser}.programs.k9s.settings;
+                    };
+
                   terrarium-loopback = import ./lib/terrarium-loopback-check.nix {
                     inherit (host) pkgs;
                     inherit lib;

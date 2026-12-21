@@ -1341,6 +1341,20 @@ in
       bind -T copy-mode-vi Y send-keys -X select-line \; send-keys -X copy-selection-and-cancel
       bind -T copy-mode-vi Escape send-keys -X cancel
 
+      # k9s turns on mouse reporting, so the default binding hands each
+      # drag in a k9s pane to k9s, which ignores it. A drag there starts
+      # a copy-mode selection instead, as in a pane without mouse
+      # reporting, and the release copies the text to the clipboard.
+      # k9s still gets clicks and the wheel. Copy mode takes the release
+      # of the drag, so k9s first gets a release in SGR encoding, which
+      # tcell always turns on. Without it, k9s holds the button down and
+      # drops the next click. In the second branch, only a k9s pane
+      # reports the mouse, so a pane without mouse reporting, such as a
+      # shell, never gets the release. Every other pane keeps the
+      # default binding. The match also covers `.k9s-wrapped`, the name
+      # that macOS reports for the nix wrapper of k9s.
+      bind -n MouseDrag1Pane if -F '#{||:#{pane_in_mode},#{&&:#{mouse_any_flag},#{!:#{m/r:^\.?k9s(-wrapped)?$,#{pane_current_command}}}}}' { send-keys -M } { if -F '#{mouse_any_flag}' { run -C "send-keys -l '\e[<0;#{e|+:#{mouse_x},1};#{e|+:#{mouse_y},1}m'" } ; copy-mode -M }
+
       # Incremental search in copy mode
       bind -T copy-mode-vi / command-prompt -i -I "#{pane_search_string}" -p "(search down)" "send -X search-forward-incremental \"%%%\""
       bind -T copy-mode-vi ? command-prompt -i -I "#{pane_search_string}" -p "(search up)" "send -X search-backward-incremental \"%%%\""
