@@ -83,7 +83,10 @@ tasks:
   _switch-direct:
     internal: true
     cmds:
-      - cmd: 'sudo darwin-rebuild switch --flake ".#{{.USER}}@{{.HOST}}"'
+      # With --sudo, darwin-rebuild builds the flake as the user and runs
+      # only the profile update and the activation as root. So the build
+      # does not leave files that root owns.
+      - cmd: 'darwin-rebuild switch --sudo --flake ".#{{.USER}}@{{.HOST}}"'
         platforms: [darwin]
       - cmd: 'sudo nixos-rebuild switch --flake ".#{{.NIXOS_HOST}}"'
         platforms: [linux]
