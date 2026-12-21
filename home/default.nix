@@ -34,11 +34,10 @@ let
     )
   );
 
-  # gomi writes its upstream defaults only when no config file exists.
-  # When the file exists, gomi reads it into an empty config. So each key
-  # that this file leaves out takes the zero value of its type, such as
-  # false or an empty list. Set every key whose zero value differs from
-  # the behavior you want
+  # gomi 1.14 and later read this file onto the upstream defaults, so each
+  # key that this file leaves out keeps its default. An explicit empty
+  # list or empty string in the file replaces the default. Set every key
+  # whose default differs from the behavior you want
   # (https://github.com/babarot/gomi/blob/main/README.md#configuration).
   gomiConfig = (pkgs.formats.yaml { }).generate "gomi-config.yaml" {
     core = {
@@ -85,26 +84,37 @@ let
       # 365 hides older files from gomi -b and from --prune too, so
       # `gomi --prune 1y` finds nothing and the trash keeps them forever.
       include.within_days = 0;
-      # The exclude keys stay empty on purpose. gomi hides each excluded
-      # file from --prune as well as from gomi -b. The upstream defaults
-      # exclude .DS_Store files and files larger than 10GB, so those
-      # files stay in the trash forever.
+      # gomi hides each excluded file from --prune as well as from gomi -b.
+      # The upstream defaults exclude .DS_Store files and files larger
+      # than 10GB, so those files stay in the trash forever. The empty
+      # values here replace those defaults.
+      exclude = {
+        files = [ ];
+        patterns = [ ];
+        globs = [ ];
+        size = {
+          min = "";
+          max = "";
+        };
+      };
     };
     ui.preview = {
-      # Without syntax_highlight, the preview of a text file is plain text.
+      # With syntax_highlight off, the preview of a text file is plain text.
       syntax_highlight = true;
       # Without a colorscheme, gomi highlights with chroma's monokai.
       # doom-one is chroma's style after Atom One Dark, which matches the
       # onedark scheme of lib/stylix.nix.
       colorscheme = "doom-one";
-      # directory_command stays empty on purpose. The built-in lister of
-      # gomi prints the mode, the size, and the name of each entry. It
-      # does not depend on which ls comes first in PATH.
+      # The empty directory_command replaces the upstream `ls` command
+      # with the built-in lister of gomi. The lister prints the mode, the
+      # size, and the name of each entry. It does not depend on which ls
+      # comes first in PATH.
+      directory_command = "";
     };
-    # Without logging.enabled, gomi does not write a log, and
+    # With logging.enabled off, gomi does not write a log, and
     # `gomi --debug` fails. These values copy the upstream defaults of
-    # gomi 1.10.1. Without rotation, the log grows without a limit. With
-    # it, gomi keeps the log and three backups of about 10MB each.
+    # gomi 1.10.1. With rotation off, the log grows without a limit. With
+    # it on, gomi keeps the log and three backups of about 10MB each.
     logging = {
       enabled = true;
       level = "debug";
