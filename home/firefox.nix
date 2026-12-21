@@ -241,6 +241,7 @@ in
           "browser.ml.chat.page" = false;
           "browser.ai.control.sidebarChatbot" = "blocked";
           "browser.ai.control.smartWindow" = "blocked";
+          "browser.ai.control.generatedWidgets" = "blocked";
 
           # Disable telemetry
           "toolkit.telemetry.enabled" = false;
