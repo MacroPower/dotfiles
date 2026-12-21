@@ -236,6 +236,10 @@ in
         style = "auto";
         keymap_mode = "auto";
         bind_up_arrow = false;
+        # fzf owns Ctrl-T. atuin 18.26 and later bind Ctrl-T to the thread
+        # picker when threads.enabled is true or `atuin setup` turns threads
+        # on.
+        bind_ai_resume = false;
 
         # atuin 18.24 and later put a fresh install's data in ~/.atuin/data.
         # Pin the XDG location, which the Lima key mount, key_path, and the
