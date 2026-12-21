@@ -45,6 +45,10 @@
               sinceSeconds = -1;
               textWrap = false;
               showTime = false;
+              # k9s drops log lines when this channel fills, and it records
+              # the drops only in its own log. The default of 50 fills on
+              # chatty containers.
+              logBufferSize = 1000;
             };
             thresholds = {
               cpu = {
