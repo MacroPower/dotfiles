@@ -46,7 +46,7 @@ so the reader can tell the word apart from the sentence around it.
 Quote each flagged word, each replacement, each example phrase, and
 each part of a native check's message that prints the matched text. A label that
 is the flagged word itself is a lowercase code span (`` `seam`. ``),
-and a label that names a grammar term stays plain (`Passive voice.`).
+and a label that names a grammar term remains plain (`Passive voice.`).
 
 ## Lists
 
@@ -63,9 +63,9 @@ expr main [
 
 Harper ends a statement at each newline outside a `[...]` of the
 statement. A `<...>` or a `(...)` that spans lines therefore needs a
-`[` that stays open across each of its line breaks. `plain_entries` in
-`src/rule_tests.rs` reads a statement over several lines in the same
-way.
+`[` that remains open across each of its line breaks. `plain_entries`
+in `src/rule_tests.rs` reads a statement over several lines in the
+same way.
 
 ## Comments
 

@@ -33,8 +33,8 @@ Default layout:
 ```
 
 - `<host>`: the URL host preserved verbatim. Do not strip `www.` and
-  do not alias-normalize (`www.example.com` stays `www.example.com`,
-  `x.com` stays `x.com`, `youtu.be` stays `youtu.be`).
+  do not alias-normalize (`www.example.com` remains `www.example.com`,
+  `x.com` remains `x.com`, `youtu.be` remains `youtu.be`).
 - `<slug>`: `slugify` applied to the page title or, when no title is
   available, the last URL path segment.
 - `<ext>`: `.wacz` for web pages; `.mkv` / `.opus` for `yt-dlp`.

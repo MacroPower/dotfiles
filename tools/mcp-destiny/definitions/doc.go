@@ -31,7 +31,7 @@
 // names. The copy records the outcome of each lookup, so a caller can say
 // why an item still has no name. A call sends a bounded number of lookups
 // and waits a bounded time for them, so a caller that renders many items
-// stays fast.
+// remains fast.
 //
 // # Loading
 //
@@ -62,7 +62,7 @@
 // two sessions. Before a name store looks an item up, it reads the answers
 // that the other processes saved to its file. A write adds the answers of
 // the store to those that the file holds. A lock serializes the writes, so
-// no process drops the answers of another. Each write of a cache file goes
-// to a temporary file of its own, and that file then replaces the cache
-// file. A reader therefore never sees half a file.
+// no process drops the answers of another. Each write of a cache file
+// targets a temporary file of its own, and that file then replaces the
+// cache file. A reader therefore never sees half a file.
 package definitions

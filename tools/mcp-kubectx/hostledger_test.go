@@ -245,13 +245,13 @@ func TestHostSelectCreatesNothingWithoutRecord(t *testing.T) { //nolint:parallel
 }
 
 // TestHostSelectRecordAfterFailedCreate pins what happens to the
-// record when the create fails. The record goes when the apiserver
-// refused the create, because the failure then left nothing on the
-// cluster. It stays after a create call that failed without a
-// refusal, because the apiserver might have stored the SA or the
-// binding. AlreadyExists counts as such a failure, because
+// record when the create fails. The command removes the record when
+// the apiserver refused the create, because the failure then left
+// nothing on the cluster. It remains after a create call that failed
+// without a refusal, because the apiserver might have stored the SA
+// or the binding. AlreadyExists counts as such a failure, because
 // client-go gets it when it sends a create again after an attempt
-// that stored the object. The record also stays when the rollback
+// that stored the object. The record also remains when the rollback
 // of the SA failed, because the SA is then still there.
 func TestHostSelectRecordAfterFailedCreate(t *testing.T) { //nolint:paralleltest // mutates package-level state
 	tests := map[string]struct {
@@ -390,9 +390,9 @@ func TestHostReleaseRemovesRecordsOfTheServiceAccount(t *testing.T) {
 }
 
 // TestHostReleaseRecordFollowsCluster pins when `host release`
-// removes the record. The record goes only after the cluster holds
-// neither the SA nor the binding. A failed delete keeps the record,
-// so that a sweep deletes the SA after its `serve` has died.
+// removes the record. It removes the record only after the cluster
+// holds neither the SA nor the binding. A failed delete keeps the
+// record, so that a sweep deletes the SA after its `serve` has died.
 func TestHostReleaseRecordFollowsCluster(t *testing.T) { //nolint:paralleltest // mutates package-level state
 	tests := map[string]struct {
 		fake  *kubetest.Fake

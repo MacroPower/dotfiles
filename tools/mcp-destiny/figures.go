@@ -210,7 +210,7 @@ type figureValue struct {
 }
 
 // unknownLabel names the values that are unknown for one reason. A
-// number whose two values are unknown goes by its name alone, such as
+// number whose two values are unknown takes its name alone, such as
 // "Damage per second". Otherwise the way follows the name. When each
 // number lacks the same one value, the way follows the two names one
 // time, as in "Time to kill and damage per second with precision hits".

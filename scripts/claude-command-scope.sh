@@ -11,7 +11,7 @@
 # placeholders in the same way.
 #
 # The scope caps the tasks and the memory of the command and of every
-# process that it starts. A process stays in the scope when it joins a
+# process that it starts. A process remains in the scope when it joins a
 # new process group or session. When the processes of the scope need
 # more memory than the cap, the kernel kills one of them. OOMPolicy=stop
 # then makes systemd stop the whole scope. Every scope sits in one
@@ -33,7 +33,7 @@
 # on the user bus, the script runs the command with no scope, so the
 # commands that bring the user manager back still run. A command that
 # already runs in a scope of this slice, such as a hook of a `claude`
-# process that a Bash command started, stays in that scope.
+# process that a Bash command started, remains in that scope.
 
 command=${1:?usage: claude-command-scope COMMAND}
 

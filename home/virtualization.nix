@@ -53,7 +53,7 @@ in
   # terrarium.
   #
   # lib.generators.toYAML writes JSON, which Lima reads as YAML. The file
-  # stays a string in the evaluation, so the mcp-host-proxy check
+  # remains a string in the evaluation, so the mcp-host-proxy check
   # (lib/mcp-host-proxy-check.nix) parses it with builtins.fromJSON on
   # every system.
   home.file.".lima/_config/default.yaml".text = lib.generators.toYAML { } {

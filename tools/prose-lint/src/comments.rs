@@ -15,8 +15,8 @@
 //! one comment, and so is each block comment. A line comment that
 //! follows code is a comment of its own, because it describes its line.
 //! The comment under it often describes the next line. When its text
-//! ends in a `--` dash outside a banner, its sentence goes on, so a line
-//! comment that opens the next line joins it. A line
+//! ends in a `--` dash outside a banner, its sentence continues, so a
+//! line comment that opens the next line joins it. A line
 //! comment whose marker another character follows, such as a Go
 //! directive (`//go:build`), a LuaLS annotation (`---@param`), or a
 //! shebang, is not prose and ends the run. In a JavaScript or a
@@ -433,11 +433,11 @@ fn delimiters(text: &[char]) -> Option<(usize, usize)> {
 /// `line` and the range of its text, or `None` when the line is not
 /// prose. A marker repeats one mark, such as `#`, `##`, `//`, `///`, or
 /// `---`, and `//!` is a marker too. A space or a tab must follow it.
-/// The text starts after one space, and a tab stays in the text, where
-/// it opens a code block. A directive such as `//nolint:gosec` is not
-/// prose, but the reason after a second ` // ` on its line is. When
+/// The text starts after one space, and a tab remains in the text,
+/// where it opens a code block. A directive such as `//nolint:gosec` is
+/// not prose, but the reason after a second ` // ` on its line is. When
 /// `directives` is set, so is the reason of an eslint or a TypeScript
-/// directive. Such a directive without a reason stays in its run with
+/// directive. Such a directive without a reason remains in its run with
 /// no text. The `|` or `^` that marks a Haddock comment (`-- |`) is
 /// part of the marker.
 fn line_text(
@@ -718,7 +718,8 @@ fn group(chars: &[char], file: &Region, found: Vec<Found>, directives: bool) -> 
 }
 
 /// Whether the text of `line` ends in a `--` dash outside a banner.
-/// The sentence of such a line goes on in the comment line under it.
+/// The sentence of such a line continues in the comment line under
+/// it.
 fn dangles(chars: &[char], line: &TextLine) -> bool {
     chars[line.text.clone()].ends_with(&['-', '-']) && unframed(chars, line) == line.text
 }
@@ -729,13 +730,13 @@ static LICENSE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Returns the lines of the license header of the file, whose text
-/// must stay verbatim, so no finding on it can be fixed.
+/// must remain verbatim, so no finding on it can be fixed.
 ///
 /// The header opens with the first comment of the file, after any
 /// blank lines and a shebang, when one of its lines names a copyright
 /// or a license. Each comment right under the header joins it when one
 /// of its own lines also names one. So a description in a block comment
-/// under a `// SPDX-License-Identifier` line stays out of the header.
+/// under a `// SPDX-License-Identifier` line is not part of the header.
 /// Code after the closer of a block comment ends the header.
 ///
 /// A banner is a line of a run without text whose marker holds more

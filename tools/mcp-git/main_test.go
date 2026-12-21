@@ -988,7 +988,7 @@ func TestResolveAllowDirs(t *testing.T) {
 }
 
 // An --allow-dir can pass through a symbolic link whose target does
-// not exist when the server starts. The allowed directory stays the
+// not exist when the server starts. The allowed directory remains the
 // same after someone creates that target, both for the running server
 // and after a restart.
 func TestResolveAllowDirsLinkWithoutTarget(t *testing.T) {

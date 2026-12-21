@@ -29,9 +29,9 @@ import (
 // not decode also produces an ask, with the error as the reason.
 // Invalid JSON and a call without a path fall through.
 //
-// The ask goes through [writeAsk]. Under cfg.promptGuard, a Workflow
-// agent's write therefore gets a deny that carries the reason of the
-// ask.
+// The guard sends the ask through [writeAsk]. Under cfg.promptGuard,
+// a Workflow agent's write therefore gets a deny that carries the
+// reason of the ask.
 func handleFileWritePre(input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
 	if cfg.writeGuardDirs == nil {
 		return nil

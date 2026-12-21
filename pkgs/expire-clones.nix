@@ -43,16 +43,16 @@
 # directory and before it walks a clone. It reads them again right
 # before it renames the clone and right before it deletes the clone.
 # Where that file does not exist, such as on macOS, the tool sees no
-# mount point. find and rm stay on the file system of the clone there.
-# So they do not read or delete the files of a mount of another file
-# system. rm then cannot remove the mount point, so the renamed clone
-# stays, and each run fails until someone removes the mount.
+# mount point. find and rm do not leave the file system of the clone
+# there. So they do not read or delete the files of a mount of another
+# file system. rm then cannot remove the mount point, so the renamed
+# clone remains, and each run fails until someone removes the mount.
 #
 # The tool compares the status change time of a clone, and of each file
 # and directory under it, with TIME. Every write, rename, and mode
 # change sets that time, and a read does not. A fetch writes
-# .git/FETCH_HEAD, so each fetch keeps its clone. An empty owner
-# directory goes when it did not change after TIME.
+# .git/FETCH_HEAD, so each fetch keeps its clone. The tool removes
+# an empty owner directory that did not change after TIME.
 #
 # TIME is a date that `date -d` reads, such as `10 days ago`.
 #
@@ -72,9 +72,9 @@
 #   directory that the user cannot write.
 # - A clone that holds a file that it cannot delete. Without a user
 #   namespace, a user other than root cannot delete a file in a
-#   directory with the mode 755 that another uid owns. The clone stays
-#   under its new name, and each later run fails until the tool can
-#   delete it.
+#   directory with the mode 755 that another uid owns. The clone
+#   remains under its new name, and each later run fails until the
+#   tool can delete it.
 #
 # The run also fails when the tool keeps an empty owner directory that
 # it cannot remove. The tool names that directory by its path on
@@ -215,7 +215,7 @@ let
       fi
 
       # The tool sees no entry of a directory that it cannot read, so
-      # every entry stays.
+      # the tool keeps every entry.
       if ! readable; then
         echo "expire-clones: cannot read $name, so its clones stay" >&2
         exit 1
@@ -240,7 +240,7 @@ let
       # read_mounts sets mounts to the mount point of each mount under
       # ROOT, as mangle writes it. It sets mounts_unknown when it cannot
       # read the mount points. Where /proc/self/mountinfo does not
-      # exist, mounts stays empty. A line of that file holds the mount
+      # exist, mounts remains empty. A line of that file holds the mount
       # point in its fifth field.
       read_mounts() {
         local point
@@ -294,8 +294,8 @@ let
       # directory, or a file or directory under it, changed after the
       # cutoff. REL is the path of the entry under ROOT. When find
       # fails, changed succeeds, names the entry, and fails the run. So
-      # a tree that find cannot read in full stays. find does not enter
-      # a mount of another file system.
+      # a tree that find cannot read in full remains. find does not
+      # enter a mount of another file system.
       #
       # find reads the time of each file once, so it misses a later write
       # to a file that it already read. A call of mcp-git can start and
@@ -391,7 +391,7 @@ let
       # that mktemp made, so the rename fails when another entry took
       # the place of that directory. --no-copy keeps mv from copying a
       # tree that it cannot rename, such as a mount point. The renamed
-      # directory stays when delete fails.
+      # directory remains when delete fails.
       expire() {
         local trash trash_rel
         if mounted "$2" || busy "$1" || changed "$1" "$2"; then
@@ -464,9 +464,9 @@ let
           expire "$entry" "$entry"
           continue
         fi
-        # An owner directory that is a mount point stays with each of
-        # its entries. A mount can appear while the tool sweeps an
-        # earlier owner directory, so the tool reads the mount points
+        # The tool keeps an owner directory that is a mount point with
+        # each of its entries. A mount can appear while the tool sweeps
+        # an earlier owner directory, so the tool reads the mount points
         # again for each owner directory. expire checks the mount points
         # under each entry, and the owner directory of the entry.
         read_mounts
@@ -494,7 +494,7 @@ let
         fi
         # An owner directory that lost a clone in this run changed after
         # the cutoff, so a later run removes it. When find fails, the
-        # owner directory stays, and the tool names it and fails the
+        # tool keeps the owner directory, names it, and fails the
         # run. The subshell already named an owner directory that it
         # cannot enter or cannot read. find fails for a directory that
         # it cannot read.
@@ -639,7 +639,7 @@ let
           # mcp-git moves a corrupt checkout aside with a rename, and the
           # rename keeps the modification time of the checkout. touch -m
           # gives a file an old modification time. Each of the two sets
-          # the status change time, so both clones stay.
+          # the status change time, so the tool keeps both clones.
           mv root/owner/aside root/owner/aside.corrupt-20261115T000000.000000000Z
           touch -m -d @0 root/owner/retimed/README
 
@@ -764,9 +764,9 @@ let
           fi
 
           # Root reads every directory, so find fails only for another
-          # user. The clone stays, and the run fails and names the
-          # clone, so the log of the service shows the clone that stays.
-          # The run still removes the other clone.
+          # user. The tool keeps the clone. The run fails and names
+          # the clone, so the log of the service shows the clone that
+          # the tool keeps. The run still removes the other clone.
           if [ "$uid" != 0 ]; then
             clone unreadable/owner/repo
             mkdir unreadable/owner/repo/private
@@ -806,11 +806,11 @@ let
           EOF
           fi
 
-          # The run goes on past a clone that it cannot rename. The user
-          # cannot rename an entry of an owner directory that the user
-          # cannot write. Root ignores the mode, so this case runs only
-          # for another user. The glob sorts the owner directory that
-          # the user cannot write first.
+          # The run continues past a clone that it cannot rename. The
+          # user cannot rename an entry of an owner directory that the
+          # user cannot write. Root ignores the mode, so this case runs
+          # only for another user. The glob sorts the owner directory
+          # that the user cannot write first.
           if [ "$uid" != 0 ]; then
             clone immovable/frozen/repo
             clone immovable/owner/stale
@@ -831,10 +831,11 @@ let
             chmod u+w immovable/frozen
           fi
 
-          # The run goes on past a file that it cannot remove, and the
-          # run fails and names the file. The user cannot remove a file
-          # of an owner directory that the user cannot write. Root
-          # ignores the mode, so this case runs only for another user.
+          # The run continues past a file that it cannot remove, and
+          # the run fails and names the file. The user cannot remove a
+          # file of an owner directory that the user cannot write.
+          # Root ignores the mode, so this case runs only for another
+          # user.
           if [ "$uid" != 0 ]; then
             mkdir -p unremovable/frozen
             echo notes >unremovable/frozen/notes.txt
@@ -854,14 +855,14 @@ let
             chmod u+w unremovable/frozen
           fi
 
-          # The run goes on past an empty owner directory that it cannot
-          # remove. The owner directory stays, and the run fails and
-          # names the owner directory by its path. The user cannot
-          # remove an entry of a ROOT that the user cannot write. Root
-          # ignores the mode, so this case runs only for another user.
-          # The glob sorts the empty owner directory first. The other
-          # owner directory changes when it loses its clone, so it stays
-          # too.
+          # The run continues past an empty owner directory that it
+          # cannot remove. The owner directory remains, and the run
+          # fails and names the owner directory by its path. The user
+          # cannot remove an entry of a ROOT that the user cannot
+          # write. Root ignores the mode, so this case runs only for
+          # another user. The glob sorts the empty owner directory
+          # first. The other owner directory changes when it loses its
+          # clone, so the tool keeps it too.
           if [ "$uid" != 0 ]; then
             mkdir -p unwritable/empty
             clone unwritable/owner/stale
@@ -882,8 +883,8 @@ let
             chmod u+w unwritable
           fi
 
-          # The run goes on past an owner directory that it cannot
-          # enter. Each clone there stays, and the run fails and names
+          # The run continues past an owner directory that it cannot
+          # enter. Each clone there remains, and the run fails and names
           # the owner directory by its path. find cannot read that owner
           # directory, and the tool still names the directory only one
           # time. The user cannot enter a directory with the mode 000.
@@ -908,10 +909,10 @@ let
           EOF
           fi
 
-          # The run goes on past an owner directory that it can enter
+          # The run continues past an owner directory that it can enter
           # and cannot read. A glob matches no entry of that owner
           # directory, so the tool sees no clone there. Each clone there
-          # stays, and the run fails and names the owner directory by
+          # remains, and the run fails and names the owner directory by
           # its path. The tool does not report that it cannot remove the
           # owner directory. The user can enter a directory with the
           # mode 300 and cannot read it. Root ignores the mode, so this
@@ -951,9 +952,9 @@ let
               fail 'the run does not name exactly the directory of the clones that it cannot read'
           fi
 
-          # A clone that the tool renamed and cannot delete stays under
-          # its new name. The run fails and names both names, and it
-          # does not log the clone as removed. This copy of the tool
+          # A clone that the tool renamed and cannot delete remains
+          # under its new name. The run fails and names both names, and
+          # it does not log the clone as removed. This copy of the tool
           # runs an rm that fails for each renamed clone. Each later run
           # of the copy keeps each renamed clone, fails, and names each
           # one. It does so also when only an owner directory or only
@@ -1020,7 +1021,7 @@ let
           EOF
 
           # mktemp can make the directory .expired.<random>, and the
-          # rename onto it can fail after that. The clone then stays
+          # rename onto it can fail after that. The clone then remains
           # under its name, and the tool removes the empty directory.
           # The run fails and names the clone. This copy of the tool
           # runs an mv that fails for each rename to .expired.<random>.
@@ -1165,12 +1166,12 @@ let
           # directory. After the find reads the clone holding, it takes
           # the flock of a git_clone call through file descriptor 6.
           # This shell holds that descriptor open for the rest of the
-          # run, so the flock stays. That call writes nothing to its
-          # clone, so only the lock test before the removal keeps the
-          # clone. The find runs in the directory that holds the clone
-          # that it reads. It also records the path of each tree that it
-          # walks and adds mount points to the file mountinfo, and the
-          # mount tests use both.
+          # run, so the shell keeps the flock. That call writes nothing
+          # to its clone, so only the lock test before the removal keeps
+          # the clone. The find runs in the directory that holds the
+          # clone that it reads. It also records the path of each tree
+          # that it walks and adds mount points to the file mountinfo,
+          # and the mount tests use both.
           clone race/owner/pulled
           echo old >race/owner/pulled/.git/FETCH_HEAD
           clone race/owner/holding
@@ -1370,9 +1371,9 @@ let
           if grep -xF -e "$here/$root/volume/old" -e "$here/$root/zlater/old" walked; then
             fail 'the run walks an entry of an owner directory that is a mount point'
           fi
-          # After the mount in the renamed clone is gone, the next run
-          # deletes that clone. Each clone that holds a mount still
-          # fails the run.
+          # After someone removes the mount in the renamed clone, the
+          # next run deletes that clone. Each clone that holds a mount
+          # still fails the run.
           sed -i '/expired\.left/d' mountinfo
           if ./mounts-expire-clones mounts "@$cutoff" >log 2>err; then
             fail 'the run succeeds when a clone holds a mount'

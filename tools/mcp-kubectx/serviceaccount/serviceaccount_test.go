@@ -229,7 +229,7 @@ func TestCreateWithBinding(t *testing.T) {
 }
 
 // TestCreateWithBindingReportsFailedRollback pins how the error
-// tells a caller whether the ServiceAccount stayed on the cluster
+// tells a caller whether the ServiceAccount remained on the cluster
 // after a binding failure. The error wraps
 // [serviceaccount.ErrRollback] only when the rollback delete failed
 // for a ServiceAccount that still exists.

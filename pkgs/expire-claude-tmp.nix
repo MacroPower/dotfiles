@@ -55,18 +55,18 @@
 # directory, before it walks an entry, right before it renames the
 # entry, and right before it deletes the entry. Where that file does not
 # exist, such as on macOS, the tool sees no mount point. find and rm
-# stay on the file system of the entry there. So they do not read or
-# delete the files of a mount of another file system. rm then cannot
-# remove the mount point, so the renamed entry stays, and each run fails
-# until someone removes the mount.
+# do not leave the file system of the entry there. So they do not read
+# or delete the files of a mount of another file system. rm then cannot
+# remove the mount point, so the renamed entry remains, and each run
+# fails until someone removes the mount.
 #
 # Claude Code keeps the files of each session there as
 # <project>/<session>. They are the scratchpad of the session and the
 # output of its background commands. Each entry of a project directory
 # counts as one session directory, whether or not Claude Code made it
-# for a session. So each entry of bash-edit-diff goes as a whole too.
-# Claude Code keeps the git directories that record the edits of Bash
-# commands there.
+# for a session. So the tool removes each entry of bash-edit-diff as a
+# whole too. Claude Code keeps the git directories that record the
+# edits of Bash commands there.
 #
 # An entry of DIR/claude-<uid> counts as one session directory when it
 # is a symbolic link or not a directory. The tool removes a symbolic
@@ -75,10 +75,11 @@
 # The tool compares the status change time of a session directory, and
 # of each file and directory under it, with TIME. Every write, rename,
 # and mode change sets that time, and a read does not. A session
-# directory that the tool cannot read in full stays, and the run fails.
-# An empty project directory goes when it did not change after TIME.
-# find reads the time of each file once. So the tool does not see a
-# write that lands in a file after find read that file.
+# directory that the tool cannot read in full remains, and the run
+# fails. The tool removes an empty project directory that did not
+# change after TIME. find reads the time of each file once. So the
+# tool does not see a write that lands in a file after find read that
+# file.
 #
 # A session directory that holds the socket of a server that listens
 # also counts as changed. systemd-tmpfiles keeps such a socket too. The
@@ -91,7 +92,7 @@
 # a server that bound its socket by a relative path. Where
 # /proc/net/unix does not exist, such as on macOS, the tool cannot tell
 # whether a server listens. Every socket then counts as changed, so a
-# session directory that holds a socket stays.
+# session directory that holds a socket remains.
 #
 # TIME is a date that `date -d` reads, such as `10 days ago`.
 #
@@ -123,10 +124,10 @@
 # under the id that its process started with. After /clear, the
 # sessions directory names another id. On Linux, Claude Code 2.1.319
 # holds the directory of that output open for the life of its process,
-# so the directory stays. On macOS, it holds the directory open only
-# while it writes there. So on macOS, a session that changed its id
-# loses that directory when nothing changed the directory after TIME,
-# even while the session runs.
+# so the tool keeps the directory. On macOS, it holds the directory
+# open only while it writes there. So on macOS, a session that changed
+# its id loses that directory when nothing changed the directory after
+# TIME, even while the session runs.
 #
 # The tool renames each session directory to .expired.<random> in its
 # project directory, and then it deletes the renamed directory. The
@@ -147,7 +148,7 @@
 # - A session directory that holds a file that it cannot delete.
 #   Without a user namespace, a user other than root cannot delete a
 #   file in a directory with the mode 755 that another uid owns. The
-#   session directory stays under its new name, and each later run
+#   session directory remains under its new name, and each later run
 #   fails until the tool can delete it.
 #
 # The run also fails when the tool keeps an empty project directory
@@ -160,12 +161,12 @@
 # as TMPDIR when the path of DIR/claude-<uid> is too long for a Unix
 # socket. Claude Code 2.1.319 creates the directory once for each
 # process, so each sandboxed command of a session fails after the
-# directory is gone. The cleanup of /tmp on macOS deletes each empty
-# directory that nothing modified in three days. The tool sets the
-# modification time of TMP/claude-<uid> to the time of the run. It
-# creates the directory when the directory does not exist and the tool
-# runs as USER. The run fails when TMP/claude-<uid> is a symbolic link
-# or not a directory of USER.
+# cleanup deletes the directory. The cleanup of /tmp on macOS deletes
+# each empty directory that nothing modified in three days. The tool
+# sets the modification time of TMP/claude-<uid> to the time of the run.
+# It creates the directory when the directory does not exist and the
+# tool runs as USER. The run fails when TMP/claude-<uid> is a symbolic
+# link or not a directory of USER.
 {
   writeShellApplication,
   runCommand,
@@ -289,7 +290,7 @@ let
       fi
 
       # The tool sees no entry of a directory that it cannot read, so
-      # every entry stays.
+      # the tool keeps every entry.
       if ! readable; then
         echo "expire-claude-tmp: cannot read $name, so its session directories stay" >&2
         exit 1
@@ -320,8 +321,8 @@ let
       # read_mounts sets mounts to the mount point of each mount under
       # the directory, as mangle writes it, one to a line. It sets
       # mounts_unknown when it cannot read the mount points. Where
-      # /proc/self/mountinfo does not exist, mounts stays empty. A line
-      # of that file holds the mount point in its fifth field.
+      # /proc/self/mountinfo does not exist, mounts remains empty. A
+      # line of that file holds the mount point in its fifth field.
       read_mounts() {
         local point
         mounts=
@@ -394,8 +395,8 @@ let
       # directory of Claude Code. The kernel names the sockets by the
       # absolute path of the entry. When find fails, changed succeeds,
       # names the entry, and fails the run. So a tree that find cannot
-      # read in full stays. find does not enter a mount of another file
-      # system.
+      # read in full remains. find does not enter a mount of another
+      # file system.
       changed() {
         local hit socket path=$abs/$2 match=(-newerct "@$cutoff")
         if [ -n "$any_socket" ]; then
@@ -444,10 +445,10 @@ let
       # running_sessions prints the id of each session whose process
       # runs. It fails when a file of SESSIONS does not name a process
       # and a session. Claude Code removes the file of a session that
-      # exits, so a file that is gone after the read names no session.
-      # It also fails when SESSIONS exists and the tool cannot list its
-      # files. cd fails when the tool cannot enter SESSIONS, and
-      # readable fails when the tool cannot read it.
+      # exits, so a file that disappears after the read names no
+      # session. It also fails when SESSIONS exists and the tool
+      # cannot list its files. cd fails when the tool cannot enter
+      # SESSIONS, and readable fails when the tool cannot read it.
       running_sessions() {
         local file line
         if { [ -e "$sessions" ] || [ -L "$sessions" ]; } && ! (cd -- "$sessions" 2>/dev/null && readable); then
@@ -547,7 +548,7 @@ let
       # points again. It succeeds when NAME is the id of a session whose
       # process runs, when a process holds the entry REL open or works in
       # it, or when mounted succeeds for REL. It also succeeds when
-      # running_sessions fails, so the session directory stays.
+      # running_sessions fails, so the tool keeps the session directory.
       in_use() {
         local ids places
         if ! ids=$(running_sessions); then
@@ -575,7 +576,8 @@ let
       # entry took the place of that directory. --no-copy keeps mv from
       # copying a tree that it cannot rename, such as a mount point.
       # When expire cannot remove or rename the entry, it names the entry
-      # and fails the run. The renamed directory stays when delete fails.
+      # and fails the run. The renamed directory remains when delete
+      # fails.
       expire() {
         local trash trash_rel
         if listed "$started" "$1" || listed "$opened" "$2" || mounted "$2" || changed "$1" "$2"; then
@@ -640,12 +642,12 @@ let
           expire "$entry" "$entry"
           continue
         fi
-        # A project directory that is a mount point stays with each of
-        # its entries. A mount can appear while the tool sweeps an
-        # earlier project directory, so the tool reads the mount points
-        # again for each project directory. expire checks the mount
-        # points under each entry, and the project directory of the
-        # entry.
+        # The tool keeps a project directory that is a mount point with
+        # each of its entries. A mount can appear while the tool sweeps
+        # an earlier project directory, so the tool reads the mount
+        # points again for each project directory. expire checks the
+        # mount points under each entry, and the project directory of
+        # the entry.
         read_mounts
         if mounted "$entry" at; then
           continue
@@ -671,7 +673,7 @@ let
         fi
         # A project directory that lost a session directory in this run
         # changed after the cutoff, so a later run removes it. When find
-        # fails, the project directory stays, and the tool names it and
+        # fails, the tool keeps the project directory, names it, and
         # fails the run. The subshell already named a project directory
         # that it cannot enter or cannot read. find fails for a
         # directory that it cannot read.
@@ -790,7 +792,8 @@ let
           mkdir -p "$root/-work-app/.expired.stopped/0"
           echo trash >"$root/-work-app/.expired.stopped/0/file"
           # touch -m gives a file an old modification time, and it sets
-          # the status change time, so the session directory stays.
+          # the status change time, so the tool keeps the session
+          # directory.
           touch -m -d @0 "$root/-work-app/retimed/scratchpad/notes.md"
           # Each of the two session directories predates the time, so
           # only the file of the sessions directory keeps one. The file
@@ -953,10 +956,10 @@ let
           fi
 
           # Root reads every directory, so find fails only for another
-          # user. The session directory stays. The run fails and names
-          # the session directory by its path, so the log of the service
-          # shows the directory that stays. The run still removes the
-          # other session directory.
+          # user. The tool keeps the session directory. The run fails
+          # and names the session directory by its path, so the log of
+          # the service shows the directory that the tool keeps. The
+          # run still removes the other session directory.
           if [ "$uid" != 0 ]; then
             root=unreadable/claude-$uid
             session "$root/-work-app/old"
@@ -977,7 +980,7 @@ let
             chmod 700 "$root/-work-app/old/private"
           fi
 
-          # The run goes on past a session directory that it cannot
+          # The run continues past a session directory that it cannot
           # rename, and the run fails and names the session directory by
           # its path. The user cannot rename an entry of a project
           # directory that the user cannot write. Root ignores the mode,
@@ -1004,12 +1007,12 @@ let
             chmod u+w "$root/-work-app"
           fi
 
-          # The run goes on past a file that it cannot remove, and the
-          # run fails and names the file by its path. The user cannot
-          # remove a file of a project directory that the user cannot
-          # write. Root ignores the mode, so this case runs only for
-          # another user. The glob sorts the project directory that the
-          # user cannot write first.
+          # The run continues past a file that it cannot remove, and
+          # the run fails and names the file by its path. The user
+          # cannot remove a file of a project directory that the user
+          # cannot write. Root ignores the mode, so this case runs only
+          # for another user. The glob sorts the project directory that
+          # the user cannot write first.
           if [ "$uid" != 0 ]; then
             root=unremovable/claude-$uid
             mkdir -p "$root/-work-app"
@@ -1030,14 +1033,14 @@ let
             chmod u+w "$root/-work-app"
           fi
 
-          # The run goes on past an empty project directory that it
-          # cannot remove. The project directory stays, and the run
+          # The run continues past an empty project directory that it
+          # cannot remove. The project directory remains, and the run
           # fails and names the project directory by its path. The user
           # cannot remove an entry of a directory that the user cannot
           # write. Root ignores the mode, so this case runs only for
           # another user. The glob sorts the empty project directory
           # first. The other project directory changes when it loses
-          # its session directory, so it stays too.
+          # its session directory, so the tool keeps it too.
           if [ "$uid" != 0 ]; then
             root=unwritable/claude-$uid
             mkdir -p "$root/-work-app"
@@ -1059,14 +1062,14 @@ let
             chmod u+w "$root"
           fi
 
-          # The run goes on past a project directory that it cannot
-          # enter. Each session directory there stays, and the run fails
-          # and names the project directory by its path. find cannot
-          # read that project directory, and the tool still names the
-          # directory only one time. The user cannot enter a directory
-          # with the mode 000. Root ignores the mode, so this case runs
-          # only for another user. The glob sorts the project directory
-          # that the user cannot enter first.
+          # The run continues past a project directory that it cannot
+          # enter. Each session directory there remains, and the run
+          # fails and names the project directory by its path. find
+          # cannot read that project directory, and the tool still
+          # names the directory only one time. The user cannot enter a
+          # directory with the mode 000. Root ignores the mode, so this
+          # case runs only for another user. The glob sorts the project
+          # directory that the user cannot enter first.
           if [ "$uid" != 0 ]; then
             root=closed/claude-$uid
             session "$root/-work-app/old"
@@ -1086,10 +1089,10 @@ let
           EOF
           fi
 
-          # The run goes on past a project directory that it can enter
+          # The run continues past a project directory that it can enter
           # and cannot read. A glob matches no entry of that project
           # directory, so the tool sees no session directory there.
-          # Each session directory there stays, and the run fails and
+          # Each session directory there remains, and the run fails and
           # names the project directory by its path. The tool does not
           # report that it cannot remove the project directory. The user
           # can enter a directory with the mode 300 and cannot read it.
@@ -1171,11 +1174,11 @@ let
             fail 'the run does not name the project directory that a symbolic link replaced'
 
           # A session directory that the tool renamed and cannot delete
-          # stays under its new name. The run fails and names both names,
-          # and it does not log the directory as removed. This copy of the
-          # tool runs an rm that fails for each renamed directory. A later
-          # run of the copy keeps the renamed directory, fails, and names
-          # it. A run of the tool then deletes it.
+          # remains under its new name. The run fails and names both
+          # names, and it does not log the directory as removed. This copy
+          # of the tool runs an rm that fails for each renamed directory.
+          # A later run of the copy keeps the renamed directory, fails,
+          # and names it. A run of the tool then deletes it.
           root=undeletable/claude-$uid
           session "$root/-work-app/stale"
           mkdir wrapped-rm
@@ -1220,7 +1223,7 @@ let
 
           # mktemp can make the directory .expired.<random>, and the
           # rename onto it can fail after that. The session directory
-          # then stays under its name, and the tool removes the empty
+          # then remains under its name, and the tool removes the empty
           # directory. The run fails and names the session directory by
           # its path. This copy of the tool runs an mv that fails for
           # each rename to .expired.<random>.
@@ -1442,9 +1445,9 @@ let
           if grep -xF "$here/$root/-work-next/old" walked; then
             fail 'the run walks an entry of a project directory that became a mount point'
           fi
-          # After the mount in the renamed directory is gone, the next
-          # run deletes that directory. Each session directory that holds
-          # a mount still fails the run.
+          # After someone removes the mount in the renamed directory, the
+          # next run deletes that directory. Each session directory that
+          # holds a mount still fails the run.
           sed -i '/expired\.left/d' mountinfo
           if ./mounts-expire-claude-tmp mounts "@$cutoff" sessions >log 2>err; then
             fail 'the run succeeds when a session directory holds a mount'
@@ -1520,11 +1523,11 @@ let
             done
           fi
 
-          # A session directory stays while a process holds a file or a
-          # directory under it open or works in it. Claude Code holds the
-          # directory of the output of its background commands open
-          # under the id that its process started with. The file of the
-          # sessions directory names the current id of the session. A
+          # The tool keeps a session directory while a process holds a
+          # file or a directory under it open or works in it. Claude Code
+          # holds the directory of the output of its background commands
+          # open under the id that its process started with. The file of
+          # the sessions directory names the current id of the session. A
           # background command holds its output file open. Each holder
           # inherits its open file or its working directory from this
           # shell, so it holds the file when it starts. Each holder

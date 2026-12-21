@@ -760,7 +760,7 @@ func TestHandlePostAskUserQuestion_MatchingLabelClearsSession(t *testing.T) {
 	err := handlePostAskUserQuestion(t.Context(), input, store, cfg, logger)
 	require.NoError(t, err)
 
-	// Session row is cleared: plan_path is gone...
+	// Session row is cleared: plan_path is empty...
 	_, planPath, _, err := store.Session(ctx, "s1")
 	require.NoError(t, err)
 	assert.Empty(t, planPath)
@@ -1044,7 +1044,7 @@ func TestStop_ReArmsOnNextPlanCycle(t *testing.T) {
 
 // TestHandleStop_EscapeHatchWorksWhenStoreUnavailable verifies the
 // stop_hook_active escape hatch still returns the user to control even
-// when the backing store has gone away. Without this, a user wedged
+// when the backing store is unavailable. Without this, a user wedged
 // behind a stuck DB would have no way to finish a session.
 func TestHandleStop_EscapeHatchWorksWhenStoreUnavailable(t *testing.T) {
 	t.Parallel()

@@ -275,7 +275,7 @@ func wrapParagraph(text string, width int) []string {
 
 // bubble renders lines as a speech bubble using rounded box-drawing
 // characters. A single-line input is sized to the text; multi-line
-// input pads each row to width so the right edge stays aligned.
+// input pads each row to width so the right edge remains aligned.
 // Callers must pass a non-empty slice of lines (typically from
 // [wrap]).
 func bubble(lines []string, width int) string {

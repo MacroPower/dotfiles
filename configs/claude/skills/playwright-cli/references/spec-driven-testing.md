@@ -230,7 +230,7 @@ After generation, run the new tests once:
 PLAYWRIGHT_HTML_OPEN=never npx playwright test tests/<group>/<scenario>.spec.ts
 ```
 
-Any failure goes to Section 3.
+Record each failure in Section 3.
 
 ---
 

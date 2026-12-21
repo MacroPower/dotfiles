@@ -55,8 +55,8 @@ func truncateTail(s string, n int) string {
 // is not expanded by the sentinel insertion. Both indices are aligned
 // to UTF-8 rune boundaries (head rounds down, tail rounds up).
 //
-// Indices are clamped to len(s) to stay safe if a caller passes head
-// or tail values larger than the input.
+// Indices are clamped to len(s) to remain safe if a caller passes
+// head or tail values larger than the input.
 func truncateHeadTail(s string, head, tail int) string {
 	if len(s) <= head+tail+len(bashTruncSentinel) {
 		return s
@@ -497,7 +497,7 @@ func handlePostBashCompact(
 		if !ok {
 			// Save failed or the pointer would not net-shorten: keep the
 			// full original stream (already in the shallow copy) so the
-			// rewrite stays recoverable -- no lossy compaction without a
+			// rewrite remains recoverable -- no lossy compaction without a
 			// pointer, no pointer without a file.
 			continue
 		}

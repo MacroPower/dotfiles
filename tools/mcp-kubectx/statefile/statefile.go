@@ -25,12 +25,12 @@ func WriteSecure(path string, data []byte) error {
 // creates it, or calls [WriteSecure], which creates it.
 //
 // WriteAtomic creates the tmp file with O_EXCL, under a random name
-// in the directory of path. So the data never goes through a symlink
-// that another process plants in that directory, at path or at any
-// other name. The rename replaces a symlink at path with the new
-// file. WriteAtomic sets mode on the open tmp file, so the umask does
-// not change it. A crash between the create and the rename leaves
-// the tmp file behind, under a name that ends in .tmp.
+// in the directory of path. So the data never passes through a
+// symlink that another process plants in that directory, at path or
+// at any other name. The rename replaces a symlink at path with the
+// new file. WriteAtomic sets mode on the open tmp file, so the umask
+// does not change it. A crash between the create and the rename
+// leaves the tmp file behind, under a name that ends in .tmp.
 //
 //nolint:gosec // paths are caller-owned state files (operator flags / wrapper env), not untrusted input
 func WriteAtomic(path string, data []byte, mode os.FileMode) error {

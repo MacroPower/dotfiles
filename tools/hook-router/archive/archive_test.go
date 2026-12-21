@@ -156,7 +156,7 @@ func TestOutputArchiveAnnotate(t *testing.T) {
 
 // TestAnnotateSanitizesSessionID pins the filename produced for
 // hostile session IDs: every byte outside [A-Za-z0-9_-] maps to '_',
-// an empty ID becomes "nosession", and the result always stays a
+// an empty ID becomes "nosession", and the result always remains a
 // single path component directly under the archive dir.
 func TestAnnotateSanitizesSessionID(t *testing.T) {
 	t.Parallel()

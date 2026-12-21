@@ -354,8 +354,8 @@
 //
 // When several empty sockets of an artifact can take a perk, the
 // set_perk tool fills the first of them. That socket takes the fewest
-// tiers, so the sockets after it stay free for the perks of the higher
-// tiers.
+// tiers, so the sockets after it remain free for the perks of the
+// higher tiers.
 //
 // After an equip_loadout that applied the perks of an artifact, the
 // set_perk tool refuses the perks of that artifact until the next fetch
@@ -382,7 +382,7 @@
 // Some plug sets list one mod name at two costs, such as a cheaper copy
 // that the seasonal artifact unlocks. A socket then offers the cheapest
 // copy that Bungie allows. The set_perk tool refuses a mod that does not
-// fit the energy that the piece has free with the replaced mod gone. It
+// fit the energy that the piece has free without the replaced mod. It
 // does not send a request for such a mod. Armor mods do not cost
 // materials to insert, so Bungie accepts them through the free insert
 // request that set_perk sends.
@@ -639,15 +639,15 @@
 // 2026-06-09. Bungie has shipped only maintenance hotfixes since that
 // patch, and the last hotfix is Update 9.7.0.6 of 2026-10-20. Game data
 // such as perks, weapon frames, armor archetypes, and stat formulas
-// stays as that hotfix left it.
+// remains as that hotfix left it.
 //
 // Bungie has announced plans for later Destiny 2 updates but has not set
 // a release date for any of them. On 2026-09-17, Bungie announced work
 // to bring vaulted campaigns, destinations, and raids back into the
-// game. On 2026-10-29, Bungie said that the work stays in pre-production
-// until about February 2027 and then needs about 12 months of
-// production. Bungie also announced a Destiny 2 "Celebration" that
-// brings new updates, and it plans to give more news about the
+// game. On 2026-10-29, Bungie said that the work remains in
+// pre-production until about February 2027 and then needs about 12
+// months of production. Bungie also announced a Destiny 2 "Celebration"
+// that brings new updates, and it plans to give more news about the
 // Celebration in February 2027.
 //
 // The server embeds the game data that it takes from a source other
@@ -1140,8 +1140,9 @@
 // The operators combine an undecided term with the other terms. An and
 // does not match when one of its terms does not match, and an or matches
 // when one of its terms matches. Otherwise an undecided term makes the and
-// or the or undecided. A negated undecided term stays undecided. The query
-// is:exotic rate:>=a therefore decides every item that is not exotic.
+// or the or undecided. A negated undecided term remains undecided. The
+// query is:exotic rate:>=a therefore decides every item that is not
+// exotic.
 //
 // The name filters fold the item name and the text before they compare
 // them, as the web client does. The fold removes letter case and
@@ -1179,7 +1180,7 @@
 // DIM files such an item under the vault when its bucket has no vault
 // bucket. The web client then does not offer the item to the rules.
 //
-// Each new item goes to the first enabled rule, in rule order, whose query
+// Each new item joins the first enabled rule, in rule order, whose query
 // matches it. A rule without a tag and without the vault flag still takes
 // its items. The filters of each rule read every item, the vault included,
 // so is:dupe counts the copies in the vault. Before it reads any item, the

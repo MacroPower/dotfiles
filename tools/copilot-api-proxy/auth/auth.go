@@ -493,7 +493,7 @@ func tokenKind(tok string) string {
 }
 
 // truncate shortens s to at most n bytes, appending an ellipsis marker when it
-// trims, so logged response bodies stay bounded.
+// trims, so logged response bodies remain bounded.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s

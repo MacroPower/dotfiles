@@ -11,7 +11,7 @@ description: >-
 
 File an issue that falls outside the current task as an aven task, then
 return to the task. The task keeps the issue on record, so the session can
-stay narrow.
+remain narrow.
 
 Track defects, failing tests, wrong docs, and issues that the user defers.
 Also track features, refactors, and other changes that the user asks you to
@@ -59,7 +59,7 @@ Pick the template by the type of the task, as the Title section says.
 Every `fix` task takes the defect template, and every task of another type
 takes the change template.
 
-The defect template records what went wrong:
+The defect template records what failed:
 
 ```sh
 aven add --project <key> "<title>" --label fix --description-stdin <<'EOF'

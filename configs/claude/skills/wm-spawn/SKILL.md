@@ -131,8 +131,8 @@ done
 - **foo-bar**: ...
 ```
 
-Descriptions stay on one line, however long. Verification of manual-edit
-preservation depends on it.
+Keep each description on one line, however long. Verification of
+manual-edit preservation depends on it.
 
 ## 3. Target selection (mode 1)
 
@@ -227,7 +227,7 @@ reference is fine, writing or running modifying commands there is not.
 ```
 
 Cap the parallel-targets list at 5 names plus a `(+K others)` line so the
-prompt stays small when fan-out is wide.
+prompt remains small when fan-out is wide.
 
 If the user passed a skill, append exactly one line:
 
@@ -290,7 +290,7 @@ prints, because a later Bash call does not hold the variables:
 (cd "<project path>" && workmux add <branch> -b -P <prompt file> --parent-session "<session>")
 ```
 
-`-b` keeps workmux from switching panes: the dispatcher session stays put.
+`-b` keeps workmux from switching panes, so the dispatcher session keeps focus.
 
 On the Linux path, print each command, then run it in a Bash call of its own,
 with the calls in parallel.

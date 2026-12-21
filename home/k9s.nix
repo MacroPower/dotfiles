@@ -541,9 +541,9 @@
         };
 
         # Enter on a Certificate or ExternalSecret opens the Secret it
-        # writes instead of the describe view, which stays on `d`. k9s
-        # matches a jump on the exact group/version the cluster serves,
-        # so both ExternalSecret versions carry the rule.
+        # writes instead of the describe view, which remains on `d`.
+        # k9s matches a jump on the exact group/version the cluster
+        # serves, so both ExternalSecret versions carry the rule.
         jumps =
           let
             externalSecretToSecret = {

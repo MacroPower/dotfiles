@@ -250,9 +250,9 @@ func (r *Renderer) Render(ctx context.Context, pageURL string, seed Seed) (Resul
 	}
 }
 
-// render runs on its own goroutine; all browser interaction stays here
-// because gost-dom requires single-goroutine window access. The caller
-// recovers browser panics at the goroutine boundary.
+// render runs on its own goroutine; all browser interaction remains
+// here because gost-dom requires single-goroutine window access. The
+// caller recovers browser panics at the goroutine boundary.
 func (r *Renderer) render(
 	ctx context.Context,
 	pageURL string,

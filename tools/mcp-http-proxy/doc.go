@@ -56,8 +56,8 @@
 //
 // The token file holds JSON with the client ID, the token endpoint, and the
 // token. The proxy writes it with mode 0600, and it creates the directory
-// with mode 0700. Each write goes to a temporary file that the proxy renames
-// over the token file, so several proxies can share one file.
+// with mode 0700. Each write targets a temporary file that the proxy
+// renames over the token file, so several proxies can share one file.
 //
 // Serve mode, the run without a subcommand, reads the token file and
 // refreshes the access token when it expires. It then writes the new token
@@ -126,13 +126,14 @@
 // session that it opened for it.
 //
 // The downstream session ends when the client sends DELETE, when the
-// session stays idle for --idle-timeout, or when the proxy stops. The proxy
-// then closes the upstream session. A session is idle while the client has
-// no open request on it. The SSE stream that a client holds open with GET
-// counts as an open request, so the session of a live client stays open.
-// A client that exits without DELETE drops that stream, and its session
-// closes after --idle-timeout. A client that sends a request on a closed
-// session gets 404 Not Found and must initialize a new session.
+// session remains idle for --idle-timeout, or when the proxy stops.
+// The proxy then closes the upstream session. A session is idle while
+// the client has no open request on it. The SSE stream that a client
+// holds open with GET counts as an open request, so the session of a
+// live client remains open. A client that exits without DELETE drops
+// that stream, and its session closes after --idle-timeout. A client
+// that sends a request on a closed session gets 404 Not Found and
+// must initialize a new session.
 //
 // The listener keeps sessions, so it speaks the protocol versions before
 // 2026-07-28. It answers a request on protocol 2026-07-28 with the legacy

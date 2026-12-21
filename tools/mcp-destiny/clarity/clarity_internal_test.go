@@ -461,7 +461,7 @@ func TestDatabaseAspect(t *testing.T) {
 		})
 	}
 
-	// The aspects stay out of the index of the base perks.
+	// The index of the base perks leaves out the aspects.
 	_, ok := db.Base("Stylish Executioner")
 	assert.False(t, ok)
 

@@ -781,7 +781,7 @@ setpriv --reuid=1000 --regid=1000 --clear-groups sh -c '
 // historyLinkStateScript checks, as root, what the next start of
 // container-init leaves after historyLinkScript. The fish history link
 // of the build must still name /commandhistory/fish_history.
-// /etc/persist-dir must stay empty, because container-init must not
+// /etc/persist-dir must remain empty, because container-init must not
 // create its link in the directory that the link of the session names.
 const historyLinkStateScript = `set -e
 histfile="$HOME/.local/share/fish/fish_history"
@@ -1176,7 +1176,7 @@ func (m *Tests) TestSandboxKrewRoot(ctx context.Context) error {
 		Stdout(ctx)
 
 	// Remove the probe before the test reports a shared volume, so that
-	// the probe does not stay in the volume of the dev container.
+	// the probe does not remain in the volume of the dev container.
 	_, err = sandbox.WithExec([]string{"rm", "-f", probe}).Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("removing the probe: %w", err)

@@ -84,6 +84,6 @@
 // (DIM). The package also leaves in place an item that
 // [inventory.Item.Transferable] does not mark, which [inventory.Snapshot.Move]
 // refuses to transfer. The reason of such an item says that the web client
-// tries the transfer. Each item that stays in place carries its reason, and the
-// caller moves the rest.
+// tries the transfer. Each item that remains in place carries its reason, and
+// the caller moves the rest.
 package autotag

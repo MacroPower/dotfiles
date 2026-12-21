@@ -11,8 +11,8 @@
 //!   an odd count of `"""`, or of `'''`, flips whether the scanner sits
 //!   inside such a string.
 //! - In HCL, the body of a heredoc (`<<-EOF` to `EOF`), because a
-//!   `user_data` script holds `#` lines of its own. Block comments stay
-//!   out, because most of them hold code.
+//!   `user_data` script holds `#` lines of its own. The scan leaves
+//!   out block comments, because most of them hold code.
 //! - In YAML, the body of a block scalar (`run: |`), which often holds a
 //!   shell script. The body runs while lines are blank or indented past
 //!   the line that opens it.

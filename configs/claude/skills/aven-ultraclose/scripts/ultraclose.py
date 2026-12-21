@@ -56,7 +56,7 @@ worktree only when the landing that proposed it could not remove the
 worktree. The earlier run keeps its landed and closed tasks. The state
 of the new run names the earlier run, and each run that the state of the
 earlier run names, and the status command prints
-each of them. The batch of the new run goes on from those runs, so its
+each of them. The batch of the new run continues from those runs, so its
 report covers their landed tasks and their notes.md. Init does not move
 the tasks while a landing of the earlier run runs. With --force, init
 starts an empty run and leaves the tasks in the earlier run. Init also
@@ -179,8 +179,8 @@ noted task, as the status command does.
 
 The set command removes the clean worktree of a task that it sets to
 noted, closed, or landed. When it removes the worktree of a closed task,
-it also deletes the branch. It deletes the branch of a landed task whose
-worktree is gone only when the base branch holds the change of the
+it also deletes the branch. It deletes the branch of a landed task that
+has no worktree only when the base branch holds the change of the
 branch. It removes only the work of the run. So it keeps the branch and
 the worktree of a task without a directory, and it prints a line that
 names a kept worktree.
@@ -323,18 +323,18 @@ match them as they match the files of the repository of the run. The
 start of such a task gives it a worktree in the work clone of each of
 those repositories, on the branch task/REF.
 The Workflow input names each of them in the repos field of the task.
-The message of each other repository goes to msg-NAME.txt in the task
-directory, beside the msg.txt of the repository of the run. A landing
-reads the message of a repository only when its branch holds a change
-of its own.
+The msg-NAME.txt file in the task directory holds the message of each
+other repository, beside the msg.txt of the repository of the run. A
+landing reads the message of a repository only when its branch holds a
+change of its own.
 
 A landing of such a task merges the base branch into the worktree of
 each repository whose branch holds a change of its own, and of each
 repository that an earlier landing proposed. It proposes each of them
 whose branch then holds a change against its base branch, and it runs
-the check of each repository that it proposes. The worktree and the
-branch of the task stay in each repository in which no landing proposed
-the task, the repository of the run included, until the task lands. The
+the check of each repository that it proposes. Until the task lands,
+the landing keeps its worktree and its branch in each repository in
+which no landing proposed it, the repository of the run included. The
 landing prints one REPO line per other repository that it proposes,
 with the branch, the base branch, and the work clone. Its RESULT line
 names the branch of the repository of the run only when it proposed the
@@ -389,7 +389,7 @@ so too, when the base branch of the run holds the change of that branch.
 The set, args, next, leftover, and init commands cover the worktrees and
 the branches of the task in each other repository as they cover those of
 the repository of the run. Init records the branch of each pull request
-of another repository for a task that stays in an earlier run. The
+of another repository for a task that remains in an earlier run. The
 leftover command then takes one --pr NAME=STATE flag per such branch,
 and it closes the task only when every pull request of the task merged.
 Init moves a task of another repository to a new run only when the new
@@ -475,8 +475,8 @@ that the run holds. When the triage command refuses a task of the list
 that joins the run, it also refuses each task of the list that waits for
 that task. The
 untriaged command still lists a refused task that joins. A pending task
-that the run holds stays pending after the refusal, so set it to noted,
-or let its blocker in with config.
+that the run holds remains pending after the refusal, so set it to
+noted, or let its blocker in with config.
 
 When init replaces a run that has unfinished tasks, it applies the
 queue filters of the new run to each pending task that the earlier run
@@ -486,8 +486,8 @@ earlier run when the filters leave out the task. It also leaves the
 task when one of its open blockers sits outside the earlier run and the
 filters keep that blocker from the new run, as the triage command judges
 such a blocker. Init prints each task that it leaves with the reasons.
-The task stays open in aven, and a later untriaged command lists it when
-the filters let it in.
+The task remains open in aven, and a later untriaged command lists it
+when the filters let it in.
 
 Init moves every other unfinished task and each noted task of the
 earlier run, whatever the filters. Each started task holds work or a
@@ -578,7 +578,7 @@ output. One more line per command says what the command left, which is
 the worktree, the branch, or the open aven task. The caller repairs the
 cause of the error and runs the command again. git can also fail after
 it deleted its record of the worktree, such as when it cannot delete a
-file in the worktree. Only the directory of the worktree then stays,
+file in the worktree. Only the directory of the worktree then remains,
 and a second run of the git command fails. So the line for that failure
 says that git no longer lists the worktree, and the caller deletes the
 directory.
@@ -598,10 +598,10 @@ the lock file of the index for a moment. A git command of a landing that
 finds that file fails at once. The landing then runs the command again,
 for LOCK_WAIT seconds at most. The commands are the merge into
 the worktree, the squash, the commit, and the git commands that stage
-the commit and restore the main checkout. When the lock file stays, the
-landing ends with the result LOCKED, and its output names the lock file.
-The landing restores the main checkout before it fails. When the lock
-file keeps it from that restore, the output and the action say so.
+the commit and restore the main checkout. When the lock file remains,
+the landing ends with the result LOCKED, and its output names the lock
+file. The landing restores the main checkout before it fails. When the
+lock file keeps it from that restore, the output and the action say so.
 
 Each landing prints an ACTION line right before its RESULT line. The
 line gives the action that the caller takes for the result, with the
@@ -729,7 +729,7 @@ git command that the land command runs keeps running until it ends. So
 the git reset that restores the main checkout after a failed or stopped
 commit finishes its work. SIGKILL ends the command at once, and the step
 then keeps running. A signal that the caller of the land command ignores
-stays ignored.
+remains ignored.
 
 A shared glob names files that two running tasks may both edit. The
 scheduler matches each glob against "/" plus the path of a file relative
@@ -1015,8 +1015,8 @@ def git_unlocked(*cmd, cwd):
 def aven_note(repo, ref, text):
     """Add a note to the aven task of a ref.
 
-    The text goes to aven on standard input, so aven reads no part of it
-    as an option.
+    The function sends the text to aven on standard input, so aven
+    reads no part of it as an option.
     """
     cmd = ["aven", "note", ref, "--stdin"]
     p = subprocess.run(
@@ -1091,7 +1091,8 @@ def uncommitted(cwd):
 
     git quotes a path that holds a double quote, a backslash, a control
     character, or a byte outside ASCII. The sandbox mounts only on plain
-    ASCII names, so each line of a quoted path stays in the text.
+    ASCII names, so the function keeps each line of a quoted path in the
+    text.
     """
     text = sh("git", "status", "--porcelain", cwd=cwd).stdout.rstrip("\n")
     lines = text.splitlines()
@@ -1275,10 +1276,10 @@ def clone(main, base):
     path = work_dir(main) / "repo.git"
     if (str(path), base) in SYNCED:
         return str(path)
-    # A main checkout that is gone, or that lacks the base branch, gives
-    # the clone nothing to sync. The function then returns the path of
-    # the clone as it is, and the git commands that read the clone find
-    # what an earlier sync left there.
+    # A main checkout that does not exist, or that lacks the base
+    # branch, gives the clone nothing to sync. The function then
+    # returns the path of the clone as it is, and the git commands that
+    # read the clone find what an earlier sync left there.
     if not Path(main).is_dir() or not branch_exists(main, base):
         return str(path)
     if not (path / "HEAD").exists():
@@ -1370,7 +1371,7 @@ def named_run(repo):
     host. The path is empty when the host does not record a directory.
     The state is None when the host does not record a directory, or when
     the command cannot read the state file of the recorded directory,
-    such as a directory that is gone.
+    such as a missing directory.
     The third value then names the cause. A run belongs to another host
     when another host recorded it and its directory does not exist on
     this host.
@@ -1532,8 +1533,8 @@ def moving(tasks):
 
     The refs include each pending task that the queue filters of the new
     run leave out. Init asks aven about each such task that the earlier
-    run has not started, and take_over() leaves the tasks of staying() in
-    the earlier run.
+    run has not started, and take_over() leaves the tasks of remaining()
+    in the earlier run.
     """
     unfinished = [r for r, t in tasks.items() if t["state"] in UNFINISHED]
     if not unfinished:
@@ -1573,8 +1574,8 @@ def earlier_texts(st):
     """What the status command prints about each run that a run replaces.
 
     Init names those runs in the new state, as take_over() says. The
-    batch of the run goes on from each of them, so the final report also
-    covers the landed tasks and the notes.md of each of them.
+    batch of the run continues from each of them, so the final report
+    also covers the landed tasks and the notes.md of each of them.
     """
     texts = []
     for path in st.get("replaces", []):
@@ -2350,8 +2351,9 @@ def install_workflow(st, run, ref):
     meta names the task, as task_script says.
 
     The tool also refuses a script file that a rename replaces during
-    the load. A copy that the tool can load stays in place, so the tool
-    can load the copy of a task while a command starts that task again.
+    the load. A copy that the tool can load remains in place, so the
+    tool can load the copy of a task while a command starts that task
+    again.
     """
     script = task_script(ref, st["tasks"][ref]["title"]).encode()
     copy = script_path(run, ref)
@@ -2394,16 +2396,16 @@ def free_dir(want, force):
     return run
 
 
-def staying(tasks, run, rejected, fresh):
-    """The pending tasks that stay in a run that a new run replaces.
+def remaining(tasks, run, rejected, fresh):
+    """The pending tasks that remain in a run that a new run replaces.
 
     The rejected refs name the pending tasks that the queue filters of
-    the new run leave out, as refusals() returns them. Such a task stays
-    in the run when it is still pending and the run has not started it,
-    as owns() says. A started task holds the work of the batch, so it
-    moves whatever the filters. A task also moves when a task that moves
-    waits for it, so that it lands before that task. The next command
-    waits only for the tasks that the run holds.
+    the new run leave out, as refusals() returns them. Such a task
+    remains in the run when it is still pending and the run has not
+    started it, as owns() says. A started task holds the work of the
+    batch, so it moves whatever the filters. A task also moves when a
+    task that moves waits for it, so that it lands before that task.
+    The next command waits only for the tasks that the run holds.
 
     Every task waits for the tasks of its after list and of its list in
     fresh. The fresh lists hold, by ref, the open aven blockers that init
@@ -2411,8 +2413,8 @@ def staying(tasks, run, rejected, fresh):
     list of a task lacks each blocker that aven recorded after the
     triage of the task.
 
-    Return the refs that stay and the refs that move only because a task
-    that moves waits for them.
+    Return the refs that remain and the refs that move only because a
+    task that moves waits for them.
     """
     unfinished, noted = moving(tasks)
     stay = {
@@ -2444,25 +2446,26 @@ def take_over(repo, old, run, new, rejected, fresh):
     and closed tasks.
 
     The rejected refs name the pending tasks that the queue filters of
-    the new run leave out. Each task of staying() stays in the earlier
-    run. Such a task has no task directory there, because the earlier run
-    has not started it. The function reads that run under the lock,
-    so a task of those refs that started since init asked aven about it
-    moves. A later run that takes a task that stays counts its branch
-    and its worktree as the work of an earlier run. The function writes
-    the record of left_branches() for the tasks that stay into the new
-    state.
+    the new run leave out. Each task of remaining() remains in the
+    earlier run. Such a task has no task directory there, because the
+    earlier run has not started it. The function reads that run under
+    the lock, so a task of those refs that started since init asked
+    aven about it moves. A later run that takes a task that remains
+    counts its branch and its worktree as the work of an earlier run.
+    The function writes the record of left_branches() for the tasks
+    that remain into the new state.
 
     The fresh lists hold the open aven blockers of tasks by ref, as
-    staying() says. The function adds the list of each task that moves to
-    the after list of the task, as the triage command does. So next
-    starts a blocker that moves before the task that waits for it.
+    remaining() says. The function adds the list of each task that
+    moves to the after list of the task, as the triage command does.
+    So next starts a blocker that moves before the task that waits for
+    it.
 
     The new state names the earlier run first under replaces, and then
     each run that the state of the earlier run names there. The batch of
-    the new run goes on from each of those runs. Then the function records
-    the new run for the repository, as record_run() does, and it saves the
-    state of the earlier run last.
+    the new run continues from each of those runs. Then the function
+    records the new run for the repository, as record_run() does, and it
+    saves the state of the earlier run last.
 
     The function holds the landing lock of the earlier run, and it ends
     the command when a landing of that run holds the lock. A landing
@@ -2472,7 +2475,7 @@ def take_over(repo, old, run, new, rejected, fresh):
     ends the command. When the function cannot record the earlier run
     again, the error gives the shell command that does.
 
-    Return the two sets of staying() and the refs that the record of
+    Return the two sets of remaining() and the refs that the record of
     left_branches() adds.
     """
     moved, named = [], False
@@ -2488,7 +2491,7 @@ def take_over(repo, old, run, new, rejected, fresh):
                     " stops"
                 )
             with edited(old) as st:
-                stay, waited = staying(st["tasks"], old, rejected, fresh)
+                stay, waited = remaining(st["tasks"], old, rejected, fresh)
                 new["left"], added = left_branches(repo, st, stay)
                 unfinished, noted = moving(st["tasks"])
                 for ref in unfinished + noted:
@@ -2788,11 +2791,11 @@ def cmd_init(a):
             " new run, or pass --force to start an empty run without them"
         )
     # The queue filters of the new run decide which pending tasks of the
-    # earlier run join it, as staying() says. The start of a task sets its
-    # aven status to active. So init asks aven only about the pending tasks
-    # that the earlier run has not started. Init also judges the open aven
-    # blockers of each such task that the earlier run does not hold, as
-    # the triage command does for a task that joins. The after list of a
+    # earlier run join it, as remaining() says. The start of a task sets
+    # its aven status to active. So init asks aven only about the pending
+    # tasks that the earlier run has not started. Init also judges the open
+    # aven blockers of each such task that the earlier run does not hold,
+    # as the triage command does for a task that joins. The after list of a
     # task lacks each blocker that aven recorded after the triage of the
     # task. So take_over() orders the moved tasks by every open aven
     # blocker that init reads. Init asks before it takes the landing lock
@@ -2810,13 +2813,13 @@ def cmd_init(a):
         outside = {r: [d for d in fresh[r] if d not in held] for r in pending}
         # A chain of blockers ends at each task of the earlier run that
         # init does not judge. Such a task moves whatever the filters, or
-        # it landed or closed. The chain goes on through each pending task
-        # that init judges, because such a task can stay in the earlier
-        # run.
+        # it landed or closed. The chain continues through each pending
+        # task that init judges, because such a task can remain in the
+        # earlier run.
         others = set(held) - set(pending)
         rejected = refusals(repo, filters, outside, set(pending), others)
     # When init takes the tasks, take_over() records the branches of the
-    # tasks that stay under the lock.
+    # tasks that remain under the lock.
     left, added = ({}, [])
     if old_st is not None and not takes:
         left, added = left_branches(repo, old_st, old_st["tasks"])
@@ -2998,8 +3001,8 @@ def refusals(repo, filters, outside, judged, skip):
     refuses such a blocker, so it never joins the run.
 
     The chain ends at each ref of skip, such as a task that the run
-    holds. At a task of outside, the chain goes on through the list of
-    the task in outside. The filters also judge the status, the
+    holds. At a task of outside, the chain continues through the list
+    of the task in outside. The filters also judge the status, the
     priority, and the labels of each task of the judged refs. The
     function asks aven for those fields of each judged task and of each
     task on a chain. It also asks aven for the open blockers of each
@@ -3309,16 +3312,16 @@ def left_branches(repo, st, refs):
     """The pull request branches that a new run counts as leftover work.
 
     The new run replaces the run of the state st, and the refs name the
-    tasks that stay in that run. When the new run does not take the
+    tasks that remain in that run. When the new run does not take the
     tasks of that run, such as with init --force, each task of that run
-    stays there. When it takes them, the tasks of staying() stay there.
-    The branch of a task that a landing proposed as a pull request has
-    another name than task_branch(), so leftovers() cannot find that
-    branch by its name. The new run records the branch of each such task
-    that stays and whose state is neither landed nor closed, with the
-    address of its pull request when the task records one. It also keeps
-    each branch that the state st records the same way. The record holds
-    only the branches that exist.
+    remains there. When it takes them, the tasks of remaining() remain
+    there. The branch of a task that a landing proposed as a pull
+    request has another name than task_branch(), so leftovers() cannot
+    find that branch by its name. The new run records the branch of each
+    such task that remains and whose state is neither landed nor closed,
+    with the address of its pull request when the task records one. It
+    also keeps each branch that the state st records the same way. The
+    record holds only the branches that exist.
 
     A landing also proposes the task in each other repository that the
     task changes. The repos field of an entry records each branch of
@@ -3437,7 +3440,7 @@ def leftover_places(st, ref):
     the task there. The
     proposal value holds the record of left_branches() for the branch of
     a pull request there that still exists, or None. The function leaves
-    out a repository whose main checkout is gone.
+    out a repository whose main checkout does not exist.
     """
     cfg = st["config"]
     # A run can continue from a state file that has no left key.
@@ -3668,7 +3671,7 @@ def cmd_leftover(a):
                     print(f"committed the uncommitted changes of the worktree {wt}")
                 # A commit of a detached HEAD belongs to no branch, so the
                 # removal of the worktree loses it. A branch keeps the
-                # commit before the worktree goes.
+                # commit before the removal of the worktree.
                 tip = out("git", "rev-parse", "HEAD", cwd=wt)
                 detached = not out("git", "branch", "--show-current", cwd=wt)
                 if detached and ahead_of_base(place, tip):
@@ -3879,8 +3882,8 @@ def cmd_set(a):
         if a.state in AVEN_STATUS:
             sh("aven", "edit", a.ref, "--status", AVEN_STATUS[a.state], cwd=repo)
         if a.state == "noted" and mine:
-            # The branch of a noted task stays, and a later attempt reads
-            # the note in its task file.
+            # The command keeps the branch of a noted task, and a
+            # later attempt reads the note in its task file.
             if branch_exists(places[0]["repo"], name):
                 note += f"\n\nThe branch {name} holds the work of this attempt."
                 if url:
@@ -3926,7 +3929,7 @@ def clear_work(p, task_state, mine):
 
     The function removes the clean worktree of the task. When it removes
     the worktree of a closed task, it also deletes the branch. It deletes
-    the branch of a landed task whose worktree is gone only when the base
+    the branch of a landed task that has no worktree only when the base
     branch holds the change of the branch. It prints a line for each
     worktree and each branch that it keeps.
     """
@@ -4211,8 +4214,8 @@ def step_timeout(cfg):
 
 def alive(p):
     """Whether a process still runs in the process group that p leads."""
-    # A leader that has ended stays in its group until the landing reads
-    # its exit status.
+    # A leader that has ended remains in its group until the landing
+    # reads its exit status.
     p.poll()
     try:
         os.killpg(p.pid, 0)
@@ -4252,19 +4255,20 @@ def stop_group(p):
 def run_step(cmd, cwd, env, log, limit):
     """Run one step of a landing, and return its exit status.
 
-    The output of the step goes to the log file. The step leads a process
-    group of its own, so that the landing can stop the step together with
-    each process that the step started. When the step runs longer than
-    limit seconds, the function stops that group as stop_group says, and
-    it returns None. A limit of None gives the step no time limit. The
-    function also stops the group when a signal of ENDS ends the land
-    command during the step. A signal of ENDS that comes while the
-    function stops the group ends the land command after the group stops.
+    The function writes the output of the step to the log file. The step
+    leads a process group of its own, so that the landing can stop the
+    step together with each process that the step started. When the step
+    runs longer than limit seconds, the function stops that group as
+    stop_group says, and it returns None. A limit of None gives the step
+    no time limit. The function also stops the group when a signal of
+    ENDS ends the land command during the step. A signal of ENDS that
+    comes while the function stops the group ends the land command after
+    the group stops.
     """
     # During the step, SIGTERM and SIGHUP raise an exit in place of the
     # death of the process, so that the function stops the step. Python
     # raises an interrupt for SIGINT. A signal that the caller ignores
-    # stays ignored, and Python keeps an ignored SIGINT ignored. After the
+    # remains ignored, and Python keeps an ignored SIGINT ignored. After the
     # step, each signal gets its old handler back. So between the steps,
     # SIGTERM and SIGHUP end the land command at once. The git command that
     # the land command runs then keeps running until it ends. An exit that
@@ -4345,7 +4349,7 @@ def environment_failure(log):
 # action that the caller takes. The caller runs each command of an
 # action in a shell. So the action quotes each path and each branch name
 # of the command with shlex.quote. A path that only the words around the
-# command name, such as the main checkout that the command runs in, stays
+# command name, such as the main checkout that the command runs in, remains
 # unquoted. Every landing knows these facts:
 #
 # - ref, base, branch, wt, repo, git: the task, the base branch, the task
@@ -4407,7 +4411,7 @@ def unremoved_repair(c, unremoved, wt, repo, head, merged):
 
     The unremoved argument says what the command left, as repairs()
     says. The merged argument holds the merged command that fails until
-    the worktree goes, for a landing with the result PR.
+    git removes the worktree, for a landing with the result PR.
     """
     path = shlex.quote(wt)
     if unremoved == "worktree":
@@ -4449,7 +4453,7 @@ def repairs(c):
 
     - unremoved: an empty text when git removed the worktree, "worktree"
       when git still lists the worktree, and "directory" when git deleted
-      its record of the worktree and only the directory stays.
+      its record of the worktree and only the directory remains.
     - undeleted: whether the task branch still exists, because git did not
       delete it.
     - open: whether the aven task is still open, because aven did not set
@@ -5378,14 +5382,14 @@ def cmd_land(a):
         The p argument names the repository. The text is empty when git
         removed the worktree. It is "worktree" when git still lists the
         worktree, and "directory" when git no longer lists the worktree
-        but its directory stays. The actions of OK, PR, and POSTDIRTY read
+        but its directory remains. The actions of OK, PR, and POSTDIRTY read
         the text as the unremoved fact.
 
         The did argument opens the line that passed() prints after a
         failure, and it says what the landing did with the task. git can
         fail after it deleted its record of the worktree, such as when it
         cannot delete a file in the directory of the worktree. Only the
-        directory then stays, and a second run of the git command fails.
+        directory then remains, and a second run of the git command fails.
         So the line then tells the caller to delete the directory.
         """
         left = ""
@@ -5414,9 +5418,9 @@ def cmd_land(a):
         The live argument names each repository of the task that the
         landing proposes, with the name of its pull request branch as
         head. The branch of the task takes that name in each of them. The
-        worktrees go, and the branches stay for the push. The task waits
-        as proposed for its pull requests to merge, and the merged command
-        lands it.
+        landing removes the worktrees and keeps the branches for the push.
+        The task waits as proposed for its pull requests to merge, and the
+        merged command lands it.
 
         The script contacts no remote. The landing prints one REPO line
         per other repository, before the ACTION line, and the RESULT line
@@ -5459,7 +5463,7 @@ def cmd_land(a):
         # git can fail here, such as with a locked worktree. A landing
         # that stops at that failure leaves an approved task, and each
         # later landing of that task stops at the same failure. So the
-        # landing reports the failure and goes on.
+        # landing reports the failure and continues.
         dropped = facts["dropped"]
         unremoved = {
             p["name"]: remove_worktree("The landing proposed the task", p)
@@ -5605,7 +5609,7 @@ def cmd_land(a):
             """Run a git command in the main checkout, and return its process.
 
             The command runs again while another git process holds the
-            lock file of the index. When the lock file stays, the landing
+            lock file of the index. When the lock file remains, the landing
             ends with LOCKED. Every other failure ends the command, as
             sh() says.
             """
@@ -5725,7 +5729,7 @@ def cmd_land(a):
         # git and aven can fail here, such as git with a locked worktree
         # and aven with a locked database. A landing that stops at such a
         # failure leaves an approved task, and no second landing can land
-        # that task. So the landing reports each failure and goes on. git
+        # that task. So the landing reports each failure and continues. git
         # keeps the branch of a worktree that it did not remove, and the
         # landing then reports both git commands.
         delete = ("git", "branch", "-q", "-D", br)
@@ -5764,7 +5768,7 @@ def cmd_land(a):
         act("OK", **left)
         # Python buffers the standard output of a background call. The
         # flush writes the result to the output before next runs, so the
-        # result stays there when the caller stops the command during next.
+        # output keeps the result when the caller stops the command during next.
         print(f"RESULT {ref} OK {commit}", flush=True)
         return not any(left.values())
 
@@ -5807,8 +5811,8 @@ def cmd_land(a):
                     has_branch=has,
                     # The args command resumes the task at a review round
                     # when another repository of the task holds a commit
-                    # of the task. A branch that is gone then needs a sync,
-                    # because no review round makes its change again.
+                    # of the task. A branch that does not exist then needs a
+                    # sync, because no review round makes its change again.
                     resumes=not has
                     and any(commits_ahead(q) for q in places if q is not p),
                     **place_facts(p),
@@ -5832,11 +5836,12 @@ def cmd_land(a):
         # holds, so an empty branch ends the landing with EMPTY. A task of
         # several repositories proposes each repository whose branch holds a
         # change of its own, and each repository that an earlier landing
-        # proposed. Its worktree and its branch stay in each repository in
-        # which no landing proposed the task, the repository of the run
-        # included, until the task lands. A task whose pull request merged
-        # in another repository still counts as a task of several
-        # repositories, although task_repos() leaves that repository out.
+        # proposed. The landing keeps its worktree and its branch in each
+        # repository in which no landing proposed the task, the repository
+        # of the run included, until the task lands. A task whose pull
+        # request merged in another repository still counts as a task of
+        # several repositories, although task_repos() leaves that
+        # repository out.
         several = len(places) > 1 or bool(merged)
         live = [p for p in places if not several or p["own"] or p["proposed"]]
         if not live:
@@ -5984,7 +5989,7 @@ def cmd_land(a):
             if not p["check"]:
                 continue
             # The cache sits in the git directory of the worktree. So the
-            # worktree stays clean, and git removes the cache together
+            # worktree remains clean, and git removes the cache together
             # with the worktree.
             git_dir = out("git", "rev-parse", "--absolute-git-dir", cwd=p["wt"])
             rc, log = timed(
@@ -6149,7 +6154,7 @@ def cmd_merged(a):
                 f" them first with merged {a.ref} --repo NAME. The command changed"
                 " nothing"
             )
-        # A task whose branch is gone has no change to compare.
+        # A task without a branch has no change to compare.
         has = branch_exists(path, name)
         if has and not a.force and not holds(path, base, name):
             die(
@@ -6167,8 +6172,8 @@ def cmd_merged(a):
         at = out("git", "rev-parse", base, cwd=path) if a.repo else ""
         # The relaunch of an approved task gave it a worktree in the
         # repository again, and that worktree keeps the branch. The base
-        # branch holds the change of the branch, so the worktree goes,
-        # unless it holds a change that the branch lacks.
+        # branch holds the change of the branch, so the command removes the
+        # worktree, unless it holds a change that the branch lacks.
         # What the command changed before a later step fails.
         changed = "changed nothing"
         if approved and Path(wt).exists():
@@ -6186,9 +6191,9 @@ def cmd_merged(a):
                     " names, and run the command again"
                 )
             changed = f"removed the worktree {wt} and changed nothing else"
-        # The branch goes before the aven task is done, as in a landing
-        # that commits. A command that fails between the two steps then
-        # leaves a task without a branch, and the next merged command
+        # The command deletes the branch before the aven task is done, as in
+        # a landing that commits. A command that fails between the two steps
+        # then leaves a task without a branch, and the next merged command
         # finishes it.
         if has:
             gone = sh("git", "branch", "-q", "-D", name, cwd=path, check=False)
@@ -6224,7 +6229,7 @@ def cmd_merged(a):
             p["record"]["merged"] = at
         # The task lands when every pull request of the task merged. The
         # landing proposed no pull request in a repository whose branch
-        # held no change, and the worktree and the branch of the task stay
+        # held no change, and the worktree and the branch of the task remain
         # there until the task lands. An approved task waits for its
         # landing, which proposes the rest of the task.
         rest = [q for q in task_repos(cfg, t, a.ref) if q["proposed"]]

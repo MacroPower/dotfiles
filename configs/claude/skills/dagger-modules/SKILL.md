@@ -43,7 +43,7 @@ Read these reference files when you need detailed code examples or deeper guidan
 
 Go SDK v1.14.0 generates a module in one of two layouts. Find the layout of a module before you edit it, because the layout sets its manifest, its package clause, and its API client.
 
-`dagger module init go` creates a module with a generated entrypoint. The `dagger.json` modules of a 0.x project are on the Go runtime, and they stay there after `dagger workspace migrate` or `dagger module migrate` converts them. [Layout settings](references/architecture.md#layout-settings) in architecture.md covers the settings that create a new module on the Go runtime and that move a module from the Go runtime to a generated entrypoint.
+`dagger module init go` creates a module with a generated entrypoint. The `dagger.json` modules of a 0.x project are on the Go runtime, and they remain there after `dagger workspace migrate` or `dagger module migrate` converts them. [Layout settings](references/architecture.md#layout-settings) in architecture.md covers the settings that create a new module on the Go runtime and that move a module from the Go runtime to a generated entrypoint.
 
 | Attribute | Generated entrypoint | Go runtime |
 | --- | --- | --- |
@@ -361,7 +361,7 @@ Supported argument types: `string`, `bool`, `int`, `float64`, `[]string`, `*dagg
 ## Caching Strategy
 
 ### Function caching (result-level)
-By default, Dagger keeps the result of a function until the inputs of the function change or the engine needs the disk space. Functions that fetch data from outside Dagger, such as through an HTTP request of their own code, need a cache setting to stay fresh. Control the caching with a comment annotation above the function:
+By default, Dagger keeps the result of a function until the inputs of the function change or the engine needs the disk space. Functions that fetch data from outside Dagger, such as through an HTTP request of their own code, need a cache setting to return fresh data. Control the caching with a comment annotation above the function:
 
 ```go
 // +cache="10m"

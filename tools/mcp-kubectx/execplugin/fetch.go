@@ -19,7 +19,7 @@ const (
 )
 
 // Sentinel errors for the kubectl exec credential shim. Wrapping
-// these lets kubectl-visible failure messages stay clean; tests
+// these lets kubectl-visible failure messages remain clean; tests
 // match them with [errors.Is] without depending on
 // platform-specific connect or read error text.
 var (

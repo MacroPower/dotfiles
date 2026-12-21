@@ -115,7 +115,7 @@ static OPENS_DOUBLE_QUOTE: LazyLock<Regex> =
 /// Returns `text` with each bare URL blanked to spaces, one space for
 /// each character. pulldown-cmark reads a bare URL as text, but it does
 /// not hold any word of a sentence. The marks at the end of the URL that close a
-/// sentence, a clause, a quote, a bracket, or emphasis stay in the text.
+/// sentence, a clause, a quote, a bracket, or emphasis remain in the text.
 /// The period after the URL in `Read https://example.com.` therefore
 /// still ends the sentence, and the comma in `https://example.com/docs,
 /// which` still follows the subject of a comma aside.
@@ -306,7 +306,7 @@ pub fn quotation_end(tokens: &[Token], s: usize) -> Option<usize> {
 /// (`"Save changes?\u{2019} appears`). It returns `None` when the sentence
 /// does not open with a quote, or when it finds neither token.
 ///
-/// The sentence goes on past that token (`"Save" appears if the file
+/// The sentence continues past that token (`"Save" appears if the file
 /// changed`), so its first word sits inside the quotation. A check that
 /// reads the first word as the opener of the sentence applies it only to
 /// the words up to that token.

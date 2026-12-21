@@ -723,7 +723,7 @@ func newServer(h *handler) *mcp.Server {
 			"Bungie refuses a plug that is locked for the character that holds the item. " +
 			"To fill an empty socket of a subclass, of an armor piece, or of an artifact, pass its placeholder as replace, " +
 			"such as 'Empty Fragment Socket', 'Empty Mod Socket', or 'Empty Artifact Mod'. " +
-			"When several empty perk sockets of an artifact can take the perk, it goes into the first of them, " +
+			"When several empty perk sockets of an artifact can take the perk, the tool inserts it into the first of them, " +
 			"which takes the fewest tiers. " +
 			"After an equip_loadout that applied the perks of an artifact, the tool refuses the perks of that artifact " +
 			"until the next inventory fetch, up to 30 seconds later. " +
@@ -733,7 +733,7 @@ func newServer(h *handler) *mcp.Server {
 			"A mod that one socket holds counts as already active, " +
 			"so pass replace to add a second copy of it in another socket. " +
 			"The tool refuses an armor mod whose energy cost does not fit the energy that the armor piece has free " +
-			"with the replaced mod gone, and get_item shows both. " +
+			"without the replaced mod, and get_item shows both. " +
 			"Bungie refuses a plug that costs materials to insert, and armor mods and artifact perks cost none. " +
 			"It also allows the change only while the character " +
 			"that holds the item is offline, in orbit, or in a social space. For an item in the vault, " +

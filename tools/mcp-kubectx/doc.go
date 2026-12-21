@@ -227,7 +227,7 @@
 //     created SA and binding via [serviceaccount.InstanceIDLabel].
 //     `serve` forwards its own random id. Required.
 //   - --sa-host-id: persistent per-user-per-host identifier. Its
-//     [identity.Digest] goes on the created SA and binding via
+//     [identity.Digest] labels the created SA and binding via
 //     [serviceaccount.HostIDLabel]. `serve` forwards the id loaded
 //     from [identity.HostPath]. Required.
 //
@@ -269,7 +269,7 @@
 // Best-effort delete of a ServiceAccount and its binding. `host
 // release` logs each failure as a warning and always exits 0, for a
 // transient API failure and for an exec failure alike. After a
-// failed release, the provision records stay, and the record pass
+// failed release, the provision records remain, and the record pass
 // of a `host sweep` deletes the ServiceAccount after the `serve`
 // that owns it has died.
 //
@@ -462,7 +462,7 @@
 // takes the provision records of the `host-id` whose `instance-id`
 // is not in the set of live serves. For each record it deletes the
 // SA and the binding through the context of the record, and then it
-// removes the record. A record whose deletes fail stays, so the
+// removes the record. A record whose deletes fail remains, so the
 // sweep of the next serve tries again. A serve that starts after
 // the calling serve takes the set can run `host select` before the
 // record pass reads the ledger. So the record pass keeps each
@@ -475,7 +475,7 @@
 // record. The environment of each caller picks its host kubeconfig,
 // so a host-side serve and a guest that runs `host sweep` through
 // `workmux host-exec` can resolve different files. A record of
-// another kubeconfig stays until a sweep resolves that path as its
+// another kubeconfig remains until a sweep resolves that path as its
 // host kubeconfig.
 //
 // The sweep deletes an SA of a dead serve on a cluster other than

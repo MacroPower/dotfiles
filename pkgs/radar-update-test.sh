@@ -62,8 +62,8 @@ fresh() {
 }
 
 # update runs the script as the pkg:update task runs it, with the
-# arguments of the function. The output of the script goes to the file
-# `out`.
+# arguments of the function. It writes the output of the script to the
+# file `out`.
 update() {
   : >"$FETCHED"
   bash pkgs/radar-update.sh "$@" >out 2>&1

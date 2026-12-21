@@ -29,13 +29,13 @@
 // content is sleeps and no-op filler (`echo`, `printf`, `true`, `:`,
 // `jobs`, `wait`) is denied at any duration as a filler wait. The
 // ceiling then only governs sleeps embedded in real work -- the settle
-// idiom `kill "$pid"; sleep 1; pgrep -f server` stays allowed, a bare
-// `sleep 6` does not.
+// idiom `kill "$pid"; sleep 1; pgrep -f server` remains allowed, a
+// bare `sleep 6` does not.
 //
 // Deliberate non-goals:
 //
 //   - The ceiling is per sleep call, not per command: `build; sleep 9;
-//     probe; sleep 9` stays allowed. Summing across a whole program
+//     probe; sleep 9` remains allowed. Summing across a whole program
 //     would misread branches (an if/else runs only one arm).
 //   - No loop-context tracking. A foreground `until <check>; do sleep
 //     1; done` with a substantive check is allowed; the Bash tool's own

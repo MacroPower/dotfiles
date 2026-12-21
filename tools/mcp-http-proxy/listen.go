@@ -72,7 +72,7 @@ type sessionHandler struct {
 	// sessions maps the ID of each open downstream session to its state.
 	sessions map[string]*downstreamSession
 	wg       sync.WaitGroup
-	// idleTimeout is how long a session stays open without an open
+	// idleTimeout is how long a session remains open without an open
 	// request. Zero keeps idle sessions open.
 	idleTimeout time.Duration
 	// mu guards sessions, closed, and the fields of each session.
@@ -267,7 +267,7 @@ func (h *sessionHandler) close() {
 // startsSession reports whether r starts a downstream session. Such a
 // request passes each check that the SDK makes before it starts a session.
 // Its body holds a well-formed initialize request, alone or in a batch. A
-// request that fails these checks goes to the stub server, and the SDK
+// request that fails these checks reaches the stub server, and the SDK
 // writes its own error. So the request does not open an upstream session.
 func startsSession(r *http.Request, body []byte) bool {
 	if !passesSDKChecks(r) {

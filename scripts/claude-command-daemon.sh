@@ -7,7 +7,7 @@
 # when the shell of the command exits, and so stops each process that
 # the command left behind. This script moves the program into a scope
 # in a slice under the slice of the commands, which no watcher stops. A
-# process that the program forks stays in that scope, and the scope
+# process that the program forks remains in that scope, and the scope
 # ends when its last process exits. The scope has the task and memory
 # caps of a command scope, and the memory limit of the command slice
 # covers it too. home/claude.nix builds this file into the

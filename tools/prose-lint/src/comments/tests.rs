@@ -689,7 +689,7 @@ fn code_spans() {
     //
     // In one comment, a `--` line sits above a line of indented code that
     // opens a span. The region reads the `--` line as a frame, so a blank
-    // line precedes the code. The span then stays inside the code, and
+    // line precedes the code. The span then remains inside the code, and
     // the crate reports the `e.g.` and the `may` of the next line. The
     // bash script read the `--` as text, so the span ran from the code
     // into the next line.
@@ -715,8 +715,8 @@ fn code_spans() {
 
 #[test]
 fn trailing_dash() {
-    // A comment after code that ends in `--` goes on in the comment line
-    // under it, so the first line draws ProseDash on its `--`. Code
+    // A comment after code that ends in `--` continues in the comment
+    // line under it, so the first line draws ProseDash on its `--`. Code
     // follows the second such comment, and an empty comment line follows
     // the third, so neither draws a finding. Nor does the banner after
     // code above a comment line with text.
@@ -1080,7 +1080,7 @@ fn doc_markup() {
     // ProseJust and ProseDash report a Haddock example, and ProseHedge
     // reports the identifier `'Maybe'`. Each file draws only the
     // ProseMayPossibility findings of its prose. An inline tag that no
-    // `}` closes stays text, and the file still lints. A block tag that
+    // `}` closes remains text, and the file still lints. A block tag that
     // fills its line leaves the indented description on the next line as
     // prose, not as an indented code block. A line that holds only `@`
     // among the result lines of an example does not open a code block.
@@ -1089,7 +1089,7 @@ fn doc_markup() {
     // as a code span, so ProseFutureTense still finds the subject of
     // `will` in lead.hs. A paragraph or a list item that opens with a
     // tag such as `<p>` or `<li>` draws findings, but a `<pre>` block
-    // stays code. So does an HTML sample in an indented code block of
+    // remains code. So does an HTML sample in an indented code block of
     // card.ts. In Bare.java, the indented prose under a tag that fills
     // its line draws findings too. In Table.java, the cells and the
     // caption of a table do not draw a finding, even across an empty
@@ -1100,7 +1100,7 @@ fn doc_markup() {
     // tag in a `<pre>` block does not open a table. In inline.ts, a
     // `<table>` tag opens a table only when a `</table>` closes it. The
     // prose after each of these tags draws findings. The tags in a plain
-    // `/* */` comment of c.tsx and c.js stay, so the markup that they
+    // `/* */` comment of c.tsx and c.js remain, so the markup that they
     // hide does not draw a finding.
     //
     // In Link.java and link.ts, an inline tag that wraps onto the next
@@ -1108,7 +1108,7 @@ fn doc_markup() {
     // not draw RepeatedWords. In Heading.java, a tag does not wrap out of
     // a heading or a list item. In Row.java, a tag does not wrap out of a
     // table cell or across an empty line. In Tick.java, a `{@` in a code
-    // span does not open a tag, and a tag after a stray backtick stays
+    // span does not open a tag, and a tag after a stray backtick remains
     // text. The prose around each of these tags still draws its findings.
     struct Case {
         name: &'static str,
@@ -1309,7 +1309,7 @@ fn columns() {
 #[test]
 fn chunk_cache() {
     // The first comment is a setext heading, and the second is a
-    // blockquote whose paragraph goes on in a lazy line of `=` marks.
+    // blockquote whose paragraph continues in a lazy line of `=` marks.
     // Both hold the same source text from their first token to the
     // comment after them. Harper caches the lints of a paragraph by that
     // text. A paragraph break that spans the code between two comments

@@ -517,7 +517,7 @@ func wholeSubstitution(word *syntax.Word) bool {
 }
 
 // shape renders word as the path pattern the shell sees. Unquoted
-// text stays as written, `$` stands for each expansion, and `_`
+// text remains as written, `$` stands for each expansion, and `_`
 // replaces a quoted or escaped character, which is never a glob or a
 // tilde.
 func shape(word *syntax.Word) string {
@@ -750,7 +750,7 @@ func literalWord(word *syntax.Word) (string, bool) {
 
 // nodeSrc returns the exact source text of node from command,
 // truncated to [srcMaxBytes] on a rune boundary so the deny reason
-// stays readable.
+// remains readable.
 func nodeSrc(command string, node syntax.Node) string {
 	src := command[node.Pos().Offset():node.End().Offset()]
 	if len(src) <= srcMaxBytes {

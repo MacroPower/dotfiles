@@ -5,9 +5,9 @@
 // pull request title and body it hands to gh (`gh pr create --title
 // --body`). On an MCP tool, [Config.ToolMessages] reads the string
 // arguments that [Config.ToolFields] names, such as the `text` of a
-// chat message or the `body` of a pull request. Each text goes to an
-// external linter on stdin. The findings come back as a deny reason so
-// Claude rewrites the text before the call runs.
+// chat message or the `body` of a pull request. The hook sends each
+// text to an external linter on stdin. The findings come back as a
+// deny reason so Claude rewrites the text before the call runs.
 //
 // The finding's [linter.Tier] sets how hard the deny pushes. A
 // Required finding denies the call every time. A Recommended finding,

@@ -97,7 +97,7 @@ func handleExitPlanModePre(
 
 	// skipPlanReview disables the deny-once gate entirely; the counter
 	// exists only to implement it, so the increment is skipped too and
-	// count stays 0 (a meaningful signal in the allow log below).
+	// count remains 0 (a meaningful signal in the allow log below).
 	var count int
 
 	if !cfg.skipPlanReview {

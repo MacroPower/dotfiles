@@ -221,8 +221,8 @@ in
       # engine, every other user service, and the user manager before it
       # killed the first test binary. The upstream unit does not set
       # Restart=, so nothing restarted the dead user manager. The
-      # `systemctl --user` command and rootless Docker stayed down until
-      # `sudo systemctl start` brought the manager back.
+      # `systemctl --user` command and rootless Docker remained down
+      # until `sudo systemctl start` brought the manager back.
       #
       # With an OOMScoreAdjust of -100, the kernel ranks the manager after
       # every process at 0, and the manager starts its services at 0,
@@ -245,10 +245,11 @@ in
       };
 
       # logind puts each login in a scope named session-<id>.scope, and
-      # systemd reads this drop-in into every such scope. A process stays
-      # in the scope of the login that started it. Workmux starts each
-      # agent with `limactl shell`, and Lima carries every such shell over
-      # one SSH connection, so one login and one scope hold every agent.
+      # systemd reads this drop-in into every such scope. A process
+      # remains in the scope of the login that started it. Workmux
+      # starts each agent with `limactl shell`, and Lima carries every
+      # such shell over one SSH connection, so one login and one scope
+      # hold every agent.
       #
       # When the processes of one scope need more than MemoryMax, the
       # kernel kills the largest process of that scope. It never kills a
@@ -357,7 +358,7 @@ in
         # and skips the rest after one of them binds the connection. This
         # chain runs before the one of the daemon and binds each TCP
         # connection to a loopback address to its own destination. So
-        # the connection goes straight to the server. Connections to
+        # the connection reaches the server directly. Connections to
         # port 53 still reach the DNS proxy of the daemon, which applies
         # the DNS policy of terrarium. The chain leaves out the other
         # addresses of the VM, because the DNAT of Docker for a published
@@ -433,16 +434,16 @@ in
       # entry. openresolv lists only the local nameservers when one is
       # present, so /etc/resolv.conf names 127.0.0.53 alone and drops the
       # 192.168.5.2 entry of dhcpcd. Every lookup in the VM, root's
-      # included, then goes through CoreDNS, and every lookup fails while
-      # CoreDNS is down. The daemon reads the file when it starts and
-      # when it reloads.
+      # included, then passes through CoreDNS, and every lookup fails
+      # while CoreDNS is down. The daemon reads the file when it starts
+      # and when it reloads.
       #
       # CoreDNS runs as root, so that the daemon neither redirects its
       # queries nor sends its replies through TPROXY. The daemon redirects
       # the DNS queries of every user except root and Envoy to its proxy.
       # A redirect of the queries of CoreDNS loops them back to CoreDNS.
       # The daemon also marks for TPROXY each UDP packet of those users
-      # that does not go to port 53. Each reply of CoreDNS goes from port
+      # that does not go to port 53. CoreDNS sends each reply from port
       # 53 to the port of the client. A client that reads from an
       # unconnected socket then never gets the reply. The nixpkgs module
       # limits CoreDNS to the capability to bind port 53.
@@ -647,9 +648,9 @@ in
       # log reached 2.4 GB and the access log 621 MB. The daemon reopens
       # its logs only on a reload, and a reload restarts the DNS proxy
       # and Envoy. So logrotate copies each file and then truncates it in
-      # place. Each writer opens its file with O_APPEND, so its next line
-      # goes to the start of the truncated file. logrotate loses the
-      # lines that arrive between its copy and its truncate.
+      # place. Each writer opens its file with O_APPEND, so the writer
+      # puts its next line at the start of the truncated file. logrotate
+      # loses the lines that arrive between its copy and its truncate.
       # delaycompress leaves the newest rotated file uncompressed, so
       # `agrind -f` reads that file. The logrotate timer fires every
       # hour, and its first run of each day rotates the logs.
@@ -758,13 +759,13 @@ in
           hostContext = ''
             This host is the terrarium VM. The terrarium daemon routes each outbound connection of the VM and of its containers through Envoy.
 
-            When a build, a fetch, or a commit hook is slow, read `${logs.envoyAccess}` first. Envoy appends one JSON line when an outbound connection closes, so the log does not show a download in progress. These fields show where a connection went, what it downloaded, and how fast:
+            When a build, a fetch, or a commit hook is slow, read `${logs.envoyAccess}` first. Envoy appends one JSON line when an outbound connection closes, so the log does not show a download in progress. These fields show the destination of a connection, what it downloaded, and how fast:
 
             - `time`: the start of the connection, in UTC.
             - `sni`: the TLS server name of a connection to port 443. Plain HTTP requests to port 80 leave `sni` null and name the server in `authority`. TCP connections to other ports and UDP flows leave both fields null.
             - `upstream`: the address and port that Envoy connected to. It is the only field that names the connections that leave both `sni` and `authority` null. Many of those connections go to the Lima host gateway at `192.168.5.2`, not to the internet.
             - `tx_bytes`: the bytes that the connection downloaded. `rx_bytes` holds the bytes that the connection uploaded.
-            - `duration`: the milliseconds that the connection stayed open.
+            - `duration`: the milliseconds that the connection remained open.
 
             This command totals the bytes downloaded from each server since the timestamp. Replace the timestamp with the UTC time that the slow command started.
 
@@ -788,7 +789,7 @@ in
 
             Tests that send UDP over loopback, such as the tests of a DNS server, fail with a timeout on this host. Go tests report the timeout as `read udp 127.0.0.1:50210->127.0.0.1:39613: i/o timeout`. The terrarium daemon redirects to Envoy each UDP datagram that a non-root process sends to a port other than 53. Datagrams to an address of the VM itself, such as `127.0.0.1` or `::1`, then never arrive at the sockets that listen for them.
 
-            TCP connections over loopback work as on a host without the daemon. The daemon redirects to Envoy each TCP connection that a non-root process opens to another address. A connection to a port of `127.0.0.1` or `::1` without a listener fails with `connection refused`. A TCP connection to port 53 of a loopback address still goes to the DNS proxy of the daemon.
+            TCP connections over loopback work as on a host without the daemon. The daemon redirects to Envoy each TCP connection that a non-root process opens to another address. A connection to a port of `127.0.0.1` or `::1` without a listener fails with `connection refused`. A TCP connection to port 53 of a loopback address still reaches the DNS proxy of the daemon.
 
             To run a command that sends UDP over loopback, start it in a new network namespace, where the rules of the daemon do not apply:
 
@@ -818,7 +819,7 @@ in
 
             When a command needs more memory than its own limit, the kernel kills one of its processes with SIGKILL. When all the commands together need more memory than their shared limit, the kernel kills the largest process of any command. That process can belong to an idle command of another Claude Code session. In both cases systemd then stops every other process of the command that lost the process. So a command that used little memory can still end with a kill. Shells report the kill as exit status 137 or 143, and `go test` reports it as `signal: killed`.
 
-            When the shell of a command exits, systemd stops every process that the command left running, such as a server that the command started with `&`. Start a server that later commands use and that stays in the foreground with `run_in_background: true`, and stop it with TaskStop. Start a program that forks a daemon for later commands and then exits with `claude-command-daemon <program> <arguments>`. The daemon then runs in a scope with the same limits, and that scope ends when the daemon exits. `playwright-cli` runs through `claude-command-daemon` by itself, so `playwright-cli open` keeps its browser for later commands, and `playwright-cli close` ends it. git runs its automatic maintenance, such as `git gc --auto`, in the foreground of the git command that starts it, because systemd stops a maintenance run that git starts in the background.
+            When the shell of a command exits, systemd stops every process that the command left running, such as a server that the command started with `&`. Start a server that later commands use and that runs in the foreground with `run_in_background: true`, and stop it with TaskStop. Start a program that forks a daemon for later commands and then exits with `claude-command-daemon <program> <arguments>`. The daemon then runs in a scope with the same limits, and that scope ends when the daemon exits. `playwright-cli` runs through `claude-command-daemon` by itself, so `playwright-cli open` keeps its browser for later commands, and `playwright-cli close` ends it. git runs its automatic maintenance, such as `git gc --auto`, in the foreground of the git command that starts it, because systemd stops a maintenance run that git starts in the background.
 
             `systemd-run --user --scope` moves a command out of its command scope. That command then does not count toward the shared limit, and systemd does not stop it when the command ends. Do not wrap commands in it, because the command scope already caps each command.
 

@@ -41,7 +41,7 @@ var (
 // reads each text in one or more ways, and each reading folds the text to
 // one text. Two texts match under a Fold when one of its readings folds
 // both of them to texts that match. Each comparison applies one reading to
-// both texts, so a match stays symmetric.
+// both texts, so a match remains symmetric.
 type Fold struct {
 	readings []func(string) string
 }

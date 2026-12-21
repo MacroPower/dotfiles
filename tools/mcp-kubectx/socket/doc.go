@@ -36,8 +36,8 @@
 // SIGKILLed serve's sidecar can never vouch for a dead slot.
 //
 // Closing the listener that [Acquire] returns unlinks the sidecar
-// and then the socket inode. The listener holds the slot until the
-// socket inode is gone, so the close unlinks only the files of its
-// own serve. A later serve that takes the freed slot keeps its
+// and then the socket inode. The listener holds the slot until it
+// unlinks the socket inode, so the close unlinks only the files of
+// its own serve. A later serve that takes the freed slot keeps its
 // files when the old listener closes a second time.
 package socket

@@ -31,7 +31,7 @@ import (
 const timeLayout = "2006-01-02 15:04 MST"
 
 // formatTime formats t in zone with [timeLayout]. Every time that a tool
-// prints goes through it. The times of one result therefore share one
+// prints passes through it. The times of one result therefore share one
 // zone, whatever zone each source gave its time in.
 func formatTime(t time.Time, zone *time.Location) string {
 	return t.In(zone).Format(timeLayout)
@@ -2467,7 +2467,7 @@ func renderTagFailure(
 // writeVaultMoves writes the parts of a run_autotag_rules result that
 // report the items of the rules with the vault flag. Items holds those
 // items after the moves, in the order of [inventory.CompareIDs]. The first part
-// lists the moved items. The second lists the items that stayed in place,
+// lists the moved items. The second lists the items that remained in place,
 // each with its reason. The third lists the failed moves, each with the
 // error and the location of the item. Each part opens with a blank line
 // and a count, and writeVaultMoves leaves out a part without an item.

@@ -333,7 +333,8 @@ type Character struct {
 //
 // Raid marks a weapon or an armor piece that drops in a raid, as the
 // source tags of DIM tell. SourceKnown records whether the definitions
-// hold the source tags. Without them, Raid stays false for every item.
+// hold the source tags. Without them, Raid remains false for every
+// item.
 //
 // Energy is the armor energy of an armor piece. It is nil for an armor
 // piece whose instance lacks energy, and for every item other than an
@@ -872,17 +873,17 @@ func kindOf(def definitions.ItemDef) string {
 // definitions name for it. The profile lists the plugs of the set with
 // the profile and with the character that owns the item, as
 // [bungie.Profile.PlugSetPlugs] returns them. A plug of the set that
-// Bungie allows the socket to hold goes to [Perk.Plugs]. Every other plug
-// of the set of a subclass socket or of an artifact socket goes to
+// Bungie allows the socket to hold joins [Perk.Plugs]. Every other plug
+// of the set of a subclass socket or of an artifact socket joins
 // [Perk.LockedPlugs], and an armor piece drops every other plug of its
 // sets. Neither list takes the placeholder of an empty socket, so no
 // socket offers a swap that empties it. Neither list takes a stand-in
 // such as "Locked Armor Mod" either. The game does not apply a plug in a
 // socket that Bungie reports as closed. Each closed socket with a plug
-// set therefore stays out of the perks, whatever plug it holds. The open
-// sockets of its set offer that plug.
+// set is therefore absent from the perks, whatever plug it holds. The
+// open sockets of its set offer that plug.
 //
-// A socket with a plug set that holds a placeholder stays out of the
+// A socket with a plug set that holds a placeholder is absent from the
 // perks when the profile does not list any perk of its set. An example is the last
 // socket of an artifact, which takes only the plug that resets the
 // artifact and the placeholder "Empty Artifact Mod".

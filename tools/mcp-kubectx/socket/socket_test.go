@@ -275,7 +275,7 @@ func TestListenOnExistingLivePath(t *testing.T) {
 
 // TestListenWritesSidecar pins that a non-empty instanceID is
 // atomically persisted alongside the socket inode with mode 0600.
-// The tmp file must be gone after the rename.
+// The tmp file must not exist after the rename.
 func TestListenWritesSidecar(t *testing.T) {
 	t.Parallel()
 

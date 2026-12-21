@@ -172,8 +172,8 @@ type upstream struct {
 func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSession, *mcp.Server, error) {
 	// The upstream client declares form elicitation, so an upstream such as
 	// Google's Gmail server asks for approval instead of refusing the call.
-	// Its multi round-trip handling stays off, so that callToolRelayed sees
-	// each input_required result and decides who answers it.
+	// Its multi round-trip handling remains off, so that callToolRelayed
+	// sees each input_required result and decides who answers it.
 	var localServer atomic.Pointer[mcp.Server]
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "mcp-http-proxy", Version: version},

@@ -27,7 +27,7 @@ const guestEnvVar = "WM_SANDBOX_GUEST"
 
 // hostExecArgs returns the (command, argv) pair to run a `host *`
 // subcommand. On the macOS host the binary is invoked at its own
-// absolute path. Inside a Lima guest it goes through `workmux
+// absolute path. Inside a Lima guest it runs through `workmux
 // host-exec` as [hostCommand], which the workmux host_commands
 // allowlist names. workmux finds [hostCommand] on the PATH of the
 // host and passes it the subcommand and its flags. [dispatch] runs
@@ -96,7 +96,7 @@ func (h *handler) defaultRunHost(ctx context.Context, sub string, args []string)
 // 0, such as a failed delete of `host release`.
 //
 // Other text on stderr, such as the error that [run] prints before a
-// non-zero exit, goes into the returned error. After exit 0,
+// non-zero exit, becomes part of the returned error. After exit 0,
 // runHostCommand logs that text at warn level.
 func runHostCommand(ctx context.Context, logger *slog.Logger, sub, cmd string, argv []string) ([]byte, error) {
 	// cmd is either os.Executable() or the literal "workmux"; argv

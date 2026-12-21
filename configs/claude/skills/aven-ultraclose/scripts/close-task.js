@@ -116,9 +116,9 @@ const IMPL_SCHEMA = {
 }
 
 // What a reviewer reports as a regression. At the cap, one open
-// regression keeps the change from landing. The task then stays open, and
-// so does each task that waits for it. So the rule covers only a fault in
-// behavior. A missing test or a comment fault leaves the base branch no
+// regression keeps the change from landing. The task then remains open,
+// and so does each task that waits for it. So the rule covers only a fault
+// in behavior. A missing test or a comment fault leaves the base branch no
 // worse, even in code that the change added. So the change lands, and a
 // follow-up task tracks the fault. An agent acts on the text of a skill or
 // a prompt, so a wrong instruction there counts as a fault in behavior.
@@ -262,7 +262,7 @@ Stored summary and notes: a relaunch of this task starts from the summary in ${S
 // msg.txt. So each commit of the branch carries a message that the
 // project expects, and a pull request carries each of those commits. The
 // rule does not name a skill, and git is the only tool that it names. So
-// a skill that changes, appears, or goes away does not need a change to
+// a skill that changes, appears, or disappears does not need a change to
 // this script. An agent whose session lists no such skill uses its own
 // judgment.
 //

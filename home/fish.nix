@@ -11,7 +11,7 @@ let
 
   # Build the bfs `-exclude` prune expression from the shared exclude
   # list, so the interactive `find` wrapper and the hook-router rewrite
-  # stay in sync. A basename entry prunes by `-name`, a slash-bearing
+  # remain in sync. A basename entry prunes by `-name`, a slash-bearing
   # entry by `-path '*<entry>'` (the leading `*` also matches when the
   # dir is the search root). Parens are single-quoted so fish does not
   # treat them as command substitution. The hook-router rewrite builds

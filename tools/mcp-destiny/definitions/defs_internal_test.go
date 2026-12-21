@@ -191,8 +191,8 @@ func newFakeArtifacts() *dvmtest.Artifacts {
 			"classes.json": `{"671679327": {"displayProperties": {"name": "Hunter"}, "classType": 1}}`,
 			"stats.json":   `{"1240592695": {"displayProperties": {"name": "Range"}}}`,
 			// The service build projects each activity to a SlimActivity
-			// record. A field that the definition lacks stays out of the
-			// record.
+			// record. The record leaves out a field that the
+			// definition lacks.
 			"activities.json": `{
 				"3022541210": {"hash": 3022541210, "name": "Vault of Glass: Master", "description": "Raid.",
 				 "activityTypeHash": 2043403989, "destinationHash": 1993421442, "placeHash": 3747705955,
@@ -312,7 +312,7 @@ func TestLoader(t *testing.T) {
 	now := bungietest.Now
 	clock := WithClock(func() time.Time { return now })
 
-	// A cache file of an older layout stays behind after an upgrade. The
+	// A cache file of an older layout remains after an upgrade. The
 	// layout without the socket lists of the artifacts has the prefix
 	// defs-v16-. Its file holds the manifest version of the service, and
 	// the loader does not read it.

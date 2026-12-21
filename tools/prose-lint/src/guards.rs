@@ -11,7 +11,7 @@ use crate::rules::Tier;
 /// Straightens a curly apostrophe (U+2019) between two letters. The
 /// Weir rules list contractions with a straight apostrophe, so without
 /// this step a curly one hides them. Both apostrophes are one
-/// character, so columns stay put.
+/// character, so columns do not shift.
 pub fn straighten(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     chars
@@ -41,7 +41,7 @@ static LABEL: LazyLock<Regex> = LazyLock::new(|| {
 /// attempts`). Harper's markdown parser drops the emphasis, so the rule
 /// reads the label words as the subject of a clause. The colon after a
 /// label names a term and does not join two clauses. A finding that
-/// starts after the label, on a second colon in the same line, stays.
+/// starts after the label, on a second colon in the same line, remains.
 pub fn drop_label_colons(markdown: &str, findings: &mut Vec<Finding>) {
     let lines: Vec<&str> = markdown.lines().collect();
     findings.retain(|f| {

@@ -169,7 +169,7 @@ func TestLoadOrCreateHostPerEnv(t *testing.T) { //nolint:paralleltest // uses t.
 // [identity.Digest]. Those builds put the plain id on the label of
 // each resource, where every guest with a `view` token reads it. A
 // guest that holds such an id acts on the resources of each serve
-// that keeps it. The old file stays as it was, because the README
+// that keeps it. The old file remains as it was, because the README
 // reads the plain id from it to delete the resources of those
 // builds.
 func TestLoadOrCreateHostIgnoresPlainIDFile(t *testing.T) { //nolint:paralleltest // uses t.Setenv

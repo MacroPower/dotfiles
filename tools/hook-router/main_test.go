@@ -847,7 +847,7 @@ func TestRun(t *testing.T) {
 		require.NoError(t, err)
 
 		// PreCompact parses stdout as a decision document and can block
-		// compaction, so the handler must stay silent.
+		// compaction, so the handler must remain silent.
 		assert.Empty(t, stdout.Bytes())
 
 		var trigger string

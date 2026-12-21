@@ -3,7 +3,7 @@
 // rune-window page.
 //
 // [Grep] renders matches GNU-grep style with 1-based line numbers over
-// the original text, so numbers stay meaningful after pagination.
+// the original text, so numbers remain meaningful after pagination.
 // [Paginate] returns a rune window plus a flag and a continuation hint
 // when content was elided. Patterns compile through [CompilePattern] so a
 // caller can validate a pattern before doing any work.

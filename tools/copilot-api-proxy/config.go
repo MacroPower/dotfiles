@@ -40,7 +40,7 @@ type Config struct {
 
 	// LogLevel is debug|info|warn|error (default info). LogFile, when set,
 	// receives JSON logs; otherwise serve and login log text to stderr and run
-	// stays silent. See [newLogger].
+	// remains silent. See [newLogger].
 	LogLevel string
 	LogFile  string
 

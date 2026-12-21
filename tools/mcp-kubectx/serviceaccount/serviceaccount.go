@@ -211,7 +211,7 @@ func BindingName(saName string) string {
 // might then hold the ServiceAccount, the binding, or both. The
 // error wraps [ErrRollback] when the binding fails and the delete
 // that rolls the ServiceAccount back fails too, so the
-// ServiceAccount stays.
+// ServiceAccount remains.
 func CreateWithBinding(
 	ctx context.Context,
 	client kube.Client,
@@ -241,7 +241,7 @@ func CreateWithBinding(
 		// instance-id of the live serve, and that id shields it from
 		// every sweep for as long as the serve runs. A failed select
 		// registers no release closure. Without the rollback, the SA
-		// stays until a sweep after the serve ends.
+		// remains until a sweep after the serve ends.
 		delErr := client.DeleteServiceAccount(ctx, namespace, saName)
 		if delErr != nil && !kube.IsNotFound(delErr) {
 			slog.WarnContext(ctx, "rollback service account after binding failure",

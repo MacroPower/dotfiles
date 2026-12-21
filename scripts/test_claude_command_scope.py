@@ -88,7 +88,7 @@ class CommandScopeTest(unittest.TestCase):
     def stale_bus_env(self) -> dict[str, str]:
         """Returns an environment whose user bus socket has no listener.
 
-        The socket file stays behind in this way when the user manager
+        The socket file remains in this way when the user manager
         exits, so a connection to it fails.
         """
         runtime_dir = self.root / "stale"

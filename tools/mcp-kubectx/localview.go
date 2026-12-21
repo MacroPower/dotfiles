@@ -77,7 +77,7 @@ func loadGuestConfig() (*kubeconfig.Config, error) {
 // union of the contexts in local.yaml and, when set, the guest's
 // ~/.kube/config; local.yaml names come first so a name in both
 // resolves to the local.yaml entry (client-go first-file-wins) and
-// list() output stays stable.
+// list() output remains stable.
 //
 // A read/parse failure of either source degrades to whatever the other
 // source provides rather than failing the caller: list() falls back to
@@ -143,9 +143,9 @@ func localContextNames() map[string]struct{} {
 // A reaped session dir is tolerated: across a serve restart the
 // wrapper's $CLAUDE_KUBECTX_LOCAL can outlive the per-session dir it
 // names (the dir is swept once its PID dies), so the stub the wrapper
-// seeds on a clean start may be gone. When the file or its parent is
-// missing, the stub is recreated rather than erroring -- the file
-// holds only current-context, so a fresh one loses nothing.
+// seeds on a clean start might be missing. When the file or its
+// parent is missing, the stub is recreated rather than erroring --
+// the file holds only current-context, so a fresh one loses nothing.
 //
 // In the merged $KUBECONFIG the local file is first, so client-go
 // resolves current-context first-file-wins: this file is the
@@ -202,7 +202,7 @@ func setLocalCurrentContext(name string) error {
 // client-go's first-file-wins merge. The surviving local line is
 // tagged `(local, shadows external)` so the collision -- which makes
 // the external context unreachable for as long as the local name
-// exists -- stays visible instead of silently swallowing a context.
+// exists -- remains visible instead of silently swallowing a context.
 func mergeListOutput(hostOut string, localNames []string, current string) string {
 	local := make(map[string]struct{}, len(localNames))
 	for _, n := range localNames {

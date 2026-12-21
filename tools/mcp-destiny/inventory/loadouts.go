@@ -401,7 +401,7 @@ func (s *Snapshot) RecordLoadoutSave(characterID string, number int, ids bungie.
 		return
 	}
 
-	// Loadouts stays ordered by character id, then number.
+	// Loadouts remains ordered by character id, then number.
 	i, _ := slices.BinarySearchFunc(s.Loadouts, l, func(a, b Loadout) int {
 		return cmp.Or(cmp.Compare(a.CharacterID, b.CharacterID), cmp.Compare(a.Number, b.Number))
 	})

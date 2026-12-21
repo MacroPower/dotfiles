@@ -75,7 +75,7 @@ func (m *Nix) Wrapped() {}
 	// before its subcommand, as daggerCommandRe reads it. The text holds
 	// spaces, tabs, newlines, and backslashes. It can also hold a
 	// comment that ends in a backslash, with the newline after the
-	// backslash. The shell of Task goes on with the command on the next
+	// backslash. The shell of Task continues the command on the next
 	// line after such a comment.
 	wordGap = `(?:[\s\\]|#[^\n]*\\\n)+`
 
@@ -251,7 +251,7 @@ var (
 			"dagger check nix:plain",
 		},
 		// After a comment that ends in a backslash, the shell of Task
-		// goes on with the command on the next line. So Task passes
+		// continues the command on the next line. So Task passes
 		// nix:plain to this command as a second pattern.
 		{
 			"- |\n  dagger check nix:checked \\\n  # note \\\n  nix:plain",
@@ -282,7 +282,7 @@ var (
 			"dagger --progress \\\n  plain call nix missing",
 		},
 		// After a comment that ends in a backslash, the shell of Task
-		// goes on with the command on the next line. So Task runs each
+		// continues the command on the next line. So Task runs each
 		// of these blocks as one dagger command, with the comment
 		// between two words before the subcommand. daggerCommandRe
 		// reads the comment as a gap between the words, and neither
@@ -489,11 +489,11 @@ var (
 //
 // The test does not join a line that holds a # to the next line,
 // because it cannot tell whether a comment ends that line. It reads
-// the next line as the start of a command, and the backslash stays in
-// the command of the line with the #. The test fails a `dagger check`
-// command with such a backslash. It also fails a `dagger call` command
-// when such a backslash comes before the space or the shell operator
-// that follows the name of the function.
+// the next line as the start of a command, and the backslash remains
+// in the command of the line with the #. The test fails a
+// `dagger check` command with such a backslash. It also fails a
+// `dagger call` command when such a backslash comes before the space
+// or the shell operator that follows the name of the function.
 //
 // The test finds the pragma of a function of [Nix] on a line of the
 // doc comment that holds only +check. Dagger also reads +check at the
@@ -641,7 +641,7 @@ func checkTaskfileCommands(taskfile string, goFiles map[string]string) error {
 // line has a deeper indent than the first line of the scalar. It keeps
 // the line break before and after a deeper line, and it keeps each
 // line break of a literal scalar. In a plain or a folded scalar, each
-// blank line between two lines stays as one line break.
+// blank line between two lines becomes one line break.
 //
 // The function passes each string through [shellText] before it joins
 // the strings. Task runs each command of the Taskfile as a script of
@@ -687,17 +687,17 @@ func taskfileText(taskfile string) (string, error) {
 //     reads two backslashes as one literal backslash, so the line ends
 //     at its newline. shellText does not count the backslashes. So it
 //     also keeps the two lines apart after three backslashes, where
-//     the shell goes on with the command.
+//     the shell continues the command.
 //   - The line holds a #. A # can start a comment that ends in the
 //     backslash. bash ends the command at the newline of such a
-//     comment. The shell of Task, mvdan.cc/sh, goes on with the
+//     comment. The shell of Task, mvdan.cc/sh, continues the
 //     command on the next line. When the # is part of a word, both
 //     shells join the two lines. shellText cannot tell which case
 //     holds.
 //
 // [checkTaskfileCommands] reads the line after a kept backslash as the
-// start of a command, and the backslash stays in the command before it.
-// That reading hides a command from daggerCommandRe when the kept
+// start of a command, and the backslash remains in the command before
+// it. That reading hides a command from daggerCommandRe when the kept
 // backslash of a line that holds a # splits the word dagger or the
 // subcommand, as in dag\ and ger on two lines.
 func shellText(script string) string {

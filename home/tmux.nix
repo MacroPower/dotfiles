@@ -91,7 +91,8 @@ let
   # the life of the client and prints a line only when a segment changes.
   #
   # tmux sends SIGTERM when it frees the job, on client detach or
-  # `refresh-client -S`. The script also exits when the server is gone.
+  # `refresh-client -S`. The script also exits when the server has
+  # exited.
   tmuxStatusContext = pkgs.writeShellApplication {
     name = "tmux-status-context";
     runtimeInputs = [
@@ -380,7 +381,7 @@ let
   # between saves instead. The config starts the loop with `run-shell -b`,
   # so every config reload starts another copy. Each copy records its PID
   # in @resurrect-autosave-pid, and a copy exits when the option names a
-  # different PID or the server is gone, so one loop saves per server.
+  # different PID or the server has exited, so one loop saves per server.
   tmuxResurrectAutosave = pkgs.writeShellApplication {
     name = "tmux-resurrect-autosave";
     runtimeInputs = [
@@ -797,7 +798,7 @@ let
       cmd = ''run-shell "tmux-aven-add-popup"'';
     };
 
-    # Pickers stay as display-popup (need parent pane context)
+    # Pickers remain display-popup (need parent pane context)
     filePicker = {
       group = "popups";
       name = "File picker";
@@ -1204,7 +1205,8 @@ in
       set -g status-position bottom
       # Each refresh reruns every finished #() command through /bin/sh,
       # and macOS syspolicyd scans each unsigned Nix binary it launches.
-      # tmux-status-context stays running, so a refresh does not rerun it.
+      # tmux-status-context keeps running, so a refresh does not rerun
+      # it.
       set -g status-interval 5
       set -g status-left-length 40
       set -g status-right-length 120

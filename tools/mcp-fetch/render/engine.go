@@ -29,8 +29,9 @@ type scriptEngine struct {
 func (e *scriptEngine) NewHost(opts html.ScriptEngineOptions) html.ScriptHost {
 	// The script host downloads scripts and modules with this client.
 	// The browser copies the same client for fetch and XHR after
-	// NewHost returns. The transport therefore goes on a copy, and the
-	// body of a fetch or XHR response stays as the server sent it.
+	// NewHost returns. The function therefore sets the transport on a
+	// copy, and the body of a fetch or XHR response remains as the
+	// server sent it.
 	if opts.HttpClient != nil {
 		client := *opts.HttpClient
 		client.Transport = sourceMapTransport{inner: client.Transport}

@@ -41,8 +41,8 @@
 #   window, or the tab page does not keep both windows. On a modified
 #   buffer, the key does not ask to confirm, the answer No does not keep
 #   the buffer, or the answer Yes does not close it and keep both windows.
-#   On the last listed buffer, the window does not stay with an empty
-#   listed buffer.
+#   On the last listed buffer, the window does not remain open with an
+#   empty listed buffer.
 # - The neo-tree sidebar does not open 32 columns wide at the left edge
 #   with mini.indentscope off, or does not list dotfiles and put the
 #   cursor on the current file. <leader>E does not open and close it.
@@ -170,8 +170,8 @@ pkgs.runCommand "neovim-headless-check"
     #
     # The last lines cover a yank to z by hand. The y mapping of yanky saves
     # the cursor, and the TextYankPost handler of yanky restores it. When
-    # the handler skips the yank, the cursor stays where the motion left it,
-    # and the next delete jumps to the saved line.
+    # the handler skips the yank, the cursor remains where the motion left
+    # it, and the next delete jumps to the saved line.
     cat >move.lua <<'EOF'
     vim.bo.expandtab = true
     vim.bo.shiftwidth = 2
@@ -817,8 +817,8 @@ pkgs.runCommand "neovim-headless-check"
         vim.bo.filetype))
     end
     -- writefile turns a newline inside a line into a NUL byte, and diff
-    -- then reports only that the files differ. So an error message with a
-    -- traceback goes on one line.
+    -- then reports only that the files differ. So the check joins each
+    -- line of an error message with a traceback into one line.
     for i, l in ipairs(seen) do seen[i] = case .. ": " .. (l:gsub("\n", " ")) end
     vim.fn.writefile(seen, out, "a")
     EOF

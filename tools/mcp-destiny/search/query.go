@@ -287,12 +287,12 @@ func ParseQuery(query string) (*QueryNode, error) {
 // parse reads an expression whose binary operators have at least the
 // precedence minPrecedence, as the parse function of DIM does. It returns
 // a node for every input. An error ends the parse call and lands on the
-// node that the call returns, and the caller goes on.
+// node that the call returns, and the caller continues.
 //
 // When the right side of an operator has the same operator as the new
 // node, the new node takes the operands of the right side and drops its
 // error and its comment. An operator error comes back, because its token
-// stays in the buffer for the caller to read again. The caller loses a
+// remains in the buffer for the caller to read again. The caller loses a
 // lexer error, because the lexer reports the end of the query after it.
 func parse(tokens *queryTokens, minPrecedence int) *QueryNode {
 	node, err := parseAtom(tokens)

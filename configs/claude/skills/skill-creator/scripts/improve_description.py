@@ -20,8 +20,8 @@ from scripts.utils import parse_skill_md
 def _call_claude(prompt: str, model: str | None, timeout: int = 300) -> str:
     """Run `claude -p` with the prompt on stdin and return the text response.
 
-    Prompt goes over stdin (not argv) because it embeds the full SKILL.md
-    body and can easily exceed comfortable argv length.
+    The prompt travels over stdin (not argv) because it embeds the
+    full SKILL.md body and can easily exceed comfortable argv length.
     """
     cmd = ["claude", "-p", "--output-format", "text"]
     if model:

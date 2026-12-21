@@ -7,7 +7,7 @@
 # extension its kind. ProseSlash skips Go, whose comments name import
 # paths with no `package` after them (`the client in net/http`).
 #
-# ProseArrow stays out, because a comment often draws an arrow on
+# ProseArrow is absent, because a comment often draws an arrow on
 # purpose (`a -> b`).
 ProseCapsEmphasis
 ProseEmoji

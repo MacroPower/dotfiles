@@ -37,7 +37,7 @@ const (
 
 // canonicalRules mirrors the rules wired into home/claude.nix for the
 // git and kubectx bundles. The hook-router handler tests carry a copy
-// of the same fixture so integration coverage stays in sync with
+// of the same fixture so integration coverage remains in sync with
 // matcher coverage. Update both when home/claude.nix gains or drops
 // rules.
 func canonicalRules() *cmdrules.Engine {
@@ -1481,7 +1481,7 @@ func TestCommandRulesCheck_Ask(t *testing.T) {
 
 // TestCommandRulesCheck_Redirect exercises the full production gh engine
 // (redirect deny rules before ask rules): gh subcommands with a github
-// MCP equivalent are denied and redirected, reads without one stay on
+// MCP equivalent are denied and redirected, reads without one remain on
 // gh, and mutating subcommands without one still ask.
 func TestCommandRulesCheck_Redirect(t *testing.T) {
 	t.Parallel()

@@ -418,8 +418,9 @@ func TestNewItemPatternOfForbiddenBucket(t *testing.T) {
 	t.Parallel()
 
 	// The Titan did not play last, so the record of Forbidden Coup in its
-	// records stays out of reach. A record of the profile reaches the item
-	// in the forbidden bucket, although its definition names no recipe.
+	// records remains out of reach. A record of the profile reaches the
+	// item in the forbidden bucket, although its definition names no
+	// recipe.
 	p := patternProfile(t, itemForbidden, `[]`, 0)
 	p.ProfileRecords.Data.Records[recordForbidden] = bungie.ProfileRecord{State: bungie.RecordObjectiveNotCompleted}
 

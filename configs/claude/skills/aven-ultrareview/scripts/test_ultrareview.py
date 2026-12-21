@@ -199,7 +199,7 @@ class Case(unittest.TestCase):
             if not k.startswith("GIT_") and k != SESSION
         }
         # Each test records its runs in a directory of its own, so the
-        # records of the developer stay out of the tests.
+        # tests do not read the records of the developer.
         self.runs = self.tmp / "runs"
         self.env = {**kept, **ISOLATION, RUNS_DIR: str(self.runs)}
         bin_dir = self.tmp / "bin"
@@ -617,8 +617,9 @@ class DependencyTest(Case):
         self.task("APP-0001", priority="low")
         self.task("APP-0002", priority="urgent", depends_on=["APP-0001"])
         self.init("--limit", "1")
-        # APP-0002 comes first by priority, so the one slot goes to
-        # APP-0001 only when next skips the held task before it counts.
+        # APP-0002 comes first by priority, so next gives the one slot
+        # to APP-0001 only when next skips the held task before it
+        # counts.
         self.assertEqual(self.refs(self.launch()), ["APP-0001"])
         self.assertIn("End the turn. 1 Workflow runs", self.cmd("status"))
 
@@ -1347,7 +1348,7 @@ class AskTest(Case):
         """A run that has printed 5 open asks.
 
         A1 is the question of APP-0001, and A2 to A5 are its issues. The
-        tasks of inflight stay inflight.
+        tasks of inflight remain inflight.
         """
         self.started("APP-0001", *inflight)
         self.result(
@@ -2032,7 +2033,7 @@ class LaunchRoundsTest(Case):
         self.result("APP-0002", "approved", fixes=[self.FIX])
         self.cmd("defer")
         self.assertEqual(self.states()["APP-0001"], "noted")
-        # The fix stays in the run, so the launch after add applies it.
+        # The run keeps the fix, so the launch after add applies it.
         self.cmd("add", "APP-0001")
         (o,) = self.launch()
         self.assertEqual(o["task"]["resume"]["answers"], [])

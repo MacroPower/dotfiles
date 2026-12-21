@@ -114,7 +114,7 @@ fi
 #    - $mine: the file of the skill directory.
 #    - $new: the file of the latest release.
 #    - $result: the file that the merged tree holds at the path. It
-#      stays empty for a path that the merged tree does not hold.
+#      remains empty for a path that the merged tree does not hold.
 #
 #    The merged tree keeps the text of the latest release in place of
 #    each local edit that conflicts.

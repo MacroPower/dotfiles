@@ -173,9 +173,9 @@ terrarium prefix=TRR name="terrarium"
 When the arguments name the project by its prefix, such as `TRR`, pass
 the key from the line that holds that prefix.
 
-Every epic stays open while one of its children is open. Set an epic to
+Keep every epic open while one of its children is open. Set an epic to
 `done` when its last child lands. The `Miscellaneous` epic of the project
-stays open, because it collects each later standalone task.
+remains open, because it collects each later standalone task.
 
 The run ends when `ultraclose.py status` counts no pending, inflight,
 approved, or proposed task. `status` then prints an `ended` line. Its
@@ -236,9 +236,9 @@ other dimension keeps its filters. `--any-status`, `--any-priority`, and
 
 The filters decide which tasks join the run. They apply to each task that
 the run files too, such as a defect that a result reports. Such a task
-joins the run only when it passes the filters. Otherwise it stays open in
-aven for a later run. `untriaged` leaves it out, and `triage` refuses a
-list that holds it, with the reason. The run keeps each task that it
+joins the run only when it passes the filters. Otherwise it remains open
+in aven for a later run. `untriaged` leaves it out, and `triage` refuses
+a list that holds it, with the reason. The run keeps each task that it
 holds, such as a task that joined before a change of the filters.
 
 `triage` also refuses a task when one of its open aven blockers sits
@@ -274,8 +274,8 @@ filters of the new run apply to each pending task that the earlier run has
 not started. `init` leaves such a task in that run when the filters leave
 out the task. It also leaves the task when one of its open aven blockers
 sits outside that run and the filters keep that blocker from the new run,
-as `triage` judges such a blocker. The task stays open in aven for a later
-run.
+as `triage` judges such a blocker. The task remains open in aven for a
+later run.
 
 `init` moves each other pending task. It moves each started task and each
 noted task whatever the filters, because each of them holds work or a
@@ -367,8 +367,8 @@ refuses a base branch that holds a commit that its upstream branch lacks.
 The `repos` field of a triage row names each other repository that the
 task changes, as step 6 of the Setup section says. The worktree of the
 task in another repository belongs to the work clone of that repository,
-on the branch `task/<ref>`. The message of each other
-repository goes in `tasks/<ref>/msg-<name>.txt` of the run directory,
+on the branch `task/<ref>`. The agent writes the message of each other
+repository to `tasks/<ref>/msg-<name>.txt` of the run directory,
 beside the `msg.txt` of the repository of the run. The Workflow input
 names each worktree and each message file, so the agents find them.
 
@@ -376,8 +376,9 @@ The landing proposes each repository whose branch holds a change, and
 the Pull requests section says how you push and open each pull request.
 The pull request of the repository of the run merges last. Its change can
 depend on the change of another repository, such as with a pin to a
-commit there. The worktree and the branch of the task stay in each
-repository in which no landing proposed the task, until the task lands.
+commit there. The landing keeps the worktree and the branch of the task
+in each repository in which no landing proposed the task, until the task
+lands.
 
 A commit of the task branch in another repository reaches a remote only
 through the merge of its pull request, because no agent pushes. So no pin
@@ -466,7 +467,7 @@ holds the merge, as the Pull requests section says.
    tasks of that run become leftover work.
 
    A task that `init` leaves in the earlier run keeps the branch of its
-   pull request, such as a proposed task. That pull request can stay
+   pull request, such as a proposed task. That pull request can remain
    open. `init` prints one line per such task after a `left` line, with
    the ref, the branch, and the pull request that the earlier run
    recorded.
@@ -506,7 +507,7 @@ holds the merge, as the Pull requests section says.
    stuck, and the Loop section says to note it.
 
    The earlier run keeps its landed and closed tasks, and the batch of the
-   new run goes on from that run. So `status` names that run in an
+   new run continues from that run. So `status` names that run in an
    `earlier run` line, and the report covers it, as the Report section
    says.
 
@@ -691,8 +692,8 @@ holds the merge, as the Pull requests section says.
    outside the run and the filters of the run keep that dependency from
    the run. The filters keep such a dependency from the run when they
    leave out the dependency or a task on the chain of its own
-   dependencies. A refused task that the run holds stays pending, so set
-   it to noted, as the Filters section says.
+   dependencies. A refused task that the run holds remains pending, so
+   set it to noted, as the Filters section says.
 
    Set `last` on a task that changes the commit hooks, the check, or the
    pins between the repository's own modules. Every `last` task runs alone
@@ -910,9 +911,9 @@ the state. Take those steps, and follow these rules:
 
 `ultraclose.py set <ref> noted` removes the clean worktree of the task.
 `set <ref> closed` removes that worktree and then deletes the branch.
-Neither command deletes a branch whose worktree is gone or dirty.
+Neither command deletes a branch whose worktree is missing or dirty.
 `set <ref> landed` removes the clean worktree as well. It deletes the
-branch only when the worktree is gone and the base branch holds the
+branch only when the worktree is missing and the base branch holds the
 change of the branch. Each of these commands removes only the work of the
 run.
 
@@ -922,7 +923,7 @@ in each other repository that the task changes, in the same way.
 For a task with leftover work, each `set` command keeps the worktree and
 the branch. When the worktree exists, the command prints a line that names
 the worktree. `next` starts only pending tasks, so the leftover work of a
-noted or closed task can stay. To remove that work, run the `leftover`
+noted or closed task can remain. To remove that work, run the `leftover`
 command, so that a branch keeps its commits.
 
 `ultraclose.py` creates the directory of a task in the run directory when
@@ -993,9 +994,9 @@ flag. The command runs the aven commands of the state that it sets:
 
 | Command | Aven task | Work of the run |
 | --- | --- | --- |
-| `set <ref> noted --note '<reason>'` | Gets the reason, the branch, and the pull request of the task as a note, and the status `todo` | The branch stays |
-| `set <ref> closed --note '<evidence>'` | Gets the evidence as a note, and the status `done` | The branch goes with a clean worktree |
-| `set <ref> landed` | Gets the status `done` | The branch goes when the base branch holds its change |
+| `set <ref> noted --note '<reason>'` | Gets the reason, the branch, and the pull request of the task as a note, and the status `todo` | The command keeps the branch |
+| `set <ref> closed --note '<evidence>'` | Gets the evidence as a note, and the status `done` | The command deletes the branch with a clean worktree |
+| `set <ref> landed` | Gets the status `done` | The command deletes the branch when the base branch holds its change |
 
 Run `set <ref> landed` only when an `ACTION` line of a landing says that
 the task has landed. `set <ref> noted` prints a `stuck` line for each
@@ -1032,7 +1033,7 @@ A launch at the implementer starts with no stored text. `next` and `args`
 remove both files when they start a task there, so a relaunch never
 carries the text of an attempt that the new implementer replaced. An
 implementer that stops before it stores the two files leaves no text for
-the relaunch. The `summary` of the relaunched task then stays empty
+the relaunch. The `summary` of the relaunched task then remains empty
 until an agent revises it. When the `summary` of a result is empty, read
 `msg.txt` for what the change does.
 
@@ -1106,8 +1107,9 @@ whether each open finding is a regression by this rule:
 | A doc, comment, or convention fault that does not change an instruction, even in code that the change added | No |
 
 Only a fault in behavior is a regression, because an `unconverged` task
-stays open together with each task that waits for it. Every `landable`
-task lands, and a follow-up task tracks each of its open findings.
+remains open together with each task that waits for it. Every
+`landable` task lands, and a follow-up task tracks each of its open
+findings.
 
 Rounds whose findings are all `minor` and none a regression start a
 bounded cycle before the cap. Each round with a `blocker` or a
@@ -1152,9 +1154,9 @@ sets the rest of the landing:
   worktree and sets the aven task to `done`.
 - **A `pr` target:** the command names the branch for its pull request,
   removes the worktree, and sets the task to `proposed` in the run. It
-  records no commit on the base branch, and the aven task stays `active`.
-  You push the branch and open the pull request, as the Pull requests
-  section says.
+  records no commit on the base branch, and the aven task remains
+  `active`. You push the branch and open the pull request, as the Pull
+  requests section says.
 
 Start each landing with `run_in_background`, never with a trailing `&` in
 a foreground Bash call. Some hosts stop each process of a foreground call
@@ -1208,7 +1210,7 @@ Other processes run git in the main checkout during a run, such as this
 session and the agents of other tasks. Each of them holds the lock file of
 the index for a moment. A landing runs a git command again for 10 seconds at
 most while the command fails on the lock file of an index. When the lock
-file stays, the landing ends with `LOCKED`, and its `ACTION` line says how
+file remains, the landing ends with `LOCKED`, and its `ACTION` line says how
 to free the lock file before you land again. `LOCKED` does not show that
 the task must change, so do not sync the task.
 
@@ -1433,7 +1435,7 @@ the meantime. Act on the state that step 1 read:
   user whether to propose those commits in a new pull request.
 
 When the remote rejects the push, or the pull request does not open,
-record the failure in `notes.md` for the report. The task stays
+record the failure in `notes.md` for the report. The task remains
 `proposed`, and its `status` line names the branch that waits for its push.
 When the task records a pull request, the line names it as well, because
 the push updates that pull request.
@@ -1479,7 +1481,7 @@ first.
 Every proposed task waits for its pull request to merge, and the run
 holds back the tasks that the merge affects:
 
-- The aven task stays `active`.
+- The aven task remains `active`.
 - The proposed task keeps the files of its triage row. So `next` starts
   no task whose row holds one of those files, unless a shared glob covers
   the file.
@@ -1531,8 +1533,8 @@ its error gives:
   When git fails to remove the worktree, repair the cause that its error
   names, and run the git command again. When git then answers that the
   path is not a working tree, git deleted its record of the worktree, and
-  only the directory stays. Delete the directory with `rm -rf <worktree>`.
-  Then run `ultraclose.py merged <ref>` again.
+  only the directory remains. Delete the directory with
+  `rm -rf <worktree>`. Then run `ultraclose.py merged <ref>` again.
 - **Another worktree has the branch checked out:** git deletes no such
   branch. Check out another branch in that worktree, and run the command
   again.
@@ -1571,7 +1573,7 @@ steps with these changes:
 
 The landing of a relaunch can end with `EMPTY` in another repository, as
 the Landing section says. Its `ACTION` line names that repository and
-its pull request, and the task stays `approved`. Take these steps:
+its pull request, and the task remains `approved`. Take these steps:
 
 1. Read that pull request, and close it when it is open.
 2. When it merged, bring the merge into the base branch of that
@@ -1607,7 +1609,7 @@ these events as this table says:
 | Event | Action |
 | --- | --- |
 | The pull request has a conflict with the base branch | Bring the base branch up to date as step 2 of the merge steps says. Sync the task with `ultraclose.py args <ref> --sync '<reason>'`, as the Landing section says. The relaunch works on the branch of the pull request. Land the task again after its Workflow ends `approved` or `landable`. The `PR` result of that landing ends with `pr=<url>`. |
-| The user closes the pull request without a merge | Note the task with `ultraclose.py set <ref> noted --note '<reason>'`. The branch stays. When the user asks for the task again, relaunch it with `ultraclose.py args <ref>`. Its landing names the closed pull request, so the steps for each `PR` result open a new one. |
+| The user closes the pull request without a merge | Note the task with `ultraclose.py set <ref> noted --note '<reason>'`. The command keeps the branch. When the user asks for the task again, relaunch it with `ultraclose.py args <ref>`. Its landing names the closed pull request, so the steps for each `PR` result open a new one. |
 | A relaunch of the task ends `obsolete` | Take the action of the result. It names the pull request, and it says to close that pull request with `mcp__github__update_pull_request` before you close the task. Set `state` to `closed`, and record the closed pull request in `notes.md`. |
 | A relaunch of the task ends `abandoned`, `rejected`, or `unconverged` | Take the action of the result. It names the pull request, and it says to leave that pull request open for the user. `set <ref> noted` adds the address of the pull request to the note of the task. Record the open pull request in `notes.md`. |
 
@@ -1778,7 +1780,7 @@ End with a report that lists:
 - The stale artifacts.
 - The commits that the run did not push, and each rejected push.
 
-Each `earlier run` line of `status` names a run that this batch goes on
+Each `earlier run` line of `status` names a run that this batch continues
 from, because `init` moved the unfinished tasks of that run to this run.
 Cover each such run in the report as well. List each landed task in the
 `state.json` of that run with its commit, and report each entry of its

@@ -61,11 +61,11 @@ func handlePostFileWrite(
 // capped at 200 upstream. A payload without the field (setting off,
 // background command, read-only command, or a command outside a
 // repository) is a no-op. Claude Code documents the list as best
-// effort, which suits formatting, since a missed file stays unformatted
+// effort, which suits formatting, since a missed file remains unformatted
 // until its next edit and formatting a spurious entry in place does no
 // harm.
 //
-// Linting stays off this path on purpose. PostToolUse:Bash is
+// This path does not lint, on purpose. PostToolUse:Bash is
 // synchronous and emits at most one decision, the compactor's
 // updatedToolOutput, so an exit-2 block here would discard the Bash
 // output Claude needs. Lint a file written through Bash by hand with
@@ -118,8 +118,9 @@ func handlePostBashEdits(
 }
 
 // formatPath runs the first formatter rule whose glob accepts filePath.
-// A path no rule matches stays untouched. A failing formatter logs at
-// warn and nothing more, so formatter breakage never reaches Claude.
+// The function does not touch a path that no rule matches. A failing
+// formatter logs at warn and nothing more, so formatter breakage never
+// reaches Claude.
 //
 // The formatter runs under the lock of the file, see [lockFile]. A
 // formatter reads the file and writes it back. Without the lock, it can

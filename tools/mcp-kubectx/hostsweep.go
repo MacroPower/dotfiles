@@ -35,7 +35,7 @@ var recordPassTimeout = 30 * time.Second
 // record that `host select` wrote after the live set looks older
 // than the live set, and the slack keeps such a record. A record of
 // a dead `serve` that `host select` wrote less than recordSlack
-// before the live set stays until a later sweep.
+// before the live set remains until a later sweep.
 const recordSlack = time.Minute
 
 // runHostSweep is the body of the `host sweep` subcommand. It
@@ -62,7 +62,7 @@ const recordSlack = time.Minute
 // before --live-as-of. For each record that it takes, it deletes
 // the recorded SA and binding through the context of the record. It
 // removes the record after the cluster holds neither resource. A
-// record whose deletes fail stays, so the next sweep tries again. A
+// record whose deletes fail remains, so the next sweep tries again. A
 // record of another kubeconfig waits for a sweep that resolves that
 // path as its host kubeconfig. The record pass runs only when
 // --context is empty, so that an explicit --context limits the
@@ -340,8 +340,8 @@ func deadRecords(
 			continue
 		}
 
-		// The sweep loads only its own kubeconfig, so the record
-		// stays. [runHostSweep] says why.
+		// The sweep loads only its own kubeconfig, so the sweep
+		// keeps the record. [runHostSweep] says why.
 		if r.Kubeconfig != kubeconfigPath {
 			slog.InfoContext(ctx, "host sweep skipped provision record of another kubeconfig",
 				slog.String("kubeconfig", r.Kubeconfig),
@@ -450,7 +450,7 @@ func releaseRecordedOn(
 }
 
 // removeRecord removes r from the ledger. A failure is logged and
-// swallowed. A record that stays costs a later sweep one release
+// swallowed. A record that remains costs a later sweep one release
 // that finds nothing on the cluster.
 func removeRecord(ctx context.Context, records *ledger.Ledger, r ledger.Record) {
 	err := records.Remove(r)

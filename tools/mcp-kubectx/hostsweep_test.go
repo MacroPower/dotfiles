@@ -813,7 +813,7 @@ func TestRunHostSweepNeedsHostID(t *testing.T) {
 // TestRunHostSweepEmptyLiveSetReleasesEveryRecord pins the manual
 // recovery semantics of the record pass. Without a
 // --live-instance-id every record of the host id counts as dead.
-// The records of another host id stay.
+// The sweep keeps the records of another host id.
 //
 //nolint:paralleltest // mutates package-level state
 func TestRunHostSweepEmptyLiveSetReleasesEveryRecord(t *testing.T) {
@@ -843,9 +843,9 @@ func TestRunHostSweepEmptyLiveSetReleasesEveryRecord(t *testing.T) {
 }
 
 // TestRunHostSweepRecordFollowsCluster pins when the record pass
-// removes a record. The record goes only after the cluster holds
-// neither the SA nor the binding, so that the next sweep tries a
-// failed release again. A failure on one cluster does not keep the
+// removes a record. It removes the record only after the cluster
+// holds neither the SA nor the binding, so that the next sweep tries
+// a failed release again. A failure on one cluster does not keep the
 // sweep from the record of another cluster.
 func TestRunHostSweepRecordFollowsCluster(t *testing.T) { //nolint:paralleltest // mutates package-level state
 	tests := map[string]struct {
@@ -1128,7 +1128,7 @@ func (c *stalledClient) DeleteServiceAccount(ctx context.Context, namespace, nam
 // the record pass spends on one cluster. A cluster that never
 // answers ends the pass for its records after [recordPassTimeout].
 // The pass does not start the remaining records of that cluster,
-// and every record of the cluster stays for the next sweep.
+// and every record of the cluster remains for the next sweep.
 func TestRunHostSweepRecordPassTimeout(t *testing.T) { //nolint:paralleltest // mutates package-level state
 	prevTimeout := recordPassTimeout
 	recordPassTimeout = 200 * time.Millisecond

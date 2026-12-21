@@ -36,7 +36,7 @@ Read the plan and judge it against each criterion below. For every problem you f
 
 ### 3. Scope
 
-**Check:** the plan stays within what was asked.
+**Check:** the plan does not go beyond what was asked.
 
 **Flag:** defensive handling of impossible cases, backwards-compat shims, and other extras that nobody requested.
 

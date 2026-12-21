@@ -15,11 +15,12 @@
 //
 // The scripts live in scripts/ and are embedded at compile time. They
 // hardcode the image layout (/home/dev, the /usr/local/bin install
-// paths, /etc/ssh/keys), so changes there must stay in sync with the
-// constants below. Scripts are installed under /usr/local/bin, which
-// buildBase puts on the image PATH. Host keys and the authorized_keys
-// cache live in /etc/ssh/keys; deployments mount a persistent volume
-// there so the server fingerprint survives container recreates.
+// paths, /etc/ssh/keys), so changes there must remain in sync with
+// the constants below. Scripts are installed under /usr/local/bin,
+// which buildBase puts on the image PATH. Host keys and the
+// authorized_keys cache live in /etc/ssh/keys; deployments mount a
+// persistent volume there so the server fingerprint survives
+// container recreates.
 
 package main
 

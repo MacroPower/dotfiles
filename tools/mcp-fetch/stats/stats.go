@@ -223,7 +223,7 @@ func orderedOutcomes(counts map[string]int, total int) []OutcomeRow {
 	}
 
 	// Append any unknown outcomes in alphabetical order so the listing
-	// stays deterministic.
+	// remains deterministic.
 	var extras []string
 
 	for name := range counts {

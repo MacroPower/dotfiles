@@ -441,7 +441,7 @@ type effect struct {
 // hit the target, as Oracle Engine models Target Lock. The bonus is zero
 // for a share less than After. From there it follows a smoothstep curve
 // between Low and High, which the curve reaches at the shares Start and
-// End. The bonus stays at High past End.
+// End. The bonus remains at High past End.
 type ramp struct {
 	After float64 `json:"after"`
 	Low   float64 `json:"low"`
@@ -1057,7 +1057,7 @@ func (g gun) bodyKill(e effect) Kill {
 // optimalKill returns the kill with precision hits. A hit counts as a
 // body shot when the kill takes no more hits with it. The search turns
 // the hits into body shots from the first hit on and stops at the first
-// hit that must stay a precision hit, as Oracle Engine does.
+// hit that must remain a precision hit, as Oracle Engine does.
 func (g gun) optimalKill(e effect) Kill {
 	seconds, scales, reason := g.kill(g.frame.Precision, e)
 	if reason != "" {

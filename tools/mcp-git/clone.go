@@ -104,7 +104,7 @@ type CloneInput struct {
 	Branch         string   `json:"branch,omitzero"          jsonschema:"Branch to check out (default: the HEAD of the remote)"`
 	Ref            string   `json:"ref,omitzero"             jsonschema:"Branch or tag to check out (alias for branch)"`
 	SparsePaths    []string `json:"sparse_paths,omitzero"    jsonschema:"Paths for sparse checkout (implies sparse)"`
-	Depth          int      `json:"depth,omitzero"           jsonschema:"Shallow clone depth; an existing full clone stays full"`
+	Depth          int      `json:"depth,omitzero"           jsonschema:"Shallow clone depth; an existing full clone remains full"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitzero" jsonschema:"Override the default per-operation timeout in seconds; 0 means use the server default"`
 	SingleBranch   bool     `json:"single_branch,omitzero"   jsonschema:"Clone only the specified branch; applies to a new clone"`
 	Sparse         bool     `json:"sparse,omitzero"          jsonschema:"Enable sparse checkout (only root files unless sparse_paths is set)"`

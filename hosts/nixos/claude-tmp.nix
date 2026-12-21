@@ -67,9 +67,9 @@ in
     # or works in. A session that changed its id, such as after /clear,
     # keeps the output of its background commands under its first id.
     # On Linux, Claude Code 2.1.319 holds that directory open while its
-    # process runs, so the directory stays. pkgs/expire-claude-tmp.nix
-    # describes what counts as a session directory, as a change, and as
-    # a use.
+    # process runs, so the cleanup keeps the directory.
+    # pkgs/expire-claude-tmp.nix describes what counts as a session
+    # directory, as a change, and as a use.
     #
     # The service runs as root, as systemd-tmpfiles does. So it removes
     # the files that it cannot remove as the user, such as a file in a

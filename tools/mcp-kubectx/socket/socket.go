@@ -205,7 +205,7 @@ type slotListener struct {
 // still holds the slot during the unlink of the sidecar, so the
 // unlink removes only the sidecar of this listener. Repeated and
 // concurrent calls unlink each file one time in total, and the
-// sidecar always goes first.
+// sidecar always comes first.
 func (l *slotListener) Close() error {
 	l.sidecarOnce.Do(func() {
 		err := os.Remove(l.sidecar)

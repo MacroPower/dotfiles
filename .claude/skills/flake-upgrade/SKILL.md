@@ -21,11 +21,11 @@ fixes that the bump requires, and it files each new feature worth adopting as
 an aven task.
 
 The main agent spreads the expensive middle step, changelog reading, across
-parallel read-only agents, so a full update stays fast. Each changed input gets
-one agent, and so does each installed package that a package-carrying input
-moved. The main agent applies all edits itself, and research agents never
-touch the repo. So no two agents make conflicting edits, and the final judgment
-stays in one place.
+parallel read-only agents, so a full update remains fast. Each changed
+input gets one agent, and so does each installed package that a
+package-carrying input moved. The main agent applies all edits itself, and
+research agents never touch the repo. So no two agents make conflicting
+edits, and the main agent keeps the final judgment.
 
 ## Step 1: Preflight
 

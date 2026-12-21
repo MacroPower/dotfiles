@@ -2064,7 +2064,7 @@ func TestGetItem(t *testing.T) {
 			noDefs:  true,
 		},
 		// The server reads the perk preferences before the definitions,
-		// and the reason of the earlier read stays.
+		// and the result keeps the reason of the earlier read.
 		"unreadable perk preferences win against unreadable definitions": {
 			files:   map[string][]string{"rolls": {"rolls.a.json"}},
 			bodies:  map[string]string{"rolls.a.json": tiered},

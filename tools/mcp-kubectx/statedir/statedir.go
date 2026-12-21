@@ -22,8 +22,8 @@ func Subdir(sub string) string {
 	return filepath.Join(home, ".local", "state", sub)
 }
 
-// RunDir returns the directory of the mcp-kubectx files that stay on
-// the machine that resolves it. workmux mounts no part of this
+// RunDir returns the directory of the mcp-kubectx files that remain
+// on the machine that resolves it. workmux mounts no part of this
 // directory into a Lima guest. It holds the per-`serve` sockets, the
 // persistent host id of each env, the provision records, and the
 // scoped kubeconfig of each serve. home/claude.nix also passes a
@@ -41,7 +41,7 @@ func KubeconfigPath(pid int, forGuest bool) string {
 }
 
 // EnvTag returns "guest" when forGuest is true and "host" otherwise.
-// The tag goes into the names of the per-pid kubeconfig, the
+// The tag is part of the names of the per-pid kubeconfig, the
 // per-serve UDS, and the persistent host id file. So host- and
 // guest-side serves on the same machine never overwrite each other's
 // state.

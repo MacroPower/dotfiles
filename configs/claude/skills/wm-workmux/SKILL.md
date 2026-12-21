@@ -85,10 +85,10 @@ printenv WM_SANDBOX_GUEST || echo unset; uname -s
 Hand over each command as its own `(cd <absolute directory> && workmux ...)`
 group, and join several groups with `;` into one line. Quote a path that holds a
 space. On the macOS path, put `!` before the line. In a background session
-(agent view), `!` stays in the sandbox, so the user types the line without the
-`!` in a host terminal. A host terminal must run bash or zsh, because fish
-rejects the parentheses. End your turn after you print a `!` line, because
-Claude Code runs it only after the turn ends.
+(agent view), `!` runs the line in the sandbox, so the user types the line
+without the `!` in a host terminal. A host terminal must run bash or zsh,
+because fish rejects the parentheses. End your turn after you print a `!` line,
+because Claude Code runs it only after the turn ends.
 
 The Bash tool and the `!` prompt cannot answer a confirmation. `rm --gone` and
 `rm --all` ask for one unless `-f` is set, and `remove` asks when the branch

@@ -248,7 +248,7 @@ func (m *Dev) Format(
 // run that leaves an issue.
 //
 // The script writes the JSON report outside [lintDir], so the changeset
-// of [Dev.Format] does not hold it. The text report stays on stdout,
+// of [Dev.Format] does not hold it. The text report remains on stdout,
 // so the error of the step carries each typecheck issue.
 const formatScript = `set -eu
 report=$(mktemp)
@@ -297,7 +297,7 @@ func nixSystem(ctx context.Context, ctr *dagger.Container) (string, error) {
 //     plugins of the build.
 //   - The activation fills a volume that ctr mounts ahead of it. The
 //     engine caches the exec of the activation until the build changes,
-//     so a volume that the engine creates later stays empty.
+//     so a volume that the engine creates later remains empty.
 //   - A volume that [Dev.Shell] and [Dev.Sandbox] both mount lets a
 //     sandboxed process plant a program that a shell session of
 //     [Dev.Shell] runs as root (see [withSandboxUser]).
@@ -446,7 +446,7 @@ ln -sf /claude-state/claude.json ` + homeDir + `/.claude.json
 // its own /nix cache.
 //
 // The container mounts neither the claude-state nor the shell-history
-// cache volume, and ~/.claude.json stays the regular file that the
+// cache volume, and ~/.claude.json remains the regular file that the
 // activation wrote. [Dev.DevBase] adds both volumes (see
 // [withClaudeState]), and [Dev.SandboxBase] adds volumes of its own.
 //
@@ -471,7 +471,7 @@ func (m *Dev) devBaseForPlatform(
 		return nil, err
 	}
 
-	// The key must stay a secret. The value of a plain variable is an
+	// The key must remain a secret. The value of a plain variable is an
 	// argument of the withEnvVariable call. The engine writes that
 	// argument to the ID of the container and to the trace of the call.
 	// A publish of the container writes the value to the config of the

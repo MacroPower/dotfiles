@@ -800,7 +800,7 @@ func TestHandleCloneDestSpelling(t *testing.T) {
 }
 
 // A directory name can start with two dots. Such a name is not a ".."
-// segment, so a dest under that directory stays under the allowed
+// segment, so a dest under that directory remains under the allowed
 // directory. The second call fetches, and the fetch checks the path of
 // the repository as git_fetch, git_pull, and git_push check it.
 func TestHandleCloneDestNameStartsWithTwoDots(t *testing.T) {
@@ -1000,8 +1000,8 @@ func TestHandleCloneSparse(t *testing.T) {
 	assert.Equal(t, []string{".git", "README", "docs"}, dirEntries(t, reply.path))
 }
 
-// The checkouts of a depth-1 clone stay where each caller put them. A
-// call that fetches a new commit moves only its own checkout.
+// The checkouts of a depth-1 clone remain where each caller put them.
+// A call that fetches a new commit moves only its own checkout.
 func TestHandleCloneKeepsOtherCheckouts(t *testing.T) {
 	t.Parallel()
 
@@ -4247,7 +4247,7 @@ func TestHandleCloneCorruptDestOutsideAllowDir(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "cloned")
 
 	// dest is the allowed directory itself, so its sibling is not
-	// an allowed path and the checkout must stay in place.
+	// an allowed path and the checkout must remain in place.
 	h := &handler{allowFileURLs: true, allowDirs: mustResolveAllowDirs(t, dest)}
 
 	initCloneAt(t, bare, dest)

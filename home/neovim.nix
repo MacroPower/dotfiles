@@ -125,7 +125,7 @@ in
           require("mini.splitjoin").setup({})
           -- :bdelete closes every window that shows the buffer. MiniBufremove
           -- shows another buffer in each of those windows instead, so the
-          -- layout stays.
+          -- layout remains.
           require("mini.bufremove").setup({})
           vim.keymap.set("n", "<leader>d", function() MiniBufremove.delete() end,
             { desc = "close buffer, keep window" })
@@ -396,7 +396,7 @@ in
           -- TextYankPost of any other operator drops the saved cursor
           -- before yanky restores it. The default Y in Normal mode and in
           -- Visual mode also starts the y operator, but without yanky, and
-          -- so does zy. So the Normal-mode Y mapping goes through yanky to
+          -- so does zy. So the Normal-mode Y mapping calls yanky to
           -- save the cursor afresh. The mappings of Visual-mode Y and of
           -- zy drop the saved cursor before the built-in command runs. The
           -- ex command :yank also yanks without yanky. Every yank of the y

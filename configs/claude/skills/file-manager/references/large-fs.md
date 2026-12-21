@@ -55,10 +55,10 @@ In Claude Code, the Bash tool already enforces a timeout: 120000 ms
 (2 min) default, tunable up to 600000 ms (10 min) via the `timeout`
 parameter. For jobs that may run longer than 10 min, set
 `run_in_background: true` and use the `Read` tool to fetch captured
-stdout. The session stays unblocked and you're notified on completion.
-Do not add a foreground `sleep` to wait for it, because the completion
-notification is the signal. To block on a condition instead, put the
-poll loop inside the background call itself
+stdout. The session remains unblocked and you're notified on
+completion. Do not add a foreground `sleep` to wait for it, because
+the completion notification is the signal. To block on a condition
+instead, put the poll loop inside the background call itself
 (`until <check>; do sleep 1; done`).
 
 The shell's `timeout` utility is redundant under this harness; do not
@@ -199,7 +199,7 @@ Pick one pattern based on expected runtime:
   ```
 
 - **Asynchronous.** Set `run_in_background: true`. The Bash tool
-  captures stdout, and the `Read` tool fetches it. The session stays
+  captures stdout, and the `Read` tool fetches it. The session remains
   unblocked and you're notified on completion. Required for jobs that
   may exceed 10 min. Keep `2>&1` on the command so progress messages on
   stderr land in the captured stream.

@@ -152,8 +152,8 @@ branch checked out elsewhere (such as main):
 
 `fold` folds one or more existing commits into an earlier one. The source(s)
 (default: HEAD) are removed from history and their changes merge into the
-target. Intermediate commits stay untouched. Dirty working tree is autostashed.
-Refuses to run when the index already has staged changes.
+target. The command does not change intermediate commits. Dirty working tree
+is autostashed. Refuses to run when the index already has staged changes.
 
 - `git-surgeon fold <target>` -- fold HEAD into target (most common)
 - `git-surgeon fold <target> --from <commit>` -- fold a specific non-HEAD commit

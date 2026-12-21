@@ -333,7 +333,7 @@ When a run cannot remove an old clone, it keeps the clone, names it, and fails. 
 journalctl -u expire-clones.service -g stay
 ```
 
-To apply the settings, run `task switch` on the host. For the OrbStack machine, run `task vm:switch` on the Mac. A clone that lost files to the cleanup of `/tmp` before the switch stays incomplete, and the service removes it 10 days after its last change. To remove every clone now, wait until no session reads a clone. Then run this command on the host:
+To apply the settings, run `task switch` on the host. For the OrbStack machine, run `task vm:switch` on the Mac. A clone that lost files to the cleanup of `/tmp` before the switch remains incomplete, and the service removes it 10 days after its last change. To remove every clone now, wait until no session reads a clone. Then run this command on the host:
 
 ```sh
 rm -rf /tmp/git
@@ -349,10 +349,10 @@ Every NixOS host removes a session directory of Claude Code as a whole. So a ses
 The service keeps these session directories, however old their files are:
 
 - The directory named by the current id of each session that runs. Claude Code keeps one file in `~/.claude/sessions` for each session that runs, and the service reads those files. When the service cannot read that directory or one of its files, it removes no session directory and fails.
-- Each directory that a process uses. A process uses a directory when it holds the directory or a file under it open, or when its working directory lies there. The service reads the open files and the working directories from `/proc`. Each background command holds its output file open, so the directory of that file stays while the command runs.
+- Each directory that a process uses. A process uses a directory when it holds the directory or a file under it open, or when its working directory lies there. The service reads the open files and the working directories from `/proc`. Each background command holds its output file open, so the service keeps the directory of that file while the command runs.
 - Each directory that holds the socket of a server that listens, such as a `tmux` server that a command started. The cleanup of `/tmp` keeps such a socket too. The service finds those servers in `/proc/net/unix`, which lists only the sockets of its own network namespace.
 
-Claude Code keeps the output of the background commands of a session under the id that its process started with. On Linux, Claude Code 2.1.319 holds that directory open while its process runs. So the directory stays after `/clear` gives the session another id.
+Claude Code keeps the output of the background commands of a session under the id that its process started with. On Linux, Claude Code 2.1.319 holds that directory open while its process runs. So the directory remains after `/clear` gives the session another id.
 
 The service removes the directory of a session that does not run 10 days after the last change to the directory. A session that you resume after that time finds none of its earlier scratchpad files.
 
@@ -374,7 +374,7 @@ When a run cannot remove a session directory, it keeps the directory, names it b
 journalctl -u expire-claude-tmp.service -g stay
 ```
 
-To apply the settings, run `task switch` on the host. For the OrbStack machine, run `task vm:switch` on the Mac. A session directory that lost files to the cleanup of `/tmp` before the switch stays incomplete. After the switch, the first run of the service keeps the directory named by the current id of each session that runs. It removes each other session directory whose last change is more than 10 days old.
+To apply the settings, run `task switch` on the host. For the OrbStack machine, run `task vm:switch` on the Mac. A session directory that lost files to the cleanup of `/tmp` before the switch remains incomplete. After the switch, the first run of the service keeps the directory named by the current id of each session that runs. It removes each other session directory whose last change is more than 10 days old.
 
 ## NixOS (Orb)
 
@@ -483,7 +483,7 @@ grep removed ~/Library/Logs/expire-claude-tmp.log
 The agent keeps these session directories, however old their files are:
 
 - The directory named by the current id of each session that runs.
-- Each directory that a process of the user uses. A process uses a directory when it holds the directory or a file under it open, or when its working directory lies there. The agent asks `lsof` for the open files. Each background command holds its output file open, so the directory of that file stays while the command runs. When `lsof` fails, the agent keeps only the directories of this kind that `lsof` named. The run then fails, and the log says that the agent cannot list the open files.
+- Each directory that a process of the user uses. A process uses a directory when it holds the directory or a file under it open, or when its working directory lies there. The agent asks `lsof` for the open files. Each background command holds its output file open, so the agent keeps the directory of that file while the command runs. When `lsof` fails, the agent keeps only the directories of this kind that `lsof` named. The run then fails, and the log says that the agent cannot list the open files.
 - Each directory that holds a socket. macOS does not list the sockets that servers bind, so the agent cannot tell whether a server listens on a socket.
 - Each directory that the agent cannot read in full, such as a directory with the mode `000`. The agent runs as the user, so the run fails, and the log names the directory.
 
@@ -497,7 +497,7 @@ Claude Code keeps the output of the background commands of a session under the i
 
 Sandboxed commands still get `/tmp/claude-<uid>` as `TMPDIR`. The path of `~/Library/Caches/claude-tmp/claude-<uid>` is too long for a Unix socket, so Claude Code does not pass that directory to the commands. macOS therefore still deletes single files that a command keeps in `TMPDIR` for more than three days. Files that a session needs for longer belong in its scratchpad.
 
-Claude Code creates `/tmp/claude-<uid>` once for each process, so each sandboxed command of a session fails after the directory is gone. The directory often stays empty, and the `tmp_cleaner` script deletes an empty directory that nothing modified in three days. So each run of the agent creates the directory when it does not exist, and it sets the modification time of the directory.
+Claude Code creates `/tmp/claude-<uid>` once for each process, so each sandboxed command of a session fails after the cleanup deletes the directory. The directory is often empty, and the `tmp_cleaner` script deletes an empty directory that nothing modified in three days. So each run of the agent creates the directory when it does not exist, and it sets the modification time of the directory.
 
 To apply the settings, run `sudo task switch` on the Mac. Then quit each Claude Code session that started before the switch, because such a session still keeps its files in `/tmp/claude-<uid>`. The switch leaves those files there, so a session that you resume later finds none of its earlier scratchpad files. To keep the files, run these commands on the Mac before you start a session again:
 
@@ -629,7 +629,7 @@ Run `task switch` in the VM. The switch applies the variable to each agent that 
 printenv DAGGER_LEAVE_OLD_ENGINE
 ```
 
-An engine stays in the VM after every project moves to another Dagger version, and it keeps its cache. To free the disk space, list the engines and remove the engine of each unused version. Before you remove an engine, wait until no session runs a Dagger call on it. A call on the engine that you remove hangs without output. These commands list the engines and remove one of them:
+An engine remains in the VM after every project moves to another Dagger version, and it keeps its cache. To free the disk space, list the engines and remove the engine of each unused version. Before you remove an engine, wait until no session runs a Dagger call on it. A call on the engine that you remove hangs without output. These commands list the engines and remove one of them:
 
 ```sh
 docker ps -a --filter name=dagger-engine-

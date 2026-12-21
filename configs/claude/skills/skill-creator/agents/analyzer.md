@@ -229,7 +229,7 @@ For each expectation, look across all runs for these patterns:
 Look for patterns across evals:
 
 - Are certain eval types consistently harder or easier?
-- Do some evals show high variance and others stay stable?
+- Do some evals show high variance and others remain stable?
 - Do any results contradict expectations?
 
 ### Step 4: Analyze Metrics Patterns

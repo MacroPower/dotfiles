@@ -72,7 +72,7 @@ let
   };
 
   # copilot-api-proxy reads its log destination from COPILOT_PROXY_LOG_FILE.
-  # Its `run` mode (the `ccp` alias) stays silent on stderr so it never
+  # Its `run` mode (the `ccp` alias) remains silent on stderr so it never
   # corrupts claude's TUI, and emits nothing at all unless this is set, so
   # default it under the conventional XDG state dir alongside mcp-fetch,
   # hook-router, and the other tools. --set-default keeps it overridable per

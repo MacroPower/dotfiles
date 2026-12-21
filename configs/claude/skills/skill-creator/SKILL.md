@@ -62,7 +62,7 @@ Check which MCP servers are available. When a server can help the research, for 
 Write these components from what the interview found:
 
 - **name**: Skill identifier
-- **description**: When to trigger, what it does. The description is the primary triggering mechanism, so include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body.
+- **description**: When to trigger, what it does. The description is the primary triggering mechanism, so include both what the skill does AND specific contexts for when to use it. Put all "when to use" info here, not in the body.
 
   Claude "undertriggers" skills. It skips some skills that fit the task. To counter that tendency, make each description "pushy". For example, instead of "How to build a simple fast dashboard to display internal Anthropic data.", write "How to build a simple fast dashboard to display internal Anthropic data. Use this skill whenever the user mentions dashboards, data visualization, or internal metrics, or wants to display company data, even when the user does not ask for a 'dashboard'."
 - **compatibility**: Required tools, dependencies (optional, rarely needed)
@@ -192,7 +192,7 @@ Execute this task:
 - **Creating a new skill**: The baseline runs with no skill at all. Give it the same prompt and no skill path, and save its outputs to `without_skill/outputs/`.
 - **Improving an existing skill**: The baseline runs the old version. Before you edit, snapshot the skill with `cp -r <skill-path> <workspace>/skill-snapshot/`, then point the baseline subagent at the snapshot. Save its outputs to `old_skill/outputs/`.
 
-Write an `eval_metadata.json` for each test case. Its assertions can stay empty at this stage. Give each eval a descriptive name that says what it tests, rather than a bare "eval-0", and use that name for its directory too. When this iteration uses new or changed eval prompts, create these files in each new eval directory. Do not assume that they carry over from earlier iterations.
+Write an `eval_metadata.json` for each test case. Its assertions can remain empty at this stage. Give each eval a descriptive name that says what it tests, rather than a bare "eval-0", and use that name for its directory too. When this iteration uses new or changed eval prompts, create these files in each new eval directory. Do not assume that they carry over from earlier iterations.
 
 ```json
 {
@@ -317,7 +317,7 @@ This task matters, because the skills that this process creates can produce bill
 Each round of the loop runs these steps:
 
 1. Apply your improvements to the skill.
-2. Rerun all test cases, including the baseline runs, into a new `iteration-<N+1>/` directory. For a new skill, the baseline is always `without_skill`, which runs with no skill, and it stays the same across iterations. For an existing skill, choose the baseline that makes the most sense, either the original version that the user started with or the previous iteration.
+2. Rerun all test cases, including the baseline runs, into a new `iteration-<N+1>/` directory. For a new skill, the baseline is always `without_skill`, which runs with no skill, and it remains the same across iterations. For an existing skill, choose the baseline that makes the most sense, either the original version that the user started with or the previous iteration.
 3. Launch the reviewer with `--previous-workspace` set to the previous iteration.
 4. Wait for the user to review the results and tell you that they are done.
 5. Read the new feedback, improve the skill again, and repeat.
@@ -434,7 +434,7 @@ After packaging, direct the user to the resulting `.skill` file path so they can
 
 ## Claude.ai-specific instructions
 
-In Claude.ai, the core workflow stays the same: draft, test, review, improve, and repeat. But Claude.ai does not have subagents, so you adapt these parts of the workflow:
+In Claude.ai, the core workflow remains the same: draft, test, review, improve, and repeat. But Claude.ai does not have subagents, so you adapt these parts of the workflow:
 
 **Running test cases**: Without subagents, the test cases cannot run in parallel. For each test case, read the skill's SKILL.md, then follow its instructions to complete the test prompt yourself, one test case at a time. This method is less rigorous than independent subagents. You wrote the skill, and you run it with the full context of writing it. It still works as a sanity check, and the human review step compensates for the gap. Skip the baseline runs, and use the skill to complete each task as the prompt asks.
 

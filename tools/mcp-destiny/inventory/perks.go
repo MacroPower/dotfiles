@@ -42,9 +42,10 @@ type PlugInserter interface {
 // of those sockets. The sockets must share one plug set, or each must be
 // exclusive, as the empty perk sockets of an artifact are. The first
 // empty socket of an artifact that can hold a perk takes the fewest tiers
-// of perks, so the sockets after it stay free for the perks of the higher
-// tiers. A name of [Perk.Locked] sends the insert as well, and Bungie
-// refuses it when the plug is locked for the character in the request.
+// of perks, so the sockets after it remain free for the perks of the
+// higher tiers. A name of [Perk.Locked] sends the insert as well, and
+// Bungie refuses it when the plug is locked for the character in the
+// request.
 //
 // SetPerk returns the plug that the socket held before the change and the
 // plug that it holds after. An empty replace selects every socket, and a

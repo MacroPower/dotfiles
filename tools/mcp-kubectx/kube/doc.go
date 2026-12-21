@@ -8,5 +8,5 @@
 // client-go-backed [Clientset], and tests substitute a recording
 // fake from the kubetest package. List results are projected
 // into [ResourceRef] rather than typed K8s objects so the interface
-// stays narrow and fakes stay trivially small.
+// remains narrow and fakes remain trivially small.
 package kube

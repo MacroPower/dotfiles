@@ -119,8 +119,8 @@ type cachedFetch struct {
 // cachedContent is the content-cache value: one derived view of a
 // fetch (the processed output plus the JS-shell verdict, whether a
 // JavaScript render produced the content, and the post-redirect
-// origin), so hints, render stats, and the llms.txt probe stay correct
-// on cache hits.
+// origin), so hints, render stats, and the llms.txt probe remain
+// correct on cache hits.
 //
 // A rendered view also carries the notice about the subresources that
 // its render skipped, so a cache hit repeats the notice.
@@ -299,7 +299,7 @@ func (h *Handler) Handle(
 
 	// Sentinel outcome: every successful path overwrites this. If we
 	// land in the deferred recorder without an outcome assignment
-	// something has gone wrong and the row should reflect that.
+	// something failed and the row should reflect that.
 	rec := store.FetchRecord{
 		URL:        input.URL,
 		MaxLength:  maxLength,
@@ -410,7 +410,7 @@ func (h *Handler) Handle(
 		fetched, fetchHit := h.fetchCache.Get(input.URL)
 		if fetchHit {
 			// No fresh HTTP: the same marker convention as a
-			// content-cache hit (status_code stays 0).
+			// content-cache hit (status_code remains 0).
 			rec.CacheHit = 1
 		} else {
 			body, contentType, status, finalURL, err := h.doFetch(ctx, input.URL)

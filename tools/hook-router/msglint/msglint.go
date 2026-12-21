@@ -21,7 +21,7 @@ import (
 
 // DefaultTimeout bounds a single linter invocation when [Config.Timeout]
 // is empty. Harper loads its dictionary and weirpack on every run, so
-// this leaves room for a slow disk while staying well below
+// this leaves room for a slow disk while remaining well below
 // hook-router's 45s budget.
 const DefaultTimeout = 15 * time.Second
 
@@ -264,7 +264,7 @@ func Check(ctx context.Context, msgs []Message, cfg Config) (Result, error) {
 		return Result{}, nil
 	}
 
-	// Every linted message goes into the reason, so a message with
+	// The reason holds every linted message, so a message with
 	// Optional findings alone still shows them when another message
 	// denies the command.
 	var b strings.Builder

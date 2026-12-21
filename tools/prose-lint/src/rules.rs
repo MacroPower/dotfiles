@@ -56,7 +56,7 @@ include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 /// message might say what the system does after the change. A message
 /// describes the system at one commit. So the counts of ProseStaleCount,
 /// the line numbers of ProseNumberedReference, and the `older` and
-/// `newer` of ProseRelativeVersion stay true there.
+/// `newer` of ProseRelativeVersion remain true there.
 pub const TIME_SENSITIVE: &[&str] = &[
     "ProseChangeNarration",
     "ProseDatedClaim",

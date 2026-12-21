@@ -24,7 +24,7 @@ import (
 const pagePath = "/page"
 
 // newRenderer builds a renderer with a short default budget so
-// failure-path tests stay fast.
+// failure-path tests remain fast.
 func newRenderer(t *testing.T, opts ...render.Option) *render.Renderer {
 	t.Helper()
 

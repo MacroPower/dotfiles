@@ -64,9 +64,9 @@ var (
 // clean text and malformed input fall through to the normal permission
 // flow.
 //
-// Every ask goes through [writeAsk]. Under cfg.promptGuard, a Workflow
-// agent's call therefore gets a deny that carries the reason of the
-// ask.
+// The handler sends every ask through [writeAsk]. Under
+// cfg.promptGuard, a Workflow agent's call therefore gets a deny that
+// carries the reason of the ask.
 func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
 	h, err := hook.ParseInput(input)
 	if err != nil {
@@ -130,9 +130,9 @@ func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, 
 // writeConditionalDecision logs and writes the PreToolUse decision for
 // a call that the conditional rules of its tool decided. res.Conditions
 // states the conditions of the rule that allowed the call, or of every
-// rule of the tool when the call satisfied none. An ask goes through
-// [writeAsk], so under cfg.promptGuard a Workflow agent reads its
-// reason in a deny.
+// rule of the tool when the call satisfied none. The handler sends an
+// ask through [writeAsk], so under cfg.promptGuard a Workflow agent
+// reads its reason in a deny.
 func writeConditionalDecision(
 	ctx context.Context,
 	stdout io.Writer,

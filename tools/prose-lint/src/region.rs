@@ -159,7 +159,7 @@ impl fmt::Display for Display<'_> {
 /// Orders the findings for output, Required findings first and then by
 /// line. Two tiers of one rule can report one phrase. When two findings
 /// share a line, a kind, a rule, and a message, only the one of the
-/// higher tier stays.
+/// higher tier remains.
 pub fn order(mut findings: Vec<Finding>) -> Vec<Finding> {
     findings.sort_by(|a, b| {
         (a.tier, a.line, a.col, &a.kind, &a.rule, &a.message)

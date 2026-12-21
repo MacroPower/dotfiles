@@ -649,9 +649,9 @@ func appendNew(terms []string, term string) []string {
 // errUnsupportedTerm when the preview does not evaluate the filter or its
 // value. It returns an error that wraps errInvalidValue when the web
 // client rejects the value. Only the table decides which is: words the
-// preview evaluates, so is:constructor and is:__proto__ stay unsupported.
-// DIM finds both words on the prototype of its filter table and matches
-// nothing.
+// preview evaluates, so is:constructor and is:__proto__ remain
+// unsupported. DIM finds both words on the prototype of its filter table
+// and matches nothing.
 func filterTest(n *QueryNode) (QueryTest, string, error) {
 	if n.Type == filterIs {
 		build, ok := isFilters[n.Args]
@@ -1096,7 +1096,7 @@ func dupeCounts(items []*inventory.Item, keep func(*inventory.Item) bool) map[st
 // itemDupeID returns the key that groups the copies of item, as itemDupeID
 // of DIM builds it. The key joins the name, the decimal class type, the
 // rarity name of [inventory.RarityName], and the decimal bucket hash without
-// separators. A weapon name goes through [stripAdept] first. The web
+// separators. A weapon name passes through [stripAdept] first. The web
 // client classifies no item, so the key never falls back to the item
 // hash.
 func itemDupeID(item *inventory.Item) string {
@@ -1218,7 +1218,7 @@ func (f rangeFormat) comparator(value string) (func(float64) bool, error) {
 // constructor and __proto__ can reach the test. Each one stands for a
 // function or an object, which no number equals or compares with, so NaN
 // takes its place. A nil overloads marks a filter without a table, and
-// the words then stay invalid.
+// the words then remain invalid.
 func (f rangeFormat) operand(value string) (string, float64, bool) {
 	m := rangeOverload.FindStringSubmatch(value)
 	if m != nil && f.overloads != nil {

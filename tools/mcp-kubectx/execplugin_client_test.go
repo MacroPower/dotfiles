@@ -46,7 +46,7 @@ func TestRunExecPluginClientCopiesBytes(t *testing.T) { //nolint:paralleltest //
 
 // TestRunExecPluginClientConnectFailure pins that connect-time
 // errors surface through the execplugin package sentinel so
-// kubectl-visible failure messages stay clean.
+// kubectl-visible failure messages remain clean.
 func TestRunExecPluginClientConnectFailure(t *testing.T) { //nolint:paralleltest // mutates package-level hostStdout
 	withHostStdout(t)
 

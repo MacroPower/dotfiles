@@ -22,7 +22,7 @@ const (
 	renderHintNotice     = "<page appears to require JavaScript; retry with render_js=true to execute it>"
 
 	// spaInjectedText is long enough that the rendered page no longer
-	// counts as a JS shell. It stays on one line because the fixtures
+	// counts as a JS shell. It remains on one line because the fixtures
 	// embed it in a JavaScript string literal.
 	spaInjectedText = `Rendered client side: the quick brown fox jumps over the lazy dog while thirty plus words of meaningful article content appear in the document body only after the script has run to completion in the browser.`
 )

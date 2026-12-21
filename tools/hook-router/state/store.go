@@ -70,10 +70,11 @@ var migrations = []string{
 	)`,
 	// bash_failures: commands whose PostToolUse payload signaled failure.
 	// WARNING: command/stdout/stderr can contain secrets (URLs with tokens,
-	// env vars echoed by shells). The DB stays local; treat it accordingly.
-	// stderr is kept verbatim (tail-biased 16 KiB) for human analysis only;
-	// the recorder never re-reads it to decide whether a command failed.
-	// Failure precedence: is_error -> interrupted -> exit_code.
+	// env vars echoed by shells). The DB remains local; treat it
+	// accordingly. stderr is kept verbatim (tail-biased 16 KiB) for human
+	// analysis only; the recorder never re-reads it to decide whether a
+	// command failed. Failure precedence: is_error -> interrupted ->
+	// exit_code.
 	`CREATE TABLE IF NOT EXISTS bash_failures (
 	    id              INTEGER PRIMARY KEY,
 	    session_id      TEXT NOT NULL,
@@ -340,7 +341,7 @@ func (s *Store) MaybePruneStale(ctx context.Context) (bool, error) {
 // analysis tools may want to look back across many sessions). The
 // session-scoped tables share the sessions window because nothing
 // outside the session that wrote them reads them. It never removes an
-// `opened_pull_requests` row, because a pull request stays open for
+// `opened_pull_requests` row, because a pull request remains open for
 // longer than any window here, and later sessions read its row. The
 // deterministic entry point behind [*Store.MaybePruneStale], for
 // callers (and tests) that want cleanup without the probabilistic gate.

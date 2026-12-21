@@ -378,7 +378,7 @@ func TestPerksOfSubclass(t *testing.T) {
 	}{
 		// Each aspect socket leaves out the aspect that the other one
 		// holds. Threaded Specter follows the swaps as locked. The aspect
-		// 824 stays out, because the definitions lack it. Facet of
+		// 824 is absent, because the definitions lack it. Facet of
 		// Courage counts as unlocked, because c1 lists it so. The empty
 		// fragment socket offers the fragments that socket 3 does not
 		// hold, and the shader socket does not hold a perk. No socket
@@ -422,7 +422,7 @@ func TestPerksOfSubclass(t *testing.T) {
 			},
 		},
 		// Both fragment sockets hold the same placeholder, but only socket
-		// 3 is open. The closed socket 4 stays out, and the open socket
+		// 3 is open. The closed socket 4 is absent, and the open socket
 		// offers every fragment.
 		"closed empty socket stays out": {
 			sockets: map[int]uint32{3: plugEmptyFragment.Hash},
@@ -437,8 +437,8 @@ func TestPerksOfSubclass(t *testing.T) {
 			},
 		},
 		// An aspect change closed socket 4, which still holds Facet of
-		// Courage. The game does not apply it there, so socket 4 stays
-		// out, and the open socket 3 offers Facet of Courage.
+		// Courage. The game does not apply it there, so socket 4 is
+		// absent, and the open socket 3 offers Facet of Courage.
 		"closed socket that holds a fragment stays out": {
 			sockets: map[int]uint32{3: plugEmptyFragment.Hash, 4: plugFacetOfCourage.Hash},
 			def:     subclass,
@@ -562,8 +562,8 @@ func TestSetPerkSubclass(t *testing.T) {
 			},
 			wantLocked: locked,
 		},
-		// Bungie can report an owned aspect as locked, so the insert goes
-		// out, and Bungie accepts it.
+		// Bungie can report an owned aspect as locked, so the tool sends
+		// the insert, and Bungie accepts it.
 		"aspect that Bungie reports as locked": {
 			perk:    "threaded specter",
 			replace: "Winter's Shroud",
@@ -617,8 +617,8 @@ func TestSetPerkSubclass(t *testing.T) {
 			wantOptions: [][]string{{"Storm's Edge"}, {"Ascension"}, {"Ascension"}, {}, {}},
 			wantLocked:  locked,
 		},
-		// Both fragment sockets are empty, so the fragment goes into the
-		// first of them.
+		// Both fragment sockets are empty, so the tool inserts the fragment
+		// into the first of them.
 		"fragment into the first of two empty fragment sockets": {
 			sockets: map[int]uint32{3: plugEmptyFragment.Hash},
 			perk:    "Facet of Courage",
@@ -653,7 +653,8 @@ func TestSetPerkSubclass(t *testing.T) {
 			wantLocked: locked,
 		},
 		// The aspects open only socket 3 of the fragment sockets, so the
-		// closed socket 4 is not a perk, and no insert goes out.
+		// closed socket 4 is not a perk, and the tool does not send an
+		// insert.
 		"fragment into the closed fragment socket": {
 			closed:  []int{4},
 			perk:    "Facet of Courage",
@@ -666,7 +667,7 @@ func TestSetPerkSubclass(t *testing.T) {
 			wantLocked:  locked[:4],
 		},
 		// Both fragment sockets are empty, but socket 3 is closed, so the
-		// fragment goes into socket 4.
+		// tool inserts the fragment into socket 4.
 		"fragment into the open one of two empty fragment sockets": {
 			sockets: map[int]uint32{3: plugEmptyFragment.Hash},
 			closed:  []int{3},
@@ -682,7 +683,8 @@ func TestSetPerkSubclass(t *testing.T) {
 			wantLocked:  locked[:4],
 		},
 		// The closed socket 4 holds Facet of Courage, which the game does
-		// not apply there, so the fragment goes into the open socket 3.
+		// not apply there, so the tool inserts the fragment into the open
+		// socket 3.
 		"fragment that a closed socket holds": {
 			sockets: map[int]uint32{3: plugEmptyFragment.Hash, 4: plugFacetOfCourage.Hash},
 			closed:  []int{4},
@@ -1134,7 +1136,7 @@ func armorDefs() *definitions.Defs {
 // armorProfile returns the fixture profile in which the helmet 1004 holds
 // Health Mod, Kinetic Siphon, an empty mod socket, Heavy Ammo Finder, and
 // a shader. The mods take 8 of its 10 energy. The plug with the hash
-// sockets[i] then goes into socket i of the helmet.
+// sockets[i] then fills socket i of the helmet.
 //
 // The profile lists the plug sets of the mods with the profile. Each plug
 // set lists the placeholder of its empty socket with canInsert set.
@@ -1592,7 +1594,7 @@ func TestSetPerkArtifact(t *testing.T) {
 			wantOptions: options,
 		},
 		// Bungie decides whether the account has unlocked the perk, so the
-		// insert goes out.
+		// tool sends the insert.
 		"perk that Bungie reports as locked": {
 			perk:       "Brain Freeze",
 			replace:    "Hail The Storm",
@@ -1604,9 +1606,9 @@ func TestSetPerkArtifact(t *testing.T) {
 				{"Wind Chill", "Killing Breeze", "Hail The Storm", "Curative Orbs", "Served Cold"},
 			},
 		},
-		// The empty sockets take their perks from two plug sets. The perk
-		// goes into the first of them, which takes only Tier 1 perks, so
-		// socket 2 stays free for a perk of a higher tier.
+		// The empty sockets take their perks from two plug sets. The tool
+		// inserts the perk into the first of them. That socket takes only
+		// Tier 1 perks, so socket 2 remains free for a perk of a higher tier.
 		"tier 1 perk into the first of two empty sockets": {
 			sockets:    map[int]uint32{0: plugEmptyArtifact.Hash, 2: plugEmptyArtifact.Hash},
 			perk:       "Wind Chill",

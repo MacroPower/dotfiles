@@ -1,7 +1,7 @@
 // Package statefile writes small state files for mcp-kubectx. Its
 // writes keep these guarantees:
 //
-//   - Atomicity: each write goes through a tmp file and a rename. So
+//   - Atomicity: each write passes through a tmp file and a rename. So
 //     uncoordinated concurrent readers never observe a torn or
 //     zero-byte file.
 //   - Mode: [WriteSecure] gives each file mode 0600, which matches the

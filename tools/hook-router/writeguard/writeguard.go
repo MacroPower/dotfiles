@@ -301,7 +301,7 @@ func entryPath(home, base, entry string) string {
 }
 
 // resolve returns path with every symlink in its longest existing
-// prefix resolved. The components that do not exist yet stay as
+// prefix resolved. The components that do not exist yet remain as
 // written, so a file that a write is about to create resolves through
 // its parent directories.
 func resolve(path string) string {

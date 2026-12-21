@@ -441,9 +441,8 @@
 // The main checkout of the shared clone is the destination itself. A
 // new clone takes --no-checkout, so its main checkout does not hold a
 // file of the repository. git_clone never writes the files of the main
-// checkout of an existing clone, so files that it holds stay as they
-// are. A sparse call without a depth makes a partial clone with
-// --filter=blob:none.
+// checkout of an existing clone. A sparse call without a depth makes a
+// partial clone with --filter=blob:none.
 //
 // A clone of an empty repository does not hold a commit, so git_clone
 // does not make a checkout. The call succeeds, and the result says
@@ -495,8 +494,8 @@
 // copy of another checkout, git acts on another HEAD. A call with
 // sparse or sparse_paths then sets the sparse checkout, and any other
 // call keeps the settings of the checkout. When git cannot set the
-// sparse checkout, the checkout stays at the new commit, and the error
-// says so.
+// sparse checkout, the checkout remains at the new commit, and the
+// error says so.
 //
 // Each of these commands takes the credential helper of GH_TOKEN and
 // the options that turn off hooks and config commands. Before the

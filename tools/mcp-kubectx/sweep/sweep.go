@@ -44,7 +44,7 @@ const concurrency = 8
 // apiserver created after the live set look older than the live set.
 // The slack keeps such a resource. A resource of a dead `serve` that
 // the apiserver created less than CreationSlack before the live set
-// stays until a later sweep.
+// remains until a later sweep.
 const CreationSlack = time.Minute
 
 // Kind labels the three resource families the sweep classifies.

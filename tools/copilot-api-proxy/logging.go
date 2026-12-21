@@ -13,7 +13,7 @@ import (
 // Destination: COPILOT_PROXY_LOG_FILE when set (JSON, append-created),
 // otherwise stderr (text) when stderrSafe is true, otherwise discarded. The
 // run subcommand passes stderrSafe=false because claude owns the terminal, so
-// without a log file run stays silent and never corrupts the TUI; serve and
+// without a log file run remains silent and never corrupts the TUI; serve and
 // login pass true and log to stderr. The returned closer flushes the file (if
 // any) and should be deferred.
 //

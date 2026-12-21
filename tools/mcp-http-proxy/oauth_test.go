@@ -706,7 +706,7 @@ func TestServeTokenWithoutRefreshTokenExpires(t *testing.T) {
 	f.acceptAccessToken("manual")
 	tokenFile := filepath.Join(t.TempDir(), "token.json")
 	// golang.org/x/oauth2 treats a token that expires within 10 seconds as
-	// expired, so this token stays valid for 3 seconds.
+	// expired, so this token remains valid for 3 seconds.
 	expiry := time.Now().Add(13 * time.Second)
 	_, err := (&tokenStore{path: tokenFile}).save(&savedToken{
 		ClientID: testClientID,

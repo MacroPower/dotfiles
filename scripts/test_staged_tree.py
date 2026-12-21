@@ -58,7 +58,8 @@ class StagedTreeTest(unittest.TestCase):
             fake.chmod(0o755)
 
         # A git hook sets variables such as GIT_DIR, which point git at
-        # the repository of the hook. The config of the user stays out.
+        # the repository of the hook. The test leaves out the config of
+        # the user.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(
             GIT_CONFIG_GLOBAL=os.devnull,

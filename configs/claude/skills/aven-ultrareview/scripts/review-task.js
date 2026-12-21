@@ -355,8 +355,8 @@ Steps:
 Set upheld to true only when you tried to refute the proposal and could not. When any part of the task still stands, set it to false, and say which part.`
 
 // The rule for the text that a reviser writes. The rule does not name a
-// skill, so a skill that changes, appears, or goes away does not need a
-// change to this script.
+// skill, so a skill that changes, appears, or disappears does not need
+// a change to this script.
 const writingRule = `
 Writing: before you first edit the task, search the skills that your session lists for each skill that covers writing prose or filing a task. Load each skill that you find, and follow it for the text of the task. Where a skill and rules.md disagree, follow rules.md.`
 
@@ -556,15 +556,15 @@ for (let round = FIRST; ; round++) {
   if (rev.findings.length === 0) {
     if (!refuted) return settled()
     // The reviewer wanted a close and did not report a finding. So the
-    // task still lacks a review as a task that stays open, and another
-    // round gives it one.
+    // task still lacks a review as a task that remains open, and
+    // another round gives it one.
     if (capped) return done('unconverged', { notes: 'A reviewer proposed to close the task, and the proposal did not hold. No reviewer has then reviewed the task as one that stays open.' })
     continue
   }
   log(`${T.ref}: round ${round} has ${rev.findings.length} findings`)
   // A round with only minor findings settles after its reviser applies
   // their exact fixes. A refuted close keeps the loop, because the task
-  // still lacks a review as a task that stays open.
+  // still lacks a review as a task that remains open.
   const minorOnly = !refuted && serious(rev.findings).length === 0
 
   const rvs = await attempt(revisePrompt(round, rev.findings, capped || minorOnly, out), { role: 'reviser', label: `revise ${T.ref} r${round}`, phase: capped ? 'Final' : 'Revise', schema: REVISE_SCHEMA })

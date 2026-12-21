@@ -285,7 +285,7 @@ func socketPlugs(perk inventory.Perk) []inventory.Plug {
 
 // stepTier returns the tier that lies the given count of steps down from
 // tier in [Tiers], and F when the steps pass the last tier. A row
-// without a tier stays without one.
+// without a tier remains without one.
 func stepTier(tier string, steps int) string {
 	i := slices.Index(Tiers, tier)
 	if i < 0 {

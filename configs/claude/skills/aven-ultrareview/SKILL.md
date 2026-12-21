@@ -45,7 +45,7 @@ inside the repository.
 
 Each command of `ultrareview.py` that changes the run ends with an
 `ACTION` line. Take the action that the line gives. The script reads the
-state of the run for each line, so the line stays right after your
+state of the run for each line, so the line remains right after your
 context drops the text of this skill.
 
 The run directory holds everything that must outlive your context:
@@ -254,7 +254,7 @@ Each status other than `approved` also removes the marker of the task.
 `result` takes each task one time per launch, and a second call changes
 nothing. Do not copy a result into a note yourself, and do not act on the
 status in another way. A waiting task does not hold a slot, so the run
-goes on with the other tasks.
+continues with the other tasks.
 
 `ultrareview.py set <ref> noted --note '<reason>'` ends the review of one
 task by hand, such as when the user tells you to drop it.
@@ -344,7 +344,7 @@ message to the user, list each ask that you settled with its id, its
 task, your answer, and your reason. `status` also lists them. The user
 can overturn one at any later point. Pass the user's answer with
 `ultrareview.py answer <id> '<answer>'`. The task then records the
-decision of the user, and a settled task goes back to pending for
+decision of the user, and a settled task returns to pending for
 another launch.
 
 ### Merging
@@ -466,7 +466,7 @@ findings then settle, and the note of each approved task lists them.
 Only `blocker` and `major` findings buy another round. When a round has
 findings, all of them `minor`, its reviser applies only their exact
 fixes. The launch then settles without another review. A round whose
-reviewer proposed a close that did not hold still goes on to the next
+reviewer proposed a close that did not hold still continues to the next
 round.
 
 When the result holds a question, the task waits for the answer of the

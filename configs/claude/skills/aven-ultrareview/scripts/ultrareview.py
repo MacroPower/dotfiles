@@ -153,8 +153,8 @@ def out(*cmd, cwd):
 def aven_note(repo, ref, text):
     """Add a note to the aven task of a ref.
 
-    The text goes to aven on standard input, so aven does not read a
-    part of it as an option.
+    The function sends the text to aven on standard input, so aven
+    does not read a part of it as an option.
     """
     cmd = ["aven", "note", ref, "--stdin"]
     p = subprocess.run(
@@ -688,7 +688,7 @@ def hand_fix(st, repo, ref, fix):
     not get a question about it. A task of the run gets the fix in its
     list of answers, tagged with the ref of the review that found it.
     The reviser of its next launch applies the fix. A
-    settled task goes back to pending for that launch. When the task
+    settled task returns to pending for that launch. When the task
     settles before a launch applies the fix, note_answers writes the fix
     into the task as a note. A closed task, or a task outside the run,
     gets the fix as a note at once.
@@ -728,7 +728,7 @@ def note_answers(st, repo, ref):
     answers, such as a fix that the review of another task handed to
     this task, exist only in the run until a launch applies them. So
     without this note, a task that settles first loses them. Each answer
-    stays in the run, so a later launch of the task still applies it.
+    remains in the run, so a later launch of the task still applies it.
     """
     for answer in st["tasks"][ref]["answers"]:
         if not answer.get("noted"):
@@ -801,7 +801,7 @@ def worktree(run, ref):
 
 
 def drop_worktree(repo, wt):
-    """Remove the worktree of a task, and return whether it is gone.
+    """Remove the worktree of a task, and return whether git removed it.
 
     The repo argument names the main checkout, and the worktree belongs
     to its work clone. A failure prints a warning and does not end the
@@ -1030,7 +1030,7 @@ def start(st, run, ref):
     t["priority"] = full["task"]["priority"]
     if not t["launches"]:
         # The marker of a later launch can hold the review that this run
-        # added, or be gone after a result without an approval.
+        # added, or be missing after a result without an approval.
         t["count"] = count_of(full)
     t["marked"] = MARKER in (full.get("metadata") or {})
     install_workflow(st, run, ref)
@@ -1792,7 +1792,7 @@ def overturn(st, repo, ask, text, seen):
     answer one of them again. The note of the user overturns the note of
     the orchestrator, and the next launch of the task applies the answer
     of the user. A launch that already applied the answer of the
-    orchestrator settled the task, so the task goes back to pending.
+    orchestrator settled the task, so the task returns to pending.
     """
     ref, d = ask["ref"], ask["data"]
     t = st["tasks"][ref]
@@ -1906,7 +1906,7 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
                 "answer": text,
                 "noted": True,
                 # The launch that proposed the close did not review
-                # the task as one that stays open.
+                # the task as one that remains open.
                 "full": True,
             }
         )

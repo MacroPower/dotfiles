@@ -716,7 +716,7 @@ func TestHandlePushRefusesLocalRemote(t *testing.T) {
 
 		// reachable is set when every push URL of the remote names
 		// the bare repository. A push with file URLs allowed then
-		// stays off the network.
+		// does not use the network.
 		reachable bool
 	}{
 		// The clone names its origin by the path of the bare
@@ -1184,7 +1184,7 @@ func TestHandlePushNeverSigns(t *testing.T) {
 	assert.Equal(t, repos(t).localCommit, gitOut(t, "-C", bare, "rev-parse", defaultBranch(t)))
 }
 
-// A push goes to every push URL of the remote. Each push URL must
+// git pushes to every push URL of the remote. Each push URL must
 // authenticate as the only URL of a remote does, whatever its place
 // among the push URLs is. The token must reach the URL that names
 // github.com. The credential helper of the git config must answer for

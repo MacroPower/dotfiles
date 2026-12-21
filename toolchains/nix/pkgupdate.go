@@ -66,7 +66,7 @@ var (
 //     DIRNAME variable.
 //
 // The check fails when the task does not run an update script, because
-// the package of that script then stays at an old version. It also
+// the package of that script then remains at an old version. It also
 // fails when the task runs a script that the source does not hold. Task
 // stops at the command of that script, so it never runs the scripts
 // after it.
@@ -208,7 +208,7 @@ func pkgUpdateScripts(taskfile string) ([]string, error) {
 	)
 
 	for _, cmd := range task.Cmds {
-		// match stays nil for an entry that is not a string, such as a
+		// match remains nil for an entry that is not a string, such as a
 		// mapping with a cmd key.
 		var match []string
 

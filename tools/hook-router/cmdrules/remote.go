@@ -85,8 +85,8 @@ func newScript(dir string) *script {
 // [Engine.Check] calls after it visits the children of node. A
 // subshell, a command substitution, a process substitution, and a
 // function body keep their changes of directory and of variables to
-// themselves. The function undoes those changes, and the remotes that
-// they set stay.
+// themselves. The function undoes those changes and keeps the remotes
+// that they set.
 func (s *script) enter(node syntax.Node) func() {
 	switch n := node.(type) {
 	case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.FuncDecl:
@@ -459,9 +459,9 @@ func (s *script) giveURL(name string, url *syntax.Word) {
 }
 
 // give records that the script sets a URL of the remote name, and
-// whether that URL is a local path. A URL that is not one stays on
-// record, because the script does not tell which repository each URL
-// belongs to.
+// whether that URL is a local path. The function keeps a URL that is
+// not one on record, because the script does not tell which
+// repository each URL belongs to.
 func (s *script) give(name string, local bool) {
 	if previous, ok := s.given[name]; ok {
 		local = local && previous

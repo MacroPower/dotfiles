@@ -31,7 +31,7 @@ let
   # storage and sets up sync from the Mac's database. Then, for each VM
   # that has not joined, it opens an invitation on the Mac and pipes it to
   # `aven sync join` in the guest. Invitations carry the sync keys, so they
-  # stay in a private temporary file and never reach the log.
+  # remain in a private temporary file and never reach the log.
   avenSyncLink = pkgs.writeShellApplication {
     name = "aven-sync-link";
     runtimeInputs = [
@@ -144,7 +144,7 @@ let
   # Settings owned by this module. Activation merges them into the mutable
   # config.yaml, because aven writes to that file itself (`aven config set`,
   # `aven project path add`, sync setup). Keys set here win on every switch,
-  # and keys absent here stay as aven wrote them.
+  # and keys absent here remain as aven wrote them.
   managedConfig = {
     # Nix pins the binary, so update badges only point at a release that
     # `aven update` cannot install.
@@ -243,10 +243,10 @@ in
     # The server does not use the graphical session or the login keychain.
     # So it runs in the per-user launchd domain, which a system daemon of
     # home-manager loads at boot. The server then answers SSH clients
-    # while the Mac waits at the login window. The daemon stays in the gui
-    # domain because it keeps its sync keys under a login keychain key.
-    # The link stays there because it drives Lima VMs that start only
-    # after login.
+    # while the Mac waits at the login window. The daemon remains in the
+    # gui domain because it keeps its sync keys under a login keychain
+    # key. The link remains there because it drives Lima VMs that start
+    # only after login.
     aven-server = {
       enable = true;
       domain = "user";

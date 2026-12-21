@@ -18,8 +18,8 @@ type Skill struct {
 
 // Catalog bundles a list of [Skill] entries (used for block-message
 // rendering) with the derived label set (used for O(1) validation of
-// AskUserQuestion option labels). Construct with [New] so the two stay
-// in sync.
+// AskUserQuestion option labels). Construct with [New] so the two
+// remain in sync.
 type Catalog struct {
 	labels map[string]bool
 	skills []Skill
@@ -27,8 +27,8 @@ type Catalog struct {
 
 // New builds a [*Catalog] from the given skills, folding each skill's
 // label into the validation set. Duplicates across entries are not
-// deduped: the Nix list is the source of truth and is expected to stay
-// clean.
+// deduped: the Nix list is the source of truth and is expected to
+// remain clean.
 func New(skills []Skill) *Catalog {
 	labels := make(map[string]bool, len(skills))
 
@@ -53,7 +53,7 @@ func (c *Catalog) Empty() bool { return len(c.skills) == 0 }
 // concrete):
 //
 //   - "If you have a question for the user": call AskUserQuestion with
-//     that question, not with the post-impl labels. This branch goes
+//     that question, not with the post-impl labels. This branch comes
 //     first because the failure mode it guards against is Claude
 //     selecting a post-impl label when it actually meant to ask a
 //     clarifying question.

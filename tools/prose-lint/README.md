@@ -83,7 +83,8 @@ that the region keeps holds its own column. The module doc of
   or `<li>`, also opens a paragraph. Markdown otherwise reads the line as an
   HTML block and skips its prose up to the next blank line. When a tag such as
   `<li>` or `@return` fills its line, the indented text under it reads as prose.
-  Each `<pre>` block stays code, and so do the tags of a plain `/* */` comment.
+  Each `<pre>` block remains code, and so do the tags of a plain `/* */`
+  comment.
 
   An inline tag reads as a code span, and it can wrap onto the next lines of its
   paragraph. Markdown must read the `{` and the `}` of a tag that wraps as prose
@@ -91,7 +92,7 @@ that the region keeps holds its own column. The module doc of
   table cell. A `{@` in a code span or a code block does not open a tag that
   wraps. The region keeps the code span of a tag that wraps only when markdown
   still reads the same blocks and the same prose around the tag. Otherwise the
-  tag stays text, and so does a tag that no `}` closes.
+  tag remains text, and so does a tag that no `}` closes.
 
   An HTML table of a `/**` comment reads as blanks, so the sample data in its
   cells does not draw findings. Each `<table>` tag opens a table only when a

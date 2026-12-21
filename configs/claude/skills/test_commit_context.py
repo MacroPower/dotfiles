@@ -80,7 +80,7 @@ class RepoTestCase(unittest.TestCase):
 
 class ContextCommandsTest(RepoTestCase):
     def change_file(self):
-        """Stage one line of a file, then add a line that stays unstaged."""
+        """Stage one line of a file, then add a line that remains unstaged."""
         path = self.repo / "file"
         path.write_text("staged line\n")
         self.run_command("git add file")

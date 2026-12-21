@@ -108,7 +108,7 @@ func New(dir string) *Ledger {
 // Add writes the record r. The owner and the location of a record
 // name its file. So a record with the owner and the location of a
 // record that the ledger already holds replaces that record and
-// leaves one file. The write goes through a temporary file and a
+// leaves one file. The write passes through a temporary file and a
 // rename, so [Ledger.List] never reads a partial record.
 //
 // Add returns [ErrInvalidID] when the host id or the instance id of

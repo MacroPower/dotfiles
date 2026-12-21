@@ -349,7 +349,7 @@ func TestHostSelectInvalidConfig(t *testing.T) { //nolint:paralleltest // mutate
 // TestHostSelectClusterEntryMissing pins that `host select` refuses
 // a context whose cluster entry is absent from the kubeconfig before
 // any cluster-side mutation, even with no apiserver allowlist.
-// Without the guard, the SA and binding stay behind a scoped
+// Without the guard, the SA and binding remain behind a scoped
 // kubeconfig with a dangling cluster reference.
 func TestHostSelectClusterEntryMissing(t *testing.T) { //nolint:paralleltest // mutates package-level state
 	mock := &kubetest.Fake{Token: "t", TokenExpiry: time.Now()}
@@ -915,7 +915,7 @@ func TestHostReleaseRequiresRecord(t *testing.T) { //nolint:paralleltest // muta
 
 // TestHostReleaseAlwaysSucceeds asserts that release exits 0 even
 // when both Delete* calls fail. Release is best-effort, so it logs
-// each failure as a warning, and the provision record stays for a
+// each failure as a warning, and the provision record remains for a
 // later `host sweep`.
 func TestHostReleaseAlwaysSucceeds(t *testing.T) { //nolint:paralleltest // mutates package-level state
 	mock := &kubetest.Fake{

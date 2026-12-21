@@ -1,5 +1,5 @@
 // Package archive persists the uncompacted content of a rewritten
-// output stream to its own file, so a lossy compaction stays
+// output stream to its own file, so a lossy compaction remains
 // recoverable: the compacted text gains a one-line pointer naming the
 // file, and the dropped detail can be read back on demand.
 //

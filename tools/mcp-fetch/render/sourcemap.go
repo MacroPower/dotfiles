@@ -37,8 +37,8 @@ func disableSourceMaps(vm *sobek.Runtime) {
 // The guard exists for modules. gost-dom parses a module with
 // sobek.ParseModule and passes no parser options, so
 // [disableSourceMaps] does not reach it. The guard adds a line instead
-// of removing the comment, so every byte that the server sent stays in
-// place.
+// of removing the comment, so every byte that the server sent remains
+// in place.
 type sourceMapTransport struct {
 	inner http.RoundTripper
 }
@@ -60,9 +60,9 @@ func (t sourceMapTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 
 	// The guard makes the body longer than a length that the server
-	// declared. The Content-Length header stays as it is. The transport
-	// that gost-dom builds around a handler shares the header map with
-	// the goroutine that runs the handler.
+	// declared. The guard does not change the Content-Length header. The
+	// transport that gost-dom builds around a handler shares the header
+	// map with the goroutine that runs the handler.
 	resp.ContentLength = -1
 
 	return resp, nil

@@ -27,7 +27,7 @@ const DefaultTTL = 7 * 24 * time.Hour
 const remintRetries = 5
 
 // Archive persists the uncompacted content of a compacted Bash
-// stream to its own file under dir, so a lossy compaction stays
+// stream to its own file under dir, so a lossy compaction remains
 // recoverable: [*Archive.Annotate] writes the raw stream and
 // returns the compacted text plus a one-line pointer naming the file,
 // which the model reads only if it needs the dropped detail. Construct

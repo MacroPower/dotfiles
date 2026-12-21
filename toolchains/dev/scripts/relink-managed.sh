@@ -6,7 +6,7 @@
 # /nix/store paths the new image no longer has.
 #
 # This reimplements home-manager's linkGeneration file-linking step, and ONLY
-# that step, so it stays daemon-free -- no `nix-build` probe, no profile
+# that step, so it remains daemon-free -- no `nix-build` probe, no profile
 # mutation, no onChange hooks (all of which the baked `activate` script does and
 # which are wasteful or fatal against the published image's stripped, read-only
 # /nix). Reference: home-manager modules/files.nix (linkNewGen, insertFile,

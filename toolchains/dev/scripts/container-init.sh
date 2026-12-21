@@ -25,12 +25,13 @@
 #   GOMI_TRASH_MOUNTS  One absolute mountpoint per line. Pre-creates
 #                      $path/.Trash-$uid/{files,info} (mode 0700) so gomi
 #                      has a usable external trash on each writable bind
-#                      mount: deletes stay on the same filesystem (atomic
-#                      rename) instead of copying into the container
-#                      overlay. gomi never creates these dirs itself, and
-#                      with home_fallback disabled (hosts/linux/
-#                      container.nix) a missing trash dir is an explicit
-#                      error instead of a silent spill into $HOME.
+#                      mount: deletes remain on the same filesystem
+#                      (atomic rename) instead of copying into the
+#                      container overlay. gomi never creates these dirs
+#                      itself, and with home_fallback disabled
+#                      (hosts/linux/ container.nix) a missing trash dir
+#                      is an explicit error instead of a silent spill
+#                      into $HOME.
 #
 # With no environment variables and no persistence volumes this is a
 # pure pass-through exec.
@@ -77,7 +78,7 @@ home=/home/dev
 # when it is larger than 256 MiB. A concurrent session can still put a
 # FIFO or such a file at claude.json or mcp-servers.json after
 # keep_regular and keep_small check it. timeout stops the claude.json
-# seed and the MCP server sync after 60 seconds, so the start goes on
+# seed and the MCP server sync after 60 seconds, so the start continues
 # to the command.
 owner=${PERSIST_OWNER-}
 if [ -n "$owner" ]; then
@@ -143,7 +144,7 @@ keep_regular() {
 # 256 MiB. It replaces whatever stands at PATH.oversized, so the volume
 # keeps one such copy of each file. The steps below then create
 # fish_history and claude.json again, and the MCP server sync writes a
-# new mcp-servers.json. The copy stays in the volume, so the user can
+# new mcp-servers.json. The copy remains in the volume, so the user can
 # read it or delete it.
 keep_small() {
   size=$(stat -c %s "$1" 2>/dev/null) || return 0

@@ -374,8 +374,8 @@ func runHostSelect(ctx context.Context, kubeconfigPath string, cfg hostConfig, a
 		return err //nolint:wrapcheck // NewName errors are self-describing
 	}
 
-	// The record goes to disk before the create call. A `host
-	// select` that dies between the two steps then leaves a record
+	// The function writes the record to disk before the create call. A
+	// `host select` that dies between the two steps then leaves a record
 	// of an SA that does not exist, which a sweep removes, and never
 	// an SA that no record names. The time of the write tells a
 	// sweep whose live set predates the `serve` to keep the record.
@@ -399,13 +399,13 @@ func runHostSelect(ctx context.Context, kubeconfigPath string, cfg hostConfig, a
 
 	err = serviceaccount.CreateWithBinding(ctx, client, sa, namespace, saName, *saInstanceID, ownerDigest)
 	if err != nil {
-		// The record goes only when the failed create left nothing
-		// on the cluster. After a create call that the apiserver did
-		// not refuse, the apiserver might have stored the SA or the
+		// The function removes the record only when the failed create left
+		// nothing on the cluster. After a create call that the apiserver
+		// did not refuse, the apiserver might have stored the SA or the
 		// binding. AlreadyExists counts as such a call, because
 		// client-go gets it when it sends the create again after an
 		// attempt that stored the object. A failed rollback leaves
-		// the SA. In each of these cases the record stays, so that a
+		// the SA. In each of these cases the record remains, so that a
 		// sweep after this `serve` ends deletes whatever the cluster
 		// holds.
 		leftOnCluster := errors.Is(err, serviceaccount.ErrMaybeCreated) ||
@@ -559,7 +559,7 @@ func runHostToken(ctx context.Context, kubeconfigPath string, cfg hostConfig, ar
 // After the cluster holds neither the SA nor the binding,
 // runHostRelease removes the provision records of the SA from the
 // ledger. A resource that the cluster did not hold counts as
-// deleted. When a delete fails, the records stay, and a `host
+// deleted. When a delete fails, the records remain, and a `host
 // sweep` deletes the SA after the `serve` that owns it has died.
 func runHostRelease(ctx context.Context, kubeconfigPath string, args []string) error {
 	fs := flag.NewFlagSet("host release", flag.ContinueOnError)

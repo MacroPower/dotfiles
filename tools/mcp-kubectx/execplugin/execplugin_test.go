@@ -37,7 +37,7 @@ func shortTempDir(t *testing.T) string {
 // The block depends only on the socket path; every other input
 // that the previous two-variant design carried (kubeconfig path,
 // context, SA name, namespace, expiration, for-guest) is
-// deliberately gone.
+// deliberately absent.
 func TestNewUniform(t *testing.T) {
 	t.Parallel()
 
@@ -103,8 +103,8 @@ func TestFetchReturnsBytes(t *testing.T) {
 }
 
 // TestFetchConnectFailure pins that connect-time errors are wrapped
-// with the public sentinel so kubectl-visible failure messages stay
-// clean and tests stay platform-agnostic.
+// with the public sentinel so kubectl-visible failure messages remain
+// clean and tests remain platform-agnostic.
 func TestFetchConnectFailure(t *testing.T) {
 	t.Parallel()
 

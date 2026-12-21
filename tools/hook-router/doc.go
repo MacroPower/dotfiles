@@ -48,7 +48,7 @@
 //     Then it compacts redundant successful output (ANSI strip and run
 //     collapse) through updatedToolOutput. When archiving is on, it
 //     writes the uncompacted stream to a file and appends a pointer, so
-//     the dropped detail stays recoverable.
+//     the dropped detail remains recoverable.
 //   - PostToolUse:CreatePullRequest records the pull request that a
 //     create_pull_request call of the GitHub MCP server opened, so a
 //     conditional rule can allow later edits to it. "CreatePullRequest"

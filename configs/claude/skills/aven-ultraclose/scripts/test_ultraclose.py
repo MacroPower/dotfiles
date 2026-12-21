@@ -101,7 +101,7 @@ ISOLATION = {
 RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
 # The directory of RUNS_DIR in the environment of each test. Each test
 # repository has a path of its own, so each has a record of its own
-# there. The records of the developer stay out of the tests. The work
+# there. The tests do not read the records of the developer. The work
 # clones and the task worktrees lie in RUNS, and git prints the real path
 # of a worktree. A temporary directory can sit behind a symbolic link, so
 # RUNS is a real path, and the output of a command names each worktree as
@@ -1801,8 +1801,8 @@ class TakeOverTest(unittest.TestCase):
             self.assertEqual(before["config"]["models"], {"reviewer": OPUS})
             self.assertEqual(relaunch["models"], {})
             self.assertEqual(status_values(repo, env, "setup"), [CONTINUE])
-            # The batch goes on from the first run, so status names it for
-            # the report.
+            # The batch continues from the first run, so status names
+            # it for the report.
             self.assertEqual(
                 status_values(repo, env, "earlier run"),
                 [f"{first}, which keeps 1 landed task"],
@@ -1909,7 +1909,7 @@ class TakeOverTest(unittest.TestCase):
                     f"{first}, which keeps 1 landed task",
                 ],
             )
-            # Status still names an earlier run whose state file is gone.
+            # Status still names an earlier run that has lost its state file.
             (first / "state.json").unlink()
             texts = status_values(repo, last, "earlier run")
             self.assertEqual(texts[0], f"{second}, which keeps 1 landed task")
@@ -3210,8 +3210,8 @@ class DiskTest(unittest.TestCase):
             self.assertTrue(DISK_TEXT.fullmatch(measured), measured)
             start = f"{paths['cache']}: cannot measure the free space, "
             self.assertTrue(failed.startswith(start), failed)
-            # The watch command reports the path, so it does not stay
-            # silent about a file system that it cannot measure.
+            # The watch command reports the path of a file system that it
+            # cannot measure.
             self.assertEqual(watched(repo, env), [f"DISK {failed}", WATCH_ENDED])
 
     def test_state_without_disk_keys(self):
@@ -4511,7 +4511,7 @@ class QueueFilterTest(unittest.TestCase):
                 message,
             )
             self.assertEqual(state_of(run), before)
-            # Each noted task stays out of next.
+            # next leaves out each noted task.
             for ref in before["tasks"]:
                 ultraclose(*set_args(ref, "noted"), cwd=repo, env=env)
             self.assertEqual(json.loads(ultraclose("next", cwd=repo, env=env)), [])
@@ -4585,8 +4585,8 @@ class QueueFilterTest(unittest.TestCase):
             self.assertEqual(state_of(second)["replaces"], [str(first)])
             self.assertEqual(state_of(first)["tasks"], before)
             self.assertEqual(json.loads(ultraclose("next", cwd=repo, env=env)), [])
-            # Each task stays open in aven, and untriaged lists it after a
-            # change of the filters lets it in.
+            # Each task remains open in aven, and untriaged lists it
+            # after a change of the filters lets it in.
             aven_listed_tasks(env, *({"ref": r, "labels": ["docs"]} for r in refs))
             self.assertEqual(json.loads(ultraclose("untriaged", cwd=repo, env=env)), [])
             ultraclose("config", "--label", "docs", cwd=repo, env=env)
@@ -4903,7 +4903,7 @@ class QueueFilterTest(unittest.TestCase):
         # tasks that the earlier run started and the refs of its pending
         # rows. It ends with the lines that init prints after the line
         # that names the earlier run. Then it gives the refs that init asks
-        # aven to show, and the refs that stay in the earlier run.
+        # aven to show, and the refs that remain in the earlier run.
         cases = {
             "a blocker that waits for a task outside both runs": (
                 [],
@@ -5970,8 +5970,8 @@ class LeftoverTest(unittest.TestCase):
         cases = {
             "a noted task": ([set_args(REF, "noted")], "noted", True),
             "a closed task": ([set_args(REF, "closed")], "closed", False),
-            # The worktree of the task is gone, so the command keeps the
-            # branch.
+            # The worktree of the task does not exist, so the command
+            # keeps the branch.
             "a noted task that the run closes": (
                 [set_args(REF, "noted"), set_args(REF, "closed")],
                 "closed",
@@ -6067,14 +6067,14 @@ class LeftoverTest(unittest.TestCase):
 # How long HANG and MANAGER hang, in seconds. Each of them waits for a
 # process that sleeps that long.
 HANG_SECONDS = 30
-# How long gone() waits for a process to end, in seconds.
-GONE_SECONDS = 10
+# How long ends() waits for a process to end, in seconds.
+END_SECONDS = 10
 # How long the second process of STUBBORN and the process of
 # OUTLASTS_SIGINT sleep, in seconds. Each of them outlasts the SIGINT of
-# a stop. A test lands a step that runs one of them, and gone() then
+# a stop. A test lands a step that runs one of them, and ends() then
 # waits for the process to end. The sleep lasts longer than the stop and
 # that wait together for each step timeout of LandCase.TIMEOUTS. So a
-# process that gone() finds ended did not end with its sleep.
+# process that ends() finds ended did not end with its sleep.
 OUTLAST_SECONDS = 60
 
 
@@ -6137,13 +6137,13 @@ time.sleep({OUTLAST_SECONDS})
 """
 
 
-def gone(process):
-    """Whether a process ends within GONE_SECONDS seconds.
+def ends(process):
+    """Whether a process ends within END_SECONDS seconds.
 
     A process that ended keeps its ID until its parent reads its exit
     status, so the function waits for the ID to leave.
     """
-    deadline = time.monotonic() + GONE_SECONDS
+    deadline = time.monotonic() + END_SECONDS
     while time.monotonic() < deadline:
         try:
             os.kill(process, 0)
@@ -6177,10 +6177,10 @@ def kept_worktree(wt, clone):
 
 
 def kept_directory(wt):
-    """What the ACTION line of a landing holds when the worktree directory stays.
+    """What the ACTION line of a landing holds for a kept worktree directory.
 
     git deleted its record of the worktree of the task, but the directory
-    stays. The command of the text quotes the worktree for a shell.
+    remains. The command of the text quotes the worktree for a shell.
     """
     return (
         f"git deleted its record of the worktree {wt}, but the directory stays."
@@ -6492,7 +6492,7 @@ class LandCase(unittest.TestCase):
         The test kills a process that still runs, so that the process
         does not outlive the test.
         """
-        if not gone(process):
+        if not ends(process):
             os.kill(process, signal.SIGKILL)
             self.fail(f"the process {process} of the step still runs")
 
@@ -6617,7 +6617,7 @@ class LandCase(unittest.TestCase):
                 (wt / "ro").chmod(0o755)
 
     def assert_removed_in_part(self, repo, env, wt):
-        """Assert that only the directory of the worktree stays.
+        """Assert that only the directory of the worktree remains.
 
         git lists no worktree at the path, and a second run of the git
         command that removes the worktree fails. After the directory is
@@ -6694,7 +6694,7 @@ class LandTest(LandCase):
             env["SEEN"] = str(Path(tmp, "seen"))
             wt = task_worktree(repo)
             git_dir = git("rev-parse", "--absolute-git-dir", cwd=wt, env=env)
-            # The check filled its cache, and the worktree stayed clean.
+            # The check filled its cache, and the worktree remained clean.
             self.assert_landed(repo, env, self.land(repo, env))
             seen = {
                 step: Path(tmp, f"seen.{step}").read_text()
@@ -7164,7 +7164,7 @@ class LandTest(LandCase):
 
     def test_lands_task_whose_worktree_git_removes_in_part(self):
         # git deletes its record of the worktree and fails on a file in
-        # the worktree. So only the directory stays, git deletes the
+        # the worktree. So only the directory remains, git deletes the
         # branch, and the task lands.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp)
@@ -7192,7 +7192,7 @@ class LandTest(LandCase):
             self.assertEqual(self.task_states(tmp), {REF: "landed"})
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
             self.assertEqual(branches(work_clone(repo), env), ["main"])
-            # After the cause goes, the caller can delete the directory.
+            # After the caller removes the cause, it can delete the directory.
             shutil.rmtree(wt)
 
     def test_next_reports_leftover_work_after_landing(self):
@@ -7226,8 +7226,9 @@ class LandTest(LandCase):
 
     def test_result_reaches_output_before_next(self):
         # The aven stub holds the start of the second task until the test
-        # creates the release file. The output goes to a file, so Python
-        # buffers it unless the landing flushes the RESULT line.
+        # creates the release file. The landing writes its output to a
+        # file, so Python buffers it unless the landing flushes the
+        # RESULT line.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp)
             self.add_other(tmp, repo, env)
@@ -7714,14 +7715,14 @@ class LandTest(LandCase):
             self.assertLess(limit + GRACE, HANG_SECONDS)
             # The stop of a step sends SIGINT, SIGTERM, and SIGKILL GRACE
             # seconds apart. So a land command ends three times GRACE at
-            # most after the step timeout ends. gone() then waits
-            # GONE_SECONDS for a process of the step. The second process
+            # most after the step timeout ends. ends() then waits
+            # END_SECONDS for a process of the step. The second process
             # of STUBBORN and the process of OUTLASTS_SIGINT still sleep
             # at that time. A land command that ends before it stops the
-            # step ends sooner. So a process that gone() finds ended did
+            # step ends sooner. So a process that ends() finds ended did
             # not end with its sleep. A test that reads the process then
             # catches a land command that leaves the step running.
-            self.assertLess(limit + 3 * GRACE + GONE_SECONDS, OUTLAST_SECONDS)
+            self.assertLess(limit + 3 * GRACE + END_SECONDS, OUTLAST_SECONDS)
 
     def test_stops_processes_that_ignore_signals(self):
         # The landing sends SIGTERM to the processes that SIGINT did not
@@ -8072,8 +8073,8 @@ class LockTest(LandCase):
 
     Other processes run git in the main checkout during a run, and each
     holds the lock file of the index for a moment. A landing whose lock
-    file goes runs on. A landing whose lock file stays ends with LOCKED,
-    and it never reports the lock file as a conflict.
+    file disappears continues. A landing whose lock file remains ends
+    with LOCKED, and it never reports the lock file as a conflict.
     """
 
     # The git wrapper of lock_git. When the arguments of a git command
@@ -8241,7 +8242,7 @@ class LockTest(LandCase):
                     continue
                 self.assertNotIn(restore, action)
                 self.assertEqual(porcelain, "")
-                # The task lands after the lock file goes.
+                # The task lands after git deletes the lock file.
                 env["LOCK_TIMES"] = "0"
                 self.assert_landed(repo, env, self.land(repo, env, timeout=60))
 
@@ -8603,7 +8604,7 @@ class TargetTest(LandCase):
             self.add_other(tmp, repo, env, after=[REF])
             status, lines = self.land(repo, env, "--next")
             self.assertEqual(status, 0, lines)
-            # The landing commits on the target, and main stays as it was.
+            # The landing commits on the target and does not change main.
             landed = git("log", "--format=%s", RELEASE, cwd=repo, env=env)
             self.assertEqual(landed.splitlines(), [self.SUBJECT, "branch", "init"])
             self.assertEqual(git("rev-parse", "main", cwd=repo, env=env), main)
@@ -8816,7 +8817,7 @@ class PullRequestTest(LandCase):
                 ahead = git("log", "--format=%s", f"main..{HEAD}", cwd=clone, env=env)
                 self.assertEqual(ahead, "wip")
                 self.assertFalse(self.worktree(repo).exists())
-                # The task waits as proposed, and it stays open in aven.
+                # The task waits as proposed, and it remains open in aven.
                 task = self.task(tmp)
                 self.assertEqual((task["state"], task["branch"]), ("proposed", HEAD))
                 self.assertEqual(aven_edits(env), [f"{REF} --status active"])
@@ -9135,8 +9136,9 @@ class PullRequestTest(LandCase):
                     f" {self.AGAIN}",
                 )
                 # The ACTION line gives the repair of the worktree first, and
-                # it says that the merged command fails until the worktree
-                # goes. The list of Workflow inputs follows the RESULT line.
+                # it says that the merged command fails until git removes the
+                # worktree. The list of Workflow inputs follows the RESULT
+                # line.
                 self.assertEqual(rest[1], self.RESULT)
                 action = rest[0].removeprefix("ACTION ")
                 self.assertTrue(
@@ -9182,7 +9184,7 @@ class PullRequestTest(LandCase):
 
     def test_proposes_task_whose_worktree_git_removes_in_part(self):
         # git deletes its record of the worktree and fails on a file in
-        # the worktree. So only the directory stays, and the landing
+        # the worktree. So only the directory remains, and the landing
         # proposes the task.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp, "--target", "pr")
@@ -9228,14 +9230,15 @@ class PullRequestTest(LandCase):
             self.assertIn("Check out another branch there", message)
             self.assertNotIn("did not remove its worktree", message)
             self.assertEqual(self.task(tmp), task)
-            # After the second worktree goes, the merged command lands the
-            # task, and the directory does not keep it from the step.
+            # After the test removes the second worktree, the merged
+            # command lands the task, and the directory does not keep
+            # it from the step.
             git("worktree", "remove", second, cwd=work_clone(repo), env=env)
             ultraclose("merged", REF, cwd=repo, env=env)
             self.assertEqual(self.task(tmp)["state"], "landed")
             self.assertNotIn(HEAD, branches(work_clone(repo), env))
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
-            # After the cause goes, the caller can delete the directory.
+            # After the caller removes the cause, it can delete the directory.
             shutil.rmtree(wt)
 
     def test_opened_records_pull_request(self):
@@ -9322,7 +9325,7 @@ class PullRequestTest(LandCase):
             self.assertEqual(self.task(tmp)["state"], "landed")
             self.assertEqual(branches(work_clone(repo), env), ["main"])
         with tempfile.TemporaryDirectory() as tmp:
-            # A task whose branch is gone has no change to compare.
+            # A task without a branch has no change to compare.
             repo, env = self.propose(tmp)
             git("branch", "-q", "-D", HEAD, cwd=work_clone(repo), env=env)
             ultraclose("merged", REF, cwd=repo, env=env)
@@ -9342,7 +9345,7 @@ class PullRequestTest(LandCase):
             self.assertIn(f"git cannot delete the branch {HEAD}", message)
             self.assertIn("the command changed nothing", message)
             self.assertIn("Check out another branch there", message)
-            # The aven task stays open, and the run keeps the task.
+            # The aven task remains open, and the run keeps the task.
             self.assertEqual(aven_edits(env), [f"{REF} --status active"])
             self.assertEqual(self.task(tmp)["state"], "proposed")
             self.assertIn(HEAD, branches(work_clone(repo), env))
@@ -10293,7 +10296,7 @@ class OtherRepoTest(LandCase):
             status, lines = self.land(repo, env)
             self.assertEqual((status, lines[-1]), (0, f"RESULT {REF} PR"), lines)
             self.assertIn(f"holds no change in {repo}", lines[-2])
-            # The worktree and the branch of the task stay in the
+            # The worktree and the branch of the task remain in the
             # repository of the run until the task lands.
             self.assertTrue(Path(launch["task"]["wt"]).exists())
             self.assertNotIn("branch", self.task(tmp))
@@ -11161,7 +11164,8 @@ class OtherRepoTest(LandCase):
             self.assertIn(sync, lines[2])
             commit = git("rev-parse", "main", cwd=other, env=env)
             self.assertIn(f"The branch main of {OTHER_REPO} held the merge at {commit}", lines[2])
-            # The task landed, so its work in the repository of the run goes.
+            # The task landed, so the landing removes its work in the
+            # repository of the run.
             self.assertFalse(Path(launch["task"]["wt"]).exists())
             self.assertNotIn(f"task/{REF}", branches(work_clone(repo), env))
             # The sync starts the landed task again in the repository of the
@@ -11281,7 +11285,7 @@ class SetTest(LandCase):
     """
 
     # The sentence that the command adds to the note of a noted task whose
-    # branch stays, with the name of the branch.
+    # branch remains, with the name of the branch.
     BRANCH_NOTE = "\n\nThe branch {} holds the work of this attempt."
 
     def worktree(self, repo):
@@ -11398,8 +11402,8 @@ class SetTest(LandCase):
         branch = f"task/{REF}"
         # name: (whether the base branch gains the change, whether the
         # worktree is dirty, the lines before the last line, whether the
-        # worktree stays, whether the branch stays). WT stands for the
-        # path of the worktree.
+        # worktree remains, whether the branch remains). WT stands for
+        # the path of the worktree.
         cases = {
             "the base branch holds the change": (True, False, [], False, False),
             "the base branch lacks the change": (
@@ -11854,9 +11858,9 @@ class LandActionTest(LandCase):
     def test_action_of_squash_that_stopped_landing_left(self):
         # SIGTERM stops the first landing during its commit hook, as when
         # the shell of a foreground Bash call that started the landing with
-        # & exits. The squash of the task stays staged in the main checkout,
-        # and the next landing ends with DIRTY. That landing can be of
-        # another task.
+        # & exits. The squash of the task remains staged in the main
+        # checkout, and the next landing ends with DIRTY. That landing can
+        # be of another task.
         if signal.getsignal(signal.SIGTERM) == signal.SIG_IGN:
             self.skipTest("the caller of the test ignores SIGTERM")
 
@@ -12033,7 +12037,7 @@ class LandActionTest(LandCase):
             # Each run of the hook drops the file of the task from the
             # index. Both commits record the same tree, but that tree lacks
             # a staged path. The hook also stages a file beyond the squash,
-            # which the landing keeps only when every staged path stays.
+            # which the landing keeps only when every staged path remains.
             "a removed staged path": (
                 "git rm -q --cached a.txt; echo gen >gen.txt; git add gen.txt",
                 {},
@@ -12295,8 +12299,8 @@ class LandActionTest(LandCase):
             )
 
     def test_action_of_missing_worktree(self):
-        # The worktree of the task goes missing after its review.
-        # name: whether the branch of the task stays
+        # The worktree of the task disappears after its review.
+        # name: whether the branch of the task remains
         cases = {"the branch stays": True, "the branch is gone as well": False}
         for name, keeps in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -12365,7 +12369,7 @@ class LandActionTest(LandCase):
     def test_landing_after_landing_that_stopped_before_task_landed(self):
         # A signal ends the first landing before it deletes the branch.
         # So that landing records its commit, removes the worktree, and
-        # then stops, and the task stays approved.
+        # then stops, and the task remains approved.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp)
             killed = self.killed_at(tmp, env, "branch -q -D")
@@ -12395,7 +12399,7 @@ class LandActionTest(LandCase):
     def test_relaunch_drops_commit_of_earlier_landing(self):
         # The first landing lands the task and records its commit. The
         # relaunch starts a new attempt, whose commit the base branch
-        # lacks, and the worktree of that attempt goes missing.
+        # lacks, and the worktree of that attempt disappears.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp)
             self.assert_landed(repo, env, self.land(repo, env))
@@ -12420,7 +12424,7 @@ class LandActionTest(LandCase):
     def test_landing_after_landing_that_stopped_before_it_removed_worktree(self):
         # A signal ends the first landing before it removes the worktree.
         # So that landing records its commit and then stops, and the task
-        # stays approved with its worktree and its branch.
+        # remains approved with its worktree and its branch.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = self.start_task(tmp)
             killed = self.killed_at(tmp, env, "worktree remove --force")
@@ -13518,7 +13522,7 @@ class WorkflowModelTest(WorkflowCase):
         # config command corrects the model of the sync role. Only a
         # relaunch with the --sync reason starts a sync agent, and that
         # agent runs on the corrected model. A relaunch without the reason
-        # goes straight to the review of the unsynced branch.
+        # starts with the review of the unsynced branch.
         reason = "the merge conflicts"
         with tempfile.TemporaryDirectory() as tmp:
             wrong = "claude-opsu-5-5"
@@ -14879,8 +14883,8 @@ def run_parallel(module):
     for those groups to end, for STOP_WAIT seconds at most or until a
     second signal arrives. Then it kills each group that is left with
     SIGKILL. The summary counts only the tests that finished before the
-    first signal. A signal that the caller ignores stays ignored, as in a
-    serial run.
+    first signal. A signal that the caller ignores remains ignored, as in
+    a serial run.
 
     An error that ends the run, such as a fork that fails, stops the
     tests that run in the same way, with SIGTERM. The error then reaches
@@ -14947,8 +14951,8 @@ def run_tests(module, waiting, running, stops):
         while waiting and len(running) < WORKERS and not stops:
             name = waiting.popleft()
             # A process that a test leaves behind can hold the output of
-            # the test open. So the output goes to a file and not to a pipe
-            # that the run reads to its end.
+            # the test open. So the run writes the output to a file and
+            # not to a pipe that the run reads to its end.
             output = tempfile.TemporaryFile("w+", errors="replace")
             # In a process group of its own, a test does not get the
             # SIGINT of a Ctrl+C in the terminal. The run sends it one.
@@ -14981,8 +14985,8 @@ def run_tests(module, waiting, running, stops):
 def report(text):
     """Print a line of a parallel run to its standard error.
 
-    When the reader of the standard error is gone, such as a head that
-    read its lines, the run drops the rest of its output.
+    When the reader of the standard error has exited, such as a head
+    that read its lines, the run drops the rest of its output.
     """
     try:
         print(text, file=sys.stderr, flush=True)
@@ -15010,7 +15014,7 @@ def stop_tests(running, stops):
     sig = STOPS[stops[0]] if stops else signal.SIGTERM
 
     def signal_group(process, sig):
-        # The group of a test that ended after the last poll can be gone.
+        # The group of a test that ended after the last poll might not exist.
         with suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, sig)
 

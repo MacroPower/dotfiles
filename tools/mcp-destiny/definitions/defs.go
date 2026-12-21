@@ -63,7 +63,7 @@ var ErrDefs = errors.New("definitions")
 
 // ItemDef is the subset of a Bungie inventory item definition that the
 // server reads. Perks, mods, and shaders are item definitions too.
-// The loader keeps Description only for plugs, so the cache file stays
+// The loader keeps Description only for plugs, so the cache file remains
 // small. Description is the in-game text of the plug, as [Defs] describes
 // it. Categories holds the item category hashes of the definition, in
 // the order of the definition. AmmoType is the Bungie DestinyAmmunitionType
@@ -772,8 +772,8 @@ func (raw rawItem) item() ItemDef {
 		def.TierType = *raw.Inventory.TierType
 	}
 
-	// The cache file leaves out an empty list, so an empty list stays nil
-	// in a build too.
+	// The cache file leaves out an empty list, so an empty list remains
+	// nil in a build too.
 	if len(raw.ItemCategoryHashes) > 0 {
 		def.Categories = raw.ItemCategoryHashes
 	}
@@ -1074,8 +1074,8 @@ func (row vendorRow) vendor() VendorDef {
 		Subtitle: row.DisplayProperties.Subtitle,
 	}
 
-	// The cache file leaves out an empty list, so an empty list stays nil
-	// in a build too.
+	// The cache file leaves out an empty list, so an empty list remains
+	// nil in a build too.
 	if len(row.FailureStrings) > 0 {
 		def.FailureStrings = row.FailureStrings
 	}

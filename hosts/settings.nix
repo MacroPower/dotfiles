@@ -7,7 +7,7 @@
   # A trusted user can set every daemon setting, such as post-build-hook,
   # which the root daemon runs, and can import unsigned store paths. So
   # trust equals root access. Sandboxed Claude Code commands on macOS
-  # reach the daemon socket, so the primary user stays untrusted.
+  # reach the daemon socket, so the primary user remains untrusted.
   trusted-users = [ "root" ];
   allowed-users = [
     "root"

@@ -38,8 +38,8 @@ btrix page https://example.com/foo --slug "custom title"
 btrix site <root-url> -- --pageLimit 100
 ```
 
-`btrix site` sets `--scopeType prefix` so the crawler stays under the
-seed path. Always cap site crawls with `--pageLimit`.
+`btrix site` sets `--scopeType prefix` so the crawler remains under
+the seed path. Always cap site crawls with `--pageLimit`.
 
 Scoping flags (pass after `--`):
 

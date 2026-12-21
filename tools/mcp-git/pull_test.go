@@ -311,7 +311,7 @@ func TestHandlePullSkipsSubmodules(t *testing.T) {
 			assert.Equal(t, s.bareHead, gitOut(t, "-C", s.work, "rev-parse", "HEAD"))
 
 			// The remote-tracking branch of the submodule and its
-			// checked-out commit both stay at the commit of the setup.
+			// checked-out commit both remain at the commit of the setup.
 			assert.Equal(t,
 				s.subHead+"\n"+s.subHead,
 				gitOut(t, "-C", s.sub, "rev-parse", "origin/"+defaultBranch(t), "HEAD"),

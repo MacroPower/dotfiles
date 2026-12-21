@@ -68,6 +68,6 @@ Write from the end user's perspective. Name things by what users will understand
 
 Use active voice as default. Each CTA says exactly what happens when it is used: "Save changes," not "Submit." Each action keeps the same name through the whole flow, so the button that says "Publish" produces a toast that says "Published." The vocabulary of an interface is the signposting for someone navigating the product. Cohesion and consistency are how people learn their way around.
 
-Treat failure and emptiness as moments for direction, not mood. Explain what went wrong and how to fix it, in the interface's voice rather than a person's. Errors don't apologize, and they are never vague about what happened. Empty screens are invitations to act.
+Treat failure and emptiness as moments for direction, not mood. Explain what failed and how to fix it, in the interface's voice rather than a person's. Errors don't apologize, and they are never vague about what happened. Empty screens are invitations to act.
 
 Keep the tone conversational: plain verbs, sentence case, no filler, with tone matched to the brand and the audience. Let each written element do exactly one job.

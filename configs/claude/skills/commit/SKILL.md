@@ -66,7 +66,7 @@ the commit. It is usually the package, module, or component name.
 ### Breaking Changes
 
 Changes break compatibility when someone who upgrades must edit their own code, config,
-or workflow to keep working. The type stays whatever the diff earns (`feat`,
+or workflow to keep working. The type remains whatever the diff earns (`feat`,
 `fix`, `refactor`, and so on). The breaking marker sits on top of that type.
 
 Mark a breaking change in both places, because release tooling reads the subject
@@ -114,7 +114,7 @@ For each change, in order:
 1. Stage only the paths that belong to it with `git add <path>...`.
 2. Commit it with its own message. When the message breaks a prose rule,
    a hook denies the commit with its findings. Rewrite the message and
-   commit again until it goes through.
+   commit again until the hook accepts it.
 3. Move to the next change. Do not stage the next change until the previous
    commit exists.
 

@@ -20,7 +20,7 @@ import (
 // DefaultTimeout bounds a single linter invocation when a rule omits
 // its [Rule.Timeout] override. Harper loads its dictionary and a
 // weirpack on every run (~250ms), so this leaves room for a slow disk
-// while staying well below the 45s wall-clock budget hook-router
+// while remaining well below the 45s wall-clock budget hook-router
 // allots to a whole invocation.
 const DefaultTimeout = 10 * time.Second
 

@@ -469,7 +469,7 @@ func TestRunPermissionRequest(t *testing.T) {
 }
 
 // TestConfigFlagsPromptGuard checks that --prompt-guard turns the guard
-// on and that the guard stays off without the flag.
+// on and that the guard remains off without the flag.
 func TestConfigFlagsPromptGuard(t *testing.T) {
 	t.Parallel()
 

@@ -24,7 +24,7 @@ chown root:root /var/empty
 # Unlock root in /etc/shadow. OpenSSH's allowed_user() refuses *all*
 # auth -- including pubkey -- for accounts whose shadow password starts
 # with '!'/'*' or is empty, and there is no sshd flag to bypass it.
-# Password auth stays impossible: the stub is not a valid crypt(3)
+# Password auth remains impossible: the stub is not a valid crypt(3)
 # hash (wrong length and alphabet for DES, no $ prefix for modern
 # schemes), so no input can ever verify against it.
 if [ -f /etc/shadow ]; then

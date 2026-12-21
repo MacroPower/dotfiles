@@ -29,7 +29,7 @@ offline" -> `browsertrix-crawler`.
 | "archive this thread and the next 20 posts" | `btrix site <root-url> -- --extraHops 1 --pageLimit 20` |
 
 `btrix page` sets `--scopeType page` (single page only). `btrix site`
-sets `--scopeType prefix` so the crawler stays under the seed path.
+sets `--scopeType prefix` so the crawler remains under the seed path.
 Everything after `--` is passed verbatim to the crawler.
 
 `--depth` controls how many link-hops the crawler follows from each

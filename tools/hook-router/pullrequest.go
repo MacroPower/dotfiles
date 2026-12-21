@@ -37,9 +37,9 @@ var pullRequestURL = regexp.MustCompile(`^https://[^/?#]+/[^/?#]+/[^/?#]+/pull/(
 //
 // The handler is observational and takes no [io.Writer], the way
 // [handleSubagentStart] does. Every store operation is fail-open. A
-// pull request that goes unrecorded costs a prompt on its next edit.
-// A returned error puts a hook-error notice in front of Claude for a
-// call that already ran.
+// pull request that the store does not record costs a prompt on its
+// next edit. A returned error puts a hook-error notice in front of
+// Claude for a call that already ran.
 func handlePostCreatePullRequest(
 	ctx context.Context,
 	input []byte,

@@ -183,7 +183,7 @@ flowchart TB
 
 Local contexts are reachable only where a cluster can physically run.
 Only the Lima terrarium has a container runtime. On the Darwin host
-and in the Dagger container, `local.yaml` stays an inert stub, and
+and in the Dagger container, `local.yaml` remains an inert stub, and
 every selection takes the external path. So the local edge of each
 diagram carries traffic only under full Lima sandboxing.
 See [Threat-model shift for local contexts](#threat-model-shift-for-local-contexts).
@@ -268,8 +268,7 @@ For external contexts, no token material lives on disk inside the
 VM. In-sandbox local clusters carry inline admin creds, as
 [Threat-model shift for local
 contexts](#threat-model-shift-for-local-contexts) describes. The token
-exists in kubectl's memory for the duration of the API call and is
-gone after.
+exists in kubectl's memory only for the duration of the API call.
 Read access to the scoped kubeconfig reveals a recipe for asking
 the host to mint a token, not the token itself. The host can revoke
 the SA at any time.
@@ -416,8 +415,8 @@ entry exists, it returns the first _listed_ entry.
 cluster writes all target that file. Without `local.yaml`, those
 writes land silently in the sidecar and corrupt mcp state.
 Pre-creating the stub guarantees `local.yaml` always exists, so it
-wins `GetDefaultFilename` and every local write lands there. The
-sidecar stays pristine.
+wins `GetDefaultFilename` and every local write lands there. kubectl
+does not write to the sidecar.
 
 **`current-context` is local-authoritative.** It is the one field
 that both writers want. In a merged list, client-go resolves it
@@ -486,14 +485,14 @@ creds, because the guest `~/.kube/config` holds none. The guest file
 is independent of the macOS host's `~/.kube/config`, which still never
 enters the sandbox.
 
-External access stays bound to the role that the host config grants,
+External access remains bound to the role that the host config grants,
 `view` by default, as [Host-side inputs](#host-side-inputs)
 describes.
 
 Only the Lima terrarium VM has a container runtime, so a local
 cluster can run only there. On the Darwin host and in the Dagger
-container the plumbing is inert: `local.yaml` stays the bare stub and
-every selection is external.
+container the plumbing is inert: `local.yaml` remains the bare stub
+and every selection is external.
 
 ## Lifecycle and cleanup
 
@@ -595,7 +594,7 @@ once, and step 1 closes it when it is still open. So a `serve` that
 ends during the closure leaves neither file.
 
 - **SAs and bindings.** Each SA that the `serve` had not released
-  stays on its cluster with its binding. The orphan sweep at the
+  remains on its cluster with its binding. The orphan sweep at the
   startup of a later `serve` with the same host kubeconfig deletes
   them on whichever cluster they lie, because each SA has a
   provision record on the host. That
@@ -605,13 +604,13 @@ ends during the closure leaves neither file.
   [Manual sweep invocation](#manual-sweep-invocation) describes the
   sweep of another `host-id` and the cleanup after a deleted guest
   VM.
-- **Provision records.** The record of each such SA stays in the
+- **Provision records.** The record of each such SA remains in the
   ledger directory on the host. The same sweep removes each record
   after it has deleted the SA and the binding.
-- **Socket inode.** The inode stays at the slot of the killed
+- **Socket inode.** The inode remains at the slot of the killed
   `serve`. The stale-clearance step of `socket.Listen` unlinks it
   when a later `serve` takes the slot.
-- **Per-slot sidecar file.** The file stays at `<socket-path>.id`.
+- **Per-slot sidecar file.** The file remains at `<socket-path>.id`.
   The same stale-clearance step unlinks it when a later `serve` takes
   the slot, whether or not the socket inode remains.
 - **Scoped kubeconfig.** The file exists after the first successful
@@ -639,7 +638,7 @@ cleanup closure runs, even when it never ran a `select`.
 
 Outside a session of the launcher wrapper, `serve` writes the link to
 `<TMPDIR>/claude-kubectx/<PPID>/kubeconfig` on the machine that runs
-it. No hook removes that link. So it stays until that machine cleans
+it. No hook removes that link. So it remains until that machine cleans
 its temporary directory, or until a later `serve` with the same
 parent process replaces or removes it.
 
@@ -693,8 +692,8 @@ Every provisioned SA and binding carries three labels:
 Each `serve` resolves `<XDG_STATE_HOME>` in its own environment. So
 `host.key` lies on the host, and each Lima guest VM keeps the
 `guest.key` of its guest-side serves on its own disk. workmux mounts
-neither file into a guest. When you delete a guest VM, its
-`guest.key` goes with it, and no later `serve` sweeps the resources
+neither file into a guest. When you delete a guest VM, you also delete
+its `guest.key`, and no later `serve` sweeps the resources
 that the serves of that VM left behind.
 [Manual sweep invocation](#manual-sweep-invocation) describes how to
 delete them.
@@ -738,7 +737,7 @@ compares the `creationTimestamp` of each resource with the time of
 the live set, less one minute. The minute covers the whole seconds of
 `creationTimestamp` and a clock of the apiserver that runs behind the
 clock of the `serve`. A resource of a dead `serve` that the apiserver
-created in that minute stays until the sweep of a later `serve`.
+created in that minute remains until the sweep of a later `serve`.
 
 The record pass runs these steps:
 
@@ -761,7 +760,7 @@ less one minute. `host select` takes the time of a record from the
 clock of the host. The minute covers a clock of the `serve`, such as
 the clock of a Lima guest, that runs ahead of the clock of the host.
 A record of a dead `serve` that `host select` wrote in that minute
-stays until the sweep of a later `serve`.
+remains until the sweep of a later `serve`.
 
 `host sweep` takes the time of the live set from `--live-as-of`.
 When that time lies after the start of `host sweep`, the clock of
@@ -875,7 +874,7 @@ The sweep does not cover these cases:
   of that `serve` holds a warning for each failed attempt. To find
   such a record, list
   `<XDG_STATE_HOME>/mcp-kubectx-run/ledger` on the host. After its
-  `serve` has ended, a record stays past the startup of the next
+  `serve` has ended, a record remains past the startup of the next
   `serve` only when the sweep cannot release it. The JSON of the
   record names the kubeconfig, the context, the namespace, and the
   SA. To stop the attempts, delete the file.
@@ -915,7 +914,7 @@ kubectl delete clusterrolebinding \
 The `!host-id` LabelSelector clause matches resources where the
 label is absent. There is no `--sweep-unlabeled` flag on the
 binary: the per-startup sweep cannot tell whose orphan it would
-be deleting, so recovery stays a separate manual command the
+be deleting, so recovery remains a separate manual command the
 operator runs once.
 
 ### Manual sweep invocation
@@ -983,8 +982,8 @@ variable, so the records of guest-side serves name `~/.kube/config`
 of the host. Set `$KUBECONFIG_HOST` to that path when your shell
 sets `$KUBECONFIG` to another file.
 
-When you delete a guest VM, its `guest.key` goes with it. The labels
-and the ledger hold only the digest of each host id, and `host
+When you delete a guest VM, you also delete its `guest.key`. The
+labels and the ledger hold only the digest of each host id, and `host
 sweep` needs the host id itself. So no `host sweep` reaches the
 resources of a deleted VM, and you delete them with kubectl. To find
 the digest of a deleted VM, list the ledger directory on the host:
@@ -1008,7 +1007,7 @@ A ledger digest that matches neither the digest of `host.key` nor the
 digest of the `guest.key` of an existing VM comes from one of these
 sources:
 
-- **A deleted guest VM.** The `guest.key` of the VM went with it.
+- **A deleted guest VM.** The deletion of the VM also deleted its `guest.key`.
 - **A former `host.key` of this host or `guest.key` of an existing
   VM.** `serve` writes a new id file when the file is missing or does
   not hold a valid id. Every guest can delete or rewrite its own
@@ -1320,9 +1319,9 @@ the [provision records](#provision-records):
 
 Every guest-side `serve` resolves its state dirs in the guest, under
 the home directory of the guest. So the `guest.key` and the scoped
-kubeconfig of guest-side serves stay in `mcp-kubectx-run` on the disk
-of the guest VM. `serve` writes its log to the `--log-file` path as
-given, and `home/claude.nix` renders that path from the
+kubeconfig of guest-side serves remain in `mcp-kubectx-run` on the
+disk of the guest VM. `serve` writes its log to the `--log-file` path
+as given, and `home/claude.nix` renders that path from the
 `xdg.stateHome` of the machine that it configures. So on a guest VM
 that `home/claude.nix` configures, the log of guest-side serves lies
 in `mcp-kubectx-run` on the disk of the guest VM too.

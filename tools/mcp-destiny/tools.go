@@ -1027,9 +1027,9 @@ func (h *handler) handleMoveItems(
 	}
 
 	// Bungie can serve the state from before a move for some seconds. A
-	// snapshot that a move updated therefore stays in use for a full TTL.
-	// A call that moved nothing keeps the age of the snapshot, so a stale
-	// snapshot still expires.
+	// snapshot that a move updated therefore remains in use for a full
+	// TTL. A call that moved nothing keeps the age of the snapshot, so a
+	// stale snapshot still expires.
 	if changed {
 		s.Fetched = h.now()
 	}
@@ -1163,8 +1163,8 @@ func (h *handler) handleStageJunk(
 	}
 
 	// Bungie can serve the state from before a move for some seconds. A
-	// snapshot that a move changed therefore stays in use for a full TTL,
-	// and a call that moved nothing keeps the age of the snapshot.
+	// snapshot that a move changed therefore remains in use for a full
+	// TTL, and a call that moved nothing keeps the age of the snapshot.
 	if changed {
 		s.Fetched = h.now()
 	}
@@ -1230,8 +1230,8 @@ func (h *handler) handleSetLock(
 	}
 
 	// Bungie can serve the lock state from before a change for some
-	// seconds. A snapshot that a change updated therefore stays in use for
-	// a full TTL.
+	// seconds. A snapshot that a change updated therefore remains in use
+	// for a full TTL.
 	if failed < len(items) {
 		s.Fetched = h.now()
 	}
@@ -1288,8 +1288,8 @@ func (h *handler) handleSetPerk(
 	}
 
 	// Bungie can serve the sockets from before a change for some seconds.
-	// A snapshot that a change updated therefore stays in use for a full
-	// TTL.
+	// A snapshot that a change updated therefore remains in use for a
+	// full TTL.
 	s.Fetched = h.now()
 
 	return textResult(fmt.Sprintf(
@@ -1366,7 +1366,8 @@ func (h *handler) handleEquipLoadout(
 	result, err := s.EquipLoadout(ctx, bungieMover{h: h, membership: membership}, loadout)
 
 	// Bungie can serve the state from before an equip for some seconds. A
-	// snapshot that the call updated therefore stays in use for a full TTL.
+	// snapshot that the call updated therefore remains in use for a full
+	// TTL.
 	if result.Changed {
 		s.Fetched = h.now()
 	}
@@ -1445,7 +1446,8 @@ func (h *handler) handleSaveLoadout(
 	}
 
 	// Bungie can serve the loadouts from before a save for some seconds. A
-	// snapshot that a save updated therefore stays in use for a full TTL.
+	// snapshot that a save updated therefore remains in use for a full
+	// TTL.
 	s.RecordLoadoutSave(c.ID, in.Number, ids)
 
 	s.Fetched = h.now()
@@ -1504,7 +1506,8 @@ func (h *handler) handleClearLoadout(
 	}
 
 	// Bungie can serve the loadouts from before a clear for some seconds. A
-	// snapshot that a clear updated therefore stays in use for a full TTL.
+	// snapshot that a clear updated therefore remains in use for a full
+	// TTL.
 	s.RecordLoadoutClear(c.ID, in.Number)
 
 	s.Fetched = h.now()
@@ -2950,7 +2953,7 @@ func (h *handler) ratingSources(ctx context.Context) map[string]rolls.RatingSour
 	sources := make(map[string]rolls.RatingSource, len(rolls.Modes))
 
 	// The cases follow the order of the reads, so the reason of an
-	// earlier read stays in place of the reason of a later read.
+	// earlier read takes the place of the reason of a later read.
 	for _, mode := range rolls.Modes {
 		state := states[mode]
 

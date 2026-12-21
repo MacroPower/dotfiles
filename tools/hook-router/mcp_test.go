@@ -1238,7 +1238,7 @@ func TestRepoBranch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "docs/readme", got)
 
-	// A relative path stays unresolved even when the working directory
+	// A relative path remains unresolved even when the working directory
 	// of the test is inside a repository.
 	for _, relative := range []string{".", "", "repo", "../repo"} {
 		_, err = repoBranch(t.Context(), relative)

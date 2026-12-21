@@ -16,7 +16,7 @@ import (
 // DefaultTimeout bounds a single formatter invocation when a
 // rule omits its [Rule.Timeout] override. Picked to absorb a
 // python-wrapped formatter's startup (mdformat: ~150ms cold) while
-// staying short enough that a wedged formatter does not add
+// remaining short enough that a wedged formatter does not add
 // user-visible latency to PostToolUse. Well below the 45s wall-clock
 // budget hook-router allots to a whole invocation.
 const DefaultTimeout = 5 * time.Second

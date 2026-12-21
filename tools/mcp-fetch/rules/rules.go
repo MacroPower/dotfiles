@@ -39,7 +39,7 @@ type File struct {
 	Allow  []AllowRule `json:"allow,omitempty"`
 
 	// RobotsExempt lists URL patterns whose robots.txt directives are
-	// not enforced. Exemption is opt-in per pattern: enforcement stays
+	// not enforced. Exemption is opt-in per pattern: enforcement remains
 	// on for every host the file does not name, so turning it off for
 	// one site cannot silently turn it off everywhere.
 	RobotsExempt []URLMatch `json:"robotsExempt,omitempty"`

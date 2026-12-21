@@ -106,8 +106,8 @@ func randomCheckoutName() string {
 // as [handler.checkSparseDirs] does, before it changes a checkout.
 //
 // A call that does not name a checkout gets a new one. A checkout
-// that does not exist goes through [handler.addCheckout], and one
-// that exists goes through [handler.moveCheckout].
+// that does not exist passes through [handler.addCheckout], and one
+// that exists passes through [handler.moveCheckout].
 func (h *handler) syncCheckout(ctx context.Context, input CloneInput) (checkout, error) {
 	_, err := h.runRemote(ctx, remoteOp{
 		repo:    input.Dest,
@@ -380,8 +380,8 @@ func (h *handler) populateCheckout(ctx context.Context, input CloneInput, common
 // with [ErrNotCheckout], and a checkout whose tracked files hold
 // changes with [ErrDirtyCheckout]. When the call names a sparse input,
 // moveCheckout then sets the sparse checkout. Otherwise the checkout
-// keeps its sparse settings. When that step fails, the checkout stays
-// at commit, and the error says so.
+// keeps its sparse settings. When that step fails, the checkout
+// remains at commit, and the error says so.
 //
 // git status does not look inside a submodule for changes, because git
 // then runs there with the git config of the submodule. git checkout

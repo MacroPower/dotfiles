@@ -104,7 +104,7 @@ Cache key = module source code + argument values + parent object values. Any cha
 
 Duration format: integer + `"s"` (seconds), `"m"` (minutes), or `"h"` (hours). Each TTL is at least 1 second, and Dagger does not cap it.
 
-Functions that fetch data from outside Dagger, such as through an HTTP request of their own code, need a TTL, `"session"`, or `"never"` to stay fresh. The default keeps their result until the inputs of the function change.
+Functions that fetch data from outside Dagger, such as through an HTTP request of their own code, need a TTL, `"session"`, or `"never"` to return fresh data. The default keeps their result until the inputs of the function change.
 
 ### Layer caching
 
@@ -800,7 +800,7 @@ When a tool function returns an error, the model reads the error, and the loop c
 
 `WithWorkspace(ws)` binds the workspace that the tools read and change. Take the workspace as a `*dagger.Workspace` argument of the function that runs the loop. Dagger fills the argument from the workspace of a call that starts outside a module, as [Default path context](#default-path-context) describes. To bind a `*dagger.Directory` instead, convert it with `dir.AsWorkspace()`.
 
-The changes of the tools stay in the bound workspace and do not reach the files of the host. After the loop, `Workspace()` returns the workspace with those changes. Read a result from it with `File(path)` or `Directory(path)`. `Changes()` returns the changes as a `*dagger.Changeset`.
+The changes of the tools remain in the bound workspace and do not reach the files of the host. After the loop, `Workspace()` returns the workspace with those changes. Read a result from it with `File(path)` or `Directory(path)`. `Changes()` returns the changes as a `*dagger.Changeset`.
 
 ### LLM API methods
 
@@ -1180,7 +1180,7 @@ In the manifest of a module on the Go runtime, which holds a `[runtime]` table, 
 - Existing manifests that declare no `engineVersion` get the version of the running engine.
 - Existing manifests that declare `latest` or `current` get the version of the running engine.
 
-Dagger loads a module whose `engineVersion` is `latest` at the version of the running engine. So after the SDK generates such a module, the module stays at the version that the SDK wrote, and it stops following the engine. The SDK also adds a missing `v` prefix to a version, and it writes v0.11.9 in place of any other value that is not a version. These two rewrites write the version at which Dagger already loads the module.
+Dagger loads a module whose `engineVersion` is `latest` at the version of the running engine. So after the SDK generates such a module, the module remains at the version that the SDK wrote, and it stops following the engine. The SDK also adds a missing `v` prefix to a version, and it writes v0.11.9 in place of any other value that is not a version. These two rewrites write the version at which Dagger already loads the module.
 
 Dagger loads a module on the Go runtime at v0.9.9 when its manifest does not declare an `engineVersion`, and at v0.11.9 when the manifest declares `current`. So when the SDK generates such a module, it raises the field to the version of the running engine, such as v1.0.0-beta.33. Before you generate such a module, add `disableDefaultFunctionCaching = true` to keep the session caching default. Also make each check function return only `error`. A module that Dagger loads at a 1.0 beta or a later version fails to load when one of its check functions returns a value. [Check functions](#check-functions) covers the rule.
 

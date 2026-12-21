@@ -230,14 +230,14 @@ func TestNameStoreCache(t *testing.T) {
 
 	// The cache files of the definitions share the directory, and the
 	// store leaves them in place. A file of an older layout of the store
-	// stays behind after an upgrade.
+	// remains after an upgrade.
 	defsFile := filepath.Join(dir, defsCachePrefix+"v1.json")
 	require.NoError(t, os.WriteFile(defsFile, []byte(`{"version": "v1"}`), 0o644))
 
 	stale := filepath.Join(dir, "names-v0-v1.json")
 	require.NoError(t, os.WriteFile(stale, []byte(`{}`), 0o644))
 
-	// The lock file of the name cache files stays in place.
+	// The lock file of the name cache files remains in place.
 	lock := filepath.Join(dir, namesLockFile)
 
 	source := newFakeItems()

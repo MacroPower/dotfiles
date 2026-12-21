@@ -39,10 +39,10 @@ CASES = [
     (V4, "127.0.0.1", 8080, "app"),
     (V6, "::1", 8080, "app6"),
     (V4, "127.0.0.1", 80, "web"),
-    # A DNS query over TCP to CoreDNS still goes to the DNS proxy.
+    # A DNS query over TCP to CoreDNS still reaches the DNS proxy.
     (V4, "127.0.0.53", 53, "dns-proxy"),
-    # A connection to an address of the VM outside loopback still goes
-    # to Envoy.
+    # A connection to an address of the VM outside loopback still reaches
+    # Envoy.
     (V4, "192.0.2.1", 8080, "envoy"),
 ]
 

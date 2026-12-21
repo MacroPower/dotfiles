@@ -353,7 +353,7 @@ func dialAndRead(t *testing.T, path string) []byte {
 	t.Helper()
 
 	conn, err := net.DialTimeout("unix", path, 2*time.Second) //nolint:noctx // synchronous test fixture
-	// assert (not require) so callers from goroutines stay legal.
+	// assert (not require) so callers from goroutines remain legal.
 	if !assert.NoError(t, err) { //nolint:testifylint // see comment above
 		return nil
 	}

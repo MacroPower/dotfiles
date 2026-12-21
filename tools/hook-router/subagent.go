@@ -15,10 +15,10 @@ import (
 // own transcript, so there is nothing useful to emit. It takes no
 // [io.Writer] for that reason, the way [handlePostAskUserQuestion] does.
 //
-// Every store operation is fail-open: a spawn that goes unrecorded
-// costs a row of history, while a returned error would exit 1 and put a
-// hook-error notice in front of the user on a purely observational
-// event.
+// Every store operation is fail-open: a spawn that the store does not
+// record costs a row of history, while a returned error would exit 1
+// and put a hook-error notice in front of the user on a purely
+// observational event.
 func handleSubagentStart(
 	ctx context.Context,
 	input []byte,

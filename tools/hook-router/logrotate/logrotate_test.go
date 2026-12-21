@@ -547,7 +547,7 @@ func TestRotateConcurrent(t *testing.T) {
 	writeFiles(t, dir, map[string]string{logName: full})
 
 	// Each writer acts as one process. It rotates, then opens the log
-	// and appends a record. The records together stay far below the
+	// and appends a record. The records together remain far below the
 	// limit, so only the full log that the test starts with is due.
 	var (
 		wg      sync.WaitGroup

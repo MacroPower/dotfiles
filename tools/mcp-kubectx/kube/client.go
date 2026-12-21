@@ -12,8 +12,8 @@ import (
 // ResourceRef is a minimal projection of a Kubernetes object,
 // carrying only the fields the orphan-sweep classifier needs. The
 // List* methods on [Client] return slices of ResourceRef rather
-// than typed K8s objects so the interface stays narrow and fakes in
-// tests stay small.
+// than typed K8s objects so the interface remains narrow and fakes in
+// tests remain small.
 type ResourceRef struct {
 	// Created is the creationTimestamp of the object. The apiserver
 	// sets it from its own clock when it creates the object, and it
@@ -34,7 +34,7 @@ type ResourceRef struct {
 // IsNotFound reports whether err says that the object of an API
 // call does not exist. It also reports true when err wraps such an
 // error. A caller that deletes an object uses it to tell an object
-// that is already gone from a delete that did not happen.
+// that the cluster already deleted from a delete that did not happen.
 func IsNotFound(err error) bool {
 	return apierrors.IsNotFound(err)
 }

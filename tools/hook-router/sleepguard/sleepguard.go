@@ -311,7 +311,7 @@ func literalWord(word *syntax.Word) (string, bool) {
 }
 
 // callSrc returns the exact source text of call from command, truncated
-// to [callSrcMaxBytes] on a rune boundary so the deny reason stays
+// to [callSrcMaxBytes] on a rune boundary so the deny reason remains
 // readable.
 func callSrc(command string, call *syntax.CallExpr) string {
 	src := command[call.Pos().Offset():call.End().Offset()]
@@ -377,7 +377,7 @@ func guidance() string {
 }
 
 // formatSeconds renders a duration without a spurious exponent or
-// trailing zeros: 300 stays "300", 0.5 stays "0.5".
+// trailing zeros: 300 renders as "300", 0.5 renders as "0.5".
 func formatSeconds(secs float64) string {
 	return strconv.FormatFloat(secs, 'f', -1, 64)
 }

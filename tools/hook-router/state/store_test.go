@@ -900,7 +900,7 @@ func seedV6(t *testing.T, dbPath string, seedRow *struct {
 // pending_plans (composite PK on (cwd, claude_pid)), reopens it, and
 // checks that the v6→v7 step lands: user_version reaches the current
 // state.SchemaVersion, pending_plans is recreated with claude_pid as the sole
-// PK, and the stale seed row is gone.
+// PK, and the stale seed row no longer exists.
 func TestEnsureSchema_UpgradesFromV6(t *testing.T) {
 	t.Parallel()
 

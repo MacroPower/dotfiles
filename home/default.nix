@@ -45,7 +45,7 @@ let
         # Both strategies put files in the XDG trash ($XDG_DATA_HOME/Trash,
         # else ~/.local/share/Trash) on every OS. auto also lists the
         # legacy ~/.gomi trash when that directory exists. gomi_dir applies
-        # only to the legacy strategy, so it stays unset.
+        # only to the legacy strategy, so it remains unset.
         strategy = if pkgs.stdenv.hostPlatform.isDarwin then "auto" else "xdg";
         home_fallback = config.dotfiles.gomi.homeFallback;
         # gomi refuses to trash each of these paths and everything under
@@ -97,7 +97,7 @@ let
       include.within_days = 0;
       # gomi hides each excluded file from --prune as well as from gomi -b.
       # The upstream defaults exclude .DS_Store files and files larger
-      # than 10GB, so those files stay in the trash forever. The empty
+      # than 10GB, so those files remain in the trash forever. The empty
       # values here replace those defaults.
       exclude = {
         files = [ ];

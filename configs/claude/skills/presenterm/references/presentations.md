@@ -258,7 +258,7 @@ Enter a column (0-indexed) before writing content into it:
 <!-- column: 0 -->
 ```
 
-Markdown goes into that column until you switch to another column, reset the layout with `<!-- reset_layout -->`, or the slide ends. Content after `reset_layout` spans the full width below the columns.
+presenterm puts the markdown into that column until you switch to another column, reset the layout with `<!-- reset_layout -->`, or the slide ends. Content after `reset_layout` spans the full width below the columns.
 
 ## Example
 

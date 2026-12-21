@@ -60,10 +60,10 @@ const (
 // Condition is one test on a top-level tool_input field of an MCP tool
 // call. Field names the key and Test names one of the Test constants.
 // Pattern carries the regular expression of [TestMatches] and
-// [TestBranchMatches] in Go syntax and stays empty for every other
+// [TestBranchMatches] in Go syntax and remains empty for every other
 // test. RepoField names the key that holds the repository path of
-// [TestBranchMatches] and stays empty for every other test. JSON tags
-// are camelCase because builtins.toJSON in home/claude.nix emits
+// [TestBranchMatches] and remains empty for every other test. JSON
+// tags are camelCase because builtins.toJSON in home/claude.nix emits
 // attribute names verbatim.
 type Condition struct {
 	Field     string `json:"field"`

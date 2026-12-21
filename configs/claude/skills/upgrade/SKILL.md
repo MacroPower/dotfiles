@@ -14,9 +14,10 @@ worst time, and new upstream features go unnoticed. This workflow bumps the
 pins, then reads what changed upstream and adapts the project to it.
 
 The expensive middle step, reading changelogs, fans out to parallel read-only
-agents, one per dependency worth researching, so a full update stays fast. The
-main agent applies every edit itself. Research agents never touch the project,
-which avoids conflicting edits and keeps the final judgment in one place.
+agents, one per dependency worth researching, so a full update remains fast.
+The main agent applies every edit itself. Research agents never touch the
+project, which avoids conflicting edits and keeps the final judgment in one
+place.
 
 ## Step 1: Survey
 
@@ -75,7 +76,7 @@ Two policies, chosen by dependency and scope:
   Set each recorded commit that follows from the pin to its value at the new
   upstream commit, not to the head of its own default branch.
 
-Keep the project's pin style. A digest- or SHA-pinned reference stays pinned
+Keep the project's pin style. A digest- or SHA-pinned reference remains pinned
 that way, with the new value and an updated version comment. If nothing changed
 afterwards, report that everything is current and stop.
 
@@ -236,7 +237,8 @@ Read every report, then edit as the main agent:
   line numbers.
 - For OPPORTUNITIES, use judgment. Adopt clear wins that match how the project
   already does things and its style rules. Anything speculative or
-  taste-dependent goes in the final summary as a suggestion instead of an edit.
+  taste-dependent belongs in the final summary as a suggestion instead
+  of an edit.
 
 ## Step 8: Verification
 
@@ -247,7 +249,7 @@ renamed APIs; tests catch behavior changes. Fix failures and rerun until clean.
 
 Treat deprecation warnings on stderr as findings; fixing them now is the point
 of this skill. Run the project's formatter on edited files. Slow end-to-end
-suites stay with the user unless they asked for them.
+suites remain with the user unless they asked for them.
 
 ## Step 9: Report
 

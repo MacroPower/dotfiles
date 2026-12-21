@@ -951,7 +951,7 @@ func writeDecision(w io.Writer, v any) error {
 //
 // A rotation that fails does not fail openLogger. Claude Code runs the
 // tool call when a hook exits 1, so an error here switches off every
-// check the router makes. The logger appends to the file that stayed
+// check the router makes. The logger appends to the file that remained
 // in place instead, and records the cause there.
 func openLogger(path string, maxBytes int64, backups int) (*slog.Logger, func(), error) {
 	if path == "" {

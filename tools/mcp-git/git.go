@@ -60,18 +60,18 @@ const (
 
 	// badConfigMessage starts the message that git prints in the C
 	// locale when it cannot parse a line of a config file. The message
-	// goes on with the number of the line and the path of the file.
+	// continues with the number of the line and the path of the file.
 	badConfigMessage = "fatal: bad config line "
 
 	// badNumberMessage starts the message that git prints in the C
 	// locale when it cannot parse the number of a config value. The
-	// message goes on with the value, the key, and the path of the
+	// message continues with the value, the key, and the path of the
 	// file that holds the value.
 	badNumberMessage = "fatal: bad numeric config value "
 
 	// badVariableMessage starts the message that git prints in the C
 	// locale when it reads a config value that it cannot use, such as
-	// a key without a value. The message goes on with the key, the
+	// a key without a value. The message continues with the key, the
 	// quoted path of the file that holds the value, and the number of
 	// the line. git prints a line that starts with "error: missing
 	// value" or "error: invalid value" before it.
@@ -79,13 +79,13 @@ const (
 
 	// badBooleanMessage starts the message that git prints in the C
 	// locale when it cannot parse the boolean of a config value. The
-	// message goes on with the value and the key, and it does not name
+	// message continues with the value and the key, and it does not name
 	// the file that holds the value.
 	badBooleanMessage = "fatal: bad boolean config value "
 
 	// unknownExtensionMessage starts the message that git prints in
 	// the C locale when the config file of a git directory names an
-	// extension that git does not know. The message goes on with
+	// extension that git does not know. The message continues with
 	// "found:" or "s found:" and the names of the extensions. git reads
 	// the extensions only from the config file of the git directory.
 	unknownExtensionMessage = "fatal: unknown repository extension"
@@ -294,7 +294,7 @@ func (h *handler) runRemote(ctx context.Context, op remoteOp) (string, error) {
 	// The input path is checked in addition to the resolved common
 	// dir below: a gitdir file outside the allowed directories can
 	// point at an allowed git directory while the working tree that
-	// git -C mutates stays outside every allowed directory.
+	// git -C mutates lies outside every allowed directory.
 	destErr := h.checkDest(abs)
 	if destErr != nil {
 		return "", destErr
@@ -356,8 +356,8 @@ func (h *handler) runRemote(ctx context.Context, op remoteOp) (string, error) {
 	// both when the repository lies under a path that the sandbox lets
 	// it write. git refuses each transport that [handler.protocols]
 	// does not name when it connects. This check refuses the URL first,
-	// so that the error names the remote and never its URL. A push
-	// goes to every push URL, and a fetch uses the first URL.
+	// so that the error names the remote and never its URL. git
+	// pushes to every push URL, and a fetch uses the first URL.
 	checked := urls
 	if !op.push {
 		checked = urls[:1]
@@ -425,7 +425,7 @@ func (h *handler) runRemote(ctx context.Context, op remoteOp) (string, error) {
 // hook that the git config defines.
 //
 // The options of [handler.credentialArgs] name no URL of the remote.
-// A push goes to every push URL, and git chooses the credential
+// git pushes to every push URL, and it chooses the credential
 // helpers for each URL that it connects to.
 func (h *handler) gitOptions(op remoteOp, abs, workTree string, hooks []string) []string {
 	args := slices.Concat(h.credentialArgs(), guardOptions(), hookOptions(hooks))
@@ -954,7 +954,7 @@ func pathListingError(dir string) error {
 // readRepoPath runs git rev-parse with flags in the directory at dir,
 // and it returns the one path that git prints. git ends the path with a
 // newline, and readRepoPath removes only that newline, so a newline
-// inside the path stays. git runs with messageLocale, because
+// inside the path remains. git runs with messageLocale, because
 // [repoOpenError] reads the message of git and describes the error.
 func readRepoPath(ctx context.Context, dir string, flags ...string) (string, error) {
 	args := slices.Concat([]string{"-C", dir, "rev-parse"}, flags)
@@ -1180,8 +1180,8 @@ func configEntries(ctx context.Context, repo, pattern string) ([]configEntry, er
 
 // remoteURLs returns the URLs configured for remote in repo, with
 // insteadOf and pushInsteadOf rewrites applied. When push is set it
-// returns the push URLs, which can differ from the fetch URLs. A push
-// goes to every push URL, and a fetch uses the first URL. The URLs
+// returns the push URLs, which can differ from the fetch URLs. git
+// pushes to every push URL, and a fetch uses the first URL. The URLs
 // must not appear in messages, because a URL can embed credentials.
 //
 // A repository that does not configure remote fails with
@@ -1415,8 +1415,8 @@ func timeoutError(ctx context.Context) error {
 
 // githubCredentialHelper is the git credential helper that answers
 // with the token of GH_TOKEN. The helper reads the token from the
-// environment of git, so the token stays out of the arguments of
-// every git command.
+// environment of git, so the token does not appear in the arguments
+// of every git command.
 //
 //nolint:gosec // G101: the helper holds no credential, because it reads GH_TOKEN.
 const githubCredentialHelper = `!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f`
@@ -1573,7 +1573,7 @@ func (h *handler) checkDest(dest string) error {
 
 		// A path outside dir has a relative path whose first segment
 		// is "..". A name that starts with two dots, such as
-		// "..owner", is another segment, and it stays under dir.
+		// "..owner", is another segment, and it remains under dir.
 		if !filepath.IsLocal(rel) {
 			continue
 		}
@@ -1605,7 +1605,7 @@ const maxLinks = 255
 // to the parent of the target of the link, whether or not the target
 // or a later element exists. A ".." after an element that does not
 // exist drops that element. After maxLinks links, such as on a loop of
-// links, each later link stays as text.
+// links, the function keeps each later link as text.
 func resolveExistingPrefix(path string) string {
 	sep := string(filepath.Separator)
 
@@ -1634,7 +1634,7 @@ func resolveExistingPrefix(path string) string {
 
 		// os.Lstat fails for an element that does not exist, and
 		// os.Readlink fails for a link that the OS cannot read. Each
-		// of those elements stays as text.
+		// of those elements remains as text.
 		info, err := os.Lstat(next)
 		if err != nil || info.Mode()&os.ModeSymlink == 0 || links == maxLinks {
 			resolved = next

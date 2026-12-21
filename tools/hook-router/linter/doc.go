@@ -16,8 +16,9 @@
 // An edit reports the findings on the lines it wrote, plus every
 // finding it created elsewhere in the file. A finding counts as created
 // when the file before the edit has no finding with the same message
-// on the same line text. A finding that the edit moved stays quiet,
-// and so does an older finding on a line the edit did not change.
+// on the same line text. The linter reports neither a finding that the
+// edit moved nor an older finding on a line that the edit did not
+// change.
 //
 // A finding can carry a `[Tier]` tag after `path:line:col:`, which
 // prose-lint prints from the tier of the rule that reported it. The

@@ -54,7 +54,7 @@ var (
 // select` derives its [identity.Digest], and the digest is the value
 // of [serviceaccount.HostIDLabel]. [main.runServe] sets both before
 // [socket.Acquire] runs, so the per-slot sidecar and the resource
-// labels stay aligned. sweepWG tracks the
+// labels remain aligned. sweepWG tracks the
 // background `host sweep` goroutine launched at startup so shutdown
 // can wait for it to return.
 type handler struct {
@@ -218,7 +218,7 @@ func (h *handler) sessionDir() func() {
 		// removes the wrapper's $CLAUDE_KUBECTX_DIR at
 		// SessionEnd. The fallback dir of [sidecarSymlinkPath]
 		// lies in the TMPDIR of the machine that runs this
-		// serve. No hook removes that dir, so it stays until
+		// serve. No hook removes that dir, so it remains until
 		// that machine cleans its TMPDIR.
 		bestEffortRemove("sidecar symlink", sidecarSymlinkPath())
 
@@ -467,7 +467,7 @@ func drainCleanups(prev []func(context.Context)) {
 //   - snapshot the prior cleanups but do NOT clear them yet;
 //   - write current-context; on write error bail without touching
 //     currentSA or the live cleanup list, so the prior selection
-//     (its SA and release closure) stays intact;
+//     (its SA and release closure) remains intact;
 //   - only on success clear currentSA (store nil) so the socket
 //     goroutine stops minting tokens, register no new closure, and
 //     drain the prior closures to release any prior external SA.
@@ -487,7 +487,7 @@ func (h *handler) selectLocalCtx(name string) (*mcp.CallToolResult, any, error) 
 	h.cleanupFuncs = nil
 	h.mu.Unlock()
 
-	// Local creds are inline; the UDS token path must stay idle so a
+	// Local creds are inline; the UDS token path must remain idle so a
 	// stray exec-plugin call does not mint against a stale SA.
 	h.currentSA.Store(nil)
 

@@ -110,9 +110,9 @@ impl harper_core::parsers::Parser for HarperMarkdown {
         if extra.peek().is_none() {
             return tokens;
         }
-        // Each token of a term or a definition goes before the first
-        // token of harper-core that does not start before it. The tokens
-        // of harper-core keep their order.
+        // The function puts each token of a term or a definition before
+        // the first token of harper-core that does not start before it.
+        // The tokens of harper-core keep their order.
         let mut merged = Vec::with_capacity(tokens.len() + extra.len());
         for token in tokens {
             while let Some(next) = extra.next_if(|e| e.span.start <= token.span.start) {

@@ -1255,7 +1255,7 @@ func TestSelectGuestContextRecreatesReapedLocal(t *testing.T) { //nolint:paralle
 // TestSessionDirCleanupOrdering pins that the cleanup closure waits
 // in socketShutdown for an in-flight handler before it unlinks the
 // kubeconfig. A runHost that blocks on a channel holds the handler
-// in flight. The test checks that the kubeconfig stays while the
+// in flight. The test checks that the kubeconfig remains while the
 // handler is in flight, and that the closure returns only after the
 // test releases the handler. The listener close unlinks the socket
 // and the sidecar, and the test checks both unlinks at the end.

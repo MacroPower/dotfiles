@@ -51,8 +51,8 @@ func Save(dir, path string, v any) error {
 }
 
 // RemoveOthers deletes every file that matches the glob pattern, except
-// the file keep. A file that stays costs only disk space, so RemoveOthers
-// logs a failure and continues.
+// the file keep. A file that remains costs only disk space, so
+// RemoveOthers logs a failure and continues.
 func RemoveOthers(ctx context.Context, log *slog.Logger, pattern, keep string) {
 	old, err := filepath.Glob(pattern)
 	if err != nil {

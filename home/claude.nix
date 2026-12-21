@@ -55,12 +55,12 @@ let
   # host. /tmp is a link to /private/tmp on macOS.
   #
   # Claude Code creates /tmp/claude-<uid> once for each process, so each
-  # sandboxed command of a session fails after the directory is gone.
-  # On a Darwin host, that directory holds only the short-lived files of
-  # commands, so it often stays empty. The cleanup of /tmp deletes an
-  # empty directory that nothing modified in three days. So the
-  # expire-claude-tmp agent of this module creates the directory and
-  # sets its modification time on each run.
+  # sandboxed command of a session fails after the cleanup deletes the
+  # directory. On a Darwin host, that directory holds only the
+  # short-lived files of commands, so it is often empty. The cleanup of
+  # /tmp deletes an empty directory that nothing modified in three days.
+  # So the expire-claude-tmp agent of this module creates the directory
+  # and sets its modification time on each run.
   claudeTmpPaths = lib.optionals (hostUid != null) (
     lib.unique [
       "${claudeTmpDir}/claude-${toString hostUid}"
@@ -269,7 +269,7 @@ let
   # a permission prompt); the action is set by list membership when
   # the rules are serialized for the hook-router wrapper. See
   # tools/hook-router/cmdrules/cmdrules.go Rule for matching
-  # semantics; the JSON tags there must stay aligned with these option
+  # semantics; the JSON tags there must match these option
   # names.
   commandRuleType = types.submodule {
     options = {
@@ -451,7 +451,7 @@ let
   # PreToolUse. See the Test constants and Condition in
   # tools/hook-router/mcprules/rule.go for the matching semantics. The
   # JSON tags of Condition there, and the tool and conditions tags in
-  # Parse in tools/hook-router/mcprules/mcprules.go, must stay aligned
+  # Parse in tools/hook-router/mcprules/mcprules.go, must match
   # with these option names.
   conditionalRuleType = types.submodule {
     options = {
@@ -609,7 +609,7 @@ let
   # processes, and then spawns about six tmux processes. PostToolUse fires
   # after every tool call and passes --dedupe, which skips the call when
   # this pane last sent the same status less than 30 seconds ago. The
-  # status stays "working" through a turn, so the skip changes nothing
+  # status remains "working" through a turn, so the skip changes nothing
   # the sidebar shows. workmux keeps status_ts while the status is
   # unchanged, and UserPromptSubmit, which never dedupes, still clears an
   # interrupted mark at the start of each turn.
@@ -654,8 +654,8 @@ let
   # Grants a workmux-created linked worktree's Claude session write access to
   # the shared parent .git so git add/commit/rebase/push work under the macOS
   # Seatbelt sandbox (the sandbox allowlists the worktree cwd but not the
-  # parent repo's .git; anthropics/claude-code#64792). hooks/ and config stay
-  # write-denied. Merges into (never overwrites) the
+  # parent repo's .git; anthropics/claude-code#64792). hooks/ and config
+  # remain write-denied. Merges into (never overwrites) the
   # .claude/settings.local.json that files.copy just seeded from the parent
   # checkout.
   worktreeAllowGitWrites = pkgs.writeShellScript "workmux-worktree-allow-git-writes" ''
@@ -689,10 +689,11 @@ let
     inherit (cfg.workmux) agent;
     # Named agent entry consumed by the focused pane's <agent> placeholder.
     # The structured agent path re-derives the command on every render, so
-    # workmux's double render_command() stays idempotent and agent mutations
-    # (sandbox skip-permissions flag, --fork/--continue resume args) apply.
-    # A raw pane command string is rendered twice, which double-wraps it in
-    # sh -c and breaks quoting under the devbox toolchain wrapper.
+    # workmux's double render_command() remains idempotent and agent
+    # mutations (sandbox skip-permissions flag, --fork/--continue resume
+    # args) apply. A raw pane command string is rendered twice, which
+    # double-wraps it in sh -c and breaks quoting under the devbox
+    # toolchain wrapper.
     agents.${cfg.workmux.agent} = cfg.workmux.command;
     window_prefix = "wm-";
     worktree_dir = ".worktrees";
@@ -768,7 +769,7 @@ let
         # recursive "**/.terraform" glob would descend into sibling worktrees
         # and copy their provider caches. ".terraform" covers a root module at
         # the repo root; "*/.terraform" covers a module one level down. Copies
-        # stay lightweight because .terraform/providers entries are symlinks
+        # remain lightweight because .terraform/providers entries are symlinks
         # into the shared plugin cache (see home/tools.nix) and workmux's
         # copy_dir_recursive preserves symlinks rather than following them.
         ".terraform"
@@ -1436,8 +1437,8 @@ let
   # Actions, security-alert, discussion, or project tools. Claude
   # reaches these through ToolSearch, so an unused tool costs one name
   # in the deferred listing rather than a schema. permissions.deny of
-  # the github bundle stays the place that spells out tool policy. It
-  # strips every write tool except the pull request set that the
+  # the github bundle remains the place that spells out tool policy.
+  # It strips every write tool except the pull request set that the
   # bundle gates with permissions.ask and conditionalRules. A new
   # upstream tool appears here on its own and prompts on first use
   # until it is allowed or denied.
@@ -1510,7 +1511,7 @@ let
 
   # A server entry with `hostProxy.port` runs its command, an
   # mcp-http-proxy wrapper, on the macOS host and not in the session.
-  # The secrets of the upstream then stay on the Mac, out of the
+  # The secrets of the upstream then remain on the Mac, out of the
   # terrarium VM. The role of this host decides how such a server
   # renders:
   #
@@ -1524,7 +1525,7 @@ let
   #   header names another host, such as host.lima.internal. So the
   #   guest sends its requests to its own loopback, as aven sync does in
   #   home/aven.nix.
-  # - null (every other host): the server stays a stdio server that
+  # - null (every other host): the server remains a stdio server that
   #   runs the command in the session.
   #
   # The port of each server is fixed, so the VM finds the proxy without
@@ -1831,8 +1832,8 @@ let
   # hook-router then denies kubectl until the agent selects a context
   # again. So a Darwin host keeps the directories in the state home,
   # which macOS does not clean. A restart of the Mac empties /tmp but
-  # not the state home. So a leftover directory in the state home stays
-  # until the wrapper or the sweep removes it.
+  # not the state home. So a leftover directory in the state home
+  # remains until the wrapper or the sweep removes it.
   #
   # ~/.local/state is a read path of the sandbox, and no write path of
   # the sandbox holds this directory. So sandboxed commands read the
@@ -1858,7 +1859,7 @@ let
   # skip flag out. The flag comes after the wrapper's own flags, so it
   # replaces the `--settings` of sandboxPin. A later `--settings` of the
   # caller replaces it, and the session then prompts, because the skip
-  # flag and hook-router's auto-allow stay off.
+  # flag and hook-router's auto-allow remain off.
   unsandboxedFlags = ''if [ -n "''${DOTFILES_CLAUDE_UNSANDBOXED-}" ]; then set -- --settings ${lib.escapeShellArg (sandboxPin false)} "$@"; else set -- --allow-dangerously-skip-permissions "$@"; fi'';
 
   # Wrap claude with its invocation-time env so vars survive boundaries that
@@ -2003,7 +2004,7 @@ let
   # lists, strikethrough, and bare autolinks. The command runs the wrapped
   # python binary by its store path, `/bin/mdformat` under mdformatBin. So
   # hook-router-wrapper does not need mdformat on PATH, and the formatter's
-  # own python wrapper script stays intact.
+  # own python wrapper script remains intact.
   mdformatBin = pkgs.mdformat.withPlugins (ps: [ ps.mdformat-gfm ]);
 
   # `--compact-tables` leaves table cells unpadded, so a change to the width
@@ -2400,7 +2401,7 @@ let
   ]
   # On the Lima guest image ~/.kube/config is a readable
   # local kubectx source (guestKubeconfigLocal); everywhere
-  # else it holds host admin creds and stays denied. The
+  # else it holds host admin creds and remains denied. The
   # sidecar and scoped kubeconfigs live under
   # $CLAUDE_KUBECTX_DIR / $XDG_STATE_HOME, not any .kube/
   # path, so they are unaffected either way.
@@ -2608,9 +2609,9 @@ in
 
         Enable this ONLY on the Lima guest image that runs Claude
         inside the sandbox (`hosts/nixos/terrarium.nix`). On the macOS
-        host and every other profile it must stay false: there
+        host and every other profile it must remain false: there
         `~/.kube/config` holds real admin credentials that must never
-        enter the sandbox, the Read deny stays in force, and the merge
+        enter the sandbox, the Read deny remains in force, and the merge
         keeps its byte-identical two-entry form.
       '';
     };
@@ -2893,7 +2894,7 @@ in
             default = [ ];
             description = ''
               Additional URL patterns exempted from mcp-fetch's robots.txt
-              enforcement. Enforcement stays on for every host not named
+              enforcement. Enforcement remains on for every host not named
               here, so exempting one site never disables it globally.
             '';
           };
@@ -3090,7 +3091,7 @@ in
               compacting it, appending a one-line pointer to the
               surfaced output that names the file so the model can read
               back the exact ANSI and repeated lines compaction drops.
-              When false, compaction stays lossy: no file is written and
+              When false, compaction remains lossy: no file is written and
               no pointer is appended. This toggle gates the
               --compaction-output-dir wrapper flag and is not serialized
               into --compaction-config.
@@ -3177,7 +3178,7 @@ in
             default = 10;
             description = ''
               Longest foreground `sleep` embedded in real work that
-              stays allowed, in seconds. Durations sum across operands
+              remains allowed, in seconds. Durations sum across operands
               (`sleep 5 10` is 15s) and GNU suffixes count (`5m` is
               300s).
             '';
@@ -3559,7 +3560,7 @@ in
                 macOS host, a launchd agent then runs the command with
                 `--listen 127.0.0.1:<port>`, and the sessions of the Mac
                 and of the terrarium VM reach it as an `http` server.
-                The secrets that the wrapper reads then stay on the Mac.
+                The secrets that the wrapper reads then remain on the Mac.
                 Every other host runs the command as a stdio server.
               '';
             };
@@ -3690,7 +3691,7 @@ in
                 default = [ ];
                 description = ''
                   URL patterns this bundle exempts from mcp-fetch's
-                  robots.txt enforcement. Enforcement stays on for every
+                  robots.txt enforcement. Enforcement remains on for every
                   host not named here.
                 '';
               };
@@ -3861,7 +3862,7 @@ in
         # through its socket. A trusted client can set post-build-hook,
         # which the root daemon runs. This assertion fails the evaluation
         # of a Darwin host whose daemon trusts a user other than root
-        # while the socket stays in the sandbox socket paths. osConfig
+        # while the socket remains in the sandbox socket paths. osConfig
         # holds nix.settings only when home-manager runs as a host
         # module.
         assertion =
@@ -4234,7 +4235,7 @@ in
           {
             # `git remote update` fetches every remote, so it reaches the
             # network the same way `git fetch` does. The other `git
-            # remote` leaves stay local and fall through.
+            # remote` leaves remain local and fall through.
             #
             # The command takes the names of remotes and never a path,
             # so the rule exempts no call. Its reason names the fetch
@@ -4288,8 +4289,8 @@ in
           command = "${kagiWrapper}";
         };
         permissions.allow = [ "mcp__kagi__kagi_search_fetch" ];
-        # kagi_extract overlaps with mcp__fetch__fetch, which stays the
-        # preferred page fetcher.
+        # kagi_extract overlaps with mcp__fetch__fetch, which remains
+        # the preferred page fetcher.
         permissions.deny = [ "mcp__kagi__kagi_extract" ];
         fetchRules.deny = [
           {
@@ -4415,10 +4416,10 @@ in
           # update_pull_request, and update_pull_request_branch are the
           # exceptions. hook-router decides them with the rules in
           # conditionalRules of this bundle, and a call that meets a
-          # rule runs without a prompt. Writes with no equivalent stay
+          # rule runs without a prompt. Writes with no equivalent remain
           # with the ask rules below, such as pr comment, run delete,
           # workflow enable, workflow disable, and the issue writes.
-          # These leaves stay out of the except lists of the ask rules
+          # The except lists of the ask rules leave out these leaves
           # on purpose. The deny rules win first, and dropping one falls
           # back to a prompt rather than an allow. Mirrored by
           # ghWriteRedirectRules in
@@ -4451,8 +4452,8 @@ in
           # `repo view` prints the README by default, which makes it a
           # file read; the endpoint serves no repository-metadata tool,
           # so the reason names search_repositories for the --json form.
-          # Like ghWriteRedirectGroups these leaves stay out of the
-          # ask-rule except lists, so dropping a rule falls back to a
+          # Like ghWriteRedirectGroups, the ask-rule except lists leave
+          # out these leaves, so dropping a rule falls back to a
           # prompt. Mirrored by ghCloneRedirectRules in
           # tools/hook-router/{helpers,cmdrules/cmdrules}_test.go; update
           # all together.
@@ -4470,23 +4471,24 @@ in
 
           # gh subcommands with no mcp__github__* equivalent that read
           # GitHub or only touch local state (pr checkout, downloads,
-          # gh's own config). The MCP does not serve these, so they stay
-          # allowed on the gh CLI. `gh run watch` stays here because it
-          # streams a run to completion, which no MCP tool does. Some
-          # non-mutating forms stay out on purpose and prompt. auth
-          # stays out because `gh auth token` and `status --show-token`
-          # print credentials, and `config set` because it can swap the
-          # browser, editor, or pager gh runs. `pr checks` stays here
-          # for the same reason as `run watch`: its --watch form streams
-          # to completion. `pr diff` stays here although the MCP serves
-          # it, because Claude Code's /code-review reads a pull request
-          # with `gh pr diff` and stops when hook-router refuses it.
-          # `event listen` stays here although it creates a subscription
-          # on GitHub, because gh points agents at it in place of
-          # polling, and the subscription expires after 24 hours. The
-          # other event commands manage subscriptions and prompt.
-          # Single source of truth for the
-          # permission allow entries below. Mirrored by ghAskRules in
+          # gh's own config). The MCP does not serve these, so they
+          # remain allowed on the gh CLI. `gh run watch` belongs here
+          # because it streams a run to completion, which no MCP tool
+          # does. Some non-mutating forms are absent on purpose and
+          # prompt. auth is absent because `gh auth token` and
+          # `status --show-token` print credentials, and `config set`
+          # because it can swap the browser, editor, or pager gh runs.
+          # `pr checks` belongs here for the same reason as
+          # `run watch`: its --watch form streams to completion.
+          # `pr diff` belongs here although the MCP serves it, because
+          # Claude Code's /code-review reads a pull request with
+          # `gh pr diff` and stops when hook-router refuses it.
+          # `event listen` belongs here although it creates a
+          # subscription on GitHub, because gh points agents at it in
+          # place of polling, and the subscription expires after 24
+          # hours. The other event commands manage subscriptions and
+          # prompt. Single source of truth for the permission allow
+          # entries below. Mirrored by ghAskRules in
           # tools/hook-router/{helpers,cmdrules/cmdrules}_test.go.
           ghAllowGroups = {
             alias = [ "list" ];
@@ -4663,8 +4665,8 @@ in
             "mcp__github__list_commits"
             "mcp__github__list_repository_collaborators"
             "mcp__github__search_users"
-            # Overlaps mcp__kagi__kagi_search_fetch, which stays the one
-            # web search tool.
+            # Overlaps mcp__kagi__kagi_search_fetch, which remains the
+            # one web search tool.
             "mcp__github__web_search"
             # GitHub MCP: deny every write tool except the pull request
             # set that permissions.ask and conditionalRules of this
@@ -4841,8 +4843,8 @@ in
           # ghRedirectCommands / ghWriteRedirectGroups tables above.
           # hook-router evaluates deny rules before ask rules, so these
           # win over the mutating-command ask fallback below and over the
-          # sandbox auto-allow. Subcommands with no MCP equivalent stay on
-          # gh: reads run, writes prompt via the ask rules.
+          # sandbox auto-allow. Subcommands with no MCP equivalent remain
+          # on gh: reads run, writes prompt via the ask rules.
           commandRules.deny =
             # `gh api` is the CLI form of fetching api.github.com, which
             # the fetchRules below deny outright, and its
@@ -5000,7 +5002,7 @@ in
           # mirror) and ~/.terraform.d/plugin-cache (shared download
           # cache when TF_PLUGIN_CACHE_DIR is set). Both need
           # read+write so providers can be downloaded and loaded.
-          # The sibling ~/.terraform.d/credentials.tfrc.json stays
+          # The sibling ~/.terraform.d/credentials.tfrc.json remains
           # unreachable, because it sits outside both subdirectories
           # and the permission layer denies it as well.
           "~/.terraform.d/plugins"
@@ -5949,7 +5951,7 @@ in
                     # no-op there, so the matcher saves a process spawn
                     # per call. Bash output compaction returns
                     # updatedToolOutput, which Claude reads, so this entry
-                    # stays synchronous; the same invocation formats the
+                    # remains synchronous; the same invocation formats the
                     # files a Bash command changed before compacting.
                     # Extend this list when a handler
                     # is added, unless the handler returns nothing Claude
@@ -5964,7 +5966,8 @@ in
                     # blockError, tools/hook-router/filewrite.go). A
                     # clean file exits 0 and Claude never hears from the
                     # hook. hook-router logs formatter and linter crashes
-                    # and swallows them, so they stay in its own log.
+                    # and swallows them, so they appear only in its own
+                    # log.
                     #
                     # Claude Code delivers an asyncRewake hook's exit-2
                     # stderr to the main conversation, even for a
@@ -5991,7 +5994,7 @@ in
                 # `pullRequestRecorded` test in conditionalRules of the
                 # github bundle reads the record. "CreatePullRequest"
                 # is a routing sentinel, so this matcher is what names
-                # the tool. The entry stays synchronous, because the
+                # the tool. The entry is synchronous, because the
                 # record must exist before the next call edits the
                 # pull request. Claude Code fires PostToolUse only for
                 # a call that succeeded, so a call that fails leaves no
@@ -6023,7 +6026,7 @@ in
                 # Turn ended by an interrupt, such as Esc, Ctrl+C, a
                 # denied permission, a rewind, or another session that
                 # stops it. Stop hooks never fire for these turns, so
-                # without this entry the window stays `working` until
+                # without this entry the window remains `working` until
                 # the workmux sidebar marks the idle pane interrupted.
                 # set-window-status has no interrupted status, so the
                 # window shows `done`. Matcher-less on purpose, because
@@ -6296,7 +6299,7 @@ in
     # With --fallback, the agent also keeps /tmp/claude-<uid>, which
     # sandboxed commands get as TMPDIR. The comment on claudeTmpPaths
     # gives the reason. The cleanup of /tmp runs every day at midnight,
-    # and it deletes the directory when the directory stays empty and
+    # and it deletes the directory when the directory remains empty and
     # unmodified for three days. Each run of the agent modifies the
     # directory, so the cleanup keeps it.
     #
@@ -6406,7 +6409,7 @@ in
       + ''
 
         ## Shell
-        - `cd` persists between Bash calls only while it stays inside the project directory; a `cd` outside it resets the cwd to the project root on the next call.
+        - `cd` persists between Bash calls only while it remains inside the project directory; a `cd` outside it resets the cwd to the project root on the next call.
         - Never wait by sleeping; a foreground poll loop breaks this rule even when each sleep is short.
       ''
       + lib.optionalString cfg.sleepGuard.enable ''
@@ -6414,7 +6417,7 @@ in
         - Do not bide time with no-op filler (`true`, `jobs`, bare `echo`) while a background task runs; end the turn instead -- the completion notification arrives on its own, and idle turns only delay it.
       ''
       + ''
-        - Long-running work belongs in a Bash call with `run_in_background: true`. The session stays free, you get a notification when the command exits, and `Read` fetches its captured output. `sleep` inside a background call or a Monitor script is fine, so an `until <check>; do sleep 1; done` poll loop there is the right way to wait on a condition.
+        - Long-running work belongs in a Bash call with `run_in_background: true`. The session remains free, you get a notification when the command exits, and `Read` fetches its captured output. `sleep` inside a background call or a Monitor script is fine, so an `until <check>; do sleep 1; done` poll loop there is the right way to wait on a condition.
         - For one notification per event rather than one on completion, use the `Monitor` tool. It is deferred, so load it with `ToolSearch("select:Monitor")` before calling it.
         - Monitor watches end after 30 minutes at most and send a notification asking to be re-armed. Re-arm the watch when its condition is still pending.
         - Fire off independent work in parallel, then act on completion notifications as they arrive. A spawn-one, wait, spawn-the-next loop serializes work that could have run at once.
@@ -6520,7 +6523,8 @@ in
       # servers of ~/.config/mcp/mcp.json and the settings in --merge.
       # claude-json-sync records the servers that it writes. A server
       # that the configuration stops declaring leaves the file on the
-      # next activation, and a server from `claude mcp add` stays.
+      # next activation, and the activation keeps a server from
+      # `claude mcp add`.
       #
       # The entry runs after linkGeneration, which links mcp.json. It
       # runs ahead of sops-nix and caffeineTccReset, so a failure in

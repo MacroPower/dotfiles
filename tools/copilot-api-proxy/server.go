@@ -228,7 +228,8 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, body []byte, st
 
 	// Logged after relay so duration_ms covers streaming to the client. A
 	// non-2xx upstream status is the proxy's most actionable signal, so it is
-	// logged at warn; successful requests stay at info for a readable trace.
+	// logged at warn; successful requests remain at info for a readable
+	// trace.
 	level := slog.LevelInfo
 	attrs := []any{
 		"request_id", reqID,
@@ -424,7 +425,7 @@ func headerOr(r *http.Request, key, def string) string {
 }
 
 // truncate shortens s to at most n bytes, appending an ellipsis marker when it
-// trims, so a logged upstream error body stays bounded.
+// trims, so a logged upstream error body remains bounded.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s

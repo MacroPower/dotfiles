@@ -39,7 +39,7 @@ func CompilePattern(pattern string, ignoreCase bool) (*regexp.Regexp, error) {
 // lines render "N:text", context lines "N-text", and non-adjacent groups
 // are separated by a "--" line. Case-insensitivity comes from
 // opts.IgnoreCase, not the pattern. Line numbers are 1-based over the
-// original text, so they stay meaningful regardless of any downstream
+// original text, so they remain meaningful regardless of any downstream
 // pagination. A compile error is wrapped in [ErrBadPattern]; when nothing
 // matches, the result is empty and matched is false.
 func Grep(text, pattern string, opts GrepOptions) (string, bool, error) {

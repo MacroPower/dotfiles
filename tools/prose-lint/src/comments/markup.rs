@@ -28,10 +28,11 @@
 //!   blank line and hides its prose. So the region drops each such tag that opens the line,
 //!   with the blanks around it, and the line opens a paragraph. When the
 //!   tags fill their line, the region drops the indent of the next line
-//!   too, as it does for a block tag. A `<pre>` tag stays, so its block
-//!   still ends at `</pre>`. The tags of a line of an indented code
-//!   block stay too, so an HTML sample in the block still reads as code.
-//!   The tags of a plain `/* */` comment stay, so the markup that such a
+//!   too, as it does for a block tag. The region keeps a `<pre>` tag, so
+//!   its block still ends at `</pre>`. The tags of a line of an indented
+//!   code block remain too, so an HTML sample in the block still reads as
+//!   code.
+//!   The tags of a plain `/* */` comment remain, so the markup that such a
 //!   comment hides does not draw findings.
 //! - An HTML table of a doc comment reads as blanks, from its `<table>`
 //!   tag through its `</table>` tag. The sample data in its cells then
@@ -63,7 +64,7 @@
 //!   backtick before the tag keeps the tag text. Emphasis marks can
 //!   pair in another way. A mark in the tag that paired with a mark
 //!   outside the tag stops pairing. Markdown then reads the outer mark
-//!   as a literal character. An inline tag that no `}` closes stays
+//!   as a literal character. An inline tag that no `}` closes remains
 //!   text.
 //! - An HTML entity (`&lt;`) reads as blanks.
 //!
@@ -139,7 +140,7 @@ impl Markup {
 /// indent of four columns as an indented code block. The pass drops the
 /// run from the first blank of markup to the last one. That run also
 /// holds the source blanks between two pieces of markup. The whitespace
-/// of the source before and after the run stays.
+/// of the source before and after the run remains.
 fn drop_opening_blanks(text: &mut Vec<(usize, char)>, source: &[(usize, char)]) {
     let markup = |&(i, c): &(usize, char)| {
         c.is_whitespace() && source.iter().any(|&(j, s)| j == i && !s.is_whitespace())
@@ -542,7 +543,7 @@ fn blank_entities(text: &mut [(usize, char)]) {
 }
 
 /// Turns each inline tag of the line `text`, such as `{@code x}`, into
-/// a code span. A tag that no `}` of the line closes stays text, and
+/// a code span. A tag that no `}` of the line closes remains text, and
 /// [`wrapped_tags`] reads it.
 fn inline_tags(text: &mut [(usize, char)]) {
     let mut i = 0;
@@ -581,9 +582,9 @@ fn opens_inline_tag(text: &[(usize, char)]) -> bool {
 ///
 /// Markdown must read both braces as prose. A `{@` in a markdown code
 /// span or in a code block therefore does not open a tag. The code span
-/// then stays only when [`Reading::keeps`] holds for it, and otherwise
-/// the tag stays text. So markdown reads the same blocks and the same
-/// prose outside the tag with the code span as without it.
+/// then remains only when [`Reading::keeps`] holds for it, and
+/// otherwise the tag remains text. So markdown reads the same blocks
+/// and the same prose outside the tag with the code span as without it.
 ///
 /// The pass does not compare how emphasis marks pair. A mark in the tag
 /// that paired with a mark outside the tag stops pairing in the code
@@ -681,7 +682,7 @@ impl Reading {
     /// character of the tag as code. It must also read the same blocks
     /// and the same prose outside the tag. A backtick of the code span
     /// can pair with another backtick of the comment. Prose then reads
-    /// as code, or code reads as prose, so the tag stays text.
+    /// as code, or code reads as prose, so the tag remains text.
     fn keeps(&self, after: &Self, tag: RangeInclusive<usize>) -> bool {
         self.blocks == after.blocks
             && self.prose.len() == after.prose.len()
@@ -1362,7 +1363,7 @@ mod tests {
     #[test]
     fn plain_block_comment_keeps_html() {
         // A `/* */` comment that is not a doc comment often holds markup
-        // that the code no longer uses, so its tags stay.
+        // that the code no longer uses, so the region keeps its tags.
         let mut lines = vec![Line {
             chars: "<p>It runs.</p>".chars().enumerate().collect(),
             block: true,

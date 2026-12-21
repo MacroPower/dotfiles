@@ -43,7 +43,7 @@ script the capture itself.
    - Element screenshot -> `screenshot <ref> --filename ...png`
 4. Close the browser session when finished.
 
-## Why this stays narrow
+## Why this remains narrow
 
 Every interaction-free capture is better served by WACZ -- a single
 self-contained replay file, validated by `wacz validate`, hostable on

@@ -11,9 +11,9 @@
 //
 // The reads of tags, notes, perk preferences, and autotag rules return
 // every row, removed rows included, and the writes upsert rows. A removed
-// row stays in the service with its Removed field set. A caller therefore
-// removes a row by writing it with the field set, and it skips the removed
-// rows that a read returns.
+// row remains in the service with its Removed field set. A caller
+// therefore removes a row by writing it with the field set, and it skips
+// the removed rows that a read returns.
 //
 // An item carries at most one ordinary tag of the web client, and the
 // favorite mark is a separate tag row beside it. The service accepts
