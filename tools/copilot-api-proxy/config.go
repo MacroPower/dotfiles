@@ -11,6 +11,12 @@ import (
 // Config holds the proxy's runtime configuration, assembled from the
 // environment by [Load].
 type Config struct {
+	// Models maps an Anthropic tier ("opus", "sonnet", "haiku", "default") to
+	// the Copilot model id it is served by.
+	Models map[string]string
+
+	Editor auth.EditorHeaders
+
 	ListenAddr string
 	DataDir    string
 	MasterKey  string
@@ -44,10 +50,6 @@ type Config struct {
 	LogLevel string
 	LogFile  string
 
-	// Models maps an Anthropic tier ("opus", "sonnet", "haiku", "default") to
-	// the Copilot model id it is served by.
-	Models map[string]string
-
 	// BetaAllowPrefixes lists the Anthropic-Beta name prefixes forwarded
 	// upstream. Copilot rejects unrecognized betas with a 400, so only betas
 	// whose name begins with one of these prefixes are forwarded and the rest
@@ -55,13 +57,12 @@ type Config struct {
 	// carry dated suffixes. Defaults to [defaultBetaAllowPrefixes];
 	// COPILOT_BETA_ALLOW (comma-separated) replaces it.
 	BetaAllowPrefixes []string
-
-	Editor auth.EditorHeaders
 }
 
 // Load reads configuration from the environment, applying defaults.
 func Load() Config {
 	def := auth.DefaultEditorHeaders()
+
 	return Config{
 		ListenAddr:   envOr("COPILOT_PROXY_ADDR", "127.0.0.1:9876"),
 		DataDir:      os.Getenv("COPILOT_PROXY_DATA_DIR"),
@@ -129,18 +130,22 @@ func (c Config) ResolveEndpoints() (auth.Endpoints, bool) {
 		ep.CopilotToken = "https://api." + h + "/copilot_internal/v2/token"
 		changed = true
 	}
+
 	if c.DeviceCodeURL != "" {
 		ep.DeviceCode = c.DeviceCodeURL
 		changed = true
 	}
+
 	if c.AccessTokenURL != "" {
 		ep.AccessToken = c.AccessTokenURL
 		changed = true
 	}
+
 	if c.CopilotTokenURL != "" {
 		ep.CopilotToken = c.CopilotTokenURL
 		changed = true
 	}
+
 	return ep, changed
 }
 
@@ -161,7 +166,10 @@ func (c Config) AccountTypeBaseURL() (string, error) {
 	case "enterprise":
 		return "https://api.enterprise.githubcopilot.com", nil
 	default:
-		return "", fmt.Errorf("invalid COPILOT_ACCOUNT_TYPE %q: want individual, business, or enterprise", c.AccountType)
+		return "", fmt.Errorf(
+			"invalid COPILOT_ACCOUNT_TYPE %q: want individual, business, or enterprise",
+			c.AccountType,
+		)
 	}
 }
 
@@ -169,6 +177,7 @@ func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
 	}
+
 	return def
 }
 
@@ -178,16 +187,18 @@ func betaAllowPrefixes() []string {
 	if v := os.Getenv("COPILOT_BETA_ALLOW"); v != "" {
 		return splitList(v)
 	}
+
 	return defaultBetaAllowPrefixes
 }
 
 // splitList splits a comma-separated list into trimmed, non-empty tokens.
 func splitList(s string) []string {
 	var out []string
-	for _, tok := range strings.Split(s, ",") {
+	for tok := range strings.SplitSeq(s, ",") {
 		if tok = strings.TrimSpace(tok); tok != "" {
 			out = append(out, tok)
 		}
 	}
+
 	return out
 }

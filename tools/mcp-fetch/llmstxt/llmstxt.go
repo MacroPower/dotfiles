@@ -110,7 +110,15 @@ func (f *Finder) probe(ctx context.Context, origin string) string {
 		return ""
 	}
 
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxProbeBytes))
+	// Read the rest of the body, so that the client can reuse the
+	// connection. A failed read only closes the connection.
+	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, maxProbeBytes))
+	if err != nil {
+		f.log.DebugContext(ctx, "draining response body",
+			slog.String("url", llmsURL),
+			slog.Any("error", err),
+		)
+	}
 
 	return llmsURL
 }

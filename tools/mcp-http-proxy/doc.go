@@ -15,7 +15,7 @@
 //   - --idle-timeout DURATION: with --listen, close a downstream session
 //     that has no open request for DURATION (default 1h). 0 keeps idle
 //     sessions open.
-//   - --header K=V: repeatable; values are expanded with os.ExpandEnv so
+//   - --header K=V: repeatable; values are expanded with [os.ExpandEnv] so
 //     secrets can be passed through environment without landing in args
 //   - --allow-tool: repeatable; when any are set, only matching tool names
 //     survive in tools/list responses
@@ -25,9 +25,9 @@
 //   - --oauth-client-id: pre-registered OAuth client ID. Passing the flag
 //     turns OAuth on, and the proxy then sends the token from
 //     --oauth-token-file as a bearer token. The proxy expands the value with
-//     os.ExpandEnv and rejects an empty result.
+//     [os.ExpandEnv] and rejects an empty result.
 //   - --oauth-client-secret: secret of that client. The proxy expands the
-//     value with os.ExpandEnv and rejects an empty result.
+//     value with [os.ExpandEnv] and rejects an empty result.
 //   - --oauth-token-file: path of the saved token (required with
 //     --oauth-client-id)
 //   - --oauth-scope: repeatable scope to request. When you pass any, the

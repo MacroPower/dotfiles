@@ -116,9 +116,11 @@ func (f *oauthFlags) resolve(fs *flag.FlagSet) (*oauthConfig, bool, error) {
 	if cfg.clientID == "" {
 		return nil, true, fmt.Errorf("%w: --oauth-client-id", errFlagEmpty)
 	}
+
 	if cfg.clientSecret == "" {
 		return nil, true, fmt.Errorf("%w: --oauth-client-secret", errFlagEmpty)
 	}
+
 	if cfg.tokenFile == "" {
 		return nil, true, fmt.Errorf("%w: --oauth-token-file", errFlagRequired)
 	}
@@ -149,6 +151,7 @@ func (c *oauthConfig) handlerConfig(store *tokenStore, client *http.Client) *aut
 		scopes := append([]string(nil), c.scopes...)
 		cfg.ScopeFilter = func([]string) []string { return append([]string(nil), scopes...) }
 	}
+
 	return cfg
 }
 
@@ -265,7 +268,7 @@ func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *h
 	h.mu.Lock()
 	if h.tokenChanged(req) { //nolint:contextcheck // A refresh outlives the request that needs it.
 		h.mu.Unlock()
-		discardBody(resp)
+		discardBody(ctx, h.logger, resp)
 
 		return nil
 	}
@@ -283,7 +286,7 @@ func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *h
 
 	p.sessions[ss] = struct{}{}
 	h.mu.Unlock()
-	discardBody(resp)
+	discardBody(ctx, h.logger, resp)
 
 	select {
 	case <-p.ready:
@@ -360,9 +363,14 @@ func (h *serveHandler) signIn(ctx context.Context, p *pendingSignIn, req *http.R
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	go func() { _ = srv.Serve(ln) }()
+	stop := startCallback(srv, ln)
 
-	defer func() { _ = srv.Close() }()
+	defer func() {
+		stopErr := stop()
+		if stopErr != nil {
+			h.logger.WarnContext(ctx, "stopping the OAuth redirect listener", slog.Any("error", stopErr))
+		}
+	}()
 
 	cfg := h.config.handlerConfig(h.store, h.client)
 	cfg.RedirectURL = fmt.Sprintf("http://%s/", ln.Addr().String())
@@ -435,17 +443,53 @@ func (h *serveHandler) finish(p *pendingSignIn, err error) {
 
 	for _, ss := range sessions {
 		ctx, cancel := context.WithTimeout(context.Background(), oauthHTTPTimeout)
-		_ = ss.NotifyElicitationComplete(ctx, &mcp.ElicitationCompleteParams{ElicitationID: p.elicit.ElicitationID})
+
+		notifyErr := ss.NotifyElicitationComplete(
+			ctx,
+			&mcp.ElicitationCompleteParams{ElicitationID: p.elicit.ElicitationID},
+		)
+		if notifyErr != nil {
+			h.logger.WarnContext(ctx, "notifying a local session of the sign-in", slog.Any("error", notifyErr))
+		}
 
 		cancel()
 	}
 }
 
 // discardBody reads the rest of the body of resp and closes it, so that the
-// transport can reuse the connection.
-func discardBody(resp *http.Response) {
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
+// transport can reuse the connection. It logs each error at debug level,
+// because a failed read or close costs only the connection.
+func discardBody(ctx context.Context, logger *slog.Logger, resp *http.Response) {
+	_, err := io.Copy(io.Discard, resp.Body)
+	if err != nil {
+		logger.DebugContext(ctx, "draining response body", slog.Any("error", err))
+	}
+
+	err = resp.Body.Close()
+	if err != nil {
+		logger.DebugContext(ctx, "closing response body", slog.Any("error", err))
+	}
+}
+
+// startCallback serves srv on ln until the function that it returns
+// closes srv. That function waits until the serve ends, and it returns
+// the error of the close and the error of the serve other than
+// [http.ErrServerClosed].
+func startCallback(srv *http.Server, ln net.Listener) func() error {
+	errc := make(chan error, 1)
+
+	go func() { errc <- srv.Serve(ln) }()
+
+	return func() error {
+		closeErr := srv.Close()
+
+		serveErr := <-errc
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+
+		return errors.Join(closeErr, serveErr)
+	}
 }
 
 // elicitsURL reports whether the local session ss declares URL elicitation.
@@ -469,7 +513,11 @@ func withDownstream(ctx context.Context, ss *mcp.ServerSession) context.Context 
 // downstreamFrom returns the local session that [withDownstream] stored in
 // ctx, or nil.
 func downstreamFrom(ctx context.Context) *mcp.ServerSession {
-	ss, _ := ctx.Value(downstreamKey{}).(*mcp.ServerSession)
+	ss, ok := ctx.Value(downstreamKey{}).(*mcp.ServerSession)
+	if !ok {
+		return nil
+	}
+
 	return ss
 }
 
@@ -500,19 +548,27 @@ func (s *tokenStore) load() (*savedToken, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading token file: %w", err)
 	}
-	defer func() { _ = f.Close() }()
+
+	// load opened the file only to read it, so a failed close loses no data.
+	defer f.Close() //nolint:errcheck // See above.
+
 	info, err := f.Stat()
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading token file: %w", err)
 	}
+
 	data, err := io.ReadAll(f)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading token file: %w", err)
 	}
+
 	var st savedToken
-	if err := json.Unmarshal(data, &st); err != nil {
+
+	err = json.Unmarshal(data, &st)
+	if err != nil {
 		return nil, info, fmt.Errorf("decoding token file %s: %w", s.path, err)
 	}
+
 	return &st, info, nil
 }
 
@@ -525,36 +581,50 @@ func (s *tokenStore) save(st *savedToken) (os.FileInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encoding token: %w", err)
 	}
+
 	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+
+	err = os.MkdirAll(dir, 0o700)
+	if err != nil {
 		return nil, fmt.Errorf("creating token dir: %w", err)
 	}
+
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(s.path)+".*")
 	if err != nil {
 		return nil, fmt.Errorf("creating token file: %w", err)
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return nil, fmt.Errorf("setting token file mode: %w", err)
+
+	// After the rename, the temporary file does not exist, so the remove
+	// fails. Before the rename, nothing can act on a failed remove.
+	defer os.Remove(tmp.Name()) //nolint:errcheck // See above.
+
+	err = tmp.Chmod(0o600)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("setting token file mode: %w", err), tmp.Close())
 	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return nil, fmt.Errorf("writing token file: %w", err)
+
+	_, err = tmp.Write(data)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("writing token file: %w", err), tmp.Close())
 	}
+
 	// The rename keeps the inode, the size, and the modification time, so
 	// this result also describes the token file after the rename.
 	info, err := tmp.Stat()
 	if err != nil {
-		_ = tmp.Close()
+		return nil, errors.Join(fmt.Errorf("writing token file: %w", err), tmp.Close())
+	}
+
+	err = tmp.Close()
+	if err != nil {
 		return nil, fmt.Errorf("writing token file: %w", err)
 	}
-	if err := tmp.Close(); err != nil {
-		return nil, fmt.Errorf("writing token file: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), s.path); err != nil {
+
+	err = os.Rename(tmp.Name(), s.path)
+	if err != nil {
 		return nil, fmt.Errorf("replacing token file: %w", err)
 	}
+
 	return info, nil
 }
 
@@ -597,12 +667,17 @@ func (s *savingTokenSource) Token() (*oauth2.Token, error) {
 	if tok.AccessToken == s.last {
 		return tok, nil
 	}
+
 	st := s.saved
 	st.Token = tok
-	if _, err := s.store.save(&st); err != nil {
+
+	_, err = s.store.save(&st)
+	if err != nil {
 		return nil, err
 	}
+
 	s.last = tok.AccessToken
+
 	return tok, nil
 }
 
@@ -652,10 +727,12 @@ func (s *fileTokenSource) Token() (*oauth2.Token, error) {
 	if s.src != nil {
 		s.sync()
 	}
+
 	if s.src != nil && s.tok.RefreshToken == "" && !s.tok.Valid() {
 		// The access token expired, and the source cannot refresh it.
 		s.src = nil
 	}
+
 	if s.src == nil {
 		s.reload()
 		if s.src == nil {
@@ -667,12 +744,14 @@ func (s *fileTokenSource) Token() (*oauth2.Token, error) {
 	if err == nil || !isInvalidGrant(err) {
 		return tok, err
 	}
+
 	s.rejected = s.tok.RefreshToken
 	s.src = nil
 	s.reload()
 	if s.src == nil {
 		return nil, fmt.Errorf("refreshing OAuth token: %w", err)
 	}
+
 	return s.next()
 }
 
@@ -685,22 +764,27 @@ func (s *fileTokenSource) next() (*oauth2.Token, error) {
 		if err != nil {
 			return nil, fmt.Errorf("getting OAuth token: %w", err)
 		}
+
 		s.tok = tok
 		if tok.AccessToken == s.written {
 			return tok, nil
 		}
+
 		// A `login` might have written a newer grant during the refresh.
 		if attempt == 0 && s.sync() {
 			continue
 		}
+
 		st := s.saved
 		st.Token = tok
 		info, err := s.store.save(&st)
 		if err != nil {
 			return nil, err
 		}
+
 		s.seen = info
 		s.written = tok.AccessToken
+
 		return tok, nil
 	}
 }
@@ -714,10 +798,12 @@ func (s *fileTokenSource) sync() bool {
 		s.seen = nil
 		return false
 	}
+
 	if s.seen != nil && os.SameFile(s.seen, info) && s.seen.Size() == info.Size() &&
 		s.seen.ModTime().Equal(info.ModTime()) {
 		return false
 	}
+
 	st, info, err := s.store.load()
 	s.seen = info
 	if err != nil || !s.newer(st) {
@@ -725,6 +811,7 @@ func (s *fileTokenSource) sync() bool {
 	}
 
 	s.use(st)
+
 	return true
 }
 
@@ -747,7 +834,9 @@ func (s *fileTokenSource) usable(st *savedToken) bool {
 	if st.ClientID != s.clientID || st.TokenURL == "" || st.Token == nil {
 		return false
 	}
+
 	tok := st.Token
+
 	return tok.Valid() || (tok.RefreshToken != "" && tok.RefreshToken != s.rejected)
 }
 
@@ -758,13 +847,16 @@ func (s *fileTokenSource) newer(st *savedToken) bool {
 	if !s.usable(st) {
 		return false
 	}
+
 	tok := st.Token
 	if s.tok == nil {
 		return true
 	}
+
 	if tok.RefreshToken != "" && tok.RefreshToken != s.tok.RefreshToken && tok.RefreshToken != s.rejected {
 		return true
 	}
+
 	return tok.AccessToken != s.tok.AccessToken && tok.Valid()
 }
 
@@ -812,19 +904,26 @@ type loginOptions struct {
 func login(ctx context.Context, args []string, opts loginOptions) error {
 	fs := flag.NewFlagSet("mcp-http-proxy login", flag.ContinueOnError)
 	fs.SetOutput(opts.stderr)
+
 	rawURL := fs.String("url", "", "upstream Streamable HTTP MCP endpoint")
+
 	var of oauthFlags
 	of.register(fs)
-	if err := fs.Parse(args); err != nil {
+
+	err := fs.Parse(args)
+	if err != nil {
 		return fmt.Errorf("parsing flags: %w", err)
 	}
+
 	if *rawURL == "" {
 		return errors.New("--url is required")
 	}
+
 	oc, enabled, err := of.resolve(fs)
 	if err != nil {
 		return err
 	}
+
 	if !enabled {
 		return fmt.Errorf("%w: --oauth-client-id", errFlagRequired)
 	}
@@ -833,15 +932,30 @@ func login(ctx context.Context, args []string, opts loginOptions) error {
 	if err != nil {
 		return fmt.Errorf("listening for the OAuth redirect: %w", err)
 	}
+
 	results := make(chan callbackResult, 1)
 	srv := &http.Server{
 		Handler:           callbackHandler(results),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	go func() { _ = srv.Serve(ln) }()
-	defer func() { _ = srv.Close() }()
+	stop := startCallback(srv, ln)
+	err = loginSignIn(ctx, oc, *rawURL, ln, results, opts)
 
+	return errors.Join(err, stop())
+}
+
+// loginSignIn signs in to the authorization server of rawURL for
+// [login]. The redirect of the authorization server reaches ln, and its
+// handler sends the result to results.
+func loginSignIn(
+	ctx context.Context,
+	oc *oauthConfig,
+	rawURL string,
+	ln net.Listener,
+	results <-chan callbackResult,
+	opts loginOptions,
+) error {
 	store := &tokenStore{path: oc.tokenFile}
 	cfg := oc.handlerConfig(store, &http.Client{Timeout: oauthHTTPTimeout})
 	cfg.RedirectURL = fmt.Sprintf("http://%s/", ln.Addr().String())
@@ -850,9 +964,15 @@ func login(ctx context.Context, args []string, opts loginOptions) error {
 		if err != nil {
 			return nil, err
 		}
-		_, _ = fmt.Fprintf(opts.stderr, "Open this URL in a browser to sign in:\n\n%s\n\n", authURL)
+
+		_, err = fmt.Fprintf(opts.stderr, "Open this URL in a browser to sign in:\n\n%s\n\n", authURL)
+		if err != nil {
+			return nil, fmt.Errorf("printing authorization URL: %w", err)
+		}
+
 		if opts.open != nil {
-			if err := opts.open(ctx, authURL); err != nil {
+			err := opts.open(ctx, authURL)
+			if err != nil {
 				return nil, fmt.Errorf("opening authorization URL: %w", err)
 			}
 		}
@@ -871,10 +991,12 @@ func login(ctx context.Context, args []string, opts loginOptions) error {
 
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *rawURL, http.NoBody)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, http.NoBody)
 	if err != nil {
-		return fmt.Errorf("building request for %s: %w", *rawURL, err)
+		return fmt.Errorf("building request for %s: %w", rawURL, err)
 	}
+
 	// A synthetic 401 without a challenge makes the handler discover the
 	// protected resource metadata from the path of --url. Authorize closes
 	// the body, so it must not be nil.
@@ -884,13 +1006,21 @@ func login(ctx context.Context, args []string, opts loginOptions) error {
 		Body:       http.NoBody,
 		Request:    req,
 	}
-	if err := h.Authorize(ctx, req, resp); err != nil {
+	err = h.Authorize(ctx, req, resp)
+	if err != nil {
 		return fmt.Errorf("signing in: %w", err)
 	}
-	if _, err := os.Stat(oc.tokenFile); err != nil {
+
+	_, err = os.Stat(oc.tokenFile)
+	if err != nil {
 		return fmt.Errorf("%w: %w", errTokenFileMissing, err)
 	}
-	_, _ = fmt.Fprintf(opts.stderr, "Saved the OAuth token to %s\n", oc.tokenFile)
+
+	_, err = fmt.Fprintf(opts.stderr, "Saved the OAuth token to %s\n", oc.tokenFile)
+	if err != nil {
+		return fmt.Errorf("printing the token file: %w", err)
+	}
+
 	return nil
 }
 
@@ -902,10 +1032,13 @@ func offlineAuthURL(raw string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("parsing authorization URL: %w", err)
 	}
+
 	q := u.Query()
 	q.Set("access_type", "offline")
 	q.Set("prompt", "consent")
+
 	u.RawQuery = q.Encode()
+
 	return u.String(), nil
 }
 
@@ -923,7 +1056,9 @@ func callbackHandler(results chan<- callbackResult) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+
 		q := r.URL.Query()
+
 		var res callbackResult
 		switch {
 		case q.Get("error") != "":
@@ -936,7 +1071,9 @@ func callbackHandler(results chan<- callbackResult) http.Handler {
 				State: q.Get("state"),
 				Iss:   q.Get("iss"),
 			}
-			_, _ = io.WriteString(w, "Signed in. You can close this tab.\n")
+			// The code arrived, so a failed write to the browser does not
+			// change the result of the sign-in.
+			_, _ = io.WriteString(w, "Signed in. You can close this tab.\n") //nolint:errcheck // See above.
 
 		default:
 			http.Error(w, "The redirect does not carry a code.", http.StatusBadRequest)

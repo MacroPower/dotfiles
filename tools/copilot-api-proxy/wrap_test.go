@@ -29,6 +29,7 @@ func TestBuildChildEnv(t *testing.T) {
 	for _, kv := range got {
 		assert.False(t, strings.HasPrefix(kv, "ANTHROPIC_API_KEY="), "inherited api key must be dropped")
 	}
+
 	assert.Equal(t, 1, countPrefix(got, "ANTHROPIC_BASE_URL="), "no duplicate base url")
 	assert.Equal(t, 1, countPrefix(got, "ANTHROPIC_AUTH_TOKEN="), "no duplicate auth token")
 }
@@ -40,6 +41,7 @@ func countPrefix(env []string, prefix string) int {
 			n++
 		}
 	}
+
 	return n
 }
 
@@ -48,6 +50,7 @@ func TestRandomSecret(t *testing.T) {
 
 	a, err := randomSecret()
 	require.NoError(t, err)
+
 	b, err := randomSecret()
 	require.NoError(t, err)
 

@@ -656,7 +656,8 @@ func TestHandleRecording_AllOutcomes(t *testing.T) {
 
 			h := newTestHandler(t, plainSrv.Client(), opts...)
 
-			_, _, _ = h.Handle(t.Context(), nil, tt.input)
+			// The test reads the outcome from the store.
+			_, _, _ = h.Handle(t.Context(), nil, tt.input) //nolint:errcheck // See above.
 
 			rows, err := st.RecentFetches(t.Context(), 10)
 			require.NoError(t, err)

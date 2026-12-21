@@ -24,6 +24,24 @@ import (
 const (
 	version        = "0.1.0"
 	connectTimeout = 30 * time.Second
+
+	// methodCallTool is the MCP method that calls a tool.
+	methodCallTool = "tools/call"
+)
+
+var (
+	errBadHeader   = errors.New("header must be K=V")
+	errParamsType  = errors.New("request params have an unexpected type")
+	errSessionType = errors.New("request session has an unexpected type")
+
+	// sessionMetaKeys are the _meta keys that an SDK client session adds to each
+	// request after it negotiates protocol 2026-07-28 or later (SEP-2575). They
+	// describe the local client's session, not the proxy's upstream session.
+	sessionMetaKeys = []string{
+		mcp.MetaKeyProtocolVersion,
+		mcp.MetaKeyClientInfo,
+		mcp.MetaKeyClientCapabilities,
+	}
 )
 
 // multiFlag collects a repeatable string flag (--header, --allow-tool,
@@ -38,18 +56,24 @@ func (m *multiFlag) Set(v string) error {
 }
 
 func main() {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	var err error
-	if len(os.Args) > 1 && os.Args[1] == "login" {
-		err = login(ctx, os.Args[2:], loginOptions{stderr: os.Stderr})
-	} else {
-		err = run(ctx, os.Args[1:], runOptions{stdio: &mcp.StdioTransport{}})
-	}
+	err := mainErr()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
+}
+
+// mainErr runs the command that [os.Args] names until it ends or a signal
+// stops it.
+func mainErr() error {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	if len(os.Args) > 1 && os.Args[1] == "login" {
+		return login(ctx, os.Args[2:], loginOptions{stderr: os.Stderr})
+	}
+
+	return run(ctx, os.Args[1:], runOptions{stdio: &mcp.StdioTransport{}})
 }
 
 // runOptions holds the parts of [run] that tests replace.
@@ -75,12 +99,22 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 
 	var headers, allowTools, denyTools multiFlag
 	fs.Var(&headers, "header", "HTTP header K=V (repeatable; values are expanded with os.ExpandEnv)")
-	fs.Var(&allowTools, "allow-tool", "upstream tool name to forward (repeatable; if any are set, only matching tools pass tools/list)")
-	fs.Var(&denyTools, "deny-tool", "upstream tool name to drop from tools/list (repeatable; takes precedence over --allow-tool)")
+	fs.Var(
+		&allowTools,
+		"allow-tool",
+		"upstream tool name to forward (repeatable; if any are set, only matching tools pass tools/list)",
+	)
+	fs.Var(
+		&denyTools,
+		"deny-tool",
+		"upstream tool name to drop from tools/list (repeatable; takes precedence over --allow-tool)",
+	)
+
 	var of oauthFlags
 	of.register(fs)
 
-	if err := fs.Parse(args); err != nil {
+	err := fs.Parse(args)
+	if err != nil {
 		return fmt.Errorf("parsing flags: %w", err)
 	}
 
@@ -97,6 +131,7 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 	if err != nil {
 		return err
 	}
+
 	// headerTransport writes its headers after the SDK sets the bearer
 	// token, so an Authorization header replaces the OAuth token.
 	if _, ok := parsedHeaders["Authorization"]; ok && oauthOn {
@@ -134,9 +169,11 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 		if err != nil {
 			return fmt.Errorf("listening: %w", err)
 		}
+
 		if opts.onListen != nil {
 			opts.onListen(ln.Addr())
 		}
+
 		return serveHTTP(ctx, ln, u, *idleTimeout)
 	}
 
@@ -144,11 +181,14 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = cs.Close() }()
 
-	if err := srv.Run(ctx, opts.stdio); err != nil {
+	defer closeSession(logger, "upstream", cs)
+
+	err = srv.Run(ctx, opts.stdio)
+	if err != nil {
 		return fmt.Errorf("running stdio server: %w", err)
 	}
+
 	return nil
 }
 
@@ -175,6 +215,7 @@ func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSe
 	// Its multi round-trip handling remains off, so that callToolRelayed
 	// sees each input_required result and decides who answers it.
 	var localServer atomic.Pointer[mcp.Server]
+
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "mcp-http-proxy", Version: version},
 		&mcp.ClientOptions{
@@ -192,6 +233,7 @@ func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSe
 
 	connectCtx, cancelConnect := context.WithTimeout(ctx, connectTimeout)
 	cs, err := client.Connect(connectCtx, transport, nil)
+
 	cancelConnect()
 	if err != nil {
 		return nil, nil, fmt.Errorf("connecting upstream: %w", err)
@@ -199,10 +241,11 @@ func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSe
 
 	srv := newProxyServer(cs, cs.InitializeResult(), u.logger, u.filter, sessionID)
 	localServer.Store(srv)
+
 	return cs, srv, nil
 }
 
-// parseHeaders parses "K=V" items, applying os.ExpandEnv to each value.
+// parseHeaders parses "K=V" items, applying [os.ExpandEnv] to each value.
 func parseHeaders(raw []string) (http.Header, error) {
 	h := http.Header{}
 	for _, item := range raw {
@@ -210,16 +253,17 @@ func parseHeaders(raw []string) (http.Header, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: %q", errBadHeader, item)
 		}
+
 		k = strings.TrimSpace(k)
 		if k == "" {
 			return nil, fmt.Errorf("%w: %q", errBadHeader, item)
 		}
+
 		h.Add(k, os.ExpandEnv(v))
 	}
+
 	return h, nil
 }
-
-var errBadHeader = errors.New("header must be K=V")
 
 // headerTransport wraps an [http.RoundTripper], adding fixed headers to every
 // request. Used to thread auth tokens through to the upstream endpoint.
@@ -234,37 +278,54 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	for k, vs := range t.headers {
 		req.Header[k] = append([]string(nil), vs...)
 	}
-	return t.base.RoundTrip(req)
+
+	return t.base.RoundTrip(req) //nolint:wrapcheck // A RoundTripper returns the error of its base as is.
 }
 
 // newProxyServer builds an [*mcp.Server] whose handlers forward incoming MCP
 // calls to cs. Upstream capabilities are copied onto the local server so the
 // downstream client sees the same feature set. When sessionID is set, the
 // server gives that ID to its downstream session.
-func newProxyServer(cs *mcp.ClientSession, init *mcp.InitializeResult, logger *slog.Logger, filter *toolFilter, sessionID string) *mcp.Server {
+func newProxyServer(
+	cs *mcp.ClientSession,
+	init *mcp.InitializeResult,
+	logger *slog.Logger,
+	filter *toolFilter,
+	sessionID string,
+) *mcp.Server {
 	opts := &mcp.ServerOptions{}
 	if sessionID != "" {
 		opts.GetSessionID = func() string { return sessionID }
 	}
+
 	if init != nil {
 		opts.Capabilities = init.Capabilities
 	}
 
 	if opts.Capabilities != nil && opts.Capabilities.Completions != nil {
-		opts.CompletionHandler = func(ctx context.Context, req *mcp.CompleteRequest) (res *mcp.CompleteResult, err error) {
-			defer logForward(logger, "completion/complete", time.Now(), &err)
-			return cs.Complete(ctx, withoutSessionMeta(req.Params))
+		opts.CompletionHandler = func(ctx context.Context, req *mcp.CompleteRequest) (*mcp.CompleteResult, error) {
+			start := time.Now()
+			res, err := cs.Complete(ctx, withoutSessionMeta(req.Params))
+			logForward(ctx, logger, "completion/complete", start, err)
+
+			return res, err //nolint:wrapcheck // See [forwardCall].
 		}
 	}
 
 	if opts.Capabilities != nil && opts.Capabilities.Resources != nil && opts.Capabilities.Resources.Subscribe {
-		opts.SubscribeHandler = func(ctx context.Context, req *mcp.SubscribeRequest) (err error) {
-			defer logForward(logger, "resources/subscribe", time.Now(), &err)
-			return cs.Subscribe(ctx, withoutSessionMeta(req.Params))
+		opts.SubscribeHandler = func(ctx context.Context, req *mcp.SubscribeRequest) error {
+			start := time.Now()
+			err := cs.Subscribe(ctx, withoutSessionMeta(req.Params))
+			logForward(ctx, logger, "resources/subscribe", start, err)
+
+			return err //nolint:wrapcheck // See [forwardCall].
 		}
-		opts.UnsubscribeHandler = func(ctx context.Context, req *mcp.UnsubscribeRequest) (err error) {
-			defer logForward(logger, "resources/unsubscribe", time.Now(), &err)
-			return cs.Unsubscribe(ctx, withoutSessionMeta(req.Params))
+		opts.UnsubscribeHandler = func(ctx context.Context, req *mcp.UnsubscribeRequest) error {
+			start := time.Now()
+			err := cs.Unsubscribe(ctx, withoutSessionMeta(req.Params))
+			logForward(ctx, logger, "resources/unsubscribe", start, err)
+
+			return err //nolint:wrapcheck // See [forwardCall].
 		}
 	}
 
@@ -273,6 +334,7 @@ func newProxyServer(cs *mcp.ClientSession, init *mcp.InitializeResult, logger *s
 		opts,
 	)
 	srv.AddReceivingMiddleware(forwardingMiddleware(cs, logger, filter))
+
 	return srv
 }
 
@@ -296,9 +358,11 @@ func newToolFilter(allow, deny []string) *toolFilter {
 	for _, name := range allow {
 		f.allow[name] = struct{}{}
 	}
+
 	for _, name := range deny {
 		f.deny[name] = struct{}{}
 	}
+
 	return f
 }
 
@@ -313,28 +377,38 @@ func (f *toolFilter) permits(name string) bool {
 	if _, denied := f.deny[name]; denied {
 		return false
 	}
+
 	if len(f.allow) == 0 {
 		return true
 	}
+
 	_, allowed := f.allow[name]
+
 	return allowed
 }
 
 // filterTools returns the tools the filter permits, preserving order. Dropped
 // names are logged so the reclaimed tokens are observable in the proxy log.
-func filterTools(tools []*mcp.Tool, f *toolFilter, logger *slog.Logger) []*mcp.Tool {
+func filterTools(ctx context.Context, tools []*mcp.Tool, f *toolFilter, logger *slog.Logger) []*mcp.Tool {
 	kept := make([]*mcp.Tool, 0, len(tools))
+
 	var dropped []string
 	for _, t := range tools {
 		if f.permits(t.Name) {
 			kept = append(kept, t)
 			continue
 		}
+
 		dropped = append(dropped, t.Name)
 	}
+
 	if len(dropped) > 0 {
-		logger.Info("filtered tools", "dropped_count", len(dropped), "dropped", dropped)
+		logger.InfoContext(ctx, "filtered tools",
+			slog.Int("dropped_count", len(dropped)),
+			slog.Any("dropped", dropped),
+		)
 	}
+
 	return kept
 }
 
@@ -344,68 +418,47 @@ func filterTools(tools []*mcp.Tool, f *toolFilter, logger *slog.Logger) []*mcp.T
 // request drops the per-request session keys from its _meta (see
 // [withoutSessionMeta]) and keeps every other _meta key.
 func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *toolFilter) mcp.Middleware {
+	listTools := func(ctx context.Context, p *mcp.ListToolsParams) (*mcp.ListToolsResult, error) {
+		list, err := cs.ListTools(ctx, p)
+		if err != nil || !filter.active() {
+			return list, err //nolint:wrapcheck // See [forwardCall].
+		}
+
+		// Filter each page independently; pagination via NextCursor
+		// is preserved, so later pages are filtered as they arrive.
+		list.Tools = filterTools(ctx, list.Tools, filter, logger)
+
+		return list, nil
+	}
+
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			switch method {
 			case "tools/list":
-				defer logForward(logger, method, time.Now(), &err)
-				var list *mcp.ListToolsResult
-				list, err = cs.ListTools(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListToolsParams)))
-				if err != nil || !filter.active() {
-					return list, err
-				}
-				// Filter each page independently; pagination via NextCursor
-				// is preserved, so later pages are filtered as they arrive.
-				list.Tools = filterTools(list.Tools, filter, logger)
-				return list, nil
-			case "tools/call":
-				defer logForward(logger, method, time.Now(), &err)
-				// CallToolParamsRaw (incoming) carries Arguments as json.RawMessage;
-				// CallToolParams (outbound) takes any. Assigning the RawMessage to
-				// any preserves the exact wire bytes through re-marshal, since
-				// json.RawMessage.MarshalJSON returns itself.
-				// InputResponses and RequestState carry the local client's
-				// answer to an earlier input_required result.
-				// The local session in ctx lets a sign-in during the call
-				// send the authorization URL to the local client. The
-				// URLElicitationRequired error that carries the URL must
-				// reach the local client unwrapped, so that it keeps its
-				// code and data.
-				raw := req.GetParams().(*mcp.CallToolParamsRaw)
-				ss := req.GetSession().(*mcp.ServerSession)
+				return forwardCall(ctx, logger, method, req, listTools)
 
-				var out *mcp.CallToolResult
+			case methodCallTool:
+				start := time.Now()
+				res, err := callTool(ctx, cs, req)
+				logForward(ctx, logger, method, start, err)
 
-				out, err = callToolRelayed(withDownstream(ctx, ss), cs, ss, &mcp.CallToolParams{
-					Meta:           sessionMetaRemoved(raw.Meta),
-					Name:           raw.Name,
-					Arguments:      raw.Arguments,
-					InputResponses: raw.InputResponses,
-					RequestState:   raw.RequestState,
-				})
-
-				var need *signInRequiredError
-				if errors.As(err, &need) {
-					return nil, need.rpcError()
-				}
-
-				return out, err
+				return res, err
 
 			case "resources/list":
-				defer logForward(logger, method, time.Now(), &err)
-				return cs.ListResources(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListResourcesParams)))
+				return forwardCall(ctx, logger, method, req, cs.ListResources)
+
 			case "resources/read":
-				defer logForward(logger, method, time.Now(), &err)
-				return cs.ReadResource(ctx, withoutSessionMeta(req.GetParams().(*mcp.ReadResourceParams)))
+				return forwardCall(ctx, logger, method, req, cs.ReadResource)
+
 			case "resources/templates/list":
-				defer logForward(logger, method, time.Now(), &err)
-				return cs.ListResourceTemplates(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListResourceTemplatesParams)))
+				return forwardCall(ctx, logger, method, req, cs.ListResourceTemplates)
+
 			case "prompts/list":
-				defer logForward(logger, method, time.Now(), &err)
-				return cs.ListPrompts(ctx, withoutSessionMeta(req.GetParams().(*mcp.ListPromptsParams)))
+				return forwardCall(ctx, logger, method, req, cs.ListPrompts)
+
 			case "prompts/get":
-				defer logForward(logger, method, time.Now(), &err)
-				return cs.GetPrompt(ctx, withoutSessionMeta(req.GetParams().(*mcp.GetPromptParams)))
+				return forwardCall(ctx, logger, method, req, cs.GetPrompt)
+
 			default:
 				return next(ctx, method, req)
 			}
@@ -413,13 +466,73 @@ func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *to
 	}
 }
 
-// sessionMetaKeys are the _meta keys that an SDK client session adds to each
-// request after it negotiates protocol 2026-07-28 or later (SEP-2575). They
-// describe the local client's session, not the proxy's upstream session.
-var sessionMetaKeys = []string{
-	mcp.MetaKeyProtocolVersion,
-	mcp.MetaKeyClientInfo,
-	mcp.MetaKeyClientCapabilities,
+// forwardCall sends the params of req, without the session keys of their
+// _meta, to the upstream through call, and logs the call. It returns an
+// error when req does not carry params of the type that call takes.
+//
+// forwardCall returns the error of call as is, so that a JSON-RPC error
+// of the upstream reaches the local client with its code and data.
+func forwardCall[T any, P interface {
+	*T
+	mcp.Params
+}, R mcp.Result](
+	ctx context.Context,
+	logger *slog.Logger,
+	method string,
+	req mcp.Request,
+	call func(context.Context, P) (R, error),
+) (mcp.Result, error) {
+	start := time.Now()
+
+	p, ok := req.GetParams().(P)
+	if !ok {
+		err := fmt.Errorf("%w: %s carries %T", errParamsType, method, req.GetParams())
+		logForward(ctx, logger, method, start, err)
+
+		return nil, err
+	}
+
+	res, err := call(ctx, withoutSessionMeta(p))
+	logForward(ctx, logger, method, start, err)
+
+	return res, err
+}
+
+// callTool forwards the tools/call request req to the upstream session cs.
+// CallToolParamsRaw (incoming) carries Arguments as [json.RawMessage];
+// CallToolParams (outbound) takes any. Assigning the RawMessage to any
+// preserves the exact wire bytes through re-marshal, since
+// [json.RawMessage.MarshalJSON] returns itself. InputResponses and
+// RequestState carry the local client's answer to an earlier
+// input_required result. The local session in ctx lets a sign-in during
+// the call send the authorization URL to the local client. The
+// URLElicitationRequired error that carries the URL must reach the local
+// client unwrapped, so that it keeps its code and data.
+func callTool(ctx context.Context, cs *mcp.ClientSession, req mcp.Request) (mcp.Result, error) {
+	raw, ok := req.GetParams().(*mcp.CallToolParamsRaw)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s carries %T", errParamsType, methodCallTool, req.GetParams())
+	}
+
+	ss, ok := req.GetSession().(*mcp.ServerSession)
+	if !ok {
+		return nil, fmt.Errorf("%w: %T", errSessionType, req.GetSession())
+	}
+
+	out, err := callToolRelayed(withDownstream(ctx, ss), cs, ss, &mcp.CallToolParams{
+		Meta:           sessionMetaRemoved(raw.Meta),
+		Name:           raw.Name,
+		Arguments:      raw.Arguments,
+		InputResponses: raw.InputResponses,
+		RequestState:   raw.RequestState,
+	})
+
+	var need *signInRequiredError
+	if errors.As(err, &need) {
+		return nil, need.rpcError()
+	}
+
+	return out, err
 }
 
 // withoutSessionMeta returns a copy of p whose _meta does not hold
@@ -433,11 +546,13 @@ func withoutSessionMeta[T any, P interface {
 	mcp.Params
 }](p P) P {
 	if p == nil {
-		return p
+		return nil
 	}
+
 	c := *p
 	cp := P(&c)
 	cp.SetMeta(sessionMetaRemoved(cp.GetMeta()))
+
 	return cp
 }
 
@@ -450,24 +565,27 @@ func sessionMetaRemoved(meta map[string]any) map[string]any {
 			out[k] = v
 		}
 	}
+
 	if len(out) == 0 {
 		return nil
 	}
+
 	return out
 }
 
 // logForward emits one JSON line per proxied call with its method, duration,
-// and error (if any). Intended for `defer logForward(...)` at the top of each
-// forward path.
-func logForward(logger *slog.Logger, method string, start time.Time, errp *error) {
-	attrs := []any{
-		"method", method,
-		"duration_ms", time.Since(start).Milliseconds(),
+// and error (if any). Each forward path calls it after the call returns,
+// with the time at which the call started.
+func logForward(ctx context.Context, logger *slog.Logger, method string, start time.Time, err error) {
+	attrs := []slog.Attr{
+		slog.String("method", method),
+		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 	}
-	if errp != nil && *errp != nil {
-		attrs = append(attrs, "error", (*errp).Error())
+	if err != nil {
+		attrs = append(attrs, slog.String("error", err.Error()))
 	}
-	logger.Info("forward", attrs...)
+
+	logger.LogAttrs(ctx, slog.LevelInfo, "forward", attrs...)
 }
 
 // openLogger opens a JSON log file, or returns a discarding logger when path
@@ -476,12 +594,23 @@ func openLogger(path string) (*slog.Logger, func(), error) {
 	if path == "" {
 		return slog.New(slog.DiscardHandler), func() {}, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err != nil {
 		return nil, nil, fmt.Errorf("creating log dir: %w", err)
 	}
+
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening %s: %w", path, err)
 	}
-	return slog.New(slog.NewJSONHandler(f, nil)), func() { _ = f.Close() }, nil
+
+	closeFile := func() {
+		closeErr := f.Close()
+		if closeErr != nil {
+			fmt.Fprintf(os.Stderr, "mcp-http-proxy: closing log file: %v\n", closeErr)
+		}
+	}
+
+	return slog.New(slog.NewJSONHandler(f, nil)), closeFile, nil
 }

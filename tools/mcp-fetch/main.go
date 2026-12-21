@@ -116,7 +116,12 @@ func serve(userAgent string, ignoreRobots, ignoreLLMs bool, proxyURL, rulesFile,
 			return fmt.Errorf("opening store: %w", err)
 		}
 
-		defer func() { _ = st.Close() }()
+		defer func() {
+			closeErr := st.Close()
+			if closeErr != nil {
+				logger.Warn("closing store", slog.Any("error", closeErr))
+			}
+		}()
 
 		pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 45*time.Second)
 

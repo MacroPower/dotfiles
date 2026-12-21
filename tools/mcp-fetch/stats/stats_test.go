@@ -152,7 +152,7 @@ func TestFormat_KeySectionsPresent(t *testing.T) {
 
 	var buf bytes.Buffer
 
-	stats.Format(&buf, s)
+	require.NoError(t, stats.Format(&buf, s))
 
 	out := buf.String()
 
@@ -209,7 +209,7 @@ func TestFormat_RecentTable(t *testing.T) {
 
 	var buf bytes.Buffer
 
-	stats.Format(&buf, s)
+	require.NoError(t, stats.Format(&buf, s))
 
 	out := buf.String()
 
@@ -227,7 +227,7 @@ func TestFormat_Empty(t *testing.T) {
 
 	var buf bytes.Buffer
 
-	stats.Format(&buf, s)
+	require.NoError(t, stats.Format(&buf, s))
 
 	out := buf.String()
 

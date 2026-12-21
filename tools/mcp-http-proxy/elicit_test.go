@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -55,15 +56,19 @@ func newApprovalUpstream(t *testing.T, opts *mcp.ServerOptions) *approvalUpstrea
 				RequestState: "state-1",
 			}, nil
 		}
+
 		u.gotState.Store(req.Params.RequestState)
+
 		res, ok := req.Params.InputResponses["confirm"].(*mcp.ElicitResult)
 		if !ok {
 			return nil, assert.AnError
 		}
+
 		raw, err := json.Marshal(res)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encoding the elicit result: %w", err)
 		}
+
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
 	})
 	// A stateless handler speaks protocol 2026-07-28, as Google's servers
@@ -73,8 +78,11 @@ func newApprovalUpstream(t *testing.T, opts *mcp.ServerOptions) *approvalUpstrea
 		&mcp.StreamableHTTPOptions{Stateless: true})
 	u.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			body, _ := io.ReadAll(r.Body)
+			body, readErr := io.ReadAll(r.Body)
+			assert.NoError(t, readErr)
+
 			r.Body = io.NopCloser(bytes.NewReader(body))
+
 			var msg struct {
 				Method string          `json:"method"`
 				Params json.RawMessage `json:"params"`
@@ -88,9 +96,11 @@ func newApprovalUpstream(t *testing.T, opts *mcp.ServerOptions) *approvalUpstrea
 				}
 			}
 		}
+
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(u.ts.Close)
+
 	return u
 }
 
@@ -100,22 +110,24 @@ func connectThroughProxy(t *testing.T, url string, opts *mcp.ClientOptions, prot
 	t.Helper()
 
 	localCli, localSrv := mcp.NewInMemoryTransports()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_ = run(ctx, []string{"--url", url}, runOptions{stdio: localSrv})
-	}()
+
+	wg.Go(func() {
+		runUntilDone(ctx, []string{"--url", url}, runOptions{stdio: localSrv})
+	})
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "local", Version: "v0.0.1"}, opts)
 	cs, err := client.Connect(ctx, localCli, &mcp.ClientSessionOptions{ProtocolVersion: protocol})
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_ = cs.Close()
+		assert.NoError(t, cs.Close())
+
 		cancel()
 		wg.Wait()
 	})
+
 	return cs
 }
 
@@ -134,7 +146,9 @@ func TestProxyRelaysElicitation(t *testing.T) {
 			t.Parallel()
 
 			up := newApprovalUpstream(t, nil)
+
 			var asked atomic.Value // *mcp.ElicitParams
+
 			cs := connectThroughProxy(t, up.ts.URL, &mcp.ClientOptions{
 				ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					asked.Store(req.Params)
@@ -142,8 +156,9 @@ func TestProxyRelaysElicitation(t *testing.T) {
 				},
 			}, tc.protocol)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
+
 			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "approve", Arguments: map[string]any{}})
 			require.NoError(t, err)
 			require.False(t, res.IsError)
@@ -153,6 +168,7 @@ func TestProxyRelaysElicitation(t *testing.T) {
 			assert.Equal(t, "Allow this call?", p.Message)
 
 			require.Len(t, res.Content, 1)
+
 			text, ok := res.Content[0].(*mcp.TextContent)
 			require.True(t, ok)
 			assert.JSONEq(t, `{"action":"accept","content":{"ok":true}}`, text.Text)
@@ -161,6 +177,7 @@ func TestProxyRelaysElicitation(t *testing.T) {
 
 			raw, ok := up.initParms.Load().(json.RawMessage)
 			require.True(t, ok, "upstream saw no initialize or discover request")
+
 			var init struct {
 				Capabilities struct {
 					Elicitation *struct {
@@ -180,10 +197,17 @@ func TestProxyRelaysElicitation(t *testing.T) {
 					} `json:"_meta"`
 				}
 				require.NoError(t, json.Unmarshal(raw, &disc))
+
 				init.Capabilities.Elicitation = disc.Meta.Caps.Elicitation
 			}
+
 			require.NotNil(t, init.Capabilities.Elicitation, "proxy did not declare elicitation upstream: %s", raw)
-			assert.NotNil(t, init.Capabilities.Elicitation.Form, "proxy did not declare form elicitation upstream: %s", raw)
+			assert.NotNil(
+				t,
+				init.Capabilities.Elicitation.Form,
+				"proxy did not declare form elicitation upstream: %s",
+				raw,
+			)
 		})
 	}
 }
@@ -207,8 +231,9 @@ func TestProxyRelaysElicitationWithoutSupport(t *testing.T) {
 			up := newApprovalUpstream(t, nil)
 			cs := connectThroughProxy(t, up.ts.URL, nil, tc.protocol)
 
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
+
 			_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "approve", Arguments: map[string]any{}})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "elicitation")
@@ -233,10 +258,12 @@ func TestProxyRelaysElicitationCreate(t *testing.T) {
 			RequestedSchema: approvalSchema,
 		})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("eliciting approval: %w", err)
 		}
+
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Action}}}, nil
 	})
+
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
 	t.Cleanup(ts.Close)
 
@@ -246,11 +273,13 @@ func TestProxyRelaysElicitationCreate(t *testing.T) {
 		},
 	}, "2025-11-25")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
+
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "approve", Arguments: map[string]any{}})
 	require.NoError(t, err)
 	require.Len(t, res.Content, 1)
+
 	text, ok := res.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
 	assert.Equal(t, "decline", text.Text)

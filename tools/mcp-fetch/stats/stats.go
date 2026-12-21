@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -107,7 +108,12 @@ func Run(args []string) int {
 		return bail("opening store: %v", err)
 	}
 
-	defer func() { _ = st.Close() }()
+	defer func() {
+		closeErr := st.Close()
+		if closeErr != nil {
+			bail("closing store: %v", closeErr)
+		}
+	}()
 
 	var sinceTime time.Time
 	if since > 0 {
@@ -135,7 +141,10 @@ func Run(args []string) int {
 	summary := Build(resolved, summaryStats, hosts, recent, *top)
 	summary.Window.Since = sinceTime
 
-	Format(os.Stdout, summary)
+	err = Format(os.Stdout, summary)
+	if err != nil {
+		return bail("%v", err)
+	}
 
 	return 0
 }
@@ -253,63 +262,91 @@ func percent(part, total int) float64 {
 	return float64(part) * 100 / float64(total)
 }
 
-// Format writes a human-readable report to w. ASCII only, tab-aligned
-// columns. Not intended as machine-readable output; tests assert on
-// [Summary] directly.
-func Format(w io.Writer, s Summary) {
-	_, _ = fmt.Fprintf(w, "DB:      %s\n", s.DBPath)
-	_, _ = fmt.Fprintf(w, "Window:  %s\n\n", formatWindow(s.Window, s.Total))
+// Format writes a human-readable report to w. The report holds only
+// ASCII, in tab-aligned columns. Programs should read [Summary] in
+// place of the report. Format builds the whole report before it writes
+// to w, and it returns the error of that write.
+func Format(w io.Writer, s Summary) error {
+	var b bytes.Buffer
+
+	fmt.Fprintf(&b, "DB:      %s\n", s.DBPath)
+	fmt.Fprintf(&b, "Window:  %s\n\n", formatWindow(s.Window, s.Total))
 
 	if s.Total == 0 {
-		_, _ = fmt.Fprintln(w, "No records.")
+		fmt.Fprintln(&b, "No records.")
 
-		return
+		return writeReport(w, &b)
 	}
 
-	_, _ = fmt.Fprintln(w, "Outcomes")
+	fmt.Fprintln(&b, "Outcomes")
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 
 	for _, row := range s.Outcomes {
-		_, _ = fmt.Fprintf(tw, "  %-14s\t%5d\t%5.1f%%\t\n", row.Outcome, row.Count, row.Pct)
+		tableRowf(tw, "  %-14s\t%5d\t%5.1f%%\t\n", row.Outcome, row.Count, row.Pct)
 	}
 
-	_ = tw.Flush()
+	flushTable(tw)
 
 	if len(s.TopHosts) > 0 {
-		_, _ = fmt.Fprintf(w, "\nTop hosts (%d)\n", s.TopLimit)
+		fmt.Fprintf(&b, "\nTop hosts (%d)\n", s.TopLimit)
 
-		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		tw = tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 		for _, h := range s.TopHosts {
-			_, _ = fmt.Fprintf(tw, "  %-28s\t%5d\t\n", h.Host, h.Count)
+			tableRowf(tw, "  %-28s\t%5d\t\n", h.Host, h.Count)
 		}
 
-		_ = tw.Flush()
+		flushTable(tw)
 	}
 
-	_, _ = fmt.Fprintln(w, "\nTotals")
-	_, _ = fmt.Fprintf(w, "  Bytes fetched   %s (response) / %s (returned)\n",
+	fmt.Fprintln(&b, "\nTotals")
+	fmt.Fprintf(&b, "  Bytes fetched   %s (response) / %s (returned)\n",
 		humanize.IBytes(uint64(max(s.ResponseBytes, 0))),
 		humanize.IBytes(uint64(max(s.OutputBytes, 0))))
-	_, _ = fmt.Fprintf(w, "  Avg duration    %.0f ms\n", s.AvgDurationMs)
-	_, _ = fmt.Fprintf(w, "  Cache hits      %d / %d (%.1f%%)\n",
+	fmt.Fprintf(&b, "  Avg duration    %.0f ms\n", s.AvgDurationMs)
+	fmt.Fprintf(&b, "  Cache hits      %d / %d (%.1f%%)\n",
 		s.CacheHits, s.Total, percent(s.CacheHits, s.Total))
 
 	if len(s.Recent) > 0 {
-		_, _ = fmt.Fprintln(w, "\nRecent")
+		fmt.Fprintln(&b, "\nRecent")
 
-		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "  TIMESTAMP\tOUTCOME\tSTATUS\tHOST\tURL")
+		tw = tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+		tableRowf(tw, "  TIMESTAMP\tOUTCOME\tSTATUS\tHOST\tURL\n")
 
 		for i := range s.Recent {
 			r := &s.Recent[i]
-			_, _ = fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\n",
+			tableRowf(tw, "  %s\t%s\t%d\t%s\t%s\n",
 				r.Timestamp.Format(time.DateTime),
 				r.Outcome, r.StatusCode, r.Host, r.URL)
 		}
 
-		_ = tw.Flush()
+		flushTable(tw)
 	}
+
+	return writeReport(w, &b)
+}
+
+// tableRowf writes a row of a table to tw, whose writer is a
+// [bytes.Buffer]. A write to a [bytes.Buffer] does not fail, so neither
+// does the write to tw.
+func tableRowf(tw *tabwriter.Writer, format string, a ...any) {
+	fmt.Fprintf(tw, format, a...) //nolint:errcheck // A write to a bytes.Buffer does not fail.
+}
+
+// flushTable flushes tw, whose writer is a [bytes.Buffer]. A write to
+// a [bytes.Buffer] does not fail, so neither does the flush.
+func flushTable(tw *tabwriter.Writer) {
+	_ = tw.Flush() //nolint:errcheck // A write to a bytes.Buffer does not fail.
+}
+
+// writeReport writes the report in b to w.
+func writeReport(w io.Writer, b *bytes.Buffer) error {
+	_, err := b.WriteTo(w)
+	if err != nil {
+		return fmt.Errorf("writing the report: %w", err)
+	}
+
+	return nil
 }
 
 func formatWindow(w Window, total int) string {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -43,7 +42,7 @@ func TestNewLoggerWritesJSONFile(t *testing.T) {
 	logger, closeLog, err := newLogger(Config{LogFile: path, LogLevel: "debug"}, false)
 	require.NoError(t, err)
 
-	logger.Debug("hello", "k", "v")
+	logger.DebugContext(t.Context(), "hello", slog.String("k", "v"))
 	closeLog()
 
 	b, err := os.ReadFile(path)
@@ -59,9 +58,10 @@ func TestNewLoggerDiscardsWhenStderrUnsafe(t *testing.T) {
 	// it cannot corrupt claude's terminal.
 	logger, closeLog, err := newLogger(Config{}, false)
 	require.NoError(t, err)
+
 	defer closeLog()
 
-	assert.False(t, logger.Enabled(context.Background(), slog.LevelError))
+	assert.False(t, logger.Enabled(t.Context(), slog.LevelError))
 }
 
 func TestNewLoggerLevelFiltersFile(t *testing.T) {

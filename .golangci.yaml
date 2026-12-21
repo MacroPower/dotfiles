@@ -229,3 +229,7 @@ linters:
         linters:
           - wrapcheck
           - godoclint
+      # MCP spells the method notifications/cancelled with two Ls.
+      - source: "notifications/cancelled"
+        linters:
+          - misspell

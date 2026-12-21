@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,7 +27,7 @@ type deviceCode struct {
 // Login runs the GitHub device-code flow, printing the verification URL and
 // user code to w, then polls until the user authorizes and returns the durable
 // GitHub OAuth token. It blocks until authorization completes, ctx is
-// cancelled, or the device code expires.
+// canceled, or the device code expires.
 func Login(ctx context.Context, w io.Writer, opts ...Option) (string, error) {
 	o := newOptions(opts...)
 
@@ -35,7 +36,10 @@ func Login(ctx context.Context, w io.Writer, opts ...Option) (string, error) {
 		return "", err
 	}
 
-	fmt.Fprintf(w, "To authenticate, open %s and enter code: %s\n", dc.VerificationURI, dc.UserCode)
+	_, err = fmt.Fprintf(w, "To authenticate, open %s and enter code: %s\n", dc.VerificationURI, dc.UserCode)
+	if err != nil {
+		return "", fmt.Errorf("print device code: %w", err)
+	}
 
 	return pollForToken(ctx, o, dc)
 }
@@ -43,10 +47,16 @@ func Login(ctx context.Context, w io.Writer, opts ...Option) (string, error) {
 func requestDeviceCode(ctx context.Context, o options) (deviceCode, error) {
 	form := url.Values{"client_id": {o.clientID}, "scope": {o.scope}}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.endpoints.DeviceCode, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		o.endpoints.DeviceCode,
+		strings.NewReader(form.Encode()),
+	)
 	if err != nil {
 		return deviceCode{}, fmt.Errorf("build device code request: %w", err)
 	}
+
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
@@ -54,23 +64,29 @@ func requestDeviceCode(ctx context.Context, o options) (deviceCode, error) {
 	if err != nil {
 		return deviceCode{}, fmt.Errorf("request device code: %w", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(ctx, o.logger, resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return deviceCode{}, fmt.Errorf("request device code: status %d", resp.StatusCode)
 	}
 
 	var dc deviceCode
-	if err := json.NewDecoder(resp.Body).Decode(&dc); err != nil {
+
+	err = json.NewDecoder(resp.Body).Decode(&dc)
+	if err != nil {
 		return deviceCode{}, fmt.Errorf("decode device code: %w", err)
 	}
+
 	if dc.DeviceCode == "" {
 		return deviceCode{}, errors.New("device code response missing device_code")
 	}
-	o.logger.Debug("requested device code",
-		"verification_uri", dc.VerificationURI,
-		"interval_seconds", dc.Interval,
-		"expires_in_seconds", dc.ExpiresIn)
+
+	o.logger.DebugContext(ctx, "requested device code",
+		slog.String("verification_uri", dc.VerificationURI),
+		slog.Int("interval_seconds", dc.Interval),
+		slog.Int("expires_in_seconds", dc.ExpiresIn),
+	)
+
 	return dc, nil
 }
 
@@ -79,12 +95,13 @@ func pollForToken(ctx context.Context, o options, dc deviceCode) (string, error)
 	if interval <= 0 {
 		interval = 6 * time.Second
 	}
+
 	deadline := time.Now().Add(time.Duration(dc.ExpiresIn) * time.Second)
 
 	for {
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return "", fmt.Errorf("wait for device authorization: %w", ctx.Err())
 		case <-time.After(interval):
 		}
 
@@ -92,19 +109,26 @@ func pollForToken(ctx context.Context, o options, dc deviceCode) (string, error)
 			return "", errors.New("device authorization expired; rerun login")
 		}
 
-		tok, errCode, err := pollOnce(ctx, o, dc)
+		poll, err := pollOnce(ctx, o, dc)
 		if err != nil {
 			return "", err
 		}
+
+		errCode := poll.Error
+
 		switch {
-		case tok != "":
-			o.logger.Debug("device authorization granted")
-			return tok, nil
+		case poll.AccessToken != "":
+			o.logger.DebugContext(ctx, "device authorization granted")
+			return poll.AccessToken, nil
+
 		case errCode == "authorization_pending":
 			// keep polling at the current interval
 		case errCode == "slow_down":
 			interval += 5 * time.Second
-			o.logger.Debug("device polling slowed by server", "interval_seconds", int(interval.Seconds()))
+			o.logger.DebugContext(ctx, "device polling slowed by server",
+				slog.Int("interval_seconds", int(interval.Seconds())),
+			)
+
 		case errCode == "expired_token", errCode == "access_denied":
 			return "", fmt.Errorf("device authorization rejected: %s", errCode)
 		case errCode != "":
@@ -113,34 +137,47 @@ func pollForToken(ctx context.Context, o options, dc deviceCode) (string, error)
 	}
 }
 
-// pollOnce performs a single access-token poll. It returns the token on
-// success, otherwise the GitHub error code (e.g. authorization_pending).
-func pollOnce(ctx context.Context, o options, dc deviceCode) (token, errCode string, err error) {
+// accessTokenPoll is the response of one access-token poll. It holds
+// the token on success, otherwise the GitHub error code, such as
+// authorization_pending.
+type accessTokenPoll struct {
+	AccessToken string `json:"access_token"`
+	Error       string `json:"error"`
+}
+
+// pollOnce performs a single access-token poll and returns its response.
+func pollOnce(ctx context.Context, o options, dc deviceCode) (accessTokenPoll, error) {
 	form := url.Values{
 		"client_id":   {o.clientID},
 		"device_code": {dc.DeviceCode},
 		"grant_type":  {deviceCodeGrant},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.endpoints.AccessToken, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		o.endpoints.AccessToken,
+		strings.NewReader(form.Encode()),
+	)
 	if err != nil {
-		return "", "", fmt.Errorf("build access token request: %w", err)
+		return accessTokenPoll{}, fmt.Errorf("build access token request: %w", err)
 	}
+
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := o.client.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("poll access token: %w", err)
+		return accessTokenPoll{}, fmt.Errorf("poll access token: %w", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(ctx, o.logger, resp.Body)
 
-	var ar struct {
-		AccessToken string `json:"access_token"`
-		Error       string `json:"error"`
+	var ar accessTokenPoll
+
+	err = json.NewDecoder(resp.Body).Decode(&ar)
+	if err != nil {
+		return accessTokenPoll{}, fmt.Errorf("decode access token: %w", err)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&ar); err != nil {
-		return "", "", fmt.Errorf("decode access token: %w", err)
-	}
-	return ar.AccessToken, ar.Error, nil
+
+	return ar, nil
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -37,12 +38,15 @@ func startListening(t *testing.T, upstreamURL string, extra ...string) *listenin
 
 	ctx, cancel := context.WithCancel(t.Context())
 	p := &listeningProxy{cancel: cancel, done: make(chan struct{})}
+
 	addrs := make(chan net.Addr, 1)
 	go func() {
 		defer close(p.done)
+
 		args := append([]string{"--url", upstreamURL, "--listen", "127.0.0.1:0"}, extra...)
 		p.err = run(ctx, args, runOptions{onListen: func(a net.Addr) { addrs <- a }})
 	}()
+
 	t.Cleanup(p.stop)
 
 	select {
@@ -53,6 +57,7 @@ func startListening(t *testing.T, upstreamURL string, extra ...string) *listenin
 	case <-time.After(10 * time.Second):
 		t.Fatal("proxy did not listen")
 	}
+
 	return p
 }
 
@@ -76,10 +81,14 @@ func connectHTTPClient(t *testing.T, url string, opts *mcp.ClientOptions, httpCl
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
+
 	client := mcp.NewClient(&mcp.Implementation{Name: "local", Version: "v0.0.1"}, opts)
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: httpClient}, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = cs.Close() })
+	// The DELETE of the close fails when the proxy or the client already
+	// dropped the connection, and some tests drop it on purpose.
+	t.Cleanup(func() { _ = cs.Close() }) //nolint:errcheck // See above.
+
 	return cs
 }
 
@@ -89,6 +98,7 @@ func countSessions(srv *mcp.Server) int {
 	for range srv.Sessions() {
 		n++
 	}
+
 	return n
 }
 
@@ -107,11 +117,15 @@ func TestListenServesSessions(t *testing.T) {
 		var args struct {
 			Msg string `json:"msg"`
 		}
-		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-			return nil, err
+
+		err := json.Unmarshal(req.Params.Arguments, &args)
+		if err != nil {
+			return nil, fmt.Errorf("decoding arguments: %w", err)
 		}
+
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "echo:" + args.Msg}}}, nil
 	})
+
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
 	t.Cleanup(ts.Close)
 
@@ -121,14 +135,17 @@ func TestListenServesSessions(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
+
 	for name, cs := range map[string]*mcp.ClientSession{"first": first, "second": second} {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{"msg": name}})
 		require.NoError(t, err)
 		require.Len(t, res.Content, 1)
+
 		text, ok := res.Content[0].(*mcp.TextContent)
 		require.True(t, ok)
 		assert.Equal(t, "echo:"+name, text.Text)
 	}
+
 	assert.Equal(t, 2, countSessions(upstream), "each downstream session should have its own upstream session")
 
 	require.NoError(t, first.Close())
@@ -165,6 +182,7 @@ func TestListenRoutesElicitation(t *testing.T) {
 				if action == "accept" {
 					return `{"action":"accept","content":{"ok":true}}`
 				}
+
 				return `{"action":"decline"}`
 			},
 			json: true,
@@ -172,6 +190,7 @@ func TestListenRoutesElicitation(t *testing.T) {
 		"upstream sends elicitation/create": {
 			upstreamURL: func(t *testing.T) string {
 				t.Helper()
+
 				srv := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"},
 					&mcp.ServerOptions{SupportedProtocolVersions: []string{"2025-11-25"}})
 				srv.AddTool(&mcp.Tool{
@@ -183,13 +202,16 @@ func TestListenRoutesElicitation(t *testing.T) {
 						RequestedSchema: approvalSchema,
 					})
 					if err != nil {
-						return nil, err
+						return nil, fmt.Errorf("eliciting approval: %w", err)
 					}
+
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Action}}}, nil
 				})
+
 				ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(
 					func(*http.Request) *mcp.Server { return srv }, nil))
 				t.Cleanup(ts.Close)
+
 				return ts.URL
 			},
 			want: func(action string) string { return action },
@@ -208,8 +230,10 @@ func TestListenRoutesElicitation(t *testing.T) {
 			// twice stops the wait at the deadline of bothAsked.
 			bothAsked, cancelAsked := context.WithTimeout(t.Context(), 5*time.Second)
 			t.Cleanup(cancelAsked)
+
 			var asked sync.WaitGroup
 			asked.Add(2)
+
 			answer := func(action string, count *int, mu *sync.Mutex) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				return func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					mu.Lock()
@@ -219,17 +243,22 @@ func TestListenRoutesElicitation(t *testing.T) {
 					if first {
 						asked.Done()
 					}
+
 					waitCtx(bothAsked, &asked)
+
 					res := &mcp.ElicitResult{Action: action}
 					if action == "accept" {
 						res.Content = map[string]any{"ok": true}
 					}
+
 					return res, nil
 				}
 			}
 
 			var mu sync.Mutex
+
 			counts := map[string]*int{"accept": new(int), "decline": new(int)}
+
 			sessions := map[string]*mcp.ClientSession{}
 			for action, count := range counts {
 				sessions[action] = connectHTTP(t, p.url, &mcp.ClientOptions{
@@ -239,18 +268,23 @@ func TestListenRoutesElicitation(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
+
 			var wg sync.WaitGroup
+
 			results := map[string]string{}
+
 			errs := map[string]error{}
 			for action, cs := range sessions {
 				wg.Go(func() {
 					res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "approve", Arguments: map[string]any{}})
+
 					mu.Lock()
 					defer mu.Unlock()
 					if err != nil {
 						errs[action] = err
 						return
 					}
+
 					if len(res.Content) == 1 {
 						if text, ok := res.Content[0].(*mcp.TextContent); ok {
 							results[action] = text.Text
@@ -258,9 +292,11 @@ func TestListenRoutesElicitation(t *testing.T) {
 					}
 				})
 			}
+
 			wg.Wait()
 
 			require.Empty(t, errs)
+
 			for action := range sessions {
 				assert.Equal(t, 1, *counts[action], "client %q should be asked once", action)
 				if tc.json {
@@ -280,6 +316,7 @@ func waitCtx(ctx context.Context, wg *sync.WaitGroup) {
 		wg.Wait()
 		close(done)
 	}()
+
 	select {
 	case <-done:
 	case <-ctx.Done():
@@ -299,6 +336,7 @@ func TestListenUpstreamDown(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
+
 	client := mcp.NewClient(&mcp.Implementation{Name: "local", Version: "v0.0.1"}, nil)
 	_, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: p.url}, nil)
 	require.Error(t, err)
@@ -320,20 +358,26 @@ func (d *crashingDialer) dial(ctx context.Context, network, addr string) (net.Co
 	if d.crashed {
 		return nil, errors.New("client crashed")
 	}
+
 	conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("dialing %s: %w", addr, err)
 	}
+
 	d.conns = append(d.conns, conn)
+
 	return conn, nil
 }
 
 func (d *crashingDialer) crash() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
 	d.crashed = true
 	for _, conn := range d.conns {
-		_ = conn.Close()
+		// The transport might have closed the connection already, and the
+		// close of such a connection fails.
+		_ = conn.Close() //nolint:errcheck // See above.
 	}
 }
 
@@ -345,6 +389,7 @@ func TestListenClosesIdleSessions(t *testing.T) {
 	t.Parallel()
 
 	const idleTimeout = 200 * time.Millisecond
+
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
 	t.Cleanup(ts.Close)
@@ -360,6 +405,7 @@ func TestListenClosesIdleSessions(t *testing.T) {
 		5*time.Second, 10*time.Millisecond, "the proxy should close the upstream session of a crashed client")
 
 	time.Sleep(3 * idleTimeout)
+
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	require.NoError(t, live.Ping(ctx, nil), "the session of a live client should stay open")
@@ -371,12 +417,16 @@ func TestListenClosesIdleSessions(t *testing.T) {
 // A client on protocol 2026-07-28 sends server/discover before it
 // initializes, and a request that the SDK rejects does not start a
 // session.
+//
+//nolint:paralleltest,tparallel // Each subtest counts the upstream sessions that its request opens.
 func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 	t.Parallel()
 
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
 	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil)
+
 	var mu sync.Mutex
+
 	inits := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
@@ -385,6 +435,7 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			if strings.Contains(string(body), `"method":"initialize"`) {
 				mu.Lock()
@@ -392,12 +443,15 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 				mu.Unlock()
 			}
 		}
+
 		sdk.ServeHTTP(w, r)
 	}))
 	t.Cleanup(ts.Close)
+
 	countInits := func() int {
 		mu.Lock()
 		defer mu.Unlock()
+
 		return inits
 	}
 
@@ -500,6 +554,7 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
+
 			before := countInits()
 			body := tc.body
 			if body == "" {
@@ -507,8 +562,7 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 			}
 
 			resp := postRaw(ctx, t, p.url, tc.host, tc.header, body)
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
+			drainResponse(t, resp)
 			assert.Equal(t, tc.want, resp.StatusCode)
 			assert.Equal(t, before, countInits(), "a rejected request should not open an upstream session")
 		})
@@ -536,10 +590,10 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
+
 			before := countInits()
 			resp := postRaw(ctx, t, p.url, "", tc.header, tc.body)
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
+			drainResponse(t, resp)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 			assert.NotEmpty(t, resp.Header.Get("Mcp-Session-Id"))
 			assert.Equal(t, before+1, countInits(), "an accepted initialize should open one upstream session")
@@ -564,6 +618,7 @@ func postInitialize(ctx context.Context, t *testing.T, url, host string, header 
 // default of the same name.
 func postRaw(ctx context.Context, t *testing.T, url, host string, header http.Header, body string) *http.Response {
 	t.Helper()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
@@ -572,8 +627,10 @@ func postRaw(ctx context.Context, t *testing.T, url, host string, header http.He
 	if host != "" {
 		req.Host = host
 	}
+
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
+
 	return resp
 }
 
@@ -586,6 +643,7 @@ func TestListenClosesFailedInitialize(t *testing.T) {
 	t.Parallel()
 
 	var inits atomic.Int32
+
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, &mcp.ServerOptions{
 		InitializedHandler: func(context.Context, *mcp.InitializedRequest) { inits.Add(1) },
 	})
@@ -595,14 +653,15 @@ func TestListenClosesFailedInitialize(t *testing.T) {
 	// and ts.Close waits for that stream. Closing the connections first
 	// makes such a leak fail the test instead of hanging it.
 	t.Cleanup(ts.CloseClientConnections)
+
 	p := startListening(t, ts.URL)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
-	resp := postRaw(ctx, t, p.url, "", nil,
+
+	resp := postRaw(ctx, t, p.url, "", nil, //nolint:bodyclose // drainResponse closes the body.
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":5}}`)
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
+	drainResponse(t, resp)
 
 	assert.Eventually(t, func() bool { return inits.Load() == 1 },
 		5*time.Second, 10*time.Millisecond, "the proxy should open an upstream session for the request")
@@ -619,17 +678,27 @@ func TestListenClosesSessionAfterInitialize(t *testing.T) {
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
 	t.Cleanup(ts.Close)
+
 	p := startListening(t, ts.URL, "--idle-timeout", "200ms")
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
+
 	resp := postInitialize(ctx, t, p.url, "", nil)
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
+	drainResponse(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NotEmpty(t, resp.Header.Get(sessionIDHeader))
 	require.Equal(t, 1, countSessions(upstream))
 
 	assert.Eventually(t, func() bool { return countSessions(upstream) == 0 },
 		5*time.Second, 10*time.Millisecond, "the proxy should close a session that sends nothing after initialize")
+}
+
+// drainResponse reads the rest of the body of resp and closes it.
+func drainResponse(t *testing.T, resp *http.Response) {
+	t.Helper()
+
+	_, err := io.Copy(io.Discard, resp.Body)
+	assert.NoError(t, err)
+	assert.NoError(t, resp.Body.Close())
 }

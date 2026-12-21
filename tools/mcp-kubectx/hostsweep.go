@@ -318,7 +318,8 @@ func deadRecords(
 
 	var dead []ledger.Record
 
-	for _, r := range all {
+	for i := range all {
+		r := &all[i]
 		if r.HostID != ownerDigest {
 			continue
 		}
@@ -354,7 +355,7 @@ func deadRecords(
 			continue
 		}
 
-		dead = append(dead, r)
+		dead = append(dead, *r)
 	}
 
 	return dead
@@ -376,8 +377,8 @@ func releaseRecorded(
 ) {
 	byContext := make(map[string][]ledger.Record)
 
-	for _, r := range dead {
-		byContext[r.Context] = append(byContext[r.Context], r)
+	for i := range dead {
+		byContext[dead[i].Context] = append(byContext[dead[i].Context], dead[i])
 	}
 
 	var wg sync.WaitGroup
@@ -414,7 +415,8 @@ func releaseRecordedOn(
 		return
 	}
 
-	for i, r := range group {
+	for i := range group {
+		r := &group[i]
 		if ctx.Err() != nil {
 			slog.WarnContext(ctx, "host sweep ran out of time for provision records",
 				slog.String("kubeconfig", kubeconfigPath),
@@ -445,7 +447,7 @@ func releaseRecordedOn(
 			slog.String("instance_id", r.InstanceID),
 		)
 
-		removeRecord(ctx, records, r)
+		removeRecord(ctx, records, *r)
 	}
 }
 
@@ -489,9 +491,9 @@ func forgetServiceAccount(
 		return
 	}
 
-	for _, r := range all {
-		if r.SameServiceAccount(released) {
-			removeRecord(ctx, records, r)
+	for i := range all {
+		if all[i].SameServiceAccount(released) {
+			removeRecord(ctx, records, all[i])
 		}
 	}
 }

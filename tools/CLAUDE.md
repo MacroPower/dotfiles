@@ -32,6 +32,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with to
 - Use `require.ErrorIs` for sentinel error checking.
 - Use `require.ErrorAs` for error type extraction.
 
+### Go Linting
+
+`CheckLintTools` of the `nix` toolchain runs `golangci-lint run` with the root `.golangci.yaml` in each Go module that `toolGoModules` in `toolchains/nix/lint.go` lists. A lint finding in a Go tool therefore fails the commit hook. The check also fails when a directory under `tools/` holds a `go.mod` file and the list leaves that directory out. So add the directory of each new Go tool to `toolGoModules`. Run `golangci-lint run` in the directory of the tool before you commit a change to it.
+
 ### Rust Conventions
 
 - Document each public item with a `///` doc comment. Open the root file of each crate, `main.rs` or `lib.rs`, with a `//!` comment that describes the crate.

@@ -77,30 +77,30 @@ var (
 // Input is the input schema for the fetch tool.
 type Input struct {
 	URL        string `json:"url"                  jsonschema:"URL to fetch"`
+	Pattern    string `json:"pattern,omitzero"     jsonschema:"RE2 regex; return only matching lines (grep-style), applied before start_index/max_length"`
 	MaxLength  int    `json:"max_length,omitzero"  jsonschema:"Maximum number of characters to return (default 5000)"`
 	StartIndex int    `json:"start_index,omitzero" jsonschema:"Character offset to start reading from (default 0)"`
-	Raw        bool   `json:"raw,omitzero"         jsonschema:"Return raw content without HTML-to-Markdown conversion"`
-	Pattern    string `json:"pattern,omitzero"     jsonschema:"RE2 regex; return only matching lines (grep-style), applied before start_index/max_length"`
-	IgnoreCase bool   `json:"ignore_case,omitzero" jsonschema:"Case-insensitive pattern (grep -i)"`
 	Context    int    `json:"context,omitzero"     jsonschema:"Lines of context around each match (grep -C, default 0)"`
+	Raw        bool   `json:"raw,omitzero"         jsonschema:"Return raw content without HTML-to-Markdown conversion"`
+	IgnoreCase bool   `json:"ignore_case,omitzero" jsonschema:"Case-insensitive pattern (grep -i)"`
 	Invert     bool   `json:"invert,omitzero"      jsonschema:"Return non-matching lines (grep -v)"`
 	RenderJS   bool   `json:"render_js,omitzero"   jsonschema:"Execute the page's JavaScript in a headless browser before converting to Markdown (for SPAs and client-rendered pages); ignored with raw"`
 }
 
 // Handler holds the shared state for the fetch tool handler.
 type Handler struct {
-	client       *http.Client
-	transport    *http.Transport
+	contentCache *expirable.LRU[string, cachedContent]
+	fetchCache   *expirable.LRU[string, cachedFetch]
 	rules        *rules.Rules
 	robots       *robots.Checker
 	llms         *llmstxt.Finder
 	renderer     *render.Renderer
-	renderOpts   []render.Option
-	store        *store.Store
 	log          *slog.Logger
-	contentCache *expirable.LRU[string, cachedContent]
-	fetchCache   *expirable.LRU[string, cachedFetch]
+	store        *store.Store
+	transport    *http.Transport
+	client       *http.Client
 	userAgent    string
+	renderOpts   []render.Option
 	checkRobots  bool
 	checkLLMs    bool
 }
@@ -379,14 +379,6 @@ func (h *Handler) Handle(
 		cacheKey += "|js"
 	}
 
-	var (
-		processed    string
-		origin       string
-		renderNotice string
-		jsShell      bool
-		renderFailed bool
-	)
-
 	cached, ok := h.contentCache.Get(cacheKey)
 	if !ok && renderJS && startIndex > 0 {
 		// A continuation pages over whatever the first call returned.
@@ -396,112 +388,27 @@ func (h *Handler) Handle(
 		cached, ok = h.contentCache.Get(input.URL)
 	}
 
+	var renderFailed bool
+
 	if ok {
 		rec.CacheHit = 1
-		processed = cached.processed
-		jsShell = cached.jsShell
-		origin = cached.origin
-		renderNotice = cached.renderNotice
 
 		if cached.rendered {
 			rec.RenderOK = 1
 		}
 	} else {
-		fetched, fetchHit := h.fetchCache.Get(input.URL)
-		if fetchHit {
-			// No fresh HTTP: the same marker convention as a
-			// content-cache hit (status_code remains 0).
-			rec.CacheHit = 1
-		} else {
-			body, contentType, status, finalURL, err := h.doFetch(ctx, input.URL)
-			if err != nil {
-				rec.Error = err.Error()
+		var failure *mcp.CallToolResult
 
-				switch {
-				case errors.Is(err, ErrHTTPStatus):
-					rec.Outcome = store.OutcomeHTTPError
-					rec.StatusCode = status
-
-					return toolError(err), nil, nil
-
-				case isToolError(err):
-					rec.Outcome = store.OutcomeFetchError
-
-					return toolError(err), nil, nil
-
-				default:
-					rec.Outcome = store.OutcomeFetchError
-
-					return nil, nil, fmt.Errorf("fetching URL: %w", err)
-				}
-			}
-
-			rec.StatusCode = status
-			rec.ContentType = contentType
-			rec.ResponseBytes = len(body)
-
-			fetched = cachedFetch{body: body, contentType: contentType, finalURL: finalURL}
-			h.fetchCache.Add(input.URL, fetched)
+		cached, renderFailed, failure, err = h.buildContent(ctx, input, renderJS, cacheKey, &rec)
+		if failure != nil || err != nil {
+			return failure, nil, err
 		}
-
-		origin = fetched.finalURL.Scheme + "://" + fetched.finalURL.Host
-
-		bodyIsHTML := isHTML(fetched.body, fetched.contentType)
-
-		processed, err = h.processBody(fetched.body, fetched.contentType, input.Raw)
-		if err != nil {
-			rec.Outcome = store.OutcomeInternalError
-			rec.Error = err.Error()
-
-			return nil, nil, fmt.Errorf("processing response: %w", err)
-		}
-
-		if renderJS && bodyIsHTML {
-			var (
-				rendered string
-				ok       bool
-			)
-
-			rendered, renderNotice, ok = h.renderPage(
-				ctx, fetched.finalURL.String(), fetched.body, fetched.contentType,
-			)
-			if ok {
-				processed = rendered
-				rec.RenderOK = 1
-			} else {
-				renderFailed = true
-			}
-		}
-
-		if !input.Raw && (!renderJS || renderFailed) {
-			jsShell = bodyIsHTML && render.LooksLikeJSShell(fetched.body, processed)
-		}
-
-		// A render_js call that did not produce rendered content (the
-		// render failed or the body is not HTML) stores its output in
-		// the plain slot: the rendered slot must never pin
-		// non-rendered content, a plain fetch can reuse the entry, and
-		// a repeat render_js call retries from the cached fetch.
-		key := cacheKey
-		if renderJS && rec.RenderOK != 1 {
-			key = input.URL
-		}
-
-		entry := cachedContent{
-			processed: processed,
-			origin:    origin,
-			jsShell:   jsShell,
-			rendered:  rec.RenderOK == 1,
-		}
-
-		// The plain slot holds no render notice, because a plain fetch
-		// that reuses the entry ran no render.
-		if entry.rendered {
-			entry.renderNotice = renderNotice
-		}
-
-		h.contentCache.Add(key, entry)
 	}
+
+	processed := cached.processed
+	origin := cached.origin
+	renderNotice := cached.renderNotice
+	jsShell := cached.jsShell
 
 	filtered := processed
 
@@ -571,6 +478,143 @@ func (h *Handler) Handle(
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: result}},
 	}, nil, nil
+}
+
+// buildContent fetches input.URL, or takes the response from the fetch
+// cache, and processes the body as input asks. When renderJS is set
+// and the body is HTML, it renders the page in place of the processed
+// body. It adds the result to the content cache and records the
+// outcome of each step in rec. It returns the result with the render
+// notice of the call, and it reports whether the render failed. When
+// the fetch fails, it returns the result of [Handler.loadFetch].
+func (h *Handler) buildContent(
+	ctx context.Context,
+	input Input,
+	renderJS bool,
+	cacheKey string,
+	rec *store.FetchRecord,
+) (cachedContent, bool, *mcp.CallToolResult, error) {
+	fetched, failure, err := h.loadFetch(ctx, input.URL, rec)
+	if failure != nil || err != nil {
+		return cachedContent{}, false, failure, err
+	}
+
+	bodyIsHTML := isHTML(fetched.body, fetched.contentType)
+
+	processed, err := h.processBody(fetched.body, fetched.contentType, input.Raw)
+	if err != nil {
+		rec.Outcome = store.OutcomeInternalError
+		rec.Error = err.Error()
+
+		return cachedContent{}, false, nil, fmt.Errorf("processing response: %w", err)
+	}
+
+	var (
+		renderNotice string
+		renderFailed bool
+	)
+
+	if renderJS && bodyIsHTML {
+		var (
+			rendered string
+			ok       bool
+		)
+
+		rendered, renderNotice, ok = h.renderPage(
+			ctx, fetched.finalURL.String(), fetched.body, fetched.contentType,
+		)
+		if ok {
+			processed = rendered
+			rec.RenderOK = 1
+		} else {
+			renderFailed = true
+		}
+	}
+
+	entry := cachedContent{
+		processed: processed,
+		origin:    fetched.finalURL.Scheme + "://" + fetched.finalURL.Host,
+		rendered:  rec.RenderOK == 1,
+	}
+
+	if !input.Raw && (!renderJS || renderFailed) {
+		entry.jsShell = bodyIsHTML && render.LooksLikeJSShell(fetched.body, processed)
+	}
+
+	// A render_js call that did not produce rendered content (the
+	// render failed or the body is not HTML) stores its output in
+	// the plain slot: the rendered slot must never pin
+	// non-rendered content, a plain fetch can reuse the entry, and
+	// a repeat render_js call retries from the cached fetch.
+	key := cacheKey
+	if renderJS && !entry.rendered {
+		key = input.URL
+	}
+
+	// The plain slot holds no render notice, because a plain fetch
+	// that reuses the entry ran no render.
+	if entry.rendered {
+		entry.renderNotice = renderNotice
+	}
+
+	h.contentCache.Add(key, entry)
+
+	entry.renderNotice = renderNotice
+
+	return entry, renderFailed, nil, nil
+}
+
+// loadFetch returns the response for rawURL from the fetch cache, or
+// fetches rawURL and adds the response to the cache. It records the
+// cache hit, or the status, the content type, and the size of the
+// response, in rec. When the fetch fails, it records the outcome in
+// rec. It then returns the tool error to show to the caller, or the
+// error of the handler when the failure is not a tool error.
+func (h *Handler) loadFetch(
+	ctx context.Context,
+	rawURL string,
+	rec *store.FetchRecord,
+) (cachedFetch, *mcp.CallToolResult, error) {
+	fetched, fetchHit := h.fetchCache.Get(rawURL)
+	if fetchHit {
+		// No fresh HTTP: the same marker convention as a
+		// content-cache hit (status_code remains 0).
+		rec.CacheHit = 1
+
+		return fetched, nil, nil
+	}
+
+	body, contentType, status, finalURL, err := h.doFetch(ctx, rawURL)
+	if err != nil {
+		rec.Error = err.Error()
+
+		switch {
+		case errors.Is(err, ErrHTTPStatus):
+			rec.Outcome = store.OutcomeHTTPError
+			rec.StatusCode = status
+
+			return cachedFetch{}, toolError(err), nil
+
+		case isToolError(err):
+			rec.Outcome = store.OutcomeFetchError
+
+			return cachedFetch{}, toolError(err), nil
+
+		default:
+			rec.Outcome = store.OutcomeFetchError
+
+			return cachedFetch{}, nil, fmt.Errorf("fetching URL: %w", err)
+		}
+	}
+
+	rec.StatusCode = status
+	rec.ContentType = contentType
+	rec.ResponseBytes = len(body)
+
+	fetched = cachedFetch{body: body, contentType: contentType, finalURL: finalURL}
+	h.fetchCache.Add(rawURL, fetched)
+
+	return fetched, nil, nil
 }
 
 // recordFetch is the deferred recorder. It captures any panic so the

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"mime"
 	"net"
@@ -96,9 +97,14 @@ func newSessionHandler(u *upstream, idleTimeout time.Duration) *sessionHandler {
 	// requests. A client that holds the SSE stream open and does not send a
 	// request for an hour is still alive, so the handler tracks idle sessions itself.
 	h.sdk = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		srv, _ := r.Context().Value(proxyServerKey{}).(*mcp.Server)
+		srv, ok := r.Context().Value(proxyServerKey{}).(*mcp.Server)
+		if !ok {
+			return nil
+		}
+
 		return srv
 	}, nil)
+
 	return h
 }
 
@@ -106,9 +112,12 @@ func (h *sessionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if id := r.Header.Get(sessionIDHeader); id != "" {
 		done := h.begin(id)
 		defer done()
+
 		h.sdk.ServeHTTP(w, r)
+
 		return
 	}
+
 	if r.Method != http.MethodPost {
 		h.sdk.ServeHTTP(w, r)
 		return
@@ -121,15 +130,19 @@ func (h *sessionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", mbe.Limit), http.StatusRequestEntityTooLarge)
 			return
 		}
+
 		http.Error(w, "reading request body: "+err.Error(), http.StatusBadRequest)
+
 		return
 	}
+
 	r.Body = io.NopCloser(bytes.NewReader(body))
 
 	if !startsSession(r, body) {
 		h.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyServerKey{}, h.stub)))
 		return
 	}
+
 	h.open(w, r)
 }
 
@@ -141,30 +154,37 @@ func (h *sessionHandler) open(w http.ResponseWriter, r *http.Request) {
 	id := rand.Text()
 	cs, srv, err := h.upstream.connect(r.Context(), id)
 	if err != nil {
-		h.upstream.logger.Error("opening session", "error", err.Error())
+		h.upstream.logger.ErrorContext(r.Context(), "opening session", slog.String("error", err.Error()))
 		http.Error(w, err.Error(), http.StatusBadGateway)
+
 		return
 	}
 
 	s := &downstreamSession{cs: cs, active: 1}
+
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		_ = cs.Close()
+
+		closeSession(h.upstream.logger, "upstream", cs)
+
 		http.Error(w, "proxy is stopping", http.StatusServiceUnavailable)
+
 		return
 	}
+
 	h.sessions[id] = s
 	h.mu.Unlock()
 
 	h.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyServerKey{}, srv)))
-	h.track(id, s, srv)
+	h.track(context.WithoutCancel(r.Context()), id, s, srv)
 }
 
 // track closes the upstream session of s when the downstream session of srv
 // ends. The SDK closes that session at once when the request that started
-// it does not initialize it, so srv might not hold any session.
-func (h *sessionHandler) track(id string, s *downstreamSession, srv *mcp.Server) {
+// it does not initialize it, so srv might not hold any session. track logs
+// with ctx, which outlives the request that opened the session.
+func (h *sessionHandler) track(ctx context.Context, id string, s *downstreamSession, srv *mcp.Server) {
 	var ss *mcp.ServerSession
 	for x := range srv.Sessions() {
 		ss = x
@@ -174,31 +194,46 @@ func (h *sessionHandler) track(id string, s *downstreamSession, srv *mcp.Server)
 	if ss == nil || h.closed {
 		delete(h.sessions, id)
 		h.mu.Unlock()
-		_ = s.cs.Close()
+
+		closeSession(h.upstream.logger, "upstream", s.cs)
+
 		if ss != nil {
-			_ = ss.Close()
+			closeSession(h.upstream.logger, "downstream", ss)
 		}
+
 		return
 	}
+
 	s.ss = ss
 	s.active--
 	h.arm(id, s)
 	h.wg.Add(1)
 	h.mu.Unlock()
 
-	h.upstream.logger.Info("session opened", "session_id", id)
+	h.upstream.logger.InfoContext(ctx, "session opened", slog.String("session_id", id))
+
 	go func() {
 		defer h.wg.Done()
-		_ = ss.Wait()
-		_ = s.cs.Close()
+
+		waitErr := ss.Wait()
+
+		closeSession(h.upstream.logger, "upstream", s.cs)
+
 		h.mu.Lock()
 		s.ended = true
 		if s.idle != nil {
 			s.idle.Stop()
 		}
+
 		delete(h.sessions, id)
 		h.mu.Unlock()
-		h.upstream.logger.Info("session closed", "session_id", id)
+
+		attrs := []slog.Attr{slog.String("session_id", id)}
+		if waitErr != nil {
+			attrs = append(attrs, slog.Any("error", waitErr))
+		}
+
+		h.upstream.logger.LogAttrs(ctx, slog.LevelInfo, "session closed", attrs...)
 	}()
 }
 
@@ -208,17 +243,21 @@ func (h *sessionHandler) track(id string, s *downstreamSession, srv *mcp.Server)
 func (h *sessionHandler) begin(id string) func() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	s := h.sessions[id]
 	if s == nil {
 		return func() {}
 	}
+
 	s.active++
 	if s.idle != nil {
 		s.idle.Stop()
 	}
+
 	return func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+
 		s.active--
 		h.arm(id, s)
 	}
@@ -230,14 +269,17 @@ func (h *sessionHandler) arm(id string, s *downstreamSession) {
 	if h.idleTimeout <= 0 || s.ss == nil || s.ended || s.active > 0 {
 		return
 	}
+
 	if s.idle != nil {
 		s.idle.Reset(h.idleTimeout)
 		return
 	}
+
 	ss := s.ss
 	s.idle = time.AfterFunc(h.idleTimeout, func() {
-		h.upstream.logger.Info("closing idle session", "session_id", id)
-		_ = ss.Close()
+		h.upstream.logger.Info("closing idle session", slog.String("session_id", id))
+
+		closeSession(h.upstream.logger, "downstream", ss)
 	})
 }
 
@@ -249,19 +291,35 @@ func (h *sessionHandler) close() {
 	h.mu.Lock()
 	h.closed = true
 	sessions := maps.Clone(h.sessions)
+
 	pairs := make(map[*mcp.ClientSession]*mcp.ServerSession, len(sessions))
 	for _, s := range sessions {
 		pairs[s.cs] = s.ss
 	}
+
 	h.mu.Unlock()
 
 	for cs, ss := range pairs {
-		_ = cs.Close()
+		closeSession(h.upstream.logger, "upstream", cs)
+
 		if ss != nil {
-			_ = ss.Close()
+			closeSession(h.upstream.logger, "downstream", ss)
 		}
 	}
+
 	h.wg.Wait()
+}
+
+// closeSession closes the session c and logs the error of the close at
+// warn level. side names the session as "upstream" or "downstream".
+func closeSession(logger *slog.Logger, side string, c io.Closer) {
+	err := c.Close()
+	if err != nil {
+		logger.Warn("closing session",
+			slog.String("side", side),
+			slog.Any("error", err),
+		)
+	}
 }
 
 // startsSession reports whether r starts a downstream session. Such a
@@ -376,7 +434,7 @@ var serverMethods = map[string]methodRules{
 	"prompts/list":                     {paramsOptional: true},
 	"prompts/get":                      {},
 	"tools/list":                       {paramsOptional: true},
-	"tools/call":                       {},
+	methodCallTool:                     {},
 	"resources/list":                   {paramsOptional: true},
 	"resources/templates/list":         {paramsOptional: true},
 	"resources/read":                   {},
@@ -473,6 +531,7 @@ func passesSDKChecks(r *http.Request) bool {
 			}
 		}
 	}
+
 	return jsonOK && streamOK
 }
 
@@ -483,10 +542,13 @@ func isLoopback(addr string) bool {
 	if err != nil {
 		host = strings.Trim(addr, "[]")
 	}
+
 	if host == "localhost" {
 		return true
 	}
+
 	ip, err := netip.ParseAddr(host)
+
 	return err == nil && ip.IsLoopback()
 }
 
@@ -495,7 +557,8 @@ func isLoopback(addr string) bool {
 func serveHTTP(ctx context.Context, ln net.Listener, u *upstream, idleTimeout time.Duration) error {
 	h := newSessionHandler(u, idleTimeout)
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout}
-	u.logger.Info("listening", "addr", ln.Addr().String())
+
+	u.logger.InfoContext(ctx, "listening", slog.String("addr", ln.Addr().String()))
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -506,14 +569,22 @@ func serveHTTP(ctx context.Context, ln net.Listener, u *upstream, idleTimeout ti
 		if !errors.Is(serveErr, http.ErrServerClosed) {
 			err = fmt.Errorf("serving HTTP: %w", serveErr)
 		}
+
 	case <-ctx.Done():
 	}
 
 	h.close()
+
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
-	if shutdownErr := srv.Shutdown(shutdownCtx); shutdownErr != nil {
-		_ = srv.Close()
+
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	if shutdownErr != nil {
+		closeErr := srv.Close()
+		if closeErr != nil {
+			u.logger.WarnContext(ctx, "closing HTTP server", slog.Any("error", closeErr))
+		}
 	}
+
 	return err
 }

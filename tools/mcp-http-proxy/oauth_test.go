@@ -75,6 +75,7 @@ func newFakeOAuthServer(t *testing.T, expiresIn int) *fakeOAuthServer {
 	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
 	})
+
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil)
 
 	mux := http.NewServeMux()
@@ -98,6 +99,7 @@ func newFakeOAuthServer(t *testing.T, expiresIn int) *fakeOAuthServer {
 		if f.asScopes != nil {
 			meta["scopes_supported"] = f.asScopes
 		}
+
 		f.mu.Unlock()
 		writeJSON(w, http.StatusOK, meta)
 	})
@@ -105,38 +107,47 @@ func newFakeOAuthServer(t *testing.T, expiresIn int) *fakeOAuthServer {
 	mux.HandleFunc("/token", f.serveToken)
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			body, _ := io.ReadAll(r.Body)
+			body, readErr := io.ReadAll(r.Body)
+			assert.NoError(t, readErr)
+
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if bytes.Contains(body, []byte(`"method":"tools/call"`)) && !f.accepts(tok) {
 				w.Header().Set("WWW-Authenticate",
 					fmt.Sprintf(`Bearer resource_metadata=%q`, f.ts.URL+"/.well-known/oauth-protected-resource/mcp"))
 				w.WriteHeader(http.StatusUnauthorized)
+
 				return
 			}
 		}
+
 		mcpHandler.ServeHTTP(w, r)
 	})
 
 	f.ts = httptest.NewServer(mux)
 	t.Cleanup(f.ts.Close)
+
 	return f
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+
+	// The status line is already sent, so nothing can report a failed write.
+	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck,errchkjson // See above.
 }
 
 func (f *fakeOAuthServer) accepts(tok string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	return f.access[tok]
 }
 
 func (f *fakeOAuthServer) serveAuthorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+
 	f.mu.Lock()
 	f.authorize = append(f.authorize, q)
 	f.next++
@@ -150,6 +161,7 @@ func (f *fakeOAuthServer) serveAuthorize(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "bad authorization request", http.StatusBadRequest)
 		return
 	}
+
 	rq := redirect.Query()
 	if deny != "" {
 		rq.Set("error", deny)
@@ -159,18 +171,23 @@ func (f *fakeOAuthServer) serveAuthorize(w http.ResponseWriter, r *http.Request)
 		rq.Set("state", q.Get("state"))
 		rq.Set("iss", f.ts.URL)
 	}
+
 	redirect.RawQuery = rq.Encode()
 	http.Redirect(w, r, redirect.String(), http.StatusFound)
 }
 
 func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
+	err := r.ParseForm()
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+
 	form := r.PostForm
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	f.tokenReqs = append(f.tokenReqs, form)
 
 	if form.Get("client_id") != testClientID || form.Get("client_secret") != testClientSecret {
@@ -193,7 +210,9 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 			return
 		}
+
 		delete(f.codes, form.Get("code"))
+
 		f.refresh[rt] = true
 		resp["refresh_token"] = rt
 
@@ -203,9 +222,11 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 			return
 		}
+
 		f.refreshed[accessToken] = true
 		if hook := f.onRefresh; hook != nil {
 			f.onRefresh = nil
+
 			hook()
 		}
 
@@ -213,7 +234,9 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_grant_type"})
 		return
 	}
+
 	f.access[accessToken] = true
+
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -221,36 +244,42 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 func (f *fakeOAuthServer) revokeRefreshTokens() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	clear(f.refresh)
 }
 
 func (f *fakeOAuthServer) authorizeQueries() []url.Values {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	return append([]url.Values(nil), f.authorize...)
 }
 
 func (f *fakeOAuthServer) authorizeCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	return len(f.authorize)
 }
 
 func (f *fakeOAuthServer) refreshGrants() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	n := 0
 	for _, form := range f.tokenReqs {
 		if form.Get("grant_type") == "refresh_token" {
 			n++
 		}
 	}
+
 	return n
 }
 
 func (f *fakeOAuthServer) isRefreshedToken(tok string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	return f.refreshed[tok]
 }
 
@@ -264,6 +293,7 @@ func (f *fakeOAuthServer) refreshedWith(rt string) bool {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -271,6 +301,7 @@ func (f *fakeOAuthServer) refreshedWith(rt string) bool {
 func (f *fakeOAuthServer) revokeAccessTokens() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	clear(f.access)
 }
 
@@ -278,6 +309,7 @@ func (f *fakeOAuthServer) revokeAccessTokens() {
 func (f *fakeOAuthServer) acceptAccessToken(tok string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	f.access[tok] = true
 }
 
@@ -290,6 +322,7 @@ func oauthArgs(tokenFile string, extra ...string) []string {
 		"--oauth-client-secret", testClientSecret,
 		"--oauth-token-file", tokenFile,
 	}
+
 	return append(args, extra...)
 }
 
@@ -305,9 +338,13 @@ func followURL(ctx context.Context, u string) error {
 	if err != nil {
 		return fmt.Errorf("following authorization URL: %w", err)
 	}
+
 	// The status does not matter here. The login listener hands the
 	// result of the redirect to login, which reports it.
-	_ = resp.Body.Close()
+	err = resp.Body.Close()
+	if err != nil {
+		return fmt.Errorf("closing the redirect response: %w", err)
+	}
 
 	return nil
 }
@@ -317,9 +354,12 @@ func runLogin(t *testing.T, f *fakeOAuthServer, tokenFile string, extra ...strin
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+
 	var stderr bytes.Buffer
+
 	err := login(ctx, append([]string{"--url", f.mcpURL()}, oauthArgs(tokenFile, extra...)...),
 		loginOptions{stderr: &stderr, open: followURL})
+
 	return stderr.String(), err
 }
 
@@ -333,19 +373,23 @@ func startProxy(t *testing.T, args []string) *mcp.ClientSession {
 
 	go func() {
 		defer close(done)
-		_ = run(ctx, args, runOptions{stdio: localSrv})
+
+		runUntilDone(ctx, args, runOptions{stdio: localSrv})
 	}()
 
 	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelConnect()
+
 	client := mcp.NewClient(&mcp.Implementation{Name: "local-test-client", Version: "v0.0.1"}, nil)
 	cs, err := client.Connect(connectCtx, localCli, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_ = cs.Close()
+		assert.NoError(t, cs.Close())
+
 		cancel()
 		<-done
 	})
+
 	return cs
 }
 
@@ -354,15 +398,18 @@ func callEcho(t *testing.T, cs *mcp.ClientSession) error {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{}})
 	if err != nil {
 		return fmt.Errorf("calling echo: %w", err)
 	}
 
 	require.Len(t, res.Content, 1)
+
 	text, ok := res.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
 	assert.Equal(t, "ok", text.Text)
+
 	return nil
 }
 
@@ -371,9 +418,11 @@ func readSavedToken(t *testing.T, path string) *savedToken {
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
+
 	var st savedToken
 	require.NoError(t, json.Unmarshal(data, &st))
 	require.NotNil(t, st.Token)
+
 	return &st
 }
 
@@ -394,6 +443,7 @@ func TestLogin(t *testing.T) {
 
 	queries := f.authorizeQueries()
 	require.Len(t, queries, 1)
+
 	q := queries[0]
 	assert.Equal(t, "offline", q.Get("access_type"))
 	assert.Equal(t, "consent", q.Get("prompt"))
@@ -410,6 +460,7 @@ func TestLogin(t *testing.T) {
 	info, err := os.Stat(tokenFile)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+
 	dirInfo, err := os.Stat(dir)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), dirInfo.Mode().Perm())
@@ -427,6 +478,7 @@ func TestLoginRequestsDiscoveredScopes(t *testing.T) {
 	f := newFakeOAuthServer(t, 3600)
 	_, err := runLogin(t, f, filepath.Join(t.TempDir(), "token.json"))
 	require.NoError(t, err)
+
 	queries := f.authorizeQueries()
 	require.Len(t, queries, 1)
 	assert.ElementsMatch(t, []string{"discovered.a", "discovered.b"}, strings.Fields(queries[0].Get("scope")))
@@ -458,8 +510,10 @@ func TestLoginRequestsOfflineAccess(t *testing.T) {
 			f.mu.Lock()
 			f.asScopes = []string{"offline_access"}
 			f.mu.Unlock()
+
 			_, err := runLogin(t, f, filepath.Join(t.TempDir(), "token.json"), tc.args...)
 			require.NoError(t, err)
+
 			queries := f.authorizeQueries()
 			require.Len(t, queries, 1)
 			assert.ElementsMatch(t, tc.want, strings.Fields(queries[0].Get("scope")))
@@ -510,6 +564,7 @@ func TestServeRefreshesExpiredToken(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "token.json")
 	_, err := runLogin(t, f, tokenFile)
 	require.NoError(t, err)
+
 	before := f.refreshGrants()
 
 	cs := startProxy(t, append([]string{"--url", f.mcpURL()}, oauthArgs(tokenFile)...))
@@ -579,6 +634,7 @@ func TestServeReadsTokenAfterRefreshRejected(t *testing.T) {
 	require.NoError(t, callEcho(t, cs))
 
 	f.revokeRefreshTokens()
+
 	err = callEcho(t, cs)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "mcp-http-proxy login")
@@ -613,10 +669,12 @@ func TestServeKeepsTokenOfLaterLogin(t *testing.T) {
 
 	_, err = runLogin(t, f, tokenFile, "--oauth-scope", "more")
 	require.NoError(t, err)
+
 	second := readSavedToken(t, tokenFile).Token.RefreshToken
 	require.NotEqual(t, "refresh-1", second)
 
 	require.NoError(t, callEcho(t, cs))
+
 	st := readSavedToken(t, tokenFile)
 	assert.Equal(t, second, st.Token.RefreshToken, "the proxy must keep the grant of the later login")
 	assert.True(t, f.refreshedWith(second), "the proxy should refresh the grant of the later login")
@@ -633,6 +691,7 @@ func TestServeKeepsLoginWrittenDuringRefresh(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "token.json")
 	_, err := runLogin(t, f, tokenFile)
 	require.NoError(t, err)
+
 	authStyle := readSavedToken(t, tokenFile).AuthStyle
 
 	cs := startProxy(t, append([]string{"--url", f.mcpURL()}, oauthArgs(tokenFile)...))
@@ -685,6 +744,7 @@ func TestServeReadsTokenAfterUpstreamRejects(t *testing.T) {
 	require.NoError(t, callEcho(t, cs))
 
 	f.revokeAccessTokens()
+
 	err = callEcho(t, cs)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "mcp-http-proxy login")
@@ -704,6 +764,7 @@ func TestServeTokenWithoutRefreshTokenExpires(t *testing.T) {
 
 	f := newFakeOAuthServer(t, 3600)
 	f.acceptAccessToken("manual")
+
 	tokenFile := filepath.Join(t.TempDir(), "token.json")
 	// golang.org/x/oauth2 treats a token that expires within 10 seconds as
 	// expired, so this token remains valid for 3 seconds.
@@ -722,6 +783,7 @@ func TestServeTokenWithoutRefreshTokenExpires(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+
 	_, err = cs.ListTools(ctx, &mcp.ListToolsParams{})
 	require.NoError(t, err)
 
@@ -765,6 +827,7 @@ func TestOAuthFlagErrors(t *testing.T) {
 	require.False(t, set, "MCP_HTTP_PROXY_TEST_UNSET must be unset")
 
 	var requests atomic.Int32
+
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
@@ -913,7 +976,7 @@ func startProxyWithClient(t *testing.T, args []string, opts *mcp.ClientOptions, 
 	go func() {
 		defer close(done)
 
-		_ = run(ctx, args, runOptions{stdio: localSrv})
+		runUntilDone(ctx, args, runOptions{stdio: localSrv})
 	}()
 
 	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
@@ -924,7 +987,7 @@ func startProxyWithClient(t *testing.T, args []string, opts *mcp.ClientOptions, 
 	require.NoError(t, err)
 	require.Equal(t, protocol, cs.InitializeResult().ProtocolVersion)
 	t.Cleanup(func() {
-		_ = cs.Close()
+		assert.NoError(t, cs.Close())
 
 		cancel()
 		<-done
@@ -1207,7 +1270,7 @@ func urlElicitingSession(t *testing.T) *mcp.ServerSession {
 	client := mcp.NewClient(&mcp.Implementation{Name: "local-test-client", Version: "v0.0.1"}, c.options())
 	cs, err := client.Connect(t.Context(), cliT, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = cs.Close() })
+	t.Cleanup(func() { assert.NoError(t, cs.Close()) })
 	require.True(t, elicitsURL(ss))
 
 	return ss

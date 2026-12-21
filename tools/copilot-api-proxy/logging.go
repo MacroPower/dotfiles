@@ -25,19 +25,30 @@ func newLogger(cfg Config, stderrSafe bool) (*slog.Logger, func(), error) {
 	opts := &slog.HandlerOptions{Level: parseLevel(cfg.LogLevel)}
 
 	if cfg.LogFile != "" {
-		if err := os.MkdirAll(filepath.Dir(cfg.LogFile), 0o755); err != nil {
+		err := os.MkdirAll(filepath.Dir(cfg.LogFile), 0o755)
+		if err != nil {
 			return nil, nil, fmt.Errorf("create log directory: %w", err)
 		}
+
 		f, err := os.OpenFile(cfg.LogFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 		if err != nil {
 			return nil, nil, fmt.Errorf("open log file %s: %w", cfg.LogFile, err)
 		}
-		return slog.New(slog.NewJSONHandler(f, opts)), func() { _ = f.Close() }, nil
+
+		closeFile := func() {
+			closeErr := f.Close()
+			if closeErr != nil {
+				fmt.Fprintf(os.Stderr, "copilot-api-proxy: closing log file: %v\n", closeErr)
+			}
+		}
+
+		return slog.New(slog.NewJSONHandler(f, opts)), closeFile, nil
 	}
 
 	if !stderrSafe {
 		return slog.New(slog.DiscardHandler), func() {}, nil
 	}
+
 	return slog.New(slog.NewTextHandler(os.Stderr, opts)), func() {}, nil
 }
 

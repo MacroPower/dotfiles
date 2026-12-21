@@ -26,14 +26,24 @@ func TestManagerStartAndCurrent(t *testing.T) {
 		wantBase   string
 	}{
 		"success with numeric expiry": {
-			status:     http.StatusOK,
-			body:       map[string]any{"token": "tid=a", "expires_at": 9999999999, "refresh_in": 1500, "endpoints": map[string]string{"api": "https://api.example.test"}},
+			status: http.StatusOK,
+			body: map[string]any{
+				"token":      "tid=a",
+				"expires_at": 9999999999,
+				"refresh_in": 1500,
+				"endpoints":  map[string]string{"api": "https://api.example.test"},
+			},
 			wantBearer: "tid=a",
 			wantBase:   "https://api.example.test",
 		},
 		"success with string expiry and trailing slash": {
-			status:     http.StatusOK,
-			body:       map[string]any{"token": "tid=b", "expires_at": "9999999999", "refresh_in": "1500", "endpoints": map[string]string{"api": "https://api.example.test/"}},
+			status: http.StatusOK,
+			body: map[string]any{
+				"token":      "tid=b",
+				"expires_at": "9999999999",
+				"refresh_in": "1500",
+				"endpoints":  map[string]string{"api": "https://api.example.test/"},
+			},
 			wantBearer: "tid=b",
 			wantBase:   "https://api.example.test",
 		},
@@ -57,7 +67,8 @@ func TestManagerStartAndCurrent(t *testing.T) {
 				assert.Equal(t, "token gh", r.Header.Get("Authorization"))
 				assert.NotEmpty(t, r.Header.Get("Copilot-Integration-Id"))
 				w.WriteHeader(tc.status)
-				_ = json.NewEncoder(w).Encode(tc.body)
+
+				assert.NoError(t, json.NewEncoder(w).Encode(tc.body))
 			}))
 			defer srv.Close()
 
@@ -73,6 +84,7 @@ func TestManagerStartAndCurrent(t *testing.T) {
 				require.ErrorIs(t, err, tc.wantErr)
 				return
 			}
+
 			require.NoError(t, err)
 
 			tok, err := m.Current(t.Context())
@@ -116,8 +128,16 @@ func TestExchangeBaseURLPrecedence(t *testing.T) {
 		want            string
 	}{
 		"exchange endpoints when neither set": {"", "", exchangeHost},
-		"account-type beats exchange":         {"", "https://api.business.githubcopilot.com", "https://api.business.githubcopilot.com"},
-		"override beats account-type":         {"https://override.example", "https://api.business.githubcopilot.com", "https://override.example"},
+		"account-type beats exchange": {
+			"",
+			"https://api.business.githubcopilot.com",
+			"https://api.business.githubcopilot.com",
+		},
+		"override beats account-type": {
+			"https://override.example",
+			"https://api.business.githubcopilot.com",
+			"https://override.example",
+		},
 	}
 
 	for name, tc := range tests {
@@ -125,12 +145,12 @@ func TestExchangeBaseURLPrecedence(t *testing.T) {
 			t.Parallel()
 
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(map[string]any{
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 					"token":      "tid=x",
 					"expires_at": 9999999999,
 					"refresh_in": 1500,
 					"endpoints":  map[string]string{"api": exchangeHost},
-				})
+				}))
 			}))
 			defer srv.Close()
 
@@ -142,6 +162,7 @@ func TestExchangeBaseURLPrecedence(t *testing.T) {
 			if tc.override != "" {
 				opts = append(opts, auth.WithAPIBaseOverride(tc.override))
 			}
+
 			if tc.accountTypeBase != "" {
 				opts = append(opts, auth.WithAccountTypeBase(tc.accountTypeBase))
 			}
@@ -176,14 +197,16 @@ func TestManagerTokenPrecedence(t *testing.T) {
 			t.Parallel()
 
 			var gotAuth string
+
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotAuth = r.Header.Get("Authorization")
-				_ = json.NewEncoder(w).Encode(map[string]any{
+
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 					"token":      "tid=x",
 					"expires_at": 9999999999,
 					"refresh_in": 1500,
 					"endpoints":  map[string]string{"api": "https://api.example.test"},
-				})
+				}))
 			}))
 			defer srv.Close()
 
@@ -199,6 +222,7 @@ func TestManagerTokenPrecedence(t *testing.T) {
 			if tc.explicit != "" {
 				opts = append(opts, auth.WithGitHubToken(tc.explicit))
 			}
+
 			if tc.fallback != "" {
 				opts = append(opts, auth.WithFallbackGitHubToken(tc.fallback))
 			}
@@ -222,15 +246,16 @@ func TestManagerStartWithoutToken(t *testing.T) {
 func TestForceRefreshCoalesces(t *testing.T) {
 	t.Parallel()
 
-	var calls int32
+	var calls atomic.Int32
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := atomic.AddInt32(&calls, 1)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		n := calls.Add(1)
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"token":      "tid=" + strconv.Itoa(int(n)),
 			"expires_at": 9999999999,
 			"refresh_in": 100000,
 			"endpoints":  map[string]string{"api": "https://api.example.test"},
-		})
+		}))
 	}))
 	defer srv.Close()
 
@@ -247,15 +272,15 @@ func TestForceRefreshCoalesces(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, _ = m.ForceRefresh(t.Context(), first.Bearer)
-		}()
+		wg.Go(func() {
+			_, err := m.ForceRefresh(t.Context(), first.Bearer)
+			assert.NoError(t, err)
+		})
 	}
+
 	wg.Wait()
 
 	// One exchange at Start; the 20-way concurrent herd produces exactly one
 	// more because the stale-bearer compare short-circuits the rest.
-	assert.Equal(t, int32(2), atomic.LoadInt32(&calls))
+	assert.Equal(t, int32(2), calls.Load())
 }

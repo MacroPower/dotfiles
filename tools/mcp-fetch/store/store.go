@@ -408,13 +408,15 @@ func (s *Store) Summary(ctx context.Context, since time.Time) (SummaryStats, err
 	}
 
 	if earliest.Valid {
-		if t, parseErr := time.Parse(time.DateTime, earliest.String); parseErr == nil {
+		t, parseErr := time.Parse(time.DateTime, earliest.String)
+		if parseErr == nil {
 			out.Earliest = t
 		}
 	}
 
 	if latest.Valid {
-		if t, parseErr := time.Parse(time.DateTime, latest.String); parseErr == nil {
+		t, parseErr := time.Parse(time.DateTime, latest.String)
+		if parseErr == nil {
 			out.Latest = t
 		}
 	}
@@ -448,7 +450,7 @@ func (s *Store) OutcomeCounts(ctx context.Context, since time.Time) (map[string]
 		return nil, fmt.Errorf("querying outcome counts: %w", err)
 	}
 
-	defer func() { _ = rows.Close() }()
+	defer rows.Close() //nolint:errcheck // rows.Err reports the errors of the query.
 
 	out := map[string]int{}
 
@@ -498,7 +500,7 @@ func (s *Store) TopHosts(ctx context.Context, since time.Time, limit int) ([]Hos
 		return nil, fmt.Errorf("querying top hosts: %w", err)
 	}
 
-	defer func() { _ = rows.Close() }()
+	defer rows.Close() //nolint:errcheck // rows.Err reports the errors of the query.
 
 	var out []HostCount
 
@@ -538,7 +540,7 @@ func (s *Store) RecentFetches(ctx context.Context, limit int) ([]FetchRecord, er
 		return nil, fmt.Errorf("querying recent fetches: %w", err)
 	}
 
-	defer func() { _ = rows.Close() }()
+	defer rows.Close() //nolint:errcheck // rows.Err reports the errors of the query.
 
 	out := make([]FetchRecord, 0, limit)
 
@@ -558,7 +560,8 @@ func (s *Store) RecentFetches(ctx context.Context, limit int) ([]FetchRecord, er
 			return nil, fmt.Errorf("scanning recent fetch: %w", err)
 		}
 
-		if t, parseErr := time.Parse(time.DateTime, ts); parseErr == nil {
+		t, parseErr := time.Parse(time.DateTime, ts)
+		if parseErr == nil {
 			r.Timestamp = t
 		}
 

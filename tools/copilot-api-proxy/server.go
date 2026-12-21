@@ -21,9 +21,9 @@ const maxBodyBytes = 10 << 20 // 10 MiB
 // Server serves the Anthropic Messages API from a Copilot subscription.
 type Server struct {
 	mgr    *auth.Manager
-	cfg    Config
 	client *http.Client
 	log    *slog.Logger
+	cfg    Config
 }
 
 // NewServer constructs a Server. The upstream client has no timeout so it can
@@ -33,16 +33,32 @@ func NewServer(mgr *auth.Manager, cfg Config, logger *slog.Logger) *Server {
 	return &Server{mgr: mgr, cfg: cfg, client: &http.Client{}, log: logger}
 }
 
-// discardLogger backs [Server.logger] when no logger is set, so a directly
-// constructed zero-value Server (as in tests) logs nothing rather than
-// panicking on a nil *slog.Logger.
-var discardLogger = slog.New(slog.DiscardHandler)
+var (
+	// discardLogger backs [Server.logger] when no logger is set, so a directly
+	// constructed zero-value Server (as in tests) logs nothing rather than
+	// panicking on a nil [*slog.Logger].
+	discardLogger = slog.New(slog.DiscardHandler)
+
+	// hopByHop headers must not be forwarded when relaying the upstream response.
+	hopByHop = map[string]bool{
+		"connection":          true,
+		"keep-alive":          true,
+		"proxy-authenticate":  true,
+		"proxy-authorization": true,
+		"te":                  true,
+		"trailer":             true,
+		"transfer-encoding":   true,
+		"upgrade":             true,
+		"content-length":      true,
+	}
+)
 
 // logger returns the server's logger, or a discarding logger when unset.
 func (s *Server) logger() *slog.Logger {
 	if s.log == nil {
 		return discardLogger
 	}
+
 	return s.log
 }
 
@@ -53,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/messages/count_tokens", s.handleCountTokens)
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("/", s.handleCatchAll)
+
 	return mux
 }
 
@@ -69,8 +86,12 @@ type contentBlock struct {
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(r) {
-		s.logger().Warn("rejected unauthorized request", "path", r.URL.Path, "remote", r.RemoteAddr)
+		s.logger().WarnContext(r.Context(), "rejected unauthorized request",
+			slog.String("path", r.URL.Path),
+			slog.String("remote", r.RemoteAddr),
+		)
 		writeAnthropicError(w, http.StatusUnauthorized, "authentication_error", "missing or invalid api key")
+
 		return
 	}
 
@@ -80,70 +101,109 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prepared, stream, initiator, vision, err := s.prepare(body)
+	prepared, err := s.prepare(r.Context(), body)
 	if err != nil {
-		s.logger().Warn("rejected invalid request body", "error", err, "bytes", len(body))
+		s.logger().WarnContext(r.Context(), "rejected invalid request body",
+			slog.Any("error", err),
+			slog.Int("bytes", len(body)),
+		)
 		writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
+
 		return
 	}
 
-	s.forward(w, r, prepared, stream, initiator, vision)
+	s.forward(w, r, prepared)
+}
+
+// preparedRequest is a request body that [Server.prepare] rewrote for
+// Copilot, with the routing flags that it derived from the body.
+type preparedRequest struct {
+	initiator string
+	body      []byte
+	stream    bool
+	vision    bool
 }
 
 // prepare rewrites the requested model to the configured Copilot model by tier
 // and derives the routing flags (stream, initiator, vision) from the body.
-func (s *Server) prepare(body []byte) (out []byte, stream bool, initiator string, vision bool, err error) {
+// A model, stream, or messages field that does not decode keeps its zero
+// value, so the request still goes upstream.
+func (s *Server) prepare(ctx context.Context, body []byte) (preparedRequest, error) {
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, false, "", false, fmt.Errorf("parse request body: %w", err)
+
+	err := json.Unmarshal(body, &raw)
+	if err != nil {
+		return preparedRequest{}, fmt.Errorf("parse request body: %w", err)
 	}
 
-	var requested string
-	if m, ok := raw["model"]; ok {
-		_ = json.Unmarshal(m, &requested)
-	}
-	if s2, ok := raw["stream"]; ok {
-		_ = json.Unmarshal(s2, &stream)
-	}
+	var (
+		requested string
+		out       preparedRequest
+		msgs      []message
+	)
 
-	var msgs []message
-	if m, ok := raw["messages"]; ok {
-		_ = json.Unmarshal(m, &msgs)
-	}
-	initiator, vision = scanMessages(msgs)
+	decodeField(raw, "model", &requested)
+	decodeField(raw, "stream", &out.stream)
+	decodeField(raw, "messages", &msgs)
+
+	out.initiator, out.vision = scanMessages(msgs)
 
 	mappedModel := s.cfg.ModelFor(requested)
+
 	mapped, err := json.Marshal(mappedModel)
 	if err != nil {
-		return nil, false, "", false, fmt.Errorf("encode model: %w", err)
+		return preparedRequest{}, fmt.Errorf("encode model: %w", err)
 	}
+
 	raw["model"] = mapped
-	s.logger().Debug("mapped model", "requested", requested, "mapped", mappedModel)
+
+	s.logger().DebugContext(ctx, "mapped model",
+		slog.String("requested", requested),
+		slog.String("mapped", mappedModel),
+	)
 
 	// Re-encode with HTML escaping disabled so prompt text containing <, >, or
 	// & (XML tags like <system-reminder>, shell &&, comparison operators) is
 	// preserved byte-for-byte, keeping prompt-cache prefixes intact.
 	var buf bytes.Buffer
+
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(raw); err != nil {
-		return nil, false, "", false, fmt.Errorf("encode request body: %w", err)
+
+	err = enc.Encode(raw)
+	if err != nil {
+		return preparedRequest{}, fmt.Errorf("encode request body: %w", err)
 	}
-	return bytes.TrimRight(buf.Bytes(), "\n"), stream, initiator, vision, nil
+
+	out.body = bytes.TrimRight(buf.Bytes(), "\n")
+
+	return out, nil
+}
+
+// decodeField decodes the field key of raw into v when raw holds the
+// field. A field that does not decode leaves v unchanged.
+func decodeField(raw map[string]json.RawMessage, key string, v any) {
+	field, ok := raw[key]
+	if ok {
+		_ = json.Unmarshal(field, v) //nolint:errcheck // A field that does not decode keeps its zero value.
+	}
 }
 
 // scanMessages derives the X-Initiator value and whether the request includes
 // an image. The initiator is "agent" for any multi-turn or tool-bearing
 // conversation (which does not consume a premium request) and "user"
 // otherwise.
-func scanMessages(msgs []message) (initiator string, vision bool) {
-	initiator = "user"
+func scanMessages(msgs []message) (string, bool) {
+	initiator := "user"
+
+	vision := false
 	for _, m := range msgs {
 		// Anthropic carries tool results as tool_result blocks inside user
 		// messages; the "tool" role check is defensive for non-Anthropic clients.
 		if m.Role == "assistant" || m.Role == "tool" {
 			initiator = "agent"
 		}
+
 		for _, b := range contentBlocks(m.Content) {
 			switch b.Type {
 			case "tool_result":
@@ -153,6 +213,7 @@ func scanMessages(msgs []message) (initiator string, vision bool) {
 			}
 		}
 	}
+
 	return initiator, vision
 }
 
@@ -160,55 +221,82 @@ func contentBlocks(raw json.RawMessage) []contentBlock {
 	if len(raw) == 0 {
 		return nil
 	}
+
 	var blocks []contentBlock
-	if err := json.Unmarshal(raw, &blocks); err != nil {
+
+	err := json.Unmarshal(raw, &blocks)
+	if err != nil {
 		return nil // string content carries no blocks
 	}
+
 	return blocks
 }
 
-func (s *Server) forward(w http.ResponseWriter, r *http.Request, body []byte, stream bool, initiator string, vision bool) {
+func (s *Server) forward(w http.ResponseWriter, r *http.Request, prepared preparedRequest) {
+	ctx := r.Context()
 	start := time.Now()
 
 	// A single x-request-id is reused across the 401 retry so the upstream
 	// sees one logical request; it also correlates this proxy's log lines.
 	reqID := newRequestID()
 
-	tok, err := s.mgr.Current(r.Context())
+	tok, err := s.mgr.Current(ctx)
 	if err != nil {
-		s.logger().Warn("token acquisition before request", "request_id", reqID, "error", err)
+		s.logger().WarnContext(ctx, "token acquisition before request",
+			slog.String("request_id", reqID),
+			slog.Any("error", err),
+		)
 		writeAuthError(w, err)
+
 		return
 	}
 
-	resp, err := s.do(r.Context(), r, tok, body, stream, initiator, vision, reqID)
+	resp, err := s.do(ctx, r, tok, prepared, reqID)
 	if err != nil {
-		s.logger().Warn("upstream request error", "request_id", reqID, "error", err)
+		s.logger().WarnContext(ctx, "upstream request error",
+			slog.String("request_id", reqID),
+			slog.Any("error", err),
+		)
 		writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error())
+
 		return
 	}
 
 	retried := false
-	if resp.StatusCode == http.StatusUnauthorized {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
 
-		s.logger().Debug("refreshing session token after upstream 401", "request_id", reqID)
+	if resp.StatusCode == http.StatusUnauthorized {
+		discardBody(ctx, s.logger(), resp.Body)
+
+		s.logger().DebugContext(ctx, "refreshing session token after upstream 401",
+			slog.String("request_id", reqID),
+		)
+
 		retried = true
-		tok, err = s.mgr.ForceRefresh(r.Context(), tok.Bearer)
+
+		tok, err = s.mgr.ForceRefresh(ctx, tok.Bearer)
 		if err != nil {
-			s.logger().Warn("token refresh after 401", "request_id", reqID, "error", err)
+			s.logger().WarnContext(ctx, "token refresh after 401",
+				slog.String("request_id", reqID),
+				slog.Any("error", err),
+			)
 			writeAuthError(w, err)
+
 			return
 		}
-		resp, err = s.do(r.Context(), r, tok, body, stream, initiator, vision, reqID)
+
+		resp, err = s.do(ctx, r, tok, prepared, reqID)
 		if err != nil {
-			s.logger().Warn("upstream request error after refresh", "request_id", reqID, "error", err)
+			s.logger().WarnContext(ctx, "upstream request error after refresh",
+				slog.String("request_id", reqID),
+				slog.Any("error", err),
+			)
 			writeAnthropicError(w, http.StatusBadGateway, "api_error", err.Error())
+
 			return
 		}
 	}
-	defer resp.Body.Close()
+
+	defer closeBody(ctx, s.logger(), resp.Body)
 
 	status := resp.StatusCode
 
@@ -218,8 +306,14 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, body []byte, st
 	// vs network-routing-blocked), which the status alone cannot distinguish.
 	var errBody string
 	if status >= http.StatusBadRequest {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		_ = resp.Body.Close()
+		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if readErr != nil {
+			s.logger().DebugContext(ctx, "reading upstream error body",
+				slog.String("request_id", reqID),
+				slog.Any("error", readErr),
+			)
+		}
+
 		errBody = truncate(string(b), 512)
 		resp.Body = io.NopCloser(bytes.NewReader(b))
 	}
@@ -231,24 +325,40 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, body []byte, st
 	// logged at warn; successful requests remain at info for a readable
 	// trace.
 	level := slog.LevelInfo
-	attrs := []any{
-		"request_id", reqID,
-		"status", status,
-		"initiator", initiator,
-		"vision", vision,
-		"stream", stream,
-		"retried", retried,
-		"duration_ms", time.Since(start).Milliseconds(),
+	attrs := []slog.Attr{
+		slog.String("request_id", reqID),
+		slog.Int("status", status),
+		slog.String("initiator", prepared.initiator),
+		slog.Bool("vision", prepared.vision),
+		slog.Bool("stream", prepared.stream),
+		slog.Bool("retried", retried),
+		slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 	}
 	if status >= http.StatusBadRequest {
 		level = slog.LevelWarn
-		attrs = append(attrs, "upstream_url", tok.BaseURL+"/v1/messages", "error_body", errBody)
+
+		attrs = append(attrs,
+			slog.String("upstream_url", tok.BaseURL+"/v1/messages"),
+			slog.String("error_body", errBody),
+		)
 	}
-	s.logger().Log(r.Context(), level, "request", attrs...)
+
+	s.logger().LogAttrs(ctx, level, "request", attrs...)
 }
 
-func (s *Server) do(ctx context.Context, r *http.Request, tok auth.CopilotToken, body []byte, stream bool, initiator string, vision bool, reqID string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tok.BaseURL+"/v1/messages", bytes.NewReader(body))
+func (s *Server) do(
+	ctx context.Context,
+	r *http.Request,
+	tok auth.CopilotToken,
+	prepared preparedRequest,
+	reqID string,
+) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		tok.BaseURL+"/v1/messages",
+		bytes.NewReader(prepared.body),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("build upstream request: %w", err)
 	}
@@ -256,16 +366,19 @@ func (s *Server) do(ctx context.Context, r *http.Request, tok auth.CopilotToken,
 	req.Header.Set("Authorization", "Bearer "+tok.Bearer)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Openai-Intent", "conversation-panel")
-	req.Header.Set("X-Initiator", initiator)
+	req.Header.Set("X-Initiator", prepared.initiator)
 	req.Header.Set("X-Request-Id", reqID)
-	if vision {
+
+	if prepared.vision {
 		req.Header.Set("Copilot-Vision-Request", "true")
 	}
-	if stream {
+
+	if prepared.stream {
 		req.Header.Set("Accept", "text/event-stream")
 	} else {
 		req.Header.Set("Accept", "application/json")
 	}
+
 	s.cfg.Editor.Apply(req.Header)
 
 	// Forward the client's Anthropic protocol version unchanged, but filter the
@@ -274,24 +387,35 @@ func (s *Server) do(ctx context.Context, r *http.Request, tok auth.CopilotToken,
 	// that Copilot has not allowlisted. Only betas matching the configured allow
 	// prefixes (and no deny prefix) survive; the rest are stripped.
 	req.Header.Set("Anthropic-Version", headerOr(r, "Anthropic-Version", "2023-06-01"))
+
 	betas := filterBetas(r.Header.Values("Anthropic-Beta"), s.cfg.BetaAllowPrefixes)
 	if len(betas) > 0 {
 		req.Header.Set("Anthropic-Beta", strings.Join(betas, ","))
 	}
 
-	s.logger().Debug("forwarding to upstream",
-		"request_id", reqID,
-		"url", req.URL.String(),
-		"bytes", len(body),
-		"betas_forwarded", betas)
+	s.logger().DebugContext(ctx, "forwarding to upstream",
+		slog.String("request_id", reqID),
+		slog.String("url", req.URL.String()),
+		slog.Int("bytes", len(prepared.body)),
+		slog.Any("betas_forwarded", betas),
+	)
 
-	return s.client.Do(req)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("send upstream request: %w", err)
+	}
+
+	return resp, nil
 }
 
 func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	if !s.authorized(r) {
-		s.logger().Warn("rejected unauthorized request", "path", r.URL.Path, "remote", r.RemoteAddr)
+		s.logger().WarnContext(r.Context(), "rejected unauthorized request",
+			slog.String("path", r.URL.Path),
+			slog.String("remote", r.RemoteAddr),
+		)
 		writeAnthropicError(w, http.StatusUnauthorized, "authentication_error", "missing or invalid api key")
+
 		return
 	}
 
@@ -303,40 +427,71 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 
 	// A rough local estimate; Claude Code uses this only for context-window
 	// math and tolerates approximation.
-	estimate := len(body) / 4
-	if estimate < 1 {
-		estimate = 1
-	}
+	estimate := max(len(body)/4, 1)
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]int{"input_tokens": estimate})
+	writeJSON(w, map[string]int{"input_tokens": estimate})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	writeJSON(w, map[string]string{"status": "ok"})
 }
 
 // handleCatchAll answers Claude Code's assorted startup probes with a benign
 // 200 so warmup never hard-fails.
 func (s *Server) handleCatchAll(w http.ResponseWriter, r *http.Request) {
-	s.logger().Debug("catch-all probe", "method", r.Method, "path", r.URL.Path)
+	s.logger().DebugContext(r.Context(), "catch-all probe",
+		slog.String("method", r.Method),
+		slog.String("path", r.URL.Path),
+	)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// writeJSON writes v as a JSON response body with a 200 status.
+func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+
+	// The status line goes out with the first write, so nothing can
+	// report a failed write.
+	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck,errchkjson // See above.
+}
+
+// closeBody closes body and logs the error of the close at warn level.
+func closeBody(ctx context.Context, log *slog.Logger, body io.Closer) {
+	err := body.Close()
+	if err != nil {
+		log.WarnContext(ctx, "closing response body", slog.Any("error", err))
+	}
+}
+
+// discardBody reads the rest of body and closes it, so that the client
+// can reuse the connection. It logs each error at debug level, because
+// a failed read or close costs only the connection.
+func discardBody(ctx context.Context, log *slog.Logger, body io.ReadCloser) {
+	_, err := io.Copy(io.Discard, body)
+	if err != nil {
+		log.DebugContext(ctx, "draining response body", slog.Any("error", err))
+	}
+
+	err = body.Close()
+	if err != nil {
+		log.DebugContext(ctx, "closing response body", slog.Any("error", err))
+	}
 }
 
 func (s *Server) authorized(r *http.Request) bool {
 	if s.cfg.MasterKey == "" {
 		return true
 	}
-	if secretEqual(r.Header.Get("x-api-key"), s.cfg.MasterKey) {
+
+	if secretEqual(r.Header.Get("X-Api-Key"), s.cfg.MasterKey) {
 		return true
 	}
+
 	const prefix = "Bearer "
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, prefix) && secretEqual(h[len(prefix):], s.cfg.MasterKey) {
-		return true
-	}
-	return false
+
+	h := r.Header.Get("Authorization")
+
+	return strings.HasPrefix(h, prefix) && secretEqual(h[len(prefix):], s.cfg.MasterKey)
 }
 
 // secretEqual compares two secrets in constant time.
@@ -352,20 +507,8 @@ func writeReadError(w http.ResponseWriter, err error) {
 		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body too large")
 		return
 	}
-	writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "could not read request body")
-}
 
-// hopByHop headers must not be forwarded when relaying the upstream response.
-var hopByHop = map[string]bool{
-	"connection":          true,
-	"keep-alive":          true,
-	"proxy-authenticate":  true,
-	"proxy-authorization": true,
-	"te":                  true,
-	"trailer":             true,
-	"transfer-encoding":   true,
-	"upgrade":             true,
-	"content-length":      true,
+	writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", "could not read request body")
 }
 
 // relay copies the upstream response to the client, flushing as data arrives
@@ -379,24 +522,30 @@ func relay(w http.ResponseWriter, resp *http.Response) {
 		if hopByHop[lk] || skip[lk] {
 			continue
 		}
+
 		for _, v := range vv {
 			w.Header().Add(k, v)
 		}
 	}
+
 	w.WriteHeader(resp.StatusCode)
 
-	flusher, _ := w.(http.Flusher)
+	flusher, canFlush := w.(http.Flusher)
+
 	buf := make([]byte, 16*1024)
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+			_, werr := w.Write(buf[:n])
+			if werr != nil {
 				return
 			}
-			if flusher != nil {
+
+			if canFlush {
 				flusher.Flush()
 			}
 		}
+
 		if rerr != nil {
 			return
 		}
@@ -408,12 +557,13 @@ func relay(w http.ResponseWriter, resp *http.Response) {
 func connectionTokens(h http.Header) map[string]bool {
 	tokens := map[string]bool{}
 	for _, v := range h.Values("Connection") {
-		for _, t := range strings.Split(v, ",") {
+		for t := range strings.SplitSeq(v, ",") {
 			if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
 				tokens[t] = true
 			}
 		}
 	}
+
 	return tokens
 }
 
@@ -421,6 +571,7 @@ func headerOr(r *http.Request, key, def string) string {
 	if v := r.Header.Get(key); v != "" {
 		return v
 	}
+
 	return def
 }
 
@@ -430,5 +581,6 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
+
 	return s[:n] + "..."
 }

@@ -99,6 +99,7 @@ func TestResolveEndpoints(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+
 			got, changed := tc.cfg.ResolveEndpoints()
 			assert.Equal(t, tc.changed, changed)
 			assert.Equal(t, tc.want, got)
@@ -126,11 +127,13 @@ func TestAccountTypeBaseURL(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+
 			got, err := Config{AccountType: tc.accountType}.AccountTypeBaseURL()
 			if tc.wantErr {
 				require.Error(t, err)
 				return
 			}
+
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
@@ -157,6 +160,7 @@ func TestRequireLoopbackOrKey(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+
 			err := requireLoopbackOrKey(Config{ListenAddr: tc.addr, MasterKey: tc.master})
 			if tc.wantErr {
 				assert.Error(t, err)

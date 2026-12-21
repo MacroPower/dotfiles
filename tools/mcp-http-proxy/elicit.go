@@ -32,6 +32,7 @@ func downstreamAnswersInput(ss *mcp.ServerSession) bool {
 	if ip := ss.InitializeParams(); ip != nil {
 		return ip.ProtocolVersion >= multiRoundTripProtocol
 	}
+
 	return true
 }
 
@@ -46,19 +47,29 @@ func downstreamAnswersInput(ss *mcp.ServerSession) bool {
 // carry upstream. An older local client cannot read such a result, so the
 // function asks it with elicitation/create for each input request and
 // retries the call upstream itself.
-func callToolRelayed(ctx context.Context, cs *mcp.ClientSession, ss *mcp.ServerSession, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+func callToolRelayed(
+	ctx context.Context,
+	cs *mcp.ClientSession,
+	ss *mcp.ServerSession,
+	params *mcp.CallToolParams,
+) (*mcp.CallToolResult, error) {
 	for round := 0; ; round++ {
 		res, err := cs.CallTool(ctx, params)
 		if err != nil || !res.NeedsInput() || downstreamAnswersInput(ss) {
-			return res, err
+			// A JSON-RPC error of the upstream must reach the local client
+			// with its code and data.
+			return res, err //nolint:wrapcheck // See above.
 		}
+
 		if round >= maxInputRounds {
 			return nil, fmt.Errorf("%w after %d rounds", errTooManyInputRound, maxInputRounds)
 		}
+
 		responses, err := askDownstream(ctx, ss, res.InputRequests)
 		if err != nil {
 			return nil, err
 		}
+
 		retry := *params
 		retry.InputResponses = responses
 		retry.RequestState = res.RequestState
@@ -70,19 +81,26 @@ func callToolRelayed(ctx context.Context, cs *mcp.ClientSession, ss *mcp.ServerS
 // result by sending elicitation/create to the local client. The proxy
 // declares only elicitation to the upstream, so any other request type is an
 // error.
-func askDownstream(ctx context.Context, ss *mcp.ServerSession, requests mcp.InputRequestMap) (mcp.InputResponseMap, error) {
+func askDownstream(
+	ctx context.Context,
+	ss *mcp.ServerSession,
+	requests mcp.InputRequestMap,
+) (mcp.InputResponseMap, error) {
 	responses := make(mcp.InputResponseMap, len(requests))
 	for id, ir := range requests {
 		p, ok := ir.(*mcp.ElicitParams)
 		if !ok {
 			return nil, fmt.Errorf("%w: %T", errInputRequestType, ir)
 		}
+
 		res, err := ss.Elicit(ctx, p)
 		if err != nil {
 			return nil, fmt.Errorf("relaying elicitation %q: %w", id, err)
 		}
+
 		responses[id] = res
 	}
+
 	return responses, nil
 }
 
@@ -94,19 +112,24 @@ func askDownstream(ctx context.Context, ss *mcp.ServerSession, requests mcp.Inpu
 // belongs to one proxy server, and that server serves one downstream
 // session. So the handler takes the first session of the server in srv,
 // which the proxy stores after it connects upstream.
-func elicitationRelay(srv *atomic.Pointer[mcp.Server]) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+func elicitationRelay(
+	srv *atomic.Pointer[mcp.Server],
+) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 	return func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		s := srv.Load()
 		if s == nil {
 			return nil, errNoDownstream
 		}
+
 		for ss := range s.Sessions() {
 			res, err := ss.Elicit(ctx, req.Params)
 			if err != nil {
 				return nil, fmt.Errorf("relaying elicitation: %w", err)
 			}
+
 			return res, nil
 		}
+
 		return nil, errNoDownstream
 	}
 }

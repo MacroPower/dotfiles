@@ -43,6 +43,14 @@ const recordExt = ".json"
 // ServiceAccount locate the ServiceAccount. Written says when the
 // record came to the ledger.
 type Record struct {
+	// Written is the time at which `host select` wrote the record,
+	// on the clock of the host. The orphan sweep compares it with
+	// the time of its set of live instances. It keeps each record
+	// that `host select` wrote after that time, because the `serve`
+	// of such a record might be alive but missing from the set. The
+	// zero time lies before every set.
+	Written time.Time `json:"written"`
+
 	// HostID is the [identity.Digest] of the persistent host id of
 	// the `serve` that owns the ServiceAccount. It comes from the
 	// name of the record file.
@@ -70,14 +78,6 @@ type Record struct {
 	// a ClusterRoleBinding. When it is false, the binding is a
 	// RoleBinding in Namespace.
 	ClusterScoped bool `json:"clusterScoped"`
-
-	// Written is the time at which `host select` wrote the record,
-	// on the clock of the host. The orphan sweep compares it with
-	// the time of its set of live instances. It keeps each record
-	// that `host select` wrote after that time, because the `serve`
-	// of such a record might be alive but missing from the set. The
-	// zero time lies before every set.
-	Written time.Time `json:"written"`
 }
 
 // SameServiceAccount reports whether r and other locate the same

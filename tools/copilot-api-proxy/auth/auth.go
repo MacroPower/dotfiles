@@ -19,8 +19,8 @@ const (
 	defaultScope    = "read:user"
 
 	defaultDeviceCodeURL   = "https://github.com/login/device/code"
-	defaultAccessTokenURL  = "https://github.com/login/oauth/access_token"
-	defaultCopilotTokenURL = "https://api.github.com/copilot_internal/v2/token"
+	defaultAccessTokenURL  = "https://github.com/login/oauth/access_token"      //nolint:gosec // A URL, not a credential.
+	defaultCopilotTokenURL = "https://api.github.com/copilot_internal/v2/token" //nolint:gosec // A URL, not a credential.
 
 	// fallbackAPIBase is used only when the token exchange omits endpoints.api
 	// and no override is configured. The exchange response is authoritative.
@@ -88,7 +88,7 @@ func (e EditorHeaders) Apply(h http.Header) {
 	h.Set("Editor-Plugin-Version", orDefault(e.PluginVersion, d.PluginVersion))
 	h.Set("User-Agent", orDefault(e.UserAgent, d.UserAgent))
 	h.Set("Copilot-Integration-Id", orDefault(e.IntegrationID, d.IntegrationID))
-	h.Set("X-GitHub-Api-Version", orDefault(e.APIVersion, d.APIVersion))
+	h.Set("X-Github-Api-Version", orDefault(e.APIVersion, d.APIVersion))
 }
 
 // Endpoints are the GitHub and Copilot auth URLs. Override for GitHub
@@ -111,10 +111,10 @@ func DefaultEndpoints() Endpoints {
 // CopilotToken is a resolved short-lived session token and the plan-specific
 // API base URL it is valid against.
 type CopilotToken struct {
-	Bearer    string
-	BaseURL   string
 	ExpiresAt time.Time
 	RefreshAt time.Time
+	Bearer    string
+	BaseURL   string
 }
 
 func (t CopilotToken) fresh(now time.Time) bool {
@@ -134,17 +134,17 @@ func (t CopilotToken) fresh(now time.Time) bool {
 type Option func(*options)
 
 type options struct {
+	client          *http.Client
+	logger          *slog.Logger
+	editor          EditorHeaders
+	endpoints       Endpoints
 	githubToken     string
 	fallbackToken   string
 	dataDir         string
-	client          *http.Client
 	clientID        string
 	scope           string
-	endpoints       Endpoints
-	editor          EditorHeaders
 	apiBaseOverride string
 	accountTypeBase string
-	logger          *slog.Logger
 }
 
 // WithGitHubToken supplies the GitHub OAuth token directly, taking precedence
@@ -198,33 +198,38 @@ func newOptions(opts ...Option) options {
 	for _, fn := range opts {
 		fn(&o)
 	}
+
 	if o.client == nil {
 		o.client = &http.Client{Timeout: 30 * time.Second}
 	}
+
 	if o.logger == nil {
 		o.logger = slog.New(slog.DiscardHandler)
 	}
+
 	return o
 }
 
 // Manager owns one GitHub account's credentials and keeps the Copilot session
 // token fresh. It is safe for concurrent use.
 type Manager struct {
+	// current is the session token. mu guards it.
+	current CopilotToken
+
 	client          *http.Client
-	clientID        string
-	endpoints       Endpoints
+	log             *slog.Logger
 	editor          EditorHeaders
+	endpoints       Endpoints
 	apiBaseOverride string
 	accountTypeBase string
 	ghToken         string
 	tokenSource     string
-	log             *slog.Logger
+
+	// mu guards current.
+	mu sync.RWMutex
 
 	// refreshMu serializes token exchanges so concurrent callers coalesce.
 	refreshMu sync.Mutex
-
-	mu      sync.RWMutex
-	current CopilotToken
 }
 
 // NewManager constructs a Manager. If no token is supplied via
@@ -238,6 +243,7 @@ func NewManager(opts ...Option) (*Manager, error) {
 		if err != nil {
 			return nil, err
 		}
+
 		dir = d
 	}
 
@@ -247,22 +253,24 @@ func NewManager(opts ...Option) (*Manager, error) {
 	// exchange rejects -- never shadows the token minted by Login.
 	tok, source := strings.TrimSpace(o.githubToken), "gh_copilot_token"
 	if tok == "" {
-		if stored, err := LoadGitHubToken(dir); err == nil && stored != "" {
+		stored, err := LoadGitHubToken(dir)
+		if err == nil && stored != "" {
 			tok, source = stored, "login_store"
 		}
 	}
+
 	if tok == "" {
 		if fb := strings.TrimSpace(o.fallbackToken); fb != "" {
 			tok, source = fb, "github_token"
 		}
 	}
+
 	if tok == "" {
 		source = ""
 	}
 
 	return &Manager{
 		client:          o.client,
-		clientID:        o.clientID,
 		endpoints:       o.endpoints,
 		editor:          o.editor,
 		apiBaseOverride: o.apiBaseOverride,
@@ -274,24 +282,36 @@ func NewManager(opts ...Option) (*Manager, error) {
 }
 
 // Start performs the initial token exchange and launches the background
-// refresh loop, which runs until ctx is cancelled. It returns
+// refresh loop, which runs until ctx is canceled. It returns
 // [ErrNoGitHubToken] if no GitHub token is configured.
 func (m *Manager) Start(ctx context.Context) error {
 	if m.ghToken == "" {
 		return ErrNoGitHubToken
 	}
-	m.log.Debug("starting token manager", "token_endpoint", m.endpoints.CopilotToken, "token_source", m.tokenSource)
+
+	m.log.DebugContext(ctx, "starting token manager",
+		slog.String("token_endpoint", m.endpoints.CopilotToken),
+		slog.String("token_source", m.tokenSource),
+	)
 	// Only a ghu_ device-flow token is reliably accepted by the exchange; a
 	// gho_ (gh CLI) or PAT typically 404s/403s. Surface a likely mismatch so a
 	// shadowing GITHUB_TOKEN is diagnosable rather than a bare 404.
 	if !strings.HasPrefix(m.ghToken, "ghu_") {
-		m.log.Warn("github token is not a ghu_ device-flow token; the copilot exchange usually rejects other kinds",
-			"token_source", m.tokenSource, "token_kind", tokenKind(m.ghToken))
+		m.log.WarnContext(
+			ctx,
+			"github token is not a ghu_ device-flow token; the copilot exchange usually rejects other kinds",
+			slog.String("token_source", m.tokenSource),
+			slog.String("token_kind", tokenKind(m.ghToken)),
+		)
 	}
-	if _, err := m.doRefresh(ctx, ""); err != nil {
+
+	_, err := m.doRefresh(ctx, "")
+	if err != nil {
 		return err
 	}
+
 	go m.refreshLoop(ctx)
+
 	return nil
 }
 
@@ -299,11 +319,13 @@ func (m *Manager) Start(ctx context.Context) error {
 // the cached token is within the freshness window.
 func (m *Manager) Current(ctx context.Context) (CopilotToken, error) {
 	m.mu.RLock()
+
 	cur := m.current
 	m.mu.RUnlock()
 	if cur.fresh(time.Now()) {
 		return cur, nil
 	}
+
 	return m.doRefresh(ctx, cur.Bearer)
 }
 
@@ -323,13 +345,14 @@ func (m *Manager) doRefresh(ctx context.Context, stale string) (CopilotToken, er
 
 	if stale != "" {
 		m.mu.RLock()
+
 		cur := m.current
 		m.mu.RUnlock()
 		// Coalesce only if a peer already minted a different, still-fresh token;
 		// otherwise fall through and exchange so a forced refresh always yields a
 		// usable token.
 		if cur.Bearer != stale && cur.fresh(time.Now()) {
-			m.log.Debug("reusing token minted by concurrent refresh")
+			m.log.DebugContext(ctx, "reusing token minted by concurrent refresh")
 			return cur, nil
 		}
 	}
@@ -342,31 +365,34 @@ func (m *Manager) doRefresh(ctx context.Context, stale string) (CopilotToken, er
 	m.mu.Lock()
 	m.current = tok
 	m.mu.Unlock()
+
 	return tok, nil
 }
 
 func (m *Manager) refreshLoop(ctx context.Context) {
 	for {
 		m.mu.RLock()
+
 		refreshAt := m.current.RefreshAt
 		m.mu.RUnlock()
 
-		d := time.Until(refreshAt)
-		if d < minRefreshInterval {
-			d = minRefreshInterval
-		}
+		d := max(time.Until(refreshAt), minRefreshInterval)
 
-		m.log.Debug("scheduling token refresh", "in_seconds", int(d.Seconds()))
+		m.log.DebugContext(ctx, "scheduling token refresh", slog.Int("in_seconds", int(d.Seconds())))
+
 		timer := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+
 		case <-timer.C:
 		}
 
-		if _, err := m.doRefresh(ctx, ""); err != nil {
-			m.log.Warn("proactive token refresh unsuccessful; will retry", "error", err)
+		_, err := m.doRefresh(ctx, "")
+		if err != nil {
+			m.log.WarnContext(ctx, "proactive token refresh unsuccessful; will retry", slog.Any("error", err))
+
 			select {
 			case <-ctx.Done():
 				return
@@ -380,55 +406,74 @@ func (m *Manager) refreshLoop(ctx context.Context) {
 // refresh_in may be encoded as numbers or strings, so they decode via
 // [jsonInt].
 type tokenResponse struct {
-	Token     string  `json:"token"`
-	ExpiresAt jsonInt `json:"expires_at"`
-	RefreshIn jsonInt `json:"refresh_in"`
+	Token     string `json:"token"`
 	Endpoints struct {
 		API string `json:"api"`
 	} `json:"endpoints"`
+	ExpiresAt jsonInt `json:"expires_at"`
+	RefreshIn jsonInt `json:"refresh_in"`
 }
 
 func (m *Manager) exchange(ctx context.Context) (CopilotToken, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.endpoints.CopilotToken, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.endpoints.CopilotToken, http.NoBody)
 	if err != nil {
 		return CopilotToken{}, fmt.Errorf("build token request: %w", err)
 	}
+
 	req.Header.Set("Authorization", "token "+m.ghToken)
 	req.Header.Set("Accept", "application/json")
 	m.editor.Apply(req.Header)
 
-	m.log.Debug("exchanging github token for copilot session token", "url", m.endpoints.CopilotToken)
+	m.log.DebugContext(ctx, "exchanging github token for copilot session token",
+		slog.String("url", m.endpoints.CopilotToken),
+	)
 
 	resp, err := m.client.Do(req)
 	if err != nil {
 		return CopilotToken{}, fmt.Errorf("exchange token: %w", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(ctx, m.log, resp.Body)
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return CopilotToken{}, fmt.Errorf("read token response: %w", err)
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		// Surface the upstream status and body: the body of a 401/404 is the
 		// signal that distinguishes a missing seat from a misrouted host.
-		m.log.Warn("copilot token exchange returned non-ok status",
-			"status", resp.StatusCode,
-			"url", m.endpoints.CopilotToken,
-			"body", truncate(strings.TrimSpace(string(body)), 256))
+		m.log.WarnContext(ctx, "copilot token exchange returned non-ok status",
+			slog.Int("status", resp.StatusCode),
+			slog.String("url", m.endpoints.CopilotToken),
+			slog.String("body", truncate(strings.TrimSpace(string(body)), 256)),
+		)
 	}
 
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		return CopilotToken{}, fmt.Errorf("%w: status %d", ErrUnauthorized, resp.StatusCode)
 	case resp.StatusCode == http.StatusNotFound:
-		return CopilotToken{}, fmt.Errorf("%w: GET %s returned 404; for a Copilot Business/Enterprise or GitHub Enterprise account set COPILOT_TOKEN_URL (or COPILOT_GHE_HOST) to the correct token host, and verify an active Copilot seat", ErrTokenEndpointNotFound, m.endpoints.CopilotToken)
+		return CopilotToken{}, fmt.Errorf(
+			"%w: GET %s returned 404; for a Copilot Business/Enterprise or GitHub Enterprise account set COPILOT_TOKEN_URL (or COPILOT_GHE_HOST) to the correct token host, and verify an active Copilot seat",
+			ErrTokenEndpointNotFound,
+			m.endpoints.CopilotToken,
+		)
+
 	case resp.StatusCode != http.StatusOK:
-		return CopilotToken{}, fmt.Errorf("exchange token: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return CopilotToken{}, fmt.Errorf(
+			"exchange token: status %d: %s",
+			resp.StatusCode,
+			strings.TrimSpace(string(body)),
+		)
 	}
 
 	var tr tokenResponse
-	if err := json.Unmarshal(body, &tr); err != nil {
+
+	err = json.Unmarshal(body, &tr)
+	if err != nil {
 		return CopilotToken{}, fmt.Errorf("decode token response: %w", err)
 	}
+
 	if tr.Token == "" {
 		return CopilotToken{}, errors.New("token exchange returned empty token")
 	}
@@ -439,6 +484,7 @@ func (m *Manager) exchange(ctx context.Context) (CopilotToken, error) {
 	if refreshIn <= 0 {
 		refreshIn = fallbackRefresh
 	}
+
 	refreshAt := now.Add(refreshIn - freshnessWindow)
 	if !refreshAt.After(now) {
 		refreshAt = now.Add(time.Second)
@@ -454,23 +500,27 @@ func (m *Manager) exchange(ctx context.Context) (CopilotToken, error) {
 	if base == "" && m.accountTypeBase != "" {
 		base, source = m.accountTypeBase, "account-type"
 	}
+
 	if base == "" {
 		base, source = tr.Endpoints.API, "exchange"
 	}
+
 	if base == "" {
 		base, source = fallbackAPIBase, "fallback"
 	}
+
 	base = strings.TrimRight(base, "/")
 
 	// base_url and its source are the first thing to check when an account
 	// authenticates but requests 404: a "fallback" source on a Business or
 	// Enterprise account means the exchange omitted endpoints.api and traffic
 	// is heading to the wrong host.
-	m.log.Info("minted copilot session token",
-		"base_url", base,
-		"base_url_source", source,
-		"expires_at", expiresAt.UTC().Format(time.RFC3339),
-		"refresh_at", refreshAt.UTC().Format(time.RFC3339))
+	m.log.InfoContext(ctx, "minted copilot session token",
+		slog.String("base_url", base),
+		slog.String("base_url_source", source),
+		slog.String("expires_at", expiresAt.UTC().Format(time.RFC3339)),
+		slog.String("refresh_at", refreshAt.UTC().Format(time.RFC3339)),
+	)
 
 	return CopilotToken{
 		Bearer:    tr.Token,
@@ -478,6 +528,14 @@ func (m *Manager) exchange(ctx context.Context) (CopilotToken, error) {
 		ExpiresAt: expiresAt,
 		RefreshAt: refreshAt,
 	}, nil
+}
+
+// closeBody closes body and logs the error of the close at warn level.
+func closeBody(ctx context.Context, log *slog.Logger, body io.Closer) {
+	err := body.Close()
+	if err != nil {
+		log.WarnContext(ctx, "closing response body", slog.Any("error", err))
+	}
 }
 
 // tokenKind returns the GitHub token's type prefix (ghu_, gho_, ghp_,
@@ -489,6 +547,7 @@ func tokenKind(tok string) string {
 			return p
 		}
 	}
+
 	return "unknown"
 }
 
@@ -498,6 +557,7 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
+
 	return s[:n] + "..."
 }
 
@@ -510,11 +570,14 @@ func (n *jsonInt) UnmarshalJSON(b []byte) error {
 		*n = 0
 		return nil
 	}
+
 	v, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
 		return fmt.Errorf("parse int %q: %w", s, err)
 	}
+
 	*n = jsonInt(v)
+
 	return nil
 }
 
@@ -522,5 +585,6 @@ func orDefault(v, def string) string {
 	if v == "" {
 		return def
 	}
+
 	return v
 }

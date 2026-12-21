@@ -33,6 +33,8 @@ func (m *Tests) All(ctx context.Context) error {
 	eg.Go(func() error { return m.TestCheckLimaTaskfile(ctx) })
 	eg.Go(func() error { return m.TestCheckLintRootModule(ctx) })
 	eg.Go(func() error { return m.TestCheckLintTestModule(ctx) })
+	eg.Go(func() error { return m.TestCheckLintTools(ctx) })
+	eg.Go(func() error { return m.TestCheckLintToolsUnlisted(ctx) })
 	eg.Go(func() error { return m.TestCheckPkgUpdate(ctx) })
 	eg.Go(func() error { return m.TestDependencySnapshot(ctx) })
 	eg.Go(func() error { return m.TestEditorconfigDaggerLock(ctx) })
@@ -143,7 +145,23 @@ const (
 	// module of the nix toolchain.
 	lintProbeName = "lint_probe.go"
 
-	// unwrappedProbe is a Go file of the root module whose function
+	// toolModulePath is the path, in the project source, of a Go module
+	// under tools/ whose package is main.
+	toolModulePath = "tools/cookie"
+
+	// otherToolModulePath is the path, in the project source, of a Go
+	// module under tools/ other than toolModulePath.
+	otherToolModulePath = "tools/hook-router"
+
+	// unlistedToolModulePath is the path, in the project source, of a
+	// directory under tools/ that does not hold a Go module.
+	unlistedToolModulePath = "tools/lint-probe"
+
+	// unlistedToolGoMod is a go.mod file of a Go module that does not
+	// require another module.
+	unlistedToolGoMod = "module lintprobe\n\ngo 1.25.0\n"
+
+	// unwrappedProbe is a Go file of package main whose function
 	// returns the error of another package unwrapped. golangci-lint
 	// reports that return with wrapcheck and reports nothing else in
 	// the file.
@@ -614,26 +632,32 @@ func (m *Tests) TestBuild(ctx context.Context) error {
 	return nil
 }
 
-// checkLintProbe verifies that [Nix.CheckLint] lints the module of the
-// nix toolchain at probed. It returns an error when the check fails on
-// the default source of [Nix]. Then it adds a file with contents, in
-// which golangci-lint reports a finding, to the module at probed. It
-// returns an error when the check passes on that source. CheckLint
-// names the module of each failed lint by its path from the root of the
-// project source. So checkLintProbe also returns an error unless the
-// error of the second check names the module at probed and leaves out
-// the module at other.
-func checkLintProbe(ctx context.Context, probed, other, contents string) error {
-	err := dag.Nix().CheckLint(ctx)
+// checkLintProbe verifies that check, the method expression of a
+// golangci-lint check of [Nix], such as [dagger.Nix.CheckLint], lints
+// the Go module at probed. probed is the path of the module from
+// the root of the project source. checkLintProbe returns an error when
+// check fails on the default source of [Nix]. Then it adds a file with
+// contents, in which golangci-lint reports a finding, to the module at
+// probed. It returns an error when check passes on that source. Each
+// check names the module of each failed lint by its path from the root
+// of the project source. So checkLintProbe also returns an error unless
+// the error of the second check names the module at probed and leaves
+// out the module at other.
+func checkLintProbe(
+	ctx context.Context,
+	check func(*dagger.Nix, context.Context) error,
+	probed, other, contents string,
+) error {
+	err := check(dag.Nix(), ctx)
 	if err != nil {
 		return fmt.Errorf("linting the default source: %w", err)
 	}
 
 	probe := probed + "/" + lintProbeName
 
-	err = nixWithFile(probe, contents).CheckLint(ctx)
+	err = check(nixWithFile(probe, contents), ctx)
 	if err == nil {
-		return fmt.Errorf("CheckLint passed with a finding in %s", probe)
+		return fmt.Errorf("the lint passed with a finding in %s", probe)
 	}
 
 	want := "linting " + probed + ":"
@@ -653,7 +677,7 @@ func checkLintProbe(ctx context.Context, probed, other, contents string) error {
 //
 // +check
 func (m *Tests) TestCheckLintRootModule(ctx context.Context) error {
-	return checkLintProbe(ctx, rootModulePath, testModulePath, unwrappedProbe)
+	return checkLintProbe(ctx, (*dagger.Nix).CheckLint, rootModulePath, testModulePath, unwrappedProbe)
 }
 
 // TestCheckLintTestModule verifies that [Nix.CheckLint] lints the test
@@ -665,7 +689,39 @@ func (m *Tests) TestCheckLintRootModule(ctx context.Context) error {
 //
 // +check
 func (m *Tests) TestCheckLintTestModule(ctx context.Context) error {
-	return checkLintProbe(ctx, testModulePath, rootModulePath, undocumentedProbe)
+	return checkLintProbe(ctx, (*dagger.Nix).CheckLint, testModulePath, rootModulePath, undocumentedProbe)
+}
+
+// TestCheckLintTools verifies that [Nix.CheckLintTools] lints a Go
+// module under tools/ and reports an error of another package that a
+// function returns unwrapped. The check passes on the default source of
+// [Nix]. It fails after the test adds a file with such a function to the
+// module at toolModulePath. The test requires the error of that check
+// to name the lint of that module and not the lint of the module at
+// otherToolModulePath.
+//
+// +check
+func (m *Tests) TestCheckLintTools(ctx context.Context) error {
+	return checkLintProbe(ctx, (*dagger.Nix).CheckLintTools, toolModulePath, otherToolModulePath, unwrappedProbe)
+}
+
+// TestCheckLintToolsUnlisted verifies that [Nix.CheckLintTools] fails
+// when tools/ holds a Go module that the list of the check leaves out.
+// The test adds a go.mod file at unlistedToolModulePath. It requires
+// the error of the check to name the directory of that file.
+//
+// +check
+func (m *Tests) TestCheckLintToolsUnlisted(ctx context.Context) error {
+	err := nixWithFile(unlistedToolModulePath+"/go.mod", unlistedToolGoMod).CheckLintTools(ctx)
+	if err == nil {
+		return fmt.Errorf("CheckLintTools passed with an unlisted Go module at %s", unlistedToolModulePath)
+	}
+
+	if !strings.Contains(err.Error(), unlistedToolModulePath) {
+		return fmt.Errorf("expected the error to name %s, got: %w", unlistedToolModulePath, err)
+	}
+
+	return nil
 }
 
 // TestCheckClippy verifies that [Nix.CheckClippy] runs clippy on the

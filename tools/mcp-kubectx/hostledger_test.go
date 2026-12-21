@@ -94,8 +94,8 @@ func listRecords(t *testing.T, l *ledger.Ledger) []ledger.Record {
 func addRecords(t *testing.T, l *ledger.Ledger, records ...ledger.Record) {
 	t.Helper()
 
-	for _, r := range records {
-		require.NoError(t, l.Add(r))
+	for i := range records {
+		require.NoError(t, l.Add(records[i]))
 	}
 }
 

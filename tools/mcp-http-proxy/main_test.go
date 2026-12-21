@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +63,7 @@ func TestParseHeaders(t *testing.T) {
 				require.ErrorIs(t, err, errBadHeader)
 				return
 			}
+
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
@@ -102,9 +104,12 @@ func TestProxyRoundTrip(t *testing.T) {
 		var args struct {
 			Msg string `json:"msg"`
 		}
-		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-			return nil, err
+
+		err := json.Unmarshal(req.Params.Arguments, &args)
+		if err != nil {
+			return nil, fmt.Errorf("decoding arguments: %w", err)
 		}
+
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.TextContent{Text: "echo:" + args.Msg}},
 		}, nil
@@ -116,7 +121,9 @@ func TestProxyRoundTrip(t *testing.T) {
 	)
 	inspect := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			body, _ := io.ReadAll(r.Body)
+			body, readErr := io.ReadAll(r.Body)
+			assert.NoError(t, readErr)
+
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			isInit := bytes.Contains(body, []byte(`"method":"initialize"`))
 			if isInit {
@@ -128,6 +135,7 @@ func TestProxyRoundTrip(t *testing.T) {
 				}
 			}
 		}
+
 		httpHandler.ServeHTTP(w, r)
 	})
 	ts := httptest.NewServer(inspect)
@@ -135,18 +143,17 @@ func TestProxyRoundTrip(t *testing.T) {
 
 	localCli, localSrv := mcp.NewInMemoryTransports()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 
 	var (
 		proxyErr error
 		wg       sync.WaitGroup
 	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+
+	wg.Go(func() {
 		proxyErr = run(ctx, []string{"--url", ts.URL}, runOptions{stdio: localSrv})
-	}()
+	})
 
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "test-client", Version: "v0.0.1"},
@@ -154,7 +161,7 @@ func TestProxyRoundTrip(t *testing.T) {
 	)
 	cs, err := client.Connect(ctx, localCli, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = cs.Close() })
+	t.Cleanup(func() { assert.NoError(t, cs.Close()) })
 
 	listRes, err := cs.ListTools(ctx, nil)
 	require.NoError(t, err)
@@ -167,6 +174,7 @@ func TestProxyRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, callRes.Content, 1)
+
 	text, ok := callRes.Content[0].(*mcp.TextContent)
 	require.True(t, ok)
 	assert.Equal(t, "echo:hi", text.Text)
@@ -176,12 +184,15 @@ func TestProxyRoundTrip(t *testing.T) {
 	// sessionUpdated hook, so a proxy that forwards at the raw transport
 	// layer would silently drop it on subsequent POSTs.
 	require.True(t, initializePostSeen.Load(), "initialize POST not observed")
-	require.Greater(t, postAfterInitialize.Load(), int32(0), "no post-initialize POSTs observed")
-	v, _ := protoVersionAfterInit.Load().(string)
+	require.Positive(t, postAfterInitialize.Load(), "no post-initialize POSTs observed")
+
+	v, ok := protoVersionAfterInit.Load().(string)
+	require.True(t, ok, "Mcp-Protocol-Version header should be recorded")
 	assert.NotEmpty(t, v, "Mcp-Protocol-Version header should be set on post-initialize POSTs")
 	assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, v, "expected dated protocol version")
 
-	_ = cs.Close()
+	require.NoError(t, cs.Close())
+
 	cancel()
 	wg.Wait()
 
@@ -216,15 +227,14 @@ func TestLogFile(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "proxy.log")
 	localCli, localSrv := mcp.NewInMemoryTransports()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_ = run(ctx, []string{"--url", ts.URL, "--log-file", logPath}, runOptions{stdio: localSrv})
-	}()
+
+	wg.Go(func() {
+		runUntilDone(ctx, []string{"--url", ts.URL, "--log-file", logPath}, runOptions{stdio: localSrv})
+	})
 
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "test-client", Version: "v0.0.1"},
@@ -236,30 +246,35 @@ func TestLogFile(t *testing.T) {
 	_, err = cs.ListTools(ctx, nil)
 	require.NoError(t, err)
 
-	_ = cs.Close()
+	require.NoError(t, cs.Close())
+
 	cancel()
 	wg.Wait()
 
 	f, err := os.Open(logPath)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = f.Close() })
+	t.Cleanup(func() { assert.NoError(t, f.Close()) })
 
 	var entries []map[string]any
+
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		var entry map[string]any
 		require.NoError(t, json.Unmarshal(sc.Bytes(), &entry))
+
 		entries = append(entries, entry)
 	}
+
 	require.NoError(t, sc.Err())
 
 	var toolsListEntry map[string]any
 	for _, e := range entries {
-		if m, _ := e["method"].(string); m == "tools/list" {
+		if m, ok := e["method"].(string); ok && m == "tools/list" {
 			toolsListEntry = e
 			break
 		}
 	}
+
 	require.NotNil(t, toolsListEntry, "expected a tools/list log entry")
 	assert.Equal(t, "forward", toolsListEntry["msg"])
 	assert.Contains(t, toolsListEntry, "duration_ms")
@@ -354,15 +369,14 @@ func TestProxyToolFilterDropsDenied(t *testing.T) {
 
 	localCli, localSrv := mcp.NewInMemoryTransports()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_ = run(ctx, []string{"--url", ts.URL, "--deny-tool", "drop_me"}, runOptions{stdio: localSrv})
-	}()
+
+	wg.Go(func() {
+		runUntilDone(ctx, []string{"--url", ts.URL, "--deny-tool", "drop_me"}, runOptions{stdio: localSrv})
+	})
 
 	client := mcp.NewClient(
 		&mcp.Implementation{Name: "test-client", Version: "v0.0.1"},
@@ -378,9 +392,11 @@ func TestProxyToolFilterDropsDenied(t *testing.T) {
 	for _, tool := range listRes.Tools {
 		names = append(names, tool.Name)
 	}
+
 	assert.Equal(t, []string{"keep_me"}, names)
 
-	_ = cs.Close()
+	require.NoError(t, cs.Close())
+
 	cancel()
 	wg.Wait()
 }
@@ -390,7 +406,7 @@ func TestRunRequiresURL(t *testing.T) {
 	t.Parallel()
 
 	_, localSrv := mcp.NewInMemoryTransports()
-	err := run(context.Background(), nil, runOptions{stdio: localSrv})
+	err := run(t.Context(), nil, runOptions{stdio: localSrv})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--url")
 }
@@ -408,13 +424,18 @@ func TestForwardDropsSessionMeta(t *testing.T) {
 	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
 	})
+
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil)
 
 	var callMeta atomic.Value // map[string]any
+
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			body, _ := io.ReadAll(r.Body)
+			body, readErr := io.ReadAll(r.Body)
+			assert.NoError(t, readErr)
+
 			r.Body = io.NopCloser(bytes.NewReader(body))
+
 			var msg struct {
 				Method string `json:"method"`
 				Params struct {
@@ -425,20 +446,20 @@ func TestForwardDropsSessionMeta(t *testing.T) {
 				callMeta.Store(msg.Params.Meta)
 			}
 		}
+
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(ts.Close)
 
 	localCli, localSrv := mcp.NewInMemoryTransports()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_ = run(ctx, []string{"--url", ts.URL}, runOptions{stdio: localSrv})
-	}()
+
+	wg.Go(func() {
+		runUntilDone(ctx, []string{"--url", ts.URL}, runOptions{stdio: localSrv})
+	})
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "local-meta-client", Version: "v0.0.1"}, nil)
 	cs, err := client.Connect(ctx, localCli, nil)
@@ -454,11 +475,20 @@ func TestForwardDropsSessionMeta(t *testing.T) {
 	meta, ok := callMeta.Load().(map[string]any)
 	require.True(t, ok, "upstream did not see a tools/call with _meta")
 	assert.Equal(t, "kept", meta["example.com/custom"])
+
 	raw, err := json.Marshal(meta)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "local-meta-client", "upstream _meta must not carry the local client's info")
 
-	_ = cs.Close()
+	require.NoError(t, cs.Close())
+
 	cancel()
 	wg.Wait()
+}
+
+// runUntilDone runs the proxy with args until ctx ends or the local
+// session closes. The test ends run in one of those ways, so the error of
+// run does not tell the test anything.
+func runUntilDone(ctx context.Context, args []string, opts runOptions) {
+	_ = run(ctx, args, opts) //nolint:errcheck // See above.
 }
