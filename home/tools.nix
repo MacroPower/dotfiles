@@ -340,7 +340,15 @@ in
         };
       };
     };
-    difftastic.enable = true;
+    # Difftool mode makes `git difftool` run difft and leaves `git diff`
+    # on delta, which home/git.nix sets as the pager.
+    difftastic = {
+      enable = true;
+      git = {
+        enable = true;
+        mode = "difftool";
+      };
+    };
     docker-cli.enable = true;
 
     nh = {
