@@ -12,13 +12,16 @@ buildDotnetGlobalTool {
 
   # 0.4.0 targets net10.0; the default dotnet-sdk_8 cannot read the tool layout
   # and aborts with "DotnetToolSettings.xml not found".
-  dotnet-sdk = dotnetCorePackages.sdk_10_0;
+  #
+  # Both attributes take the -bin builds that Microsoft publishes. nixpkgs
+  # builds the plain sdk_10_0 from source (dotnet-vmr). The binary cache
+  # often lacks that build after one of its dependencies changes, such as
+  # swift on aarch64-darwin. A switch then compiles dotnet for hours.
+  dotnet-sdk = dotnetCorePackages.sdk_10_0-bin;
   # buildDotnetGlobalTool defaults dotnet-runtime to its own callPackage
-  # argument, the 8.0 SDK, not to the SDK passed above. That pulls the
-  # source-built dotnet 8 runtime into the closure, which the darwin cache
-  # drops whenever swift rebuilds. The 10.0 SDK runs the tool and the cache
-  # carries it.
-  dotnet-runtime = dotnetCorePackages.sdk_10_0;
+  # argument, the 8.0 runtime, not to a runtime that matches the SDK passed
+  # above. The tool targets net10.0, so it needs the 10.0 runtime.
+  dotnet-runtime = dotnetCorePackages.runtime_10_0-bin;
 
   meta = {
     description = "Photo organizer: extract EXIF dates/locations, copy into organized folders";
