@@ -76,7 +76,7 @@ Read the plan, diff the implementation against the base SHA, and judge every pie
 
 ### 8. Prose-skill violations
 
-**Problem:** prose that breaks the rules in the `prose` skill (undue emphasis, inflated vocabulary, filler, and the rest of its numbered rules).
+**Problem:** prose that breaks the rules in the `prose` skill (its Sentences, Words, Specificity, Durability, Structure, Punctuation, Concision, and Headers sections).
 
 **Solution:** cite the specific rule from the skill and suggest a rewrite that follows it.
 

@@ -337,7 +337,7 @@ step. This cleans up the worktree, tmux window, and branch.
 
 1. Commit changes
 2. `git push -u origin HEAD`
-3. Use `/open-pr` to write a PR description and open in browser
+3. Open a pull request
 4. After PR is merged remotely, clean up with `workmux rm --gone`
 
 ### Delegating tasks
@@ -385,4 +385,3 @@ other projects by path and let the agent explore on its own.
 - **`/rebase`**: rebase with smart conflict resolution
 - **`/worktree`**: delegate tasks to parallel worktree agents
 - **`/coordinator`**: orchestrate multiple agents (spawn, monitor, merge)
-- **`/open-pr`**: write PR description and open in browser

@@ -70,7 +70,7 @@ Two tiers, because changelog reading only pays off where this repo consumes an A
 
 **Research tier:** fan out an agent per input (Step 5). Everything not listed
 below, such as home-manager, nix-darwin, stylix, sops-nix, nix-homebrew,
-krewfile, treefmt-nix, flake-parts, dagger, workmux, nixos-lima,
+krewfile, treefmt-nix, flake-parts, dagger, nixos-lima,
 nix-index-database. These expose modules, options, and functions this repo
 configures directly, so deprecations and new features there are actionable.
 
