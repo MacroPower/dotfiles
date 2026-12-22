@@ -2519,7 +2519,7 @@ class LaunchRoundsTest(Case):
         self.result("APP-0001", "error")
         (o,) = self.launch()
         self.assertTrue(o["task"]["resume"]["light"])
-        self.result("APP-0001", "approved", light=True, summary="Retitled.")
+        self.result("APP-0001", "approved", unreviewed=True, summary="Retitled.")
         self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "1"})
         self.assertEqual(
             self.aven("APP-0001")["notes"],
@@ -2542,17 +2542,17 @@ class LaunchRoundsTest(Case):
         self.result("APP-0001", "approved", proposal=proposal)
         self.result("APP-0002", "approved", fixes=[self.FIX])
         self.launch()
-        out = self.result("APP-0001", "approved", light=True, proposal=None)
+        out = self.result("APP-0001", "approved", unreviewed=True, proposal=None)
         (ask,) = self.asks()
         self.assertEqual((ask["id"], ask["kind"]), ("A1", "proposal"))
         self.assertIn("ultrareview.py asks", out)
-        # A light result with a proposal of its own replaces the ask.
+        # An unreviewed result with a proposal of its own replaces the ask.
         self.cmd("add", "APP-0002")
         self.launch()
         self.result("APP-0002", "approved", fixes=[self.FIX])
         self.launch()
         self.result(
-            "APP-0001", "approved", light=True, proposal={**proposal, "priority": "low"}
+            "APP-0001", "approved", unreviewed=True, proposal={**proposal, "priority": "low"}
         )
         (ask,) = self.asks()
         self.assertEqual(ask["data"]["priority"], "low")
@@ -2565,7 +2565,20 @@ class LaunchRoundsTest(Case):
         self.result("APP-0001", "approved", proposal=proposal)
         self.result("APP-0002", "approved", fixes=[self.FIX])
         self.launch()
-        out = self.result("APP-0001", "unconverged", light=True, proposal=None)
+        out = self.result("APP-0001", "unconverged", unreviewed=True, proposal=None)
+        (ask,) = self.asks()
+        self.assertEqual((ask["id"], ask["kind"]), ("A1", "proposal"))
+        self.assertIn("ultrareview.py asks", out)
+        self.assertEqual(self.states()["APP-0001"], "noted")
+
+    def test_a_full_launch_that_gives_up_keeps_the_open_proposal(self):
+        self.started("APP-0001", "APP-0002")
+        proposal = {"status": "", "priority": "high", "project": "", "reason": "r"}
+        self.result("APP-0001", "unconverged", proposal=proposal, findings=[FINDING])
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertFalse(o["task"]["resume"]["light"])
+        out = self.result("APP-0001", "unconverged", unreviewed=True, proposal=None)
         (ask,) = self.asks()
         self.assertEqual((ask["id"], ask["kind"]), ("A1", "proposal"))
         self.assertIn("ultrareview.py asks", out)
@@ -2707,7 +2720,7 @@ class LaunchRoundsTest(Case):
         self.assertIn(entry, fixes.read_text())
         self.launch()
         self.assertIn(entry, fixes.read_text())
-        self.result("APP-0001", "approved", light=True)
+        self.result("APP-0001", "approved", unreviewed=True)
         self.assertIn("No fix is queued.", fixes.read_text())
 
     def test_a_fix_from_another_review_gets_one_round(self):
@@ -3472,7 +3485,7 @@ class WorkflowTest(unittest.TestCase):
             {"answers": revised(0, responses=[], needs_review=False)}, resume=self.LIGHT
         )
         self.assertEqual(result["status"], "approved")
-        self.assertTrue(result["light"])
+        self.assertTrue(result["unreviewed"])
         self.assertEqual(result["rounds"], 2)
         call = calls["answers"]
         self.assertIn("A review already approved this task", call["prompt"])
@@ -3494,15 +3507,28 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(result["status"], "needs-user")
 
-    def test_a_launch_whose_reviser_gives_up_is_light_only_after_an_approval(self):
+    def test_a_launch_whose_first_reviser_gives_up_ends_without_a_reviewer(self):
         answers = {"answers": revised(0, responses=[], needs_review=False, gave_up=True)}
-        result, calls = self.run_workflow(answers, resume=self.LIGHT)
+        for light in (True, False):
+            with self.subTest(light=light):
+                result, calls = self.run_workflow(
+                    answers, resume={**self.LIGHT, "light": light}
+                )
+                self.assertEqual(result["status"], "unconverged")
+                self.assertTrue(result["unreviewed"])
+                self.assertEqual(list(calls), ["answers"])
+
+    def test_a_launch_whose_later_reviser_gives_up_had_a_reviewer(self):
+        result, _ = self.run_workflow(
+            {
+                "answers": revised(0, responses=[]),
+                "review r3": CHANGES,
+                "revise r3": revised(1, gave_up=True),
+            },
+            resume={**self.LIGHT, "light": False},
+        )
         self.assertEqual(result["status"], "unconverged")
-        self.assertTrue(result["light"])
-        self.assertEqual(list(calls), ["answers"])
-        result, _ = self.run_workflow(answers, resume={**self.LIGHT, "light": False})
-        self.assertEqual(result["status"], "unconverged")
-        self.assertNotIn("light", result)
+        self.assertNotIn("unreviewed", result)
 
     def test_a_light_launch_whose_fix_changes_the_work_gets_a_reviewer(self):
         result, _ = self.run_workflow(
@@ -3510,7 +3536,7 @@ class WorkflowTest(unittest.TestCase):
             resume=self.LIGHT,
         )
         self.assertEqual(result["status"], "approved")
-        self.assertNotIn("light", result)
+        self.assertNotIn("unreviewed", result)
         self.assertEqual(result["rounds"], 3)
 
     def test_an_error_says_whether_the_task_holds_the_answers(self):

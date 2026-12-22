@@ -603,12 +603,12 @@ if (ANSWERS.length || ORCHESTRATED.length || ROUTED.length) {
   if (!applied) return failed('the reviser that applies the answers and the fixes', 'reviser')
   revised(applied)
   out.applied = true
-  // The light field marks the result of a light launch that ended without
-  // a reviewer. `ultrareview.py result` reads the field, so that the note
-  // on the task does not claim another review and the open proposal of the
-  // earlier review stands.
-  if (applied.gave_up) return done('unconverged', { notes: applied.notes, ...(LIGHT ? { light: true } : {}) })
-  if (LIGHT && !applied.needs_review) return settled({ light: true })
+  // The unreviewed field marks the result of a launch that ends here,
+  // before a reviewer runs. `ultrareview.py result` reads the field, so
+  // that the note on the task does not claim another review and the open
+  // proposal of the earlier review stands.
+  if (applied.gave_up) return done('unconverged', { notes: applied.notes, unreviewed: true })
+  if (LIGHT && !applied.needs_review) return settled({ unreviewed: true })
 }
 
 const rebutted = []
