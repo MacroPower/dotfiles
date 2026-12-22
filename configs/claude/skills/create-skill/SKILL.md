@@ -151,8 +151,7 @@ of entries.
 ## Step 6: Spawn crawler agents in parallel
 
 One `Agent` call per section, all in **a single message**. Multiple Agent calls
-in one message run concurrently by design. The number of launched subagents is
-**unlimited**, spawn as many agents as are necessary to complete your task.
+in one message run concurrently by design.
 
 Each prompt is fully self-contained and uses absolute paths. Substitute the
 section title, source list, and slug:
@@ -225,7 +224,7 @@ PROCESS:
 
 ## Step 8: Synthesize the final SKILL.md
 
-Read every `references/*.md` in full (token budget is unlimited), then write
+Read every `references/*.md` in full, then write
 `<SKILL_DIR>/SKILL.md` using this template:
 
 ```markdown

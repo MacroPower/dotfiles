@@ -310,7 +310,7 @@ After you run the test cases and the user reviews the results, improve the skill
 
 4. **Find repeated work across test cases.** Read the transcripts of the test runs. Check whether the subagents each wrote similar helper scripts or took the same multi-step approach to a problem. When every test case led its subagent to write a `create_docx.py` or a `build_chart.py`, the skill should bundle that script. Write the script once, put it in `scripts/`, and tell the skill to use it. Every later run of the skill then starts with the script instead of writing it again.
 
-This task matters, because the skills that this process creates can produce billions a year in economic value. Your thinking time is not the bottleneck, so take your time and consider the revision carefully. We suggest that you write a draft revision, then reread it as a first-time reader, and improve it. Do your best to understand what the user wants and needs.
+Write a draft revision, then reread it as a first-time reader, and improve it.
 
 ### The iteration loop
 
@@ -466,7 +466,7 @@ In Cowork, keep these points in mind:
 
 - You have subagents, so the main workflow works, including parallel test cases, baseline runs, and grading. If you hit severe problems with timeouts, you may run the test prompts in series rather than in parallel.
 - You do not have a browser or a display. So when you generate the eval viewer, pass `--static <output_path>` to write a standalone HTML file instead of starting a server. Then give the user a link that opens the HTML file in their browser.
-- In Cowork, Claude often skips the eval viewer after it runs the tests. So in Cowork and in Claude Code alike, generate the eval viewer with `generate_review.py` after every test run, and do not write your own HTML. Let the human review the examples before you revise the skill yourself. GENERATE THE EVAL VIEWER *BEFORE* you evaluate the outputs yourself, because the human should see them as soon as possible.
+- In Cowork and in Claude Code alike, generate the eval viewer with `generate_review.py` after every test run, and do not write your own HTML. Generate it before you evaluate the outputs or revise the skill yourself, because the human should see the outputs as soon as possible.
 - Feedback reaches you another way. No server is running, so the viewer's "Submit All Reviews" button downloads `feedback.json` as a file. You can then read the file from the download location. You might have to request access to it first.
 - Packaging works, because `package_skill.py` requires only Python and a filesystem.
 - Description optimization with `run_loop.py` and `run_eval.py` works in Cowork, because it calls `claude -p` in a subprocess and does not need a browser. Save it until you finish the skill and the user agrees that the skill is ready.
