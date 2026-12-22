@@ -84,13 +84,14 @@ Run `ultrareview.py status`, and act on what it prints:
 Repeat until `ultrareview.py status` prints an `ended` line:
 
 1. Run `ultrareview.py next`. It starts at most one task per free slot,
-   and it prints a JSON list with one input object per started task. It
+   and it prints one `LAUNCH <ref> <script>` line per started task. It
    adds each task that joined the queue by itself. It holds a task back
    while a related task must settle first, and `status` names that task.
-2. Launch one Workflow per object:
-   `Workflow({scriptPath: <script>, args: <object>})`. For `<script>`,
-   pass the `script` field of the object, never the `review-task.js` of
-   the skill directory. Do not set a model in the call.
+2. Launch one Workflow per `LAUNCH` line:
+   `Workflow({scriptPath: "<script>"})`. For `<script>`, pass the path of
+   the line, never the `review-task.js` of the skill directory. The script
+   of the line holds the input of its launch, so do not read it, and do
+   not pass `args`. Do not set a model in the call.
 3. End the turn. Each Workflow completion wakes you with a notification.
    When the `ACTION` line of `next` says to run `asks` instead, follow
    `questions.md`.
@@ -98,9 +99,11 @@ Repeat until `ultrareview.py status` prints an `ended` line:
    `ultrareview.py result <ref> <output-file>` with the path that the
    `<output-file>` tag of the notification names. Then take the action
    that it prints. A notification with the status `failed` does not hold
-   a `<result>`, and you run the same command for it. The notification
-   shows only the start of a long result, so never copy a result out of
-   it. `result` reads the whole result from the output file.
+   a `<result>`, and you run the same command for it. The `<result>` of a
+   notification holds only the status and the start of the reason for it.
+   Before you run `result`, check the `reason` field as the User messages
+   section says. `result` reads the whole result from the output file, so
+   do not read that file yourself.
 
 `result` writes the marker and the notes of the task, stores each question
 for the user, and sets the state of the task. Do not copy a result into a
@@ -109,7 +112,8 @@ does not hold a slot, so the run continues with the other tasks.
 
 These commands act on one task outside the loop:
 
-- `ultrareview.py args <ref>` relaunches an inflight task.
+- `ultrareview.py relaunch <ref>` starts an inflight task again, and
+  prints the `LAUNCH` line of its new Workflow.
 - `ultrareview.py add <ref>...` adds a task to the run, or reviews a
   settled task again when the user asks for it.
 - `ultrareview.py set <ref> noted --note '<reason>'` ends the review of a
@@ -135,7 +139,7 @@ These commands act on one task outside the loop:
   each note on a task.
 - **Messages to agents:** never send a message to a Workflow agent by id.
   The message resumes a second copy of the agent. Relaunch the task with
-  `ultrareview.py args <ref>` instead.
+  `ultrareview.py relaunch <ref>` instead.
 - **Edits by hand:** do not edit a task while its Workflow runs, because
   the agents edit its description under a hash guard. Tell the user the
   same when they ask about an inflight task.
@@ -152,13 +156,15 @@ Workflow relays the latest message that the user typed in a turn to every
 agent of a Workflow that you launch in that turn. It presents the message
 as the user request behind the run. So when the user sends a message
 about other work, do not launch a `review-task.js` Workflow in the turn
-that receives it. Run `ultrareview.py next` and launch its objects in the
-turn that the next notification starts. Launch in the turn of the message
-only when no Workflow is running, because no notification comes then.
+that receives it. Run `ultrareview.py next` and launch its Workflows in
+the turn that the next notification starts. Launch in the turn of the
+message only when no Workflow is running, because no notification comes
+then.
 
-When a result gives a user message about other work as the reason for its
-status, the status says nothing about the task. Do not run `result` for
-it. Relaunch the task with `ultrareview.py args <ref>`.
+When the `reason` field of a notification names a user message about other
+work, the status says nothing about the task, whatever the status is. Do
+not run `result` for it. Relaunch the task with
+`ultrareview.py relaunch <ref>`.
 
 ## Notes
 

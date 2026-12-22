@@ -14,9 +14,10 @@ fix, and the user never gets a question about it. `result` hands each fix
 to the task that it names and prints a `FIX` line:
 
 - Tasks of the run get the fix in their next launch, and its reviser
-  applies it. The launch object passes each fix apart from the answers of
-  the user, with the ref of the review that found it. So the agents
-  credit the user only with what the user answered, never with a fix.
+  applies it. The input of the launch lists each fix apart from the
+  answers of the user, with the ref of the review that found it. So the
+  agents credit the user only with what the user answered, never with a
+  fix.
   Settled tasks go back to pending for that launch.
   When the task settles before that launch, such as after `defer`, the
   script writes the fix into the task as a note.

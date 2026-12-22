@@ -23,19 +23,25 @@ count is less than N. Each run adds at most one review per task, so each
 approval of a task in one run writes the same count. A task whose latest
 review did not end in an approval loses the marker.
 
-The next and args commands write a copy of review-task.js into the
-directory of each task that they start. The meta of the copy names its
-task, so the Workflow list shows which task each Workflow reviews. Pass
-the path in the script field of each input object to the Workflow tool
-as scriptPath. The tool refuses the script in the skill directory after
-Nix store optimisation hard-links it.
+The next and relaunch commands write a copy of review-task.js into the
+directory of each task that they start. The copy holds the input of the
+launch, because a Workflow script cannot read a file. So the caller does
+not print or pass the text of the task. The commands print one LAUNCH
+line per task, with its ref and the path of its copy. Pass that path to
+the Workflow tool as scriptPath, without args. The meta of the copy names
+its task, so the Workflow list shows which task each Workflow reviews.
+The tool refuses the script in the skill directory after Nix store
+optimisation hard-links it.
 
 The result command reads the result of each Workflow from the output
-file that the completion notification of the Workflow names. It applies
-the result. Each decision that belongs to the user becomes an ask. The
-asks command prints the open asks as data, the caller writes the
-questions of one AskUserQuestion call from them, and the answer command
-applies each answer. The
+file that the completion notification of the Workflow names. The
+Workflow returns only the ref, the status, and the start of the reason
+for the status, so the notification remains short. The log in the output
+file holds the whole result. The command applies the result. Each
+decision that belongs to the user becomes an ask. The asks command prints
+the open asks as data, the caller writes the questions of one
+AskUserQuestion call from them, and the answer command applies each
+answer. The
 defer command ends asks without an answer and writes each one into its
 task as a note. Each command that settles a task without a launch also
 writes into the task each answer that no launch applied. A fix that the
@@ -82,6 +88,12 @@ AVEN_OPEN = ("inbox", "backlog", "todo", "active")
 # active task has an implementer, so the queue leaves it out.
 QUEUED = ("inbox", "backlog", "todo")
 WORKFLOW = "review-task.js"
+# The line of review-task.js that the copy of a task replaces with the
+# input of its launch.
+LAUNCH = "const LAUNCH = null"
+# The start of each log line of a Workflow that holds a part of its
+# result. review-task.js writes those lines, so update both together.
+RESULT_LOG = "RESULT "
 # The roles of review-task.js that take a model of their own. The
 # challenger runs on the model of the reviewer role.
 ROLES = ("reviewer", "reviser")
@@ -588,7 +600,7 @@ def new_task(title, priority):
         # The answers of the user that a launch has not yet applied, and
         # the fixes that the reviews of other tasks handed to the task.
         # Each fix holds a from field with the ref of the task whose
-        # review found it. workflow_args passes each fix apart from the
+        # review found it. launch_input passes each fix apart from the
         # answers of the user.
         "answers": [],
         # The questions and the issues of the earlier launches. The
@@ -965,17 +977,34 @@ def script_path(run, ref):
     return run / "tasks" / ref / WORKFLOW
 
 
-def task_script(ref, title):
-    """The text of review-task.js with the meta of one task.
+def js_literal(value):
+    """A JavaScript literal of a value, for the script of a Workflow.
+
+    JSON is JavaScript with the same value, and json.dumps escapes every
+    character outside ASCII. The Workflow tool refuses a script with a
+    control character, and json.dumps does not escape DEL. The tool also
+    refuses a script that calls Date.now(), Math.random(), or an empty
+    new Date(). The text of a task can name such a call, so the literal
+    escapes the first letter of Date and of Math.
+    """
+    return re.sub(
+        r"Date|Math|\x7f",
+        lambda m: f"\\u{ord(m[0][0]):04x}{m[0][1:]}",
+        json.dumps(value),
+    )
+
+
+def task_script(launch):
+    """The text of review-task.js with the input and the meta of one launch.
 
     The Workflow list shows the name and the description of the meta.
     The Workflow tool reads the meta as a literal, so the script cannot
     build either value from its input. The name line of the result holds
-    the ref, and the description line holds the title. Each value is a
-    JSON string, which JavaScript reads as a string literal with the
-    same value. The tool refuses an empty description, so a task without
-    a title keeps the description of review-task.js.
+    the ref, and the description line holds the title. The tool refuses
+    an empty description, so a task without a title keeps the description
+    of review-task.js.
     """
+    ref, title = launch["task"]["ref"], launch["task"]["title"]
     source = Path(__file__).with_name(WORKFLOW).read_text(encoding="utf-8")
     # The meta is the first statement of the script, and its last line
     # is the first line that holds only a closing brace.
@@ -991,22 +1020,26 @@ def task_script(ref, title):
         if len(found) != 1:
             die(f"the meta of {WORKFLOW} must hold its {key} on one line")
         index[key] = found[0]
-    lines[index["name"]] = f"  name: {json.dumps(f'review {ref}')},"
+    lines[index["name"]] = f"  name: {js_literal(f'review {ref}')},"
     if title.strip():
-        lines[index["description"]] = f"  description: {json.dumps(title)},"
+        lines[index["description"]] = f"  description: {js_literal(title)},"
+    if body.count(f"\n{LAUNCH}\n") != 1:
+        die(f"{WORKFLOW} must hold the line {LAUNCH!r} one time")
+    body = body.replace(
+        f"\n{LAUNCH}\n", f"\nconst LAUNCH = {js_literal(launch)}\n"
+    )
     return "\n".join(lines) + end + body
 
 
-def install_workflow(st, run, ref):
-    """Write the copy of review-task.js that the Workflow of a task loads.
+def install_workflow(copy, launch):
+    """Write the copy of review-task.js that the Workflow of a launch loads.
 
     The Workflow tool refuses a script file that has more than one hard
     link. The skill directory holds symlinks into the Nix store, where
     store optimisation can add a hard link to a file in the middle of a
     run. The copy in the task directory is a regular file with one link.
     """
-    script = task_script(ref, st["tasks"][ref]["title"]).encode()
-    copy = script_path(run, ref)
+    script = task_script(launch).encode()
     loadable = (
         copy.is_file()
         and not copy.is_symlink()
@@ -1048,8 +1081,8 @@ def launch_rounds(cfg, t):
     return cfg["rounds"]
 
 
-def workflow_args(st, run, ref, wt):
-    """The Workflow input of the next launch of a task.
+def launch_input(st, run, ref, wt):
+    """The input of review-task.js for the next launch of a task.
 
     The resume object passes the answers of the user, the answers of the
     orchestrator, and the routed fixes of the task in lists of their own.
@@ -1089,13 +1122,12 @@ def workflow_args(st, run, ref, wt):
         "base": cfg["base"],
         "rounds": launch_rounds(cfg, t),
         "models": models(cfg),
-        "script": str(script_path(run, ref)),
         "task": task,
     }
 
 
 def start(st, run, ref):
-    """Start one launch of a task, and return its Workflow input.
+    """Start one launch of a task, and print its LAUNCH line.
 
     The launch does not write an aven field. The first launch of a task in
     the run reads the count of the task, and a later launch keeps that
@@ -1122,15 +1154,16 @@ def start(st, run, ref):
         # added, or be missing after a result without an approval.
         t["count"] = count_of(full)
     t["marked"] = MARKER in (full.get("metadata") or {})
-    install_workflow(st, run, ref)
     wt = add_worktree(st, run, ref)
+    copy = script_path(run, ref)
+    install_workflow(copy, launch_input(st, run, ref, wt))
     for answer in t["answers"]:
         answer["sent"] = True
     t["applied"] = []
     t["launches"] += 1
     t["state"] = "inflight"
     t["startedAt"] = time.time()
-    return workflow_args(st, run, ref, wt)
+    print(f"LAUNCH {ref} {copy}")
 
 
 # Actions
@@ -1158,8 +1191,8 @@ def action(st):
     free = cfg["limit"] - len(inflight)
     if free > 0 and (next(startable(st), None) or unheld(st)):
         return (
-            "Run `ultrareview.py next`, and launch one Workflow per object that"
-            f" it prints.{ask_again(st)}"
+            "Run `ultrareview.py next`, and launch one Workflow per LAUNCH line"
+            f" that it prints.{ask_again(st)}"
         )
     if inflight and not answering(st):
         return (
@@ -1490,37 +1523,37 @@ def cmd_next(a):
         for row in unheld(st):
             st["tasks"][row["ref"]] = new_task(row["title"], row["priority"])
         free = cfg["limit"] - len(in_state(st, "inflight"))
-        launched = []
+        launched = 0
         if free > 0:
             for ref in startable(st):
-                launched.append(start(st, run, ref))
-                if len(launched) == free:
+                start(st, run, ref)
+                launched += 1
+                if launched == free:
                     break
-        print(json.dumps(launched, indent=1))
         if launched:
             then = ask_again(st) or " Then end the turn."
             print(
-                "ACTION Launch one Workflow per object, with the script field as"
-                f" scriptPath and the object as args.{then}"
+                "ACTION Launch one Workflow per LAUNCH line, with the path of the"
+                f" line as scriptPath and without args.{then}"
             )
         else:
             print_action(st)
 
 
-def cmd_args(a):
+def cmd_relaunch(a):
     repo = main_checkout()
     run = run_dir(repo)
     with edited(run) as st:
         ref = held(st, a.ref)
         if st["tasks"][ref]["state"] not in ("pending", "inflight"):
             die(
-                f"{ref} is {st['tasks'][ref]['state']}. args relaunches a pending or"
+                f"{ref} is {st['tasks'][ref]['state']}. relaunch takes a pending or"
                 f" an inflight task. Run add {ref} to review a settled task again"
             )
-        print(json.dumps([start(st, run, ref)], indent=1))
+        start(st, run, ref)
         print(
-            "ACTION Launch one Workflow for the object, with the script field as"
-            f" scriptPath and the object as args.{ask_again(st)}"
+            "ACTION Launch one Workflow, with the path of the LAUNCH line as"
+            f" scriptPath and without args.{ask_again(st)}"
         )
 
 
@@ -1550,12 +1583,34 @@ def typed(issue):
         issue.pop("type", None)
 
 
+def whole_result(path, wrapper, returned):
+    """The result that review-task.js wrote to its log in parts.
+
+    Each part is one log line that starts with RESULT_LOG. The returned
+    object gives the count of characters of the whole text, so a log
+    that lost a part does not pass for the result.
+    """
+    text = "".join(
+        line.removeprefix(RESULT_LOG)
+        for line in wrapper.get("logs") or []
+        if line.startswith(RESULT_LOG)
+    )
+    if len(text) != returned.get("characters"):
+        die(
+            f"the log of {path} holds {len(text)} characters of the result, and the"
+            f" result has {returned.get('characters')}. Launch the task again with"
+            f" `ultrareview.py relaunch {returned['ref']}`"
+        )
+    return json.loads(text)
+
+
 def load_result(path, ref):
     """Read and check the result in the output file of a Workflow.
 
-    Claude Code writes the output file when a Workflow completes, and the
-    file holds the result under the result key of a wrapper object. A
-    Workflow that fails or that someone stops leaves the file empty.
+    Claude Code writes the output file when a Workflow completes. The
+    file holds a wrapper object, with the value that the script returned
+    under its result key and the log of the script under its logs key.
+    A Workflow that fails or that someone stops leaves the file empty.
     Return None when the file does not hold a result.
     """
     if not path.is_file():
@@ -1577,6 +1632,7 @@ def load_result(path, ref):
         die(f"{path} must hold a result whose status is one of {', '.join(RESULTS)}")
     if str(res.get("ref", "")).lower() != ref.lower():
         die(f"{path} holds the result of {res.get('ref')}, not of {ref}")
+    res = whole_result(path, wrapper, res)
     status = res["status"]
     questions = res.get("questions") or []
     for q in questions:
@@ -2391,9 +2447,9 @@ def main():
     s = sub.add_parser("next", help="start at most one task per free slot")
     s.set_defaults(fn=cmd_next)
 
-    s = sub.add_parser("args", help="print the Workflow input of one relaunch")
+    s = sub.add_parser("relaunch", help="start one pending or inflight task again")
     s.add_argument("ref")
-    s.set_defaults(fn=cmd_args)
+    s.set_defaults(fn=cmd_relaunch)
 
     s = sub.add_parser("result", help="apply the Workflow result of one task")
     s.add_argument("ref")

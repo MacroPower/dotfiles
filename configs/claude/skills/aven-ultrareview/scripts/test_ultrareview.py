@@ -321,12 +321,31 @@ class Case(unittest.TestCase):
         return [a for a in self.state()["asks"] if a["state"] in (states or ("open",))]
 
     def objects(self, text):
-        """The input objects and the action that next or args printed."""
+        """The JSON list and the action that asks printed."""
         body, _, action = text.rpartition("\nACTION ")
         return json.loads(body), action.strip()
 
+    def launches(self, text):
+        """The input of each launch and the action that next or relaunch printed.
+
+        The copy of review-task.js in the task directory holds the input
+        of its launch.
+        """
+        *lines, last = text.splitlines()
+        self.assertTrue(last.startswith("ACTION "), text)
+        inputs = []
+        for line in lines:
+            kind, ref, script = line.split(" ", 2)
+            self.assertEqual(kind, "LAUNCH")
+            (literal,) = re.findall(
+                r"^const LAUNCH = (.*)$", Path(script).read_text(), re.M
+            )
+            inputs.append(json.loads(literal))
+            self.assertEqual(inputs[-1]["task"]["ref"], ref)
+        return inputs, last.removeprefix("ACTION ")
+
     def launch(self):
-        return self.objects(self.cmd("next"))[0]
+        return self.launches(self.cmd("next"))[0]
 
     def result(self, ref, status, **fields):
         """Write the result of one Workflow, and apply it."""
@@ -335,7 +354,7 @@ class Case(unittest.TestCase):
     def write_result(self, ref, status, **fields):
         """Write the output file of one Workflow, and return its path."""
         res = {"ref": ref, "status": status, "rounds": 1, "summary": "s", **fields}
-        return self.write_output(json.dumps({**WRAPPER, "result": res}))
+        return self.write_output(json.dumps(wrapped(res)))
 
     def write_output(self, text):
         """Write an output file outside the run, as Claude Code does, and return its path."""
@@ -362,6 +381,32 @@ WRAPPER = {
     "totalToolCalls": 10,
     "workflowProgress": [],
 }
+
+
+def wrapped(res):
+    """The value of an output file whose script returned the given result.
+
+    The log holds the result in two parts, between lines of other kinds.
+    """
+    text = json.dumps(res)
+    half = len(text) // 2
+    return {
+        **WRAPPER,
+        "logs": [
+            f"{res['ref']}: round 1 has 1 findings",
+            f"RESULT {text[:half]}",
+            f"RESULT {text[half:]}",
+        ],
+        "result": {
+            "action": "a",
+            "ref": res["ref"],
+            "status": res["status"],
+            "reason": "",
+            "characters": len(text),
+        },
+    }
+
+
 QUESTION = {
     "header": "Retry",
     "question": "Should the client retry?",
@@ -570,7 +615,7 @@ class QueueTest(Case):
             [o["task"]["ref"] for o in self.launch()], ["APP-0002", "APP-0003"]
         )
         self.assertEqual(self.states()["APP-0001"], "pending")
-        objects, action = self.objects(self.cmd("next"))
+        objects, action = self.launches(self.cmd("next"))
         self.assertEqual(objects, [])
         self.assertIn("End the turn", action)
 
@@ -610,7 +655,7 @@ class DependencyTest(Case):
             'pending APP-0002 "title of APP-0002" (waits for APP-0001)',
             self.cmd("status"),
         )
-        objects, action = self.objects(self.cmd("next"))
+        objects, action = self.launches(self.cmd("next"))
         self.assertEqual(objects, [])
         self.assertIn("End the turn. 2 Workflows run", action)
         self.result("APP-0003", "approved")
@@ -634,7 +679,7 @@ class DependencyTest(Case):
         self.init()
         self.assertEqual(self.refs(self.launch()), ["APP-0001"])
         self.result("APP-0001", "needs-user", questions=[QUESTION])
-        objects, action = self.objects(self.cmd("next"))
+        objects, action = self.launches(self.cmd("next"))
         self.assertEqual(objects, [])
         self.assertTrue(action.startswith("ask:"), action)
         self.cmd("asks")
@@ -653,7 +698,7 @@ class DependencyTest(Case):
         # A reviser of APP-0002 links it to APP-0001.
         self.change("APP-0002", depends_on=["APP-0001"])
         self.cmd("add", "APP-0001")
-        objects, action = self.objects(self.cmd("next"))
+        objects, action = self.launches(self.cmd("next"))
         self.assertEqual(objects, [])
         self.assertIn("End the turn", action)
         self.result("APP-0002", "approved")
@@ -699,21 +744,26 @@ class AddTest(Case):
 
 
 class LaunchTest(Case):
-    def test_the_input_names_the_copy_of_the_script_and_the_worktree(self):
+    def test_the_copy_of_the_script_holds_the_input_of_the_launch(self):
         self.task("APP-0001", title='A "quoted" title')
         self.init("--rounds", "4", "--model", "reviewer=m1", "--model", "default=m2")
-        (o,) = self.launch()
+        out = self.cmd("next")
+        (o,), _ = self.launches(out)
         self.assertEqual(o["rounds"], 4)
         self.assertEqual(o["base"], "main")
         self.assertEqual(o["models"], {"reviewer": "m1", "reviser": "m2"})
         self.assertNotIn("resume", o["task"])
-        copy = Path(o["script"])
+        copy = Path(o["task"]["dir"]) / WORKFLOW.name
+        self.assertTrue(out.startswith(f"LAUNCH APP-0001 {copy}\n"), out)
         self.assertEqual(copy.stat().st_nlink, 1)
         self.assertFalse(copy.is_symlink())
         text = copy.read_text()
         self.assertIn('  name: "review APP-0001",', text)
         self.assertIn('  description: "A \\"quoted\\" title",', text)
-        self.assertEqual(text.split("\n}\n", 1)[1], WORKFLOW.read_text().split("\n}\n", 1)[1])
+        self.assertEqual(
+            re.sub(r"(?m)^const LAUNCH = .*$", "const LAUNCH = null", text).split("\n}\n", 1)[1],
+            WORKFLOW.read_text().split("\n}\n", 1)[1],
+        )
         wt = Path(o["task"]["wt"])
         self.assertEqual(wt.name, "review-APP-0001")
         self.assertEqual((wt / "f").read_text(), "x\n")
@@ -722,6 +772,38 @@ class LaunchTest(Case):
         )
         self.assertNotEqual(head.returncode, 0, "the worktree must have a detached HEAD")
         self.assertTrue((Path(o["task"]["dir"]) / "before.md").is_file())
+
+    def test_the_output_of_a_launch_holds_no_task_text(self):
+        # The orchestrator reads this output, and the texts of the fixes
+        # of one task can take many kilobytes.
+        self.task("APP-0001")
+        self.task("APP-0002")
+        self.init()
+        self.launch()
+        fix = {"ref": "APP-0002", "problem": "p" * 5000, "fix": "f" * 5000}
+        self.result("APP-0001", "approved", fixes=[fix])
+        self.result("APP-0002", "approved")
+        for command in (("next",), ("relaunch", "APP-0002")):
+            with self.subTest(command=command):
+                out = self.cmd(*command)
+                self.assertLess(len(out.replace(str(self.tmp), "")), 400, out)
+                self.assertNotIn("title of", out)
+                (o,), action = self.launches(out)
+                self.assertEqual(o["task"]["resume"]["fixes"][0]["fix"], "f" * 5000)
+                self.assertIn("scriptPath and without args", action)
+
+    def test_the_script_does_not_name_a_clock_of_the_task_text(self):
+        # The Workflow tool refuses a script with a control character or
+        # with a call that differs from run to run.
+        title = "Date.now() and Math.random() in \\Date \u2028 \x7f `${x}` café"
+        self.task("APP-0001", title=title)
+        self.init()
+        out = self.cmd("next")
+        (o,), _ = self.launches(out)
+        self.assertEqual(o["task"]["title"], title)
+        text = Path(o["task"]["dir"], WORKFLOW.name).read_text()
+        for refused in ("Date", "Math", "\x7f", "\u2028"):
+            self.assertNotIn(refused, text)
 
     def test_a_launch_writes_no_status(self):
         self.started("APP-0001")
@@ -750,7 +832,7 @@ class LaunchTest(Case):
         (self.repo / "g").write_text("y\n")
         git("add", "g", cwd=self.repo, env=self.env)
         git("commit", "-q", "-m", "second", cwd=self.repo, env=self.env)
-        self.objects(self.cmd("args", "APP-0001"))
+        self.cmd("relaunch", "APP-0001")
         self.assertFalse((wt / "left").exists())
         self.assertTrue((wt / "g").exists())
 
@@ -766,13 +848,13 @@ class LaunchTest(Case):
         action = self.cmd("status").rpartition("\nACTION ")[2]
         self.assertIn("Another session started the inflight tasks.", action)
         self.assertIn(str(REFERENCES / "resume.md"), action)
-        self.cmd("args", "APP-0001")
+        self.cmd("relaunch", "APP-0001")
         self.assertNotIn("Another session", self.cmd("status"))
 
-    def test_args_refuses_a_settled_task(self):
+    def test_relaunch_refuses_a_settled_task(self):
         self.started("APP-0001")
         self.result("APP-0001", "approved")
-        self.assertIn("is reviewed", self.refused("args", "APP-0001"))
+        self.assertIn("is reviewed", self.refused("relaunch", "APP-0001"))
 
 
 class ResultTest(Case):
@@ -780,7 +862,8 @@ class ResultTest(Case):
         self.task("APP-0001", metadata={"review": "1"})
         self.init("--pass", "2")
         self.launch()
-        output = self.write_result("APP-0001", "approved", summary="The fix holds.")
+        fields = {"rounds": 1, "summary": "The fix holds."}
+        output = self.write_result("APP-0001", "approved", **fields)
         out = self.cmd("result", "APP-0001", str(output))
         self.assertIn("RESULT APP-0001 reviewed review=2", out)
         task = self.aven("APP-0001")
@@ -790,7 +873,7 @@ class ResultTest(Case):
         d = self.run / "tasks" / "APP-0001"
         self.assertEqual(
             json.loads((d / "result-1.json").read_text()),
-            json.loads(output.read_text())["result"],
+            {"ref": "APP-0001", "status": "approved", **fields},
         )
         self.assertTrue(output.is_file())
         self.assertFalse((d / "review-APP-0001").exists())
@@ -865,6 +948,16 @@ class ResultTest(Case):
         )
         self.assertEqual(self.states()["APP-0001"], "inflight")
         self.assertFalse((self.run / "tasks" / "APP-0001" / "result-1.json").exists())
+
+    def test_result_refuses_a_log_that_lost_a_part_of_the_result(self):
+        self.started("APP-0001")
+        value = wrapped({"ref": "APP-0001", "status": "approved", "summary": "s"})
+        del value["logs"][1]
+        output = self.write_output(json.dumps(value))
+        err = self.refused("result", "APP-0001", str(output))
+        self.assertIn(f"the log of {output} holds", err)
+        self.assertIn("`ultrareview.py relaunch APP-0001`", err)
+        self.assertEqual(self.states()["APP-0001"], "inflight")
 
     def test_an_output_file_without_a_result_counts_as_an_error(self):
         # A Workflow that fails leaves its output file empty, and a
@@ -1398,7 +1491,7 @@ class AskTest(Case):
         action = self.cmd("status").rpartition("\nACTION ")[2]
         self.assertIn("ultrareview.py next", action)
         self.assertIn("ultrareview.py asks` again in the same turn", action)
-        (o,), action = self.objects(self.cmd("next"))
+        (o,), action = self.launches(self.cmd("next"))
         self.assertEqual(o["task"]["ref"], "APP-0001")
         self.assertIn("ultrareview.py asks` again in the same turn", action)
         self.assertNotIn("end the turn", action)
@@ -1489,7 +1582,7 @@ class AskTest(Case):
 
     def test_a_relaunch_while_the_user_answers_asks_again(self):
         self.asked(inflight=["APP-0002"])
-        out = self.cmd("args", "APP-0002")
+        out = self.cmd("relaunch", "APP-0002")
         self.assertIn("ultrareview.py asks` again in the same turn", out)
 
     def test_an_ask_after_the_last_answer_waits_for_the_workflows(self):
@@ -1514,10 +1607,10 @@ class AskTest(Case):
         self.task("APP-0001")
         self.task("APP-0002")
         self.init("--limit", "1")
-        _, action = self.objects(self.cmd("next"))
+        _, action = self.launches(self.cmd("next"))
         self.assertIn("Then end the turn.", action)
         self.assertNotIn("ultrareview.py asks", action)
-        _, action = self.objects(self.cmd("args", "APP-0001"))
+        _, action = self.launches(self.cmd("relaunch", "APP-0001"))
         self.assertNotIn("ultrareview.py asks", action)
         out = self.result("APP-0001", "approved", issues=[ISSUE])
         self.assertIn("ultrareview.py next", out)
@@ -1530,7 +1623,7 @@ class AskTest(Case):
         self.result("APP-0001", "error")
         (o,) = self.launch()
         self.assertEqual(len(o["task"]["resume"]["answers"]), 1)
-        (o,), _ = self.objects(self.cmd("args", "APP-0001"))
+        (o,), _ = self.launches(self.cmd("relaunch", "APP-0001"))
         self.assertEqual(len(o["task"]["resume"]["answers"]), 1)
         self.result("APP-0001", "approved", rounds=3)
         self.assertEqual(self.state()["tasks"]["APP-0001"]["answers"], [])
@@ -2165,7 +2258,7 @@ class LaunchRoundsTest(Case):
         self.launch()
         self.result("APP-0001", "error")
         self.assertEqual(self.rounds(), 1)
-        (o,), _ = self.objects(self.cmd("args", "APP-0001"))
+        (o,), _ = self.launches(self.cmd("relaunch", "APP-0001"))
         self.assertEqual(o["rounds"], 1)
 
     def test_a_relaunch_after_an_error_keeps_the_full_count_of_an_answer(self):
@@ -2206,7 +2299,7 @@ class LaunchRoundsTest(Case):
         self.cmd("answer", "A1", "Create and review")
         self.task("APP-0002")
         self.cmd("add", "APP-0002", "--issue", "A1")
-        launched = {o["task"]["ref"]: o["rounds"] for o in self.objects(self.cmd("next"))[0]}
+        launched = {o["task"]["ref"]: o["rounds"] for o in self.launch()}
         self.assertEqual(launched, {"APP-0001": 2, "APP-0002": 2})
 
     def test_a_routed_issue_gets_the_full_count(self):
@@ -2261,7 +2354,7 @@ class EndTest(Case):
         self.result("APP-0002", "unconverged", findings=[FINDING])
         status = self.cmd("status")
         self.assertIn("ended:", status)
-        objects, action = self.objects(self.cmd("next"))
+        objects, action = self.launches(self.cmd("next"))
         self.assertEqual(objects, [])
         self.assertIn("The run has ended", action)
 
@@ -2274,10 +2367,10 @@ class EndTest(Case):
 
 
 # The Workflow tool runs the body of review-task.js inside an async
-# function, and passes it the input and an agent function. The driver
-# does the same under Node with scripted agents. It reads the input and
-# one result per agent label from standard input. It prints the result of
-# the script and each agent call.
+# function, and passes it an agent function and a log function. The driver
+# does the same under Node with scripted agents. It reads one result per
+# agent label from standard input. It prints the value that the script
+# returns, the log, and each agent call.
 DRIVER_HEAD = """\
 const scenario = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
 const calls = []
@@ -2287,12 +2380,13 @@ const scripted = async (prompt, opts) => {
   if (!(label in scenario.agents)) throw new Error(`no result for ${label}`)
   return scenario.agents[label]
 }
-const workflow = async (args, agent, log) => {
+const logs = []
+const workflow = async (agent, log) => {
 """
 DRIVER_TAIL = """
 }
-workflow(scenario.args, scripted, () => {}).then(result => {
-  process.stdout.write(JSON.stringify({ result, calls }))
+workflow(scripted, line => logs.push(line)).then(result => {
+  process.stdout.write(JSON.stringify({ result, logs, calls }))
 })
 """
 
@@ -2323,21 +2417,32 @@ def revised(n, **fields):
     }
 
 
+def load_script():
+    """The module of ultrareview.py."""
+    spec = importlib.util.spec_from_file_location("ultrareview_script", SCRIPT)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script
+
+
 @unittest.skipUnless(NODE, "node is not on PATH")
 class WorkflowTest(unittest.TestCase):
     def run_workflow(self, agents, rounds=3, resume=None, models=None, wt="/run/wt"):
-        """Run review-task.js with scripted agents.
+        """Run the copy of review-task.js of one launch with scripted agents.
 
         The agents argument maps each short agent label to the result of
         that agent, in the order that the script must call them. Return
-        the result of the script and each agent call by short label.
+        the result that ultrareview.py reads from the output file, and
+        each agent call by short label. The returned attribute holds the
+        value that the script returned, and the logs attribute its log.
         """
+        script = load_script()
         task = {"ref": REF, "title": "t", "dir": f"/run/tasks/{REF}"}
         if wt:
             task["wt"] = wt
         if resume:
             task["resume"] = resume
-        args = {
+        launch = {
             "run": "/run",
             "repo": "/repo",
             "base": "main",
@@ -2345,14 +2450,14 @@ class WorkflowTest(unittest.TestCase):
             "task": task,
         }
         if models is not None:
-            args["models"] = models
+            launch["models"] = models
 
         def label(short):
             kind, _, rest = short.partition(" ")
             return f"{kind} {REF} {rest}".strip()
 
-        scenario = {"args": args, "agents": {label(s): r for s, r in agents.items()}}
-        body = WORKFLOW.read_text().replace("export const meta", "const meta", 1)
+        scenario = {"agents": {label(s): r for s, r in agents.items()}}
+        body = script.task_script(launch).replace("export const meta", "const meta", 1)
         with tempfile.TemporaryDirectory() as tmp:
             driver = Path(tmp, "driver.js")
             driver.write_text(DRIVER_HEAD + body + DRIVER_TAIL)
@@ -2363,18 +2468,25 @@ class WorkflowTest(unittest.TestCase):
                 text=True,
                 check=False,
             )
-        self.assertEqual(p.returncode, 0, p.stderr)
-        ran = json.loads(p.stdout)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            ran = json.loads(p.stdout)
+            self.returned, self.logs = ran["result"], ran["logs"]
+            output = Path(tmp, "w1.output")
+            output.write_text(
+                json.dumps({**WRAPPER, "logs": self.logs, "result": self.returned})
+            )
+            result = script.load_result(output, REF)
         self.assertEqual([c["label"] for c in ran["calls"]], list(scenario["agents"]))
-        return ran["result"], dict(zip(agents, ran["calls"]))
+        return result, dict(zip(agents, ran["calls"]))
 
     def test_a_review_without_findings_approves(self):
         result, calls = self.run_workflow({"review r1": APPROVE})
         self.assertEqual(result["status"], "approved")
         self.assertEqual(result["rounds"], 1)
         self.assertEqual(result["findings"], [])
-        self.assertIn(f"ultrareview.py result {REF} <output-file>", result["action"])
-        self.assertIn("<output-file> tag of the Workflow notification", result["action"])
+        action = self.returned["action"]
+        self.assertIn(f"ultrareview.py result {REF} <output-file>", action)
+        self.assertIn("<output-file> tag of the Workflow notification", action)
         self.assertEqual(calls["review r1"]["phase"], "Review")
 
     def test_findings_go_to_a_reviser_and_then_to_a_new_reviewer(self):
@@ -2598,29 +2710,89 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(result["status"], "error")
         self.assertIn("the reviewer of round 1 returned nothing", result["notes"])
-        self.assertIn("names the model m1", result["action"])
-        self.assertEqual(list(result)[:3], ["action", "ref", "status"])
+        self.assertEqual(self.returned["reason"], result["notes"])
+        self.assertIn("names the model m1", self.returned["action"])
 
-    def test_a_long_result_opens_with_its_action_ref_and_status(self):
-        # The Workflow notification shows the first 8000 characters of a
-        # result, and the orchestrator needs these fields to apply it.
-        findings = [{**FINDING, "evidence": "e" * 3000}] * 4
+    def test_a_long_result_reaches_the_command_through_the_log(self):
+        # The Workflow notification repeats what the script returns, so
+        # the script returns little and logs the whole result.
+        findings = [{**FINDING, "evidence": "é \u2028\U0001f600\n" * 1000}] * 4
+        notes = "The user asked for other work. " * 100
         result, _ = self.run_workflow(
             {
                 "review r1": {**CHANGES, "findings": findings},
-                "revise r1": revised(1, gave_up=True, notes="why"),
+                "revise r1": revised(1, gave_up=True, notes=notes),
             }
         )
+        self.assertEqual(result["findings"], findings)
+        self.assertEqual(result["notes"], notes)
         self.assertEqual(result["status"], "unconverged")
-        self.assertEqual(list(result)[:3], ["action", "ref", "status"])
-        text = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
-        self.assertGreater(len(text), 8000)
-        head = json.dumps(
-            {k: result[k] for k in ("action", "ref", "status")},
-            separators=(",", ":"),
-            ensure_ascii=False,
+        self.assertEqual(self.returned["status"], "unconverged")
+        self.assertEqual(self.returned["ref"], REF)
+        self.assertEqual(self.returned["reason"], notes[:300])
+        self.assertLess(len(json.dumps(self.returned)), 1000)
+        parts = [line for line in self.logs if line.startswith("RESULT ")]
+        self.assertGreater(len(parts), 1)
+        # Claude Code 2.1 stored a log line of 10,039 characters whole.
+        self.assertLessEqual(max(map(len, self.logs)), 10_000)
+        self.assertTrue(all(line.isascii() for line in parts))
+
+    def test_the_returned_value_holds_the_reason_for_each_status(self):
+        # The orchestrator reads the reason there, to see whether an agent
+        # stopped for a message of the user about other work.
+        why = "The user asked for other work, so I did not review the task. "
+        text = why * 10
+        close = {**CLOSE["close"], "evidence": text}
+        upheld = {"upheld": True, "evidence": "e"}
+        final = {**CHANGES, "findings": [{**FINDING, "problem": text}]}
+        unproven = {**final, "verdict": "close"}
+        for status, prefix, agents in (
+            ("approved", "", {"review r1": NITS, "revise r1": revised(1, summary=text)}),
+            (
+                "close",
+                "",
+                {"review r1": {**CLOSE, "close": close}, "challenge r1": upheld},
+            ),
+            (
+                "needs-user",
+                "",
+                {
+                    "review r1": NITS,
+                    "revise r1": revised(1, questions=[{**QUESTION, "question": text}]),
+                },
+            ),
+            (
+                "unconverged",
+                "",
+                {"review r1": CHANGES, "revise r1": revised(1), "review final": final},
+            ),
+            (
+                "unconverged",
+                "A reviewer proposed to close the task and gave no complete proof. ",
+                {
+                    "review r1": CHANGES,
+                    "revise r1": revised(1),
+                    "review final": unproven,
+                },
+            ),
+        ):
+            with self.subTest(status=status, prefix=prefix):
+                result, _ = self.run_workflow(agents, rounds=1)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(self.returned["reason"], (prefix + text)[:300])
+                self.assertNotIn("reason", result)
+
+    def test_the_script_without_a_launch_refuses_to_run(self):
+        body = WORKFLOW.read_text().replace("export const meta", "const meta", 1)
+        p = subprocess.run(
+            [NODE, "-"],
+            input=f"(async () => {{\n{body}\n}})()",
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        self.assertTrue(text.startswith(head[:-1] + ","), text[:300])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Launch the copy of this script", p.stderr)
 
     def test_a_resume_applies_the_answers_first(self):
         resume = {
@@ -2896,9 +3068,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(sorted(schema["required"]), sorted(schema["properties"]))
 
     def test_each_issue_names_a_type_that_the_script_accepts(self):
-        spec = importlib.util.spec_from_file_location("ultrareview_script", SCRIPT)
-        script = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(script)
+        script = load_script()
         _, calls = self.run_workflow({"review r1": APPROVE})
         issue = calls["review r1"]["schema"]["properties"]["issues"]["items"]
         self.assertEqual(issue["properties"]["type"]["enum"], list(script.TYPES))
@@ -2946,8 +3116,8 @@ class SkillTest(unittest.TestCase):
             named |= set(re.findall(r"ultrareview\.py ([a-z]+)", path.read_text()))
         self.assertLessEqual(named, set(self.commands()))
 
-    def test_both_scripts_open_a_decision_note_the_same_way(self):
-        for name in ("DECISION", "ORCHESTRATOR"):
+    def test_both_scripts_open_a_note_and_a_part_the_same_way(self):
+        for name in ("DECISION", "ORCHESTRATOR", "RESULT_LOG"):
             with self.subTest(name=name):
                 python = re.search(rf'^{name} = "(.*)"$', SCRIPT.read_text(), re.M).group(1)
                 js = re.search(rf"^const {name} = '(.*)'$", WORKFLOW.read_text(), re.M).group(1)
@@ -2958,7 +3128,7 @@ class SkillTest(unittest.TestCase):
             r'"--rounds", type=positive, default=(\d+)', SCRIPT.read_text()
         ).group(1)
         js = re.search(
-            r"^const ROUNDS = args\.rounds \|\| (\d+)$", WORKFLOW.read_text(), re.M
+            r"^const ROUNDS = LAUNCH\.rounds \|\| (\d+)$", WORKFLOW.read_text(), re.M
         ).group(1)
         skill = re.search(
             r"caps each launch at (\d+) review rounds", SKILL.read_text()
@@ -2991,8 +3161,10 @@ class SkillTest(unittest.TestCase):
         )
         prose = " ".join(resume.split())
         self.assertIn("`session` line of `ultrareview.py status`", prose)
-        self.assertIn("launch each object whose launch failed again", prose)
-        self.assertIn("run `ultrareview.py args <ref>` for the task", prose)
+        self.assertIn(
+            "launch the script of each `LAUNCH` line whose launch failed again", prose
+        )
+        self.assertIn("run `ultrareview.py relaunch <ref>` for the task", prose)
 
     def test_rules_keep_the_old_title_form_of_existing_tasks(self):
         # Tasks filed before plain titles keep their Conventional Commits

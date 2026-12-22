@@ -16,16 +16,20 @@ export const meta = {
 // description line of the meta, so keep each of the two values on one
 // line.
 
-// Input: one object that `ultrareview.py next` or `ultrareview.py args`
-// prints.
-const { run, repo, base } = args
-const T = args.task
-const ROUNDS = args.rounds || 2
+// The input of the launch. In the copy of each task, `ultrareview.py`
+// replaces this line with the input, because a script cannot read a file.
+// An input in the args of the Workflow call passes through the context of
+// the orchestrator, and the completion notification repeats it.
+const LAUNCH = null
+if (!LAUNCH) throw new Error('Launch the copy of this script that `ultrareview.py next` names.')
+const { run, repo, base } = LAUNCH
+const T = LAUNCH.task
+const ROUNDS = LAUNCH.rounds || 2
 // The model that the agents of each role run on, by the name of the
 // role. The roles are reviewer and reviser. The challenger takes the
 // model of the reviewer role. The agents of a role that the field leaves
 // out follow the session model.
-const MODELS = args.models || {}
+const MODELS = LAUNCH.models || {}
 // A task that an earlier launch reviewed. The round field holds the
 // number of the next round, so the rounds of history.md continue. The
 // cap of each launch counts ROUNDS from its own first round.
@@ -461,10 +465,10 @@ const attempt = async (prompt, { role, ...opts }) => {
   return null
 }
 
-// The fields of the result after action, ref, and status. The result
-// holds the open findings of a task that did not converge, and the minor
-// findings of a final review that settled the task. history.md holds
-// every other finding.
+// The fields of the result after ref and status. The result holds the
+// open findings of a task that did not converge, and the minor findings
+// of a final review that settled the task. history.md holds every other
+// finding.
 const out = { title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], fixes: [], findings: [] }
 
 // The action of every result. `ultrareview.py result` maps the status to
@@ -473,17 +477,41 @@ const out = { title: T.title, rounds: FIRST - 1, summary: '', notes: '', questio
 // its commands from the text of the skill. A long run can drop that text
 // from its context.
 //
-// The Workflow notification shows only the start of a long result, so
-// the result opens with action, ref, and status. The script does not
-// know the path of its output file, so the action names the tag of the
-// notification that holds the path.
+// The script does not know the path of its output file, so the action
+// names the tag of the notification that holds the path.
 const ACTION = `Run \`ultrareview.py result ${T.ref} <output-file>\`, with the path that the <output-file> tag of the Workflow notification names, and take the action that it prints.`
 const modelCheck = role => MODELS[role]
   ? ` The run names the model ${MODELS[role]} for the ${role} role. When the next launch ends in error as well, check that Workflow can run that model, and correct it with the --model flag of \`ultrareview.py config\`.`
   : ''
-// A key that a later spread sets keeps its first position, so extra can
-// replace the action and keep it first.
-const done = (status, extra) => ({ action: ACTION, ref: T.ref, status, ...out, ...extra })
+// The start of each log line that holds a part of the result.
+// `ultrareview.py result` joins those lines, so update both together.
+const RESULT_LOG = 'RESULT '
+// Claude Code stores a log line of 10,000 characters whole.
+const PART = 8000
+// The text that explains the status of a result. Each status keeps its
+// explanation in a field of its own, and the notes hold what an agent or
+// this script adds to it.
+const reasonOf = r => [r.notes, ...({
+  approved: [r.summary],
+  close: [r.close && r.close.evidence],
+  'needs-user': r.questions.map(q => q.question),
+  unconverged: r.findings.map(f => f.problem),
+}[r.status] || [])].filter(Boolean).join(' ')
+// How many characters of the reason the notification shows. The
+// orchestrator checks there whether an agent stopped for a message of the
+// user about other work.
+const REASON = 300
+// End the review. The completion notification repeats up to about 10 KB
+// of the value that a script returns, and it does not show the log. The
+// output file of the Workflow holds both. So the script writes the whole
+// result to the log, and it returns only what the orchestrator acts on.
+// The log text is ASCII, so no display rule for a character changes it.
+const done = (status, { action = ACTION, ...extra } = {}) => {
+  const result = { ref: T.ref, status, ...out, ...extra }
+  const text = JSON.stringify(result).replace(/[^\x20-\x7e]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  for (let i = 0; i < text.length; i += PART) log(RESULT_LOG + text.slice(i, i + PART))
+  return { action, ref: T.ref, status, reason: reasonOf(result).slice(0, REASON), characters: text.length }
+}
 // Whether the reviser of a light launch asked for a reviewer. Each later
 // error result then carries needs_review, and `ultrareview.py result`
 // drops the approval, so that the relaunch runs a reviewer.
