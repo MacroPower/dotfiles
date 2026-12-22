@@ -70,6 +70,13 @@ of its task. The next command then starts a task again only with
 --usage-reset, and the action says how to check that the limit has
 reset.
 
+The pause command records in state.json that the user paused the run. The
+next command then does not start a task, and relaunch takes only an
+inflight task. So the reviews that already started can finish. The caller
+still records their results and asks the open questions. Each ACTION line
+says that the run is paused, and it names the resume command, which ends
+the pause.
+
 Each command that changes the run ends with an ACTION line, which names
 what the caller does next. The line of a step that takes a longer
 procedure names the file of the references directory that holds it.
@@ -423,8 +430,12 @@ def save(run, st):
 
 
 @contextmanager
-def edited(run):
+def edited(run, claim=True):
     """Load state.json under a lock, and save it when the block ends.
+
+    With claim, the state then names the session of the command. After
+    that, status does not tell the caller to relaunch the inflight tasks
+    of an earlier session.
 
     The function also saves the state when the block ends the command
     with an error. A command records each aven write that it finishes,
@@ -433,7 +444,7 @@ def edited(run):
     """
     with locked(run / "state.lock"):
         st = json.loads((run / "state.json").read_text())
-        if mine := session():
+        if claim and (mine := session()):
             st["session"] = mine
         try:
             yield st
@@ -1259,6 +1270,8 @@ def usage_action(limit, relaunch=False):
 def action(st):
     """What the caller does next, from the state of the run.
 
+    print_action adds the pause of the run to the text.
+
     While the user is not answering, the caller asks only when no task is
     inflight and no task can start. So a run reviews every task that it
     can while the user is away. While the user is answering, the caller
@@ -1268,6 +1281,9 @@ def action(st):
     After a usage limit stopped a launch, no task can start. The caller
     then waits for the reset of the limit and checks it. While the user is
     answering, the caller asks first.
+
+    While the run is paused, no task can start, whether or not a usage
+    limit is recorded.
     """
     cfg = st["config"]
     inflight = in_state(st, "inflight")
@@ -1275,6 +1291,7 @@ def action(st):
     limit = st.get("usageLimit")
     if (
         free > 0
+        and not st.get("paused")
         and not (limit and answering(st))
         and (next(startable(st), None) or unheld(st))
     ):
@@ -1303,6 +1320,11 @@ def action(st):
             " prints the title, the type, and the description file of each, and"
             f" {reference('issues.md')} gives the steps."
         )
+    if st.get("paused") and not ended(st):
+        return (
+            "Tell the user that no Workflow runs and that the rest of the queue waits"
+            " for the end of the pause. Then end the turn."
+        )
     return "The run has ended. Write the report."
 
 
@@ -1325,8 +1347,47 @@ def batch_action(st):
     return action(st)
 
 
-def print_action(st):
-    print(f"ACTION {action(st)}")
+def elsewhere(st):
+    """Whether another session than the one of this command holds the run."""
+    mine = session()
+    return bool(mine) and st["session"] not in ("", mine)
+
+
+def status_action(st):
+    """What the caller does next, when another session can hold the run.
+
+    The Workflows of another session ended with it, so the caller
+    relaunches each inflight task before it takes the action of the run.
+    That action waits for a notification that never comes. A relaunch
+    during a usage limit fails, so the caller checks a recorded limit
+    first.
+    """
+    if not (elsewhere(st) and in_state(st, "inflight")):
+        return action(st)
+    if limit := st.get("usageLimit"):
+        return usage_action(limit, relaunch=True)
+    return (
+        "Another session started the inflight tasks. When that session"
+        f" has ended, relaunch each of them as {reference('resume.md')} says."
+        f" Then: {action(st)}"
+    )
+
+
+def print_action(st, text=None):
+    """Print the ACTION line, with text or the action of the run.
+
+    Every ACTION line comes from this function. After a compaction, the
+    line can be all that the caller knows of the run. So each line of a
+    paused run names the pause and the command that ends it.
+    """
+    text = text or action(st)
+    if st.get("paused") and not ended(st):
+        text = (
+            "The run is paused, so `ultrareview.py next` does not start a task. When the"
+            " user asks to continue the run, run `ultrareview.py resume`. Until"
+            f" then: {text}"
+        )
+    print(f"ACTION {text}")
 
 
 # Commands
@@ -1470,9 +1531,10 @@ def print_status(run, st):
         "models: "
         + (" ".join(f"{r}={m}" for r, m in sorted(held_models.items())) or "none")
     )
-    mine = session()
-    other = " (another session)" if mine and st["session"] not in ("", mine) else ""
+    other = " (another session)" if elsewhere(st) else ""
     print(f"session: {st['session'] or 'not recorded'}{other}")
+    if st.get("paused"):
+        print("paused: next does not start a task until resume")
     if limit := st.get("usageLimit"):
         print(f"usage limit: {limit['text']} model={limit['model'] or 'unknown'}")
     print("tasks: " + " ".join(f"{s}={len(in_state(st, s))}" for s in STATES))
@@ -1510,22 +1572,8 @@ def print_status(run, st):
             )
     if ended(st):
         print("ended: every task is settled, every ask is settled, and the queue is empty")
-    elif other and in_state(st, "inflight"):
-        # The Workflows of another session ended with it, so the caller
-        # relaunches each inflight task before it takes the action of the
-        # run. That action waits for a notification that never comes. A
-        # relaunch during a usage limit fails, so the caller checks a
-        # recorded limit first.
-        if limit:
-            print(f"ACTION {usage_action(limit, relaunch=True)}")
-        else:
-            print(
-                "ACTION Another session started the inflight tasks. When that session"
-                f" has ended, relaunch each of them as {reference('resume.md')} says."
-                f" Then: {action(st)}"
-            )
     else:
-        print_action(st)
+        print_action(st, status_action(st))
 
 
 def cmd_status(a):
@@ -1608,7 +1656,32 @@ def cmd_add(a):
                         "full": True,
                     }
                 )
-        print(f"ACTION {batch_action(st)}")
+        print_action(st, batch_action(st))
+
+
+def cmd_pause(a):
+    """Record that the user paused the run.
+
+    Another session can have started the inflight tasks, and status tells
+    the caller to relaunch them as long as that session holds the run. So
+    pause and resume leave the session in the state unchanged, and they
+    print the action of status.
+    """
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run, claim=False) as st:
+        st["paused"] = True
+        print("paused the run")
+        print_action(st, status_action(st))
+
+
+def cmd_resume(a):
+    """End the pause of the run, if it has one."""
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run, claim=False) as st:
+        print("resumed the run" if st.pop("paused", False) else "the run is not paused")
+        print_action(st, status_action(st))
 
 
 def cmd_next(a):
@@ -1623,7 +1696,7 @@ def cmd_next(a):
             st["tasks"][row["ref"]] = new_task(row["title"], row["priority"])
         free = cfg["limit"] - len(in_state(st, "inflight"))
         launched = 0
-        if free > 0 and "usageLimit" not in st:
+        if free > 0 and "usageLimit" not in st and not st.get("paused"):
             for ref in startable(st):
                 start(st, run, ref)
                 launched += 1
@@ -1631,9 +1704,10 @@ def cmd_next(a):
                     break
         if launched:
             then = ask_again(st) or " Then end the turn."
-            print(
-                "ACTION Launch one Workflow per LAUNCH line, with the path of the"
-                f" line as scriptPath and without args.{then}"
+            print_action(
+                st,
+                "Launch one Workflow per LAUNCH line, with the path of the"
+                f" line as scriptPath and without args.{then}",
             )
         else:
             print_action(st)
@@ -1649,10 +1723,17 @@ def cmd_relaunch(a):
                 f"{ref} is {st['tasks'][ref]['state']}. relaunch takes a pending or"
                 f" an inflight task. Run add {ref} to review a settled task again"
             )
+        if st.get("paused") and st["tasks"][ref]["state"] == "pending":
+            die(
+                f"the run is paused, and {ref} is pending. While the run is paused,"
+                " relaunch takes only an inflight task. When the user asks to"
+                " continue the run, run resume"
+            )
         start(st, run, ref)
-        print(
-            "ACTION Launch one Workflow, with the path of the LAUNCH line as"
-            f" scriptPath and without args.{ask_again(st)}"
+        print_action(
+            st,
+            "Launch one Workflow, with the path of the LAUNCH line as"
+            f" scriptPath and without args.{ask_again(st)}",
         )
 
 
@@ -2123,8 +2204,9 @@ def cmd_asks(a):
                 indent=1,
             )
         )
-        print(
-            f"ACTION Follow {reference('questions.md')}. Settle each question of the"
+        print_action(
+            st,
+            f"Follow {reference('questions.md')}. Settle each question of the"
             " agents that your session already"
             " answers, with `ultrareview.py answer <id>... '<answer>' --orchestrator"
             " '<reason>'`. Compare the other asks. Asks that ask the same thing, or whose"
@@ -2138,7 +2220,8 @@ def cmd_asks(a):
             " covered, and with the label of the chosen option or the text that"
             " the user typed. Pass `--asked '<question>'` when the question covered"
             " several asks or asked something else than its ask. If the user"
-            " dismisses the dialog or asks to stop, run `ultrareview.py defer`."
+            " dismisses the dialog or asks to stop the questions, run"
+            " `ultrareview.py defer`.",
         )
 
 
@@ -2569,8 +2652,8 @@ def cmd_answer(a):
         if accepted := [x for x in picked if x["state"] == "accepted"]:
             extras.append(file_action(st, accepted))
         then = batch_action(st)
-        extra = "".join(extras)
-        print(f"ACTION{extra} Then: {then}" if extra else f"ACTION {then}")
+        extra = "".join(extras).strip()
+        print_action(st, f"{extra} Then: {then}" if extra else then)
 
 
 def cmd_defer(a):
@@ -2612,7 +2695,7 @@ def cmd_defer(a):
                 note_answers(st, repo, ref)
                 st["tasks"][ref]["state"] = "noted"
                 print(f"noted {ref}")
-        print(f"ACTION {batch_action(st)}")
+        print_action(st, batch_action(st))
 
 
 def cmd_set(a):
@@ -2629,7 +2712,7 @@ def cmd_set(a):
         t["state"] = "noted"
         drop_worktree(repo, worktree(run, ref))
         print(f"noted {ref}")
-        print(f"ACTION {batch_action(st)}")
+        print_action(st, batch_action(st))
 
 
 # Arguments
@@ -2741,6 +2824,12 @@ def main():
         " only after an agent on the model of the limit replied",
     )
     s.set_defaults(fn=cmd_next)
+
+    s = sub.add_parser("pause", help="keep next from starting a task until resume")
+    s.set_defaults(fn=cmd_pause)
+
+    s = sub.add_parser("resume", help="end the pause of the run")
+    s.set_defaults(fn=cmd_resume)
 
     s = sub.add_parser("relaunch", help="start one pending or inflight task again")
     s.add_argument("ref")

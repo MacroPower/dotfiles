@@ -2825,6 +2825,122 @@ class EndTest(Case):
         self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0002"])
 
 
+class PauseTest(Case):
+    # The start of the action of each command while the run is paused.
+    PAUSED = (
+        "The run is paused, so `ultrareview.py next` does not start a task. When the"
+        " user asks to continue the run, run `ultrareview.py resume`. Until"
+        " then: "
+    )
+
+    def action(self, out):
+        """The action that a command of a paused run printed, after the pause."""
+        action = out[out.index("ACTION ") :].removeprefix("ACTION ").strip()
+        self.assertTrue(action.startswith(self.PAUSED), action)
+        rest = action.removeprefix(self.PAUSED)
+        self.assertNotIn("The run is paused", rest)
+        self.assertNotIn("run `ultrareview.py next`", rest.lower())
+        return rest
+
+    def test_next_starts_nothing_until_resume(self):
+        self.task("APP-0001")
+        self.init()
+        self.assertNotIn("paused", self.cmd("status"))
+        out = self.cmd("pause")
+        self.assertTrue(out.startswith("paused the run\n"), out)
+        self.assertTrue(self.action(out).startswith("Tell the user"), out)
+        out = self.cmd("next")
+        self.assertNotIn("LAUNCH ", out)
+        self.assertTrue(self.action(out).startswith("Tell the user"), out)
+        self.assertEqual(self.states(), {"APP-0001": "pending"})
+        status = self.cmd("status")
+        self.assertIn("\npaused: ", status)
+        self.action(status)
+        out = self.cmd("resume")
+        self.assertTrue(out.startswith("resumed the run\nACTION Run `ultrareview.py next`"), out)
+        self.assertNotIn("paused", self.cmd("status"))
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0001"])
+
+    def test_a_paused_run_finishes_its_launches_and_its_questions(self):
+        self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
+        self.task("APP-0003")
+        self.action(self.cmd("pause"))
+        out = self.result("APP-0001", "needs-user", questions=[QUESTION, QUESTION])
+        self.assertTrue(self.action(out).startswith("End the turn. 1 Workflow runs"), out)
+        # No task can start, so the last result leads to the questions.
+        out = self.result("APP-0002", "approved", issues=[ISSUE])
+        self.assertTrue(self.action(out).startswith("ask:"), out)
+        self.assertTrue(self.action(self.cmd("asks")).startswith("Follow "))
+        out = self.cmd("answer", "A1", "Retry")
+        self.assertTrue(self.action(out).startswith("Record the answer"), out)
+        self.action(self.cmd("answer", "A2", "Retry"))
+        self.assertIn("File the issue", self.action(self.cmd("answer", "A3", "Create and review")))
+        self.assertTrue(self.action(self.cmd("status")).startswith("File the task"))
+        self.task("APP-0004")
+        out = self.cmd("add", "APP-0004", "--issue", "A3")
+        self.assertTrue(self.action(out).startswith("Tell the user"), out)
+        out = self.cmd("set", "APP-0004", "noted", "--note", "dropped")
+        self.assertTrue(self.action(out).startswith("Tell the user"), out)
+        self.assertNotIn("LAUNCH ", self.cmd("next"))
+        self.cmd("resume")
+        self.assertEqual(
+            [o["task"]["ref"] for o in self.launch()], ["APP-0001", "APP-0003"]
+        )
+
+    def test_defer_during_a_pause_names_the_pause(self):
+        self.started("APP-0001")
+        self.task("APP-0002")
+        self.result("APP-0001", "needs-user", questions=[QUESTION])
+        self.cmd("pause")
+        self.assertTrue(self.action(self.cmd("defer")).startswith("Tell the user"))
+
+    def test_relaunch_during_a_pause_takes_only_an_inflight_task(self):
+        self.started("APP-0001", flags=("--limit", "1"))
+        self.task("APP-0002")
+        self.cmd("add", "APP-0002")
+        self.cmd("pause")
+        out = self.cmd("relaunch", "APP-0001")
+        self.assertIn("LAUNCH APP-0001 ", out)
+        self.assertTrue(self.action(out).startswith("Launch one Workflow"), out)
+        self.assertIn("the run is paused", self.refused("relaunch", "APP-0002"))
+        self.assertEqual(self.states()["APP-0002"], "pending")
+        self.cmd("resume")
+        self.assertIn("LAUNCH APP-0002 ", self.cmd("relaunch", "APP-0002"))
+
+    def test_a_usage_limit_during_a_pause_waits_for_resume(self):
+        self.started("APP-0001")
+        self.cmd("pause")
+        out = self.stopped("APP-0001", LIMIT, LIMIT)
+        self.assertTrue(self.action(out).startswith("Tell the user"), out)
+        self.assertIn("\nACTION Do not launch a Workflow", self.cmd("resume"))
+        self.cmd("pause")
+        # The reset of the limit does not end the pause.
+        self.assertNotIn("LAUNCH ", self.cmd("next", "--usage-reset"))
+        self.assertIn("ultrareview.py next", self.cmd("resume"))
+
+    def test_pause_and_resume_in_another_session_keep_the_relaunches(self):
+        self.env[SESSION] = "first"
+        self.started("APP-0001")
+        self.env[SESSION] = "second"
+        out = self.cmd("pause")
+        self.assertTrue(self.action(out).startswith("Another session started"), out)
+        self.assertTrue(self.action(self.cmd("status")).startswith("Another session started"))
+        self.assertIn("\nACTION Another session started", self.cmd("resume"))
+        self.assertIn("\nACTION Another session started", self.cmd("status"))
+
+    def test_a_paused_run_ends(self):
+        self.started("APP-0001")
+        self.cmd("pause")
+        self.assertIn("\nACTION The run has ended.", self.result("APP-0001", "approved"))
+        self.assertIn("\nended:", self.cmd("status"))
+
+    def test_resume_of_a_run_without_a_pause_changes_nothing(self):
+        self.task("APP-0001")
+        self.init()
+        out = self.cmd("resume")
+        self.assertTrue(out.startswith("the run is not paused\nACTION Run "), out)
+
+
 # The Workflow tool runs the body of review-task.js inside an async
 # function, and passes it an agent function and a log function. The driver
 # does the same under Node with scripted agents. It reads one result per
@@ -3664,6 +3780,11 @@ class SkillTest(unittest.TestCase):
             "launch the script of each `LAUNCH` line whose launch failed again", prose
         )
         self.assertIn("run `ultrareview.py relaunch <ref>` for the task", prose)
+
+    def test_every_action_line_comes_from_print_action(self):
+        # print_action names the pause of the run, so a line that another
+        # function prints tells the caller to go on during a pause.
+        self.assertEqual(len(re.findall(r'"ACTION', SCRIPT.read_text())), 1)
 
     def test_rules_keep_the_old_title_form_of_existing_tasks(self):
         # Tasks filed before plain titles keep their Conventional Commits

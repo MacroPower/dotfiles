@@ -12,6 +12,11 @@ section of `SKILL.md` says. The agents find the earlier rounds in
 
 Then take the `ACTION` line of `status`, and continue the loop.
 
+When the run is paused, relaunch the inflight tasks as well, because their
+reviews started before the pause. When the user already asked to continue
+the run, run `ultrareview.py resume` after the relaunches, and take its
+action.
+
 ## Usage limits
 
 Claude Code ends an agent that reaches a usage limit with an error such as

@@ -6,7 +6,8 @@ or when the user asks for the open questions.
 After `asks` prints a batch, the user is answering until no question is
 open. At every other time, the script says `ask` only when a question is
 open, no Workflow runs, and no task can start. So the run reviews every
-task that it can before it stops for the user.
+task that it can before it stops for the user. While the run is paused,
+no task can start, so the script says `ask` after the last Workflow ends.
 
 While the user is answering, the run keeps offering the open questions,
 even when Workflows run. An `ACTION` line that starts tasks also says to
@@ -35,7 +36,7 @@ same turn.
    straight to `asks`. After the last ask, it gives the next step of the
    run.
 
-When the user dismisses the dialog or asks to stop, run
+When the user dismisses the dialog or asks to stop the questions, run
 `ultrareview.py defer`. It ends every open question without an answer and
 writes each one into its task as a note, so a later run or a later reader
 finds it. A task that waited only for those questions ends its review.

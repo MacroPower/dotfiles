@@ -74,7 +74,10 @@ Run `ultrareview.py status`, and act on what it prints:
 - **An `ACTION` line:** the repository has a run that has not ended.
   Continue that run. Change its limit, its rounds, and its models to the
   arguments with `ultrareview.py config`. When the `session` line names
-  another session, follow `resume.md` first.
+  another session, follow `resume.md` first. When the `ACTION` line says that
+  the run is paused, run `ultrareview.py resume` only when the user asked
+  to continue the run after the pause, such as when they start this skill
+  again.
 - **An `ended` line, the error `no run found`, or an error that the run
   belongs to another host:** start a run with `ultrareview.py init`, as
   `setup.md` says.
@@ -116,10 +119,18 @@ returned, and the launch does not count as an error of the task. The
 after you check that the limit has reset and pass `--usage-reset`, as
 `resume.md` says.
 
+When the user asks to pause the run or to stop starting reviews, run
+`ultrareview.py pause`. The Workflows that run can finish, and you still
+run `result` for each one and ask the open questions. `next` does not
+start a task, and each `ACTION` line says that the run is paused. The
+pause outlives the session. When the user asks to continue, run
+`ultrareview.py resume`, and take its action.
+
 These commands act on one task outside the loop:
 
 - `ultrareview.py relaunch <ref>` starts an inflight task again, and
-  prints the `LAUNCH` line of its new Workflow.
+  prints the `LAUNCH` line of its new Workflow. It also takes a pending
+  task when the run is not paused.
 - `ultrareview.py add <ref>...` adds a task to the run, or reviews a
   settled task again when the user asks for it.
 - `ultrareview.py set <ref> noted --note '<reason>'` ends the review of a
@@ -137,7 +148,8 @@ These commands act on one task outside the loop:
   to run `asks`, or when the user asks for the open questions. The run
   reviews every task that it can before it stops for the user. Record each
   answer with `ultrareview.py answer`. When the user dismisses the dialog
-  or asks to stop, run `ultrareview.py defer`.
+  or asks to stop the questions, run `ultrareview.py defer`. A pause of
+  the run does not end the questions.
 - **Issues:** the agents report each fault outside their task, and they do
   not file a task. The user decides whether an issue becomes a task.
 - **Round cap:** the Workflow caps each launch at 2 review rounds, and the
