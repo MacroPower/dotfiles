@@ -78,7 +78,9 @@ const ORCHESTRATOR = 'Orchestrator answer:'
 
 // One question that only the user can answer. The orchestrator passes it
 // to AskUserQuestion, which shows a header of 12 characters at most and
-// 2 to 4 options.
+// 2 to 4 options. `ultrareview.py answer` closes each task that the
+// closes field of the chosen option names. The kinds of a close are the
+// keys of CLOSE_STATUS in ultrareview.py, so update both together.
 const QUESTION = {
   type: 'object',
   properties: {
@@ -90,10 +92,23 @@ const QUESTION = {
       items: {
         type: 'object',
         properties: {
-          label: { type: 'string', description: '1 to 5 words' },
+          label: { type: 'string', description: '1 to 5 words, without a (Recommended) mark, because the orchestrator adds that mark' },
           description: { type: 'string', description: 'What the option means for the task, and its trade-off' },
+          closes: {
+            type: 'array',
+            description: 'One entry per open aven task that closes when the user picks this option. Empty for an option that closes no task.',
+            items: {
+              type: 'object',
+              properties: {
+                ref: { type: 'string', description: 'The ref of the task that closes, such as APP-7KQ9' },
+                kind: { type: 'string', enum: ['fixed', 'duplicate', 'invalid'], description: 'fixed: a commit already resolved the fault. duplicate: another open task covers the same work. invalid: nobody will do the work of the task.' },
+                duplicate_of: { type: 'string', description: 'For duplicate: the ref of the open task that survives. Otherwise empty.' },
+              },
+              required: ['ref', 'kind', 'duplicate_of'],
+            },
+          },
         },
-        required: ['label', 'description'],
+        required: ['label', 'description', 'closes'],
       },
     },
   },
@@ -132,7 +147,7 @@ const FIXES = {
   items: {
     type: 'object',
     properties: {
-      ref: { type: 'string', description: 'The ref of the task whose text holds the fault, such as DTF-1234' },
+      ref: { type: 'string', description: 'The ref of the task whose text holds the fault, such as APP-7KQ9' },
       problem: { type: 'string', description: 'The fault and its proof, so that a reader of that task alone can check it' },
       fix: { type: 'string', description: 'The exact change to that task: the text to replace and its replacement, or the title, link, or epic to set' },
     },
@@ -272,8 +287,14 @@ const listFindings = findings => findings
   .map((f, i) => `${i + 1}. [${f.severity}] ${f.location}\n   Problem: ${f.problem}\n   Evidence: ${f.evidence}\n   Fix: ${f.fix}`)
   .join('\n')
 
+// The closes of an option belong in the list, because a later reviser
+// returns each question that is still open again.
+const listCloses = option => (option.closes || [])
+  .map(c => ` (closes ${c.ref} as ${c.kind}${c.duplicate_of ? ` of ${c.duplicate_of}` : ''})`)
+  .join('')
+
 const listQuestions = questions => questions.length
-  ? questions.map((q, i) => `${i + 1}. ${q.question}\n   Options: ${q.options.map(o => o.label).join(' | ')}`).join('\n')
+  ? questions.map((q, i) => `${i + 1}. ${q.question}\n   Options: ${q.options.map(o => o.label + listCloses(o)).join(' | ')}`).join('\n')
   : 'none'
 
 const listed = items => items.length ? items.map(x => `- ${x}`).join('\n') : 'none'
@@ -388,7 +409,8 @@ How to change the task:
 - Never write a path of ${T.dir} or of ${WT} into the task, because those directories do not outlive this review. Put the evidence itself into the task.`
 
 const askRule = `
-Questions for the user: turn a finding into a question only when the code, the docs, and the rules of the project cannot settle it, such as a preference, a priority between two goals, a behavior of the product, or a risk to accept. Find the answer yourself first. Write the task for the option that you recommend, put that option first, and say in the task which part depends on the answer. Do not ask a question that the user already answered or that an earlier launch already asked.`
+Questions for the user: turn a finding into a question only when the code, the docs, and the rules of the project cannot settle it, such as a preference, a priority between two goals, a behavior of the product, or a risk to accept. Find the answer yourself first. Write the task for the option that you recommend, put that option first, and say in the task which part depends on the answer. Do not ask a question that the user already answered or that an earlier launch already asked.
+Closes in an option: an option can close a task, such as another open task that covers a part of this one. List each such task in the closes field of the option, because the script closes only the tasks of that field when the user picks the option. For a duplicate, first check that the surviving task covers every part of the task that closes. Say in the description of the option which task closes and why. Never say that the user or the orchestrator closes a task by hand.`
 
 const proposalRule = `
 Status, priority, and project: you never change these fields. When a finding shows that one of them is wrong, return the right value in proposal with the reason, and answer that finding as "fixed". Keep the proposal so far when it still holds. Propose a status only out of inbox, backlog, todo, and active, because a close goes through the reviewer.`

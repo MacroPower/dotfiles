@@ -47,7 +47,7 @@ The script asks four kinds of question:
 
 | Kind | Options | Effect of the answer |
 | --- | --- | --- |
-| A question of the agents | The options that the agents wrote | The next launch of the task writes the decision into the task. |
+| A question of the agents | The options that the agents wrote | The next launch of the task writes the decision into the task. An option with a `closes` list also closes each task of that list, as the Closes section says. |
 | Close | `Close`, `Keep open` | `Close` sets the task to `done` or `canceled`. `Keep open` sends the task through the review again as a valid task. |
 | Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. |
 | New issue | `Create and review`, `Skip` | `issues.md` gives your steps after `Create and review`. |
@@ -56,6 +56,34 @@ The script asks four kinds of question:
 later launch treat that note as settled. When an `ACTION` line says that
 the user answered in their own words, the script changed nothing beyond
 what the line names. Read the answer, and do what it asks.
+
+## Closes
+
+An option of the agents can close a task, such as another task that covers
+a part of the task under review. The `closes` list of the option names
+each such task, the kind of the close, and the task that survives a
+duplicate. When the user picks the option, pass its label to `answer`.
+`answer` then sets each task of the list to `done` or `canceled`, writes
+the decision into it as a note, and prints a `CLOSE` line. Do not close
+the task yourself.
+
+The close also ends each open question, Close ask, and Triage ask of the
+closed task. Do not run `answer` for such an ask after the close. When a
+later answer also covers asks of other tasks, leave the id of the ended
+ask out of it.
+
+`answer` reads a close only from the label. When the user decided in other
+words to close a task, or picked an option that you added, close that task
+by hand after `answer`:
+
+1. When a Workflow runs for the task, wait until you ran `result` for it.
+2. Write the decision into the task with
+   `aven note <ref> 'Review decision: the user closed this task as <kind>. <why>'`.
+   For `<kind>`, give `fixed`, `duplicate of <surviving-ref>`, or `invalid`.
+3. For a duplicate, link the two tasks with
+   `aven related add <ref> <surviving-ref>`.
+4. Close the task with `aven edit <ref> --status done` when a commit
+   already resolved it, and with `--status canceled` in every other case.
 
 ## Settling
 
@@ -75,8 +103,8 @@ Settle a question only when the session already answers it:
 
 Ask the user when the answer takes a judgment of your own, even when you
 have a pick. Put that pick first as the recommended option. The script
-refuses `--orchestrator` for Close, Triage, and New issue asks, because
-those decisions belong to the user.
+refuses `--orchestrator` for Close, Triage, and New issue asks, and for an
+option with a `closes` list, because those decisions belong to the user.
 
 The note on the task opens with `Orchestrator answer:` and gives your
 reason, so no agent credits the user with the answer. In your next
@@ -133,5 +161,8 @@ dialog can hide your earlier output:
   pass as the decision of the user. When the chosen label does not state
   the decision on its own, pass the label with its description, such as
   `'Retry: retry three times, then fail'`.
+- For an option with a `closes` list, keep the label and pass only the
+  label, because `answer` closes the tasks on that label. Name each task
+  that closes in the description of the option.
 - Keep each header to 12 characters or fewer, and give each question 2
   to 4 options.

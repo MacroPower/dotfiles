@@ -41,11 +41,14 @@ file holds the whole result. The command applies the result. Each
 decision that belongs to the user becomes an ask. The asks command prints
 the open asks as data, the caller writes the questions of one
 AskUserQuestion call from them, and the answer command applies each
-answer. The
-defer command ends asks without an answer and writes each one into its
-task as a note. Each command that settles a task without a launch also
-writes into the task each answer that no launch applied. A fix that the
-review of another task handed to the task is such an answer.
+answer. The defer command ends asks without an answer and writes each one
+into its task as a note. Each command that settles a task without a
+launch also writes into the task each answer that no launch applied. A
+fix that the review of another task handed to the task is such an answer.
+
+An option of a question can name tasks to close, such as a duplicate of
+the task under review. The answer command closes those tasks when the
+user picks the option.
 
 A task that passed its review and then gets only such fixes takes a
 light launch. One reviser checks and applies the fixes, and no reviewer
@@ -134,7 +137,8 @@ USAGE_LIMIT = re.compile(
     r"\bhit your\b.*\blimit\b|\bout of (usage credits|extra usage)\b|\busage limit reached\b",
     re.I,
 )
-# The aven status that a close of each kind sets.
+# The aven status that a close of each kind sets. The QUESTION and CLOSE
+# schemas of review-task.js list the same kinds, so update both together.
 CLOSE_STATUS = {"fixed": "done", "duplicate": "canceled", "invalid": "canceled"}
 KINDS = ("question", "close", "proposal", "issue")
 # The asks of a task that end when the task leaves the review.
@@ -724,7 +728,9 @@ def ask_view(st, ask):
     the title, and the evidence, because the dialog can hide the earlier
     output of the session. For the close, proposal, and issue kinds, the
     options hold the labels that the answer command acts on. Any other
-    answer reaches the orchestrator as the user's own words.
+    answer reaches the orchestrator as the user's own words. For the
+    question kind, the answer command also acts on the label of an option
+    with a closes list, and it closes each task of that list.
     """
     ref, d = ask["ref"], ask["data"]
     view = {"id": ask["id"], "kind": ask["kind"], "ref": ref, "title": st["tasks"][ref]["title"]}
@@ -859,6 +865,36 @@ def leave(st, ref, how):
 
 def decision(text):
     return f"{DECISION} {text}"
+
+
+def option_of(ask, text):
+    """The option of a question ask whose label an answer names, or None."""
+    for option in ask["data"]["options"]:
+        if chosen(text, option["label"]):
+            return option
+    return None
+
+
+def close_task(st, repo, ref, kind, survivor, body, keep=()):
+    """Close a task that the user decided to close, and end its review.
+
+    The survivor is the task that remains open after the close of a
+    duplicate. The run might not hold the closed task. keep holds the asks
+    that the caller settles itself.
+    """
+    if kind == "duplicate":
+        sh("aven", "related", "add", ref, survivor, cwd=repo, check=False)
+    aven_note(repo, ref, decision(body))
+    t = st["tasks"].get(ref)
+    if t is not None:
+        note_answers(st, repo, ref)
+    sh("aven", "edit", ref, "--status", CLOSE_STATUS[kind], cwd=repo)
+    if t is None:
+        return
+    t["state"] = "closed"
+    for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
+        if ask not in keep:
+            settle(ask, "the user closed the task")
 
 
 # Worktrees
@@ -1733,8 +1769,14 @@ def load_result(path, ref):
                 f"each question of {path} must hold its text and"
                 f" {OPTIONS[0]} to {OPTIONS[1]} options"
             )
-        if any(not o.get("label") for o in options):
+        if any(not plain(o.get("label") or "") for o in options):
             die(f"each option of {path} must hold a label")
+        for close in (c for o in options for c in o.get("closes") or []):
+            if not close.get("ref") or close.get("kind") not in CLOSE_STATUS:
+                die(
+                    f"each task that an option of {path} closes must hold its ref and"
+                    f" a kind out of {', '.join(CLOSE_STATUS)}"
+                )
     if status == "needs-user" and not questions:
         die(f"{path} has the status needs-user and no question")
     if status == "close":
@@ -1803,6 +1845,10 @@ def raise_asks(st, d, ref, res, questions, full):
 
     The full argument holds the task as aven shows it, or None when aven
     does not know the task of an error.
+
+    An agent can write the (Recommended) mark into a label. The ask holds
+    the label without the mark, so that an answer matches the label and
+    the orchestrator does not add a second mark.
     """
     t = st["tasks"][ref]
     data = proposal_of(res, full) if full is not None else None
@@ -1821,8 +1867,9 @@ def raise_asks(st, d, ref, res, questions, full):
                 "header": q.get("header", ""),
                 "options": [
                     {
-                        "label": o["label"],
+                        "label": plain(o["label"]),
                         "description": o.get("description", ""),
+                        **({"closes": o["closes"]} if o.get("closes") else {}),
                     }
                     for o in q["options"]
                 ],
@@ -1877,8 +1924,8 @@ def cmd_result(a):
         if t["state"] != "inflight":
             die(
                 f"{ref} is {t['state']}, and result takes only an inflight task."
-                " An earlier result command already applied the result of its"
-                " last launch"
+                " An earlier command already applied the result of its last"
+                " launch or ended its review"
             )
         path = Path(a.output_file)
         res = load_result(path, ref)
@@ -2096,7 +2143,7 @@ def cmd_asks(a):
 
 
 def plain(text):
-    """An answer without the mark that the orchestrator put on its pick.
+    """An answer or a label without the mark of a recommended option.
 
     The orchestrator marks the option that it recommends with
     (Recommended) after the label, and the answer then repeats the mark.
@@ -2204,19 +2251,15 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
         return ""
     if ask["kind"] == "close":
         if chosen(text, CLOSE):
-            if d["kind"] == "duplicate":
-                sh("aven", "related", "add", ref, d["duplicate_of"], cwd=repo, check=False)
-            aven_note(
+            close_task(
+                st,
                 repo,
                 ref,
-                decision(f"the user closed this task as {d['kind']}. {d['evidence']}{seen}"),
+                d["kind"],
+                d.get("duplicate_of"),
+                f"the user closed this task as {d['kind']}. {d['evidence']}{seen}",
             )
-            note_answers(st, repo, ref)
-            sh("aven", "edit", ref, "--status", CLOSE_STATUS[d["kind"]], cwd=repo)
             settle(ask, text)
-            t["state"] = "closed"
-            for other_ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
-                settle(other_ask, "the user closed the task")
             return ""
         aven_note(
             repo,
@@ -2337,6 +2380,88 @@ def file_action(st, accepted):
     )
 
 
+def option_closes(repo, picked, text):
+    """The closes of the options that an answer names, by the ref of the task.
+
+    Each value holds the ask, its option, the kind of the close, and the
+    surviving task. A duplicate without a surviving task of its own is a
+    duplicate of the task under review. The function leaves out a task
+    that is not open.
+    """
+    found = {}
+    for ask in picked:
+        option = option_of(ask, text) or {}
+        for close in option.get("closes") or []:
+            task = shown(repo, close["ref"].strip())
+            if task is None or not is_open(task):
+                warn(f"the answer closes {close['ref']}, which is not an open task of aven")
+                continue
+            survivor = (close.get("duplicate_of") or "").strip() or ask["ref"]
+            found.setdefault(
+                task["task"]["ref"], (ask, option, close["kind"], survivor)
+            )
+    return found
+
+
+def check_survivor(repo, ask, ref, survivor, closing, instead):
+    """Refuse the close of a duplicate whose surviving task does not remain open."""
+    task = shown(repo, survivor)
+    if task is None or not is_open(task) or task["task"]["ref"] in closing:
+        die(
+            f"{ref} is a duplicate of {survivor}, and {survivor} is not an open"
+            f" task that this answer keeps. Closing both loses the issue. {instead},"
+            f" or run defer {ask['id']}"
+        )
+
+
+def close_options(st, run, repo, picked, text, closing, seen):
+    """Close each task of option_closes, and return the extra action.
+
+    A close also ends the review of an inflight task, whose Workflow can
+    still run.
+    """
+    extra = ""
+    for ref, (ask, option, kind, survivor) in closing.items():
+        described = option.get("description")
+        inflight = st["tasks"].get(ref, {}).get("state") == "inflight"
+        close_task(
+            st,
+            repo,
+            ref,
+            kind,
+            survivor,
+            f"the user closed this task as {kind}"
+            + (f" of {survivor}" if kind == "duplicate" else "")
+            + f". The review of {ask['ref']} asked: {ask['data']['question']}{seen}"
+            f" The user answered: {option['label']}" + (f": {described}" if described else ""),
+            keep=picked,
+        )
+        print(f"CLOSE {ref} {CLOSE_STATUS[kind]}")
+        if inflight:
+            drop_worktree(repo, worktree(run, ref))
+            extra += (
+                f" The Workflow of {ref} can still run. Do not run `ultrareview.py"
+                " result` for it, because the task is closed."
+            )
+    # An answer in other words can still decide a close, and only the
+    # orchestrator can read it.
+    unread = {
+        close["ref"].strip().upper()
+        for ask in picked
+        if ask["kind"] == "question" and option_of(ask, text) is None
+        for option in ask["data"]["options"]
+        for close in option.get("closes") or []
+    } - {ref.upper() for ref in closing}
+    if unread:
+        extra += (
+            f" An option of the question closes {', '.join(sorted(unread))}, and the"
+            " answer is not the label of an option, so the script closed no such"
+            " task. When the user decided to close one, close it as"
+            f" {reference('questions.md')} says."
+        )
+    return extra
+
+
 def cmd_answer(a):
     """Apply one answer to each ask that its question covered.
 
@@ -2350,6 +2475,10 @@ def cmd_answer(a):
     orchestrator. Without it, the answer can also name an ask that the
     orchestrator settled, and the answer of the user then replaces the
     answer of the orchestrator.
+
+    The label of an option with a closes list also closes each task of
+    that list. The orchestrator cannot give such an answer, because only
+    the user closes a task.
     """
     repo = main_checkout()
     run = run_dir(repo)
@@ -2392,23 +2521,37 @@ def cmd_answer(a):
         if kinds == {"close"} and chosen(text, CLOSE):
             # Check each close before the first write, so that a refused
             # answer closes no task.
-            closing = {x["ref"] for x in picked}
+            refs = {x["ref"] for x in picked}
             for ask in picked:
-                d = ask["data"]
-                if d["kind"] != "duplicate":
-                    continue
-                other = d.get("duplicate_of")
-                survivor = shown(repo, other)
-                if survivor is None or not is_open(survivor) or survivor["task"]["ref"] in closing:
-                    die(
-                        f"{ask['ref']} is a duplicate of {other}, and {other} is not"
-                        " an open task that this answer keeps. Closing both loses"
-                        f" the issue. Answer `{KEEP_OPEN}` instead, or run defer"
-                        f" {ask['id']}"
+                if ask["data"]["kind"] == "duplicate":
+                    check_survivor(
+                        repo,
+                        ask,
+                        ask["ref"],
+                        ask["data"]["duplicate_of"],
+                        refs,
+                        f"Answer `{KEEP_OPEN}` instead",
+                    )
+        closing = {}
+        if kinds == {"question"}:
+            if reason and any((option_of(x, text) or {}).get("closes") for x in picked):
+                die(
+                    f"the option `{text}` closes a task, and only the user closes a"
+                    " task. Ask the user"
+                )
+            closing = option_closes(repo, picked, text)
+            for ref, (ask, _, kind, survivor) in closing.items():
+                if kind == "duplicate":
+                    check_survivor(
+                        repo, ask, ref, survivor, closing, "Ask the user for another option"
                     )
         asked = (a.asked or "").strip()
         seen = f" The user saw the question: {asked}" if asked else ""
         extras = []
+        # The closes come before the answers, because a write that fails
+        # must leave each ask open for a second call.
+        if kinds == {"question"} and not reason:
+            extras.append(close_options(st, run, repo, picked, text, closing, seen))
         for ask in picked:
             overturned = ask["state"] == "settled"
             extra = answer_ask(st, repo, ask, text, seen, reason)

@@ -129,8 +129,10 @@ These commands act on one task outside the loop:
 
 - **Fields of a task:** the agents change the description, the title, the
   labels, and the links of a task. Only the user closes a task or changes
-  its status, its priority, or its project. Never make one of those
-  changes yourself, because each of them reaches the user as a question.
+  its status, its priority, or its project. Each of those changes reaches
+  the user as a question, and `ultrareview.py answer` makes the change that
+  the user chose. Make one yourself only when the user decided it in other
+  words than an option of the script, as `questions.md` says.
 - **Questions:** ask the user only when an `ACTION` line says `ask` or says
   to run `asks`, or when the user asks for the open questions. The run
   reviews every task that it can before it stops for the user. Record each
@@ -150,8 +152,8 @@ These commands act on one task outside the loop:
   the agents edit its description under a hash guard. Tell the user the
   same when they ask about an inflight task.
 - **A result without a task:** `result` refuses a task that is not
-  inflight. An earlier command already applied the result of that launch,
-  so do not act on it.
+  inflight. An earlier command already applied the result of that launch
+  or ended the review of the task, so do not act on it.
 
 ## User messages
 

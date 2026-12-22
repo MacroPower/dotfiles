@@ -445,6 +445,20 @@ QUESTION = {
         {"label": "Fail", "description": "Fail at once."},
     ],
 }
+# A question about a second task that covers a part of the task under
+# review. Its first option closes the second task.
+OVERLAP = {
+    "header": "Overlap",
+    "question": "APP-0002 holds a part of APP-0001. Which task keeps it?",
+    "options": [
+        {
+            "label": "Close APP-0002",
+            "description": "APP-0001 covers every part of it.",
+            "closes": [{"ref": "APP-0002", "kind": "duplicate", "duplicate_of": "APP-0001"}],
+        },
+        {"label": "Keep both", "description": "APP-0001 drops the part.", "closes": []},
+    ],
+}
 ISSUE = {
     "title": "Docs name a removed flag",
     "type": "docs",
@@ -1903,6 +1917,215 @@ class AskTest(Case):
         self.assertEqual(self.aven("APP-0001")["status"], "canceled")
         self.assertEqual(self.aven("APP-0001")["related"], ["APP-0002"])
 
+    def overlap(self, *others, question=OVERLAP):
+        """A run whose review of APP-0001 asks about APP-0002."""
+        self.started("APP-0001", *others)
+        self.result("APP-0001", "needs-user", questions=[question])
+
+    def test_an_option_closes_the_task_that_it_names(self):
+        # A run does not take an active task, so the option closes a task
+        # outside the run.
+        self.task("APP-0002", status="active")
+        self.overlap()
+        self.assertNotIn("APP-0002", self.states())
+        batch, _ = self.objects(self.cmd("asks"))
+        close, keep = batch["asks"][0]["options"]
+        self.assertEqual(close["closes"], OVERLAP["options"][0]["closes"])
+        self.assertNotIn("closes", keep)
+        out = self.cmd("answer", "A1", "close app-0002 (Recommended)")
+        self.assertIn("CLOSE APP-0002 canceled\n", out)
+        self.assertIn("ANSWER A1 settled\n", out)
+        self.assertNotIn("not the label", out)
+        closed = self.aven("APP-0002")
+        self.assertEqual(closed["status"], "canceled")
+        self.assertEqual(closed["related"], ["APP-0001"])
+        self.assertEqual(
+            closed["notes"][-1],
+            "Review decision: the user closed this task as duplicate of APP-0001."
+            f" The review of APP-0001 asked: {OVERLAP['question']} The user answered:"
+            " Close APP-0002: APP-0001 covers every part of it.",
+        )
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.assertEqual(self.aven("APP-0001")["status"], "todo")
+        (o,) = self.launch()
+        (answer,) = o["task"]["resume"]["answers"]
+        self.assertEqual(answer["answer"], "Close APP-0002")
+
+    def marked_overlap(self):
+        """An overlap whose agent marked the closing option as recommended."""
+        close, keep = OVERLAP["options"]
+        close = {**close, "label": "Close APP-0002 (Recommended)"}
+        self.task("APP-0002", status="active")
+        self.overlap(question={**OVERLAP, "options": [close, keep]})
+
+    def test_a_marked_label_of_an_agent_closes_its_task(self):
+        self.marked_overlap()
+        batch, _ = self.objects(self.cmd("asks"))
+        self.assertEqual(batch["asks"][0]["options"][0]["label"], "Close APP-0002")
+        reason = ("--orchestrator", "The session read both tasks.")
+        self.assertIn(
+            "only the user closes a task",
+            self.refused("answer", "A1", "Close APP-0002 (Recommended)", *reason),
+        )
+        self.cmd("answer", "A1", "Close APP-0002 (Recommended)")
+        self.assertEqual(self.aven("APP-0002")["status"], "canceled")
+
+    def test_the_label_without_the_mark_of_an_agent_closes_its_task(self):
+        self.marked_overlap()
+        self.cmd("answer", "A1", "Close APP-0002")
+        self.assertEqual(self.aven("APP-0002")["status"], "canceled")
+
+    def test_a_duplicate_without_a_survivor_is_one_of_the_task_under_review(self):
+        self.task("APP-0002", status="active")
+        close, keep = OVERLAP["options"]
+        close = {**close, "closes": [{**close["closes"][0], "duplicate_of": ""}]}
+        self.overlap(question={**OVERLAP, "options": [close, keep]})
+        self.cmd("answer", "A1", "Close APP-0002")
+        closed = self.aven("APP-0002")
+        self.assertEqual(closed["status"], "canceled")
+        self.assertEqual(closed["related"], ["APP-0001"])
+        self.assertIn("closed this task as duplicate of APP-0001.", closed["notes"][-1])
+
+    def test_the_note_of_a_close_records_the_question_that_the_user_saw(self):
+        self.task("APP-0002", status="active")
+        self.overlap()
+        asked = "Which task keeps the part?"
+        self.cmd("answer", "A1", "Close APP-0002", "--asked", asked)
+        self.assertIn(f"The user saw the question: {asked}", self.aven("APP-0002")["notes"][-1])
+
+    def test_another_option_closes_no_task(self):
+        self.task("APP-0002", status="active")
+        self.overlap()
+        out = self.cmd("answer", "A1", "Keep both")
+        self.assertNotIn("CLOSE", out)
+        self.assertNotIn("not the label", out)
+        self.assertEqual(self.aven("APP-0002")["status"], "active")
+        self.assertEqual(self.aven("APP-0002")["notes"], [])
+
+    def test_an_answer_in_other_words_leaves_the_close_to_the_orchestrator(self):
+        self.task("APP-0002", status="active")
+        self.overlap()
+        out = self.cmd("answer", "A1", "Close APP-0002, but keep its label")
+        self.assertIn("An option of the question closes APP-0002", out)
+        self.assertIn("questions.md says", out)
+        self.assertEqual(self.aven("APP-0002")["status"], "active")
+
+    def test_a_task_that_the_answer_closed_is_not_left_to_the_orchestrator(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[OVERLAP])
+        # The answer is not the label of an option of the second question,
+        # whose own option closes the same task.
+        close, keep = OVERLAP["options"]
+        other = {**OVERLAP, "options": [{**close, "label": "Drop this"}, keep]}
+        self.result("APP-0002", "needs-user", questions=[other])
+        out = self.cmd("answer", "A1", "A2", "Close APP-0002")
+        self.assertIn("CLOSE APP-0002", out)
+        self.assertNotIn("not the label", out)
+
+    def test_an_option_ends_the_review_of_the_task_that_it_closes(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[OVERLAP])
+        # The review of the second task asks the same question, so one
+        # answer covers the asks of both.
+        self.result("APP-0002", "needs-user", questions=[OVERLAP, QUESTION])
+        out = self.cmd("answer", "A1", "A2", "Close APP-0002")
+        self.assertEqual(out.count("CLOSE APP-0002"), 1)
+        self.assertIn("ANSWER A2 settled\n", out)
+        self.assertEqual(self.states(), {"APP-0001": "pending", "APP-0002": "closed"})
+        self.assertEqual(self.asks(), [])
+
+    def test_an_option_closes_an_inflight_task(self):
+        self.overlap("APP-0002")
+        output = self.write_result("APP-0002", "approved")
+        wt = self.run / "tasks" / "APP-0002" / "review-APP-0002"
+        self.assertTrue(wt.exists())
+        out = self.cmd("answer", "A1", "Close APP-0002")
+        self.assertFalse(wt.exists())
+        self.assertIn("Do not run `ultrareview.py result` for it", out)
+        self.assertEqual(self.states()["APP-0002"], "closed")
+        self.assertIn("ended its review", self.refused("result", "APP-0002", str(output)))
+        self.assertEqual(self.aven("APP-0002")["metadata"], {})
+
+    def test_an_option_closes_the_task_under_review(self):
+        option = {
+            "label": "Drop it",
+            "description": "Nobody uses it.",
+            "closes": [{"ref": "APP-0001", "kind": "invalid", "duplicate_of": ""}],
+        }
+        self.overlap(question={**QUESTION, "options": [option, QUESTION["options"][0]]})
+        self.cmd("answer", "A1", "Drop it")
+        self.assertEqual(self.aven("APP-0001")["status"], "canceled")
+        self.assertEqual(self.states()["APP-0001"], "closed")
+
+    def test_an_option_keeps_the_surviving_task_open(self):
+        self.task("APP-0002", status="active")
+        self.overlap()
+        self.change("APP-0001", status="done")
+        self.assertIn("is not an open task", self.refused("answer", "A1", "Close APP-0002"))
+        self.assertEqual(self.aven("APP-0002")["status"], "active")
+        self.assertEqual(len(self.asks()), 1)
+
+    def test_an_option_does_not_close_a_duplicate_with_its_survivor(self):
+        self.task("APP-0002", status="active")
+        close, keep = OVERLAP["options"]
+        invalid = {"ref": "APP-0001", "kind": "invalid", "duplicate_of": ""}
+        both = {**close, "label": "Close both", "closes": [*close["closes"], invalid]}
+        self.overlap(question={**OVERLAP, "options": [both, keep]})
+        self.assertIn("Closing both loses", self.refused("answer", "A1", "Close both"))
+        self.assertEqual(self.aven("APP-0002")["status"], "active")
+        self.assertEqual(self.aven("APP-0001")["status"], "todo")
+
+    def test_an_option_skips_a_task_that_aven_does_not_know(self):
+        close, keep = OVERLAP["options"]
+        unknown = {"ref": "APP-0099", "kind": "invalid", "duplicate_of": ""}
+        self.overlap(question={**OVERLAP, "options": [{**close, "closes": [unknown]}, keep]})
+        out = self.cmd("answer", "A1", "Close APP-0002")
+        self.assertIn("ANSWER A1 settled\n", out)
+        self.assertNotIn("CLOSE", out)
+
+    def test_an_option_skips_a_task_that_is_not_open(self):
+        self.task("APP-0002", status="done")
+        self.overlap()
+        self.assertNotIn("CLOSE", self.cmd("answer", "A1", "Close APP-0002"))
+        self.assertEqual(self.aven("APP-0002")["status"], "done")
+        self.assertEqual(self.aven("APP-0002")["notes"], [])
+
+    def test_a_failed_close_keeps_the_ask_open(self):
+        self.task("APP-0002", status="active")
+        self.overlap()
+        self.fail_file.write_text("edit")
+        self.assertIn("aven edit", self.refused("answer", "A1", "Close APP-0002"))
+        self.assertEqual(len(self.asks()), 1)
+        self.cmd("answer", "A1", "Close APP-0002")
+        self.assertEqual(self.aven("APP-0002")["status"], "canceled")
+
+    def test_only_the_user_picks_an_option_that_closes_a_task(self):
+        self.task("APP-0002", status="active")
+        self.overlap()
+        reason = ("--orchestrator", "The session read both tasks.")
+        self.assertIn(
+            "only the user closes a task",
+            self.refused("answer", "A1", "Close APP-0002", *reason),
+        )
+        self.cmd("answer", "A1", "Keep both", *reason)
+        # The user can overturn the answer with the option that closes.
+        self.assertIn("CLOSE APP-0002", self.cmd("answer", "A1", "Close APP-0002"))
+        self.assertEqual(self.aven("APP-0002")["status"], "canceled")
+
+    def test_result_refuses_a_label_that_holds_only_the_mark(self):
+        self.started("APP-0001")
+        close, keep = OVERLAP["options"]
+        question = {**OVERLAP, "options": [{**close, "label": "(Recommended)"}, keep]}
+        output = self.write_result("APP-0001", "needs-user", questions=[question])
+        self.assertIn("must hold a label", self.refused("result", "APP-0001", str(output)))
+
+    def test_result_refuses_a_close_of_an_option_without_its_kind(self):
+        self.started("APP-0001")
+        option = {**OVERLAP["options"][0], "closes": [{"ref": "APP-0002"}]}
+        question = {**OVERLAP, "options": [option, OVERLAP["options"][1]]}
+        output = self.write_result("APP-0001", "needs-user", questions=[question])
+        self.assertIn("must hold its ref and a kind", self.refused("result", "APP-0001", str(output)))
+
     def test_keep_open_relaunches_the_task_with_the_decision(self):
         self.started("APP-0001")
         self.result(
@@ -2753,6 +2976,26 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["status"], "needs-user")
         self.assertEqual(result["questions"], [QUESTION])
         self.assertIn("1. Should the client retry?", calls["review r2"]["prompt"])
+
+    def test_the_closes_of_an_option_reach_the_result_and_the_next_agents(self):
+        result, calls = self.run_workflow(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1, questions=[OVERLAP]),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertEqual(result["questions"], [OVERLAP])
+        self.assertIn("in the closes field of the option", calls["revise r1"]["prompt"])
+        self.assertIn(
+            "Close APP-0002 (closes APP-0002 as duplicate of APP-0001) | Keep both",
+            calls["review r2"]["prompt"],
+        )
+        questions = calls["revise r1"]["schema"]["properties"]["questions"]
+        option = questions["items"]["properties"]["options"]["items"]
+        self.assertIn("closes", option["required"])
+        kind = option["properties"]["closes"]["items"]["properties"]["kind"]
+        self.assertEqual(kind["enum"], list(load_script().CLOSE_STATUS))
 
     def test_a_later_reviser_can_settle_a_question(self):
         result, _ = self.run_workflow(
