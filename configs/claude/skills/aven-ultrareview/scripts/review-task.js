@@ -539,8 +539,8 @@ const done = (status, { action = ACTION, ...extra } = {}) => {
 }
 // End the review after an agent and its retry returned nothing. The
 // result keeps what the earlier agents returned. The script does not learn
-// why an agent failed, so `ultrareview.py result` reads the errors of the
-// agents from the output file to find a usage limit.
+// why an agent failed. So `ultrareview.py result` finds a usage limit or an
+// expired login in the errors of the agents that the output file lists.
 const failed = (who, role) => done('error', { notes: `${who} returned nothing`, action: ACTION + modelCheck(role) })
 
 // Add the issues of one agent to the result. The prompts ask for new

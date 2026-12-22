@@ -57,7 +57,7 @@ compaction, read it again before you continue its procedure:
 | `setup.md` | Before you start a run |
 | `questions.md` | Before you ask the user the open questions |
 | `issues.md` | Before you file the task of an accepted issue |
-| `resume.md` | When another session ran the run, when a usage limit stops a launch, or when Workflow refuses one |
+| `resume.md` | When another session ran the run, when a usage limit or an expired login stops a launch, or when Workflow refuses one |
 
 The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `fixes.md`, and `tasks/<ref>/`. The
@@ -117,7 +117,10 @@ When a usage limit stops an agent, `result` keeps what the finished agents
 returned, and the launch does not count as an error of the task. The
 `ACTION` line then says to stop launching. `next` starts a task again only
 after you check that the limit has reset and pass `--usage-reset`, as
-`resume.md` says.
+`resume.md` says. An expired login stops the run in the same way. Then ask
+the user to run `/login`, and pass `--signed-in` after the user signs in.
+`result` does not recognize every error text of an expired login, and
+`resume.md` gives examples of missed texts.
 
 When the user asks to pause the run or to stop starting reviews, run
 `ultrareview.py pause`. The Workflows that run can finish, and you still

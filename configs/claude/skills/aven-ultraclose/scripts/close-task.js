@@ -562,14 +562,15 @@ const modelCheck = role => MODELS[role]
 // command that relaunches the task in its relaunch field. This script does
 // not learn why an agent returned nothing. The output file of the Workflow
 // holds the error of each agent, so `ultraclose.py stopped` finds a usage
-// limit there. A launch that a usage limit stopped does not count as the
-// one relaunch of the task, and a relaunch before the reset fails too.
-const LIMIT_CHECK = `First run \`ultraclose.py stopped ${T.ref} <output-file>\` with the path that the <output-file> tag of the notification names. When its ACTION line names a usage limit, take only that action. Otherwise take the action that follows. `
+// limit or an expired login there. A launch that one of them stopped does
+// not count as the one relaunch of the task. A relaunch before the reset
+// of the limit, or before the user signs in, fails too.
+const STOP_CHECK = `First run \`ultraclose.py stopped ${T.ref} <output-file>\` with the path that the <output-file> tag of the notification names. When its ACTION line names a usage limit or an expired login, take only that action. Otherwise take the action that follows. `
 
 // The action of an error result. The agent of the role returned nothing,
 // and so did its retry. The relaunch argument holds the command that
 // relaunches the task at that agent.
-const errorAction = (role, relaunch) => `${LIMIT_CHECK}${modelCheck(role)}${MODELS[role] ? 'Then relaunch' : 'Relaunch'} the task one time: run \`${relaunch}\`, and launch the object that it prints from the path in its script field. If that relaunch ends in error as well, note the task with \`${NOTE_COMMAND}\`.`
+const errorAction = (role, relaunch) => `${STOP_CHECK}${modelCheck(role)}${MODELS[role] ? 'Then relaunch' : 'Relaunch'} the task one time: run \`${relaunch}\`, and launch the object that it prints from the path in its script field. If that relaunch ends in error as well, note the task with \`${NOTE_COMMAND}\`.`
 
 // The action of an unconverged result whose narrowing agent returned
 // nothing, at the cap or before it. A relaunch with --final reviews the
@@ -578,7 +579,7 @@ const errorAction = (role, relaunch) => `${LIMIT_CHECK}${modelCheck(role)}${MODE
 // orchestrator corrects a wrong model. A relaunched task runs in a new
 // Workflow, so the orchestrator notes the task only when it does not
 // relaunch it.
-const narrowAction = LIMIT_CHECK + (MODELS.narrow
+const narrowAction = STOP_CHECK + (MODELS.narrow
   ? `${modelCheck('narrow')}When the model was wrong, relaunch the task after you correct it: run \`${RELAUNCH} --final\`, and do not note the task. ${noteAfter('When the model is right, do not relaunch the task, and note it instead')}`
   : NOTE)
 
@@ -597,8 +598,8 @@ const failed = (role, notes, relaunch, extra) => done('error', { notes, relaunch
 let extra = ''
 if (RESUME && RESUME.sync) {
   const sync = await attempt(syncPrompt(RESUME.sync, out), { role: 'sync', label: `sync ${T.ref}`, phase: 'Sync', schema: SYNC_SCHEMA })
-  // The relaunch can wait days for the reset of a usage limit, so its
-  // command holds the reason itself.
+  // The relaunch can wait days, such as for the reset of a usage limit.
+  // So its command holds the reason itself.
   if (!sync) return failed('sync', 'the sync agent returned nothing', `${RELAUNCH}${FINAL} --sync ${quoted(RESUME.sync)}`)
   out.summary = sync.summary
   out.notes = sync.notes
@@ -665,7 +666,7 @@ for (let round = FIRST; ; round++) {
   out.rounds = round + 1
   out.boundedReview = true
   const fin = await attempt(reviewPrompt(round + 1, out.summary, boundedNote(rev.findings) + historyNote(rebutted, false)), { role: 'reviewer', label: capped ? `review ${T.ref} final` : `review ${T.ref} r${round} bounded`, phase: 'Final', schema: REVIEW_SCHEMA })
-  if (!fin && capped) return done('unconverged', { notes: 'the final reviewer returned nothing, so the findings of the last round stand unverified', findings: rev.findings, relaunch: `${RELAUNCH}${FINAL}`, action: LIMIT_CHECK + NOTE })
+  if (!fin && capped) return done('unconverged', { notes: 'the final reviewer returned nothing, so the findings of the last round stand unverified', findings: rev.findings, relaunch: `${RELAUNCH}${FINAL}`, action: STOP_CHECK + NOTE })
   if (fin && fin.verdict !== 'reject' && fin.findings.length === 0) return done('approved')
   const landable = fin && fin.verdict !== 'reject' && fin.improves_base && (capped ? !fin.findings.some(f => f.regression) : settles(fin.findings))
   if (!landable && capped) return done('unconverged', { notes: fin.reject_reason, findings: fin.findings })

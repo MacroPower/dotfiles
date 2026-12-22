@@ -3,12 +3,13 @@
 ## Interrupted run
 
 After a model switch or in a new session, run `ultrareview.py status`.
-When it prints a `usage limit` line, check the limit first, as the Usage
-limits section says. The Workflows of an earlier session do not run any
-more. Relaunch each inflight task with `ultrareview.py relaunch <ref>`,
-and launch the script of the `LAUNCH` line that it prints, as the Loop
-section of `SKILL.md` says. The agents find the earlier rounds in
-`history.md`.
+When it prints an `expired login` line, first take the steps of the
+Expired login section. When it prints a `usage limit` line, check the limit
+first, as the Usage limits section says. The Workflows of an earlier
+session do not run any more. Relaunch each inflight task with
+`ultrareview.py relaunch <ref>`, and launch the script of the `LAUNCH`
+line that it prints, as the Loop section of `SKILL.md` says. The agents
+find the earlier rounds in `history.md`.
 
 Then take the `ACTION` line of `status`, and continue the loop.
 
@@ -49,6 +50,43 @@ Take these steps:
    take its action. In a new session, first relaunch each inflight task,
    as the Interrupted run section says.
 5. When the limit stops the agent as well, go back to step 2.
+
+## Expired login
+
+When the login of Claude Code expires, each running agent ends with an
+error such as `Login expired`. `result` finds that error in the output
+file. It keeps the same parts of the result as after a usage limit, and
+the launch does not count as an error. It records the expired login.
+`status` prints it in the `expired login` line, and `next` does not start
+a task.
+
+`result` does not recognize every error text of an expired login. It
+misses texts such as these:
+
+- `Failed to authenticate. API Error: 401 OAuth token has expired`, which
+  a session of `claude -p` can write
+- `Login expired · Run /login to sign in again, or re-authenticate your
+  Anthropic profile`
+
+A launch that ends with such an error counts as an error of the task. The
+`ACTION` line does not name the login, and the run does not record it.
+
+The login does not renew itself, and a launch before the user signs in
+fails the same way. Take these steps:
+
+1. Do not launch a Workflow. Run `result` for each other Workflow that
+   ends.
+2. Ask the user to run `/login`, and end the turn. When the user already
+   signed in after the error, skip this step.
+3. After the user signs in, run `ultrareview.py next --signed-in`, and take
+   its action. In a new session, first relaunch each inflight task, as the
+   Interrupted run section says, unless `status` also prints a `usage
+   limit` line.
+
+When `status` also prints a `usage limit` line, the action of step 3 names
+that limit. Then take the steps of the Usage limits section. In a new
+session, relaunch the inflight tasks only after the agent of that section
+replies, because an earlier relaunch fails at the limit.
 
 ## Refused launches
 

@@ -6,17 +6,19 @@ After a usage limit, a model switch, or a new session, the Workflows and
 the background commands of the earlier session do not run any more. Bring the run
 back in this order:
 
-1. Run `ultraclose.py status`. When it prints a `usage limit` line, take
-   steps 3 to 5 first, because they do not start an agent. Then take the
-   steps of the Usage limits section, which lead back to step 2.
+1. Run `ultraclose.py status`. When it prints a `usage limit` line or an
+   `expired login` line, take steps 3 to 5 first, because they do not start
+   an agent. Then take the steps of the Expired login section for an
+   `expired login` line, and the steps of the Usage limits section for a
+   `usage limit` line. Those steps lead back to step 2.
 2. Relaunch each inflight task with `ultraclose.py args <ref>`, and launch
    the object that it prints. The agents find the unfinished work in the
    worktree. A landing that ran `next` during the interruption set each
    task of its list to inflight. When you still hold that list, launch its
    objects and do not relaunch their tasks. Do the same with the list that
-   `next --usage-reset` printed. When the `ACTION` line of `status` or of
-   `next --usage-reset` gives the command that relaunches a task, run that
-   command instead, because it can carry `--final` or `--sync`.
+   `next --usage-reset` or `next --signed-in` printed. When the `ACTION`
+   line of `status` or of `next` gives the command that relaunches a task,
+   run that command instead, because it can carry `--final` or `--sync`.
 3. Land each approved task again. When the earlier session still runs a
    landing, wait for its result first.
 4. For each `proposed` line that waits for a push, take the steps of
@@ -93,6 +95,46 @@ Take these steps:
 When the user moves the run to another model instead, set the model with
 `ultraclose.py config --model`. Then take steps 3 and 4 with an agent on
 that model.
+
+## Expired login
+
+When the login of Claude Code expires, each running agent ends with an
+error such as `Login expired`. The `ultraclose.py stopped` command finds
+that error as it finds a usage limit, and it records the expired login.
+The task remains inflight, and it keeps its one relaunch. `status` prints
+the error in the `expired login` line. `next` and the landings do not
+start a task, and `args` refuses each relaunch.
+
+The command does not recognize every error text of an expired login. It
+misses texts such as these:
+
+- `Failed to authenticate. API Error: 401 OAuth token has expired`, which
+  a session of `claude -p` can write
+- `Login expired · Run /login to sign in again, or re-authenticate your
+  Anthropic profile`
+
+After such an error, the `ACTION` line of `stopped` says that neither a
+usage limit nor an expired login stopped the Workflow. The launch then
+counts as the one relaunch of the task, and the run does not record the
+login.
+
+The login does not renew itself, and a launch before the user signs in
+fails the same way. Take these steps:
+
+1. Do not launch a Workflow. Take the action of each other result, and
+   leave each relaunch that such an action names until step 3. Record its
+   full command in `notes.md`.
+2. Ask the user to run `/login`, and end the turn. When the user already
+   signed in after the error, skip this step.
+3. After the user signs in, run `ultraclose.py next --signed-in`, and take
+   its action, which names the command that relaunches each stopped task.
+   Then run each relaunch that you recorded in step 1. In a new session,
+   then continue with step 2 of the Interrupted run section for the other
+   inflight tasks.
+
+When the run also records a usage limit, the action of step 3 names that
+limit. Then take the steps of the Usage limits section before any
+relaunch.
 
 ## Refused launches
 

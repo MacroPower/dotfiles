@@ -5513,7 +5513,10 @@ class ArgsTest(unittest.TestCase):
 # The error of an agent that a usage limit stopped, as Claude Code 2.1
 # writes it.
 LIMIT = "You've hit your weekly limit \u00b7 resets Nov 26, 8am (America/New_York)"
-# The error of an agent that no usage limit stopped.
+# The error of an agent that an expired login stopped, as Claude Code 2.1
+# writes it.
+LOGIN = "Login expired \u00b7 Please run /login"
+# The error of an agent that no usage limit and no expired login stopped.
 BROKEN = "API Error: Connection error."
 
 
@@ -5553,38 +5556,92 @@ def output_file(tmp, *errors, **fields):
     return str(path)
 
 
-class UsageLimitTest(unittest.TestCase):
-    """A usage limit stops the launches of the run until its reset."""
+class StoppedLaunchTest(unittest.TestCase):
+    """A usage limit or an expired login stops the launches of the run."""
 
     # The start of each action that holds the launches back.
     WAIT = "Do not launch a Workflow, because a usage limit stopped an agent"
     RESET = "`ultraclose.py next --usage-reset`"
-    STEP = "Relaunch each task that the usage limit stopped"
+    SIGN_IN = "Do not launch a Workflow, because an expired login stopped an agent"
+    SIGNED_IN = "`ultraclose.py next --signed-in`"
+    STEP = "Relaunch each task that a usage limit or an expired login stopped"
 
     def action(self, repo, env):
         """The text of the ACTION line of status."""
         return ultraclose("status", cwd=repo, env=env).rpartition("\nACTION ")[2]
 
-    def test_only_a_usage_limit_that_ends_the_launch_counts(self):
+    def test_only_a_limit_or_a_login_that_ends_the_launch_counts(self):
+        # Each text of an error, with the cause that the script finds.
         texts = {
-            LIMIT: True,
-            f"{LIMIT} \u00b7 out of usage credits": True,
-            "You've hit your limit": True,
-            "You're out of usage credits. Run /usage-credits to keep using Fable": True,
-            "Usage limit reached": True,
-            "Login reached its time limit \u00b7 Please run /login": False,
-            "Context limit reached": False,
-            BROKEN: False,
+            LIMIT: "usageLimit",
+            f"{LIMIT} \u00b7 out of usage credits": "usageLimit",
+            "You've hit your limit": "usageLimit",
+            "You're out of usage credits. Run /usage-credits to keep using Fable": "usageLimit",
+            "Usage limit reached": "usageLimit",
+            LOGIN: "expiredLogin",
+            "Login reached its time limit \u00b7 Please run /login": "expiredLogin",
+            "Failed to authenticate: this login reached its time limit": "expiredLogin",
+            "Failed to authenticate: OAuth session expired and could not be refreshed": "expiredLogin",
+            "Failed to authenticate: your claude.ai login expired. Claude Code tried to renew it": "expiredLogin",
+            "Failed to authenticate: OAuth token revoked. Log in again.": "expiredLogin",
+            "Failed to authenticate. API Error: 401 OAuth access token has expired": "expiredLogin",
+            "OAuth token revoked \u00b7 Please run /login": "expiredLogin",
+            "Context limit reached": None,
+            BROKEN: None,
         }
-        usage_limit = load_script().usage_limit
-        for text, found in texts.items():
+        stop_of = load_script().stop_of
+        for text, cause in texts.items():
             with self.subTest(text):
-                limit = usage_limit({"workflowProgress": progress("x", text)})
-                self.assertEqual(limit, {"text": text, "model": FABLE} if found else None)
-        # The retry of the agent finished, so the limit did not end the
+                stop = stop_of({"workflowProgress": progress("x", text)})
+                self.assertEqual(stop, cause and (cause, {"text": text, "model": FABLE}))
+        # The retry of the agent finished, so the error did not end the
         # launch.
-        self.assertIsNone(usage_limit({"workflowProgress": progress(LIMIT, None)}))
-        self.assertIsNone(usage_limit({}))
+        for text in (LIMIT, LOGIN):
+            self.assertIsNone(stop_of({"workflowProgress": progress(text, None)}))
+        self.assertIsNone(stop_of({}))
+
+    def test_an_expired_login_stops_the_launches_until_the_user_signs_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = running_task(tmp)
+            triage(tmp, repo, env, {"ref": "APP-0001"})
+            file = output_file(tmp, LOGIN, LOGIN)
+            out = ultraclose("stopped", REF, file, cwd=repo, env=env)
+            self.assertIn("does not count as the one relaunch of the task", out)
+            action = out.rpartition("\nACTION ")[2].strip()
+            for part in (self.SIGN_IN, LOGIN, "ask the user to run `/login`", self.SIGNED_IN):
+                self.assertIn(part, action)
+            self.assertIn(str(REFERENCES / "resume.md"), action)
+            # The reset of a usage limit does not renew the login.
+            for flags in ([], ["--usage-reset"]):
+                idle = finished("next", *flags, cwd=repo, env=env)
+                self.assertEqual(json.loads(idle.stdout), [])
+                self.assertEqual(idle.stderr.strip(), f"ACTION {action}")
+            self.assertIn(self.SIGN_IN, refused("args", REF, cwd=repo, env=env))
+            self.assertEqual(status_values(repo, env, "expired login"), [LOGIN])
+            self.assertEqual(self.action(repo, env).strip(), action)
+            signed_in = finished("next", "--signed-in", cwd=repo, env=env)
+            [launch] = json.loads(signed_in.stdout)
+            self.assertEqual(launch["task"]["ref"], "APP-0001")
+            self.assertIn(self.STEP, signed_in.stderr)
+            self.assertIn(f"`ultraclose.py args {REF}`", signed_in.stderr)
+            self.assertEqual(status_values(repo, env, "expired login"), [])
+            ultraclose("args", REF, cwd=repo, env=env)
+            self.assertNotIn(self.STEP, self.action(repo, env))
+
+    def test_a_usage_limit_outlasts_an_expired_login(self):
+        # The check of the limit needs a login, so the login comes first,
+        # whichever error the run recorded last.
+        for errors in ((LIMIT, LOGIN), (LOGIN, LIMIT)):
+            with self.subTest(errors), tempfile.TemporaryDirectory() as tmp:
+                repo, env, _ = running_task(tmp)
+                for error in errors:
+                    file = output_file(tmp, error)
+                    out = ultraclose("stopped", REF, file, cwd=repo, env=env)
+                self.assertIn(self.SIGN_IN, out)
+                signed_in = finished("next", "--signed-in", cwd=repo, env=env)
+                self.assertIn(self.WAIT, signed_in.stderr)
+                reset = finished("next", "--usage-reset", cwd=repo, env=env)
+                self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
 
     def test_a_usage_limit_stops_the_launches_until_its_reset(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5615,7 +5672,7 @@ class UsageLimitTest(unittest.TestCase):
                 status_values(repo, env, "usage limit"), [f"{LIMIT} model={FABLE}"]
             )
             status = ultraclose("status", cwd=repo, env=env)
-            self.assertRegex(status, rf"(?m)^inflight {REF} \S+ stopped by a usage limit \|")
+            self.assertRegex(status, rf"(?m)^inflight {REF} \S+ waits for its relaunch \|")
             self.assertEqual(self.action(repo, env).strip(), action)
             # The reset starts the pending task, and it names the relaunch
             # of the stopped task until that relaunch.
@@ -5629,7 +5686,7 @@ class UsageLimitTest(unittest.TestCase):
             self.assertEqual(status_values(repo, env, "usage limit"), [])
             ultraclose("args", REF, "--final", cwd=repo, env=env)
             status = ultraclose("status", cwd=repo, env=env)
-            self.assertNotIn("stopped by a usage limit", status)
+            self.assertNotIn("waits for its relaunch", status)
             self.assertNotIn(self.STEP, status)
 
     def test_the_reset_names_the_relaunch_when_no_task_starts(self):
@@ -5676,8 +5733,8 @@ class UsageLimitTest(unittest.TestCase):
                 out = ultraclose("stopped", REF, file, cwd=repo, env=env)
                 self.assertEqual(
                     out,
-                    f"ACTION No usage limit stopped the Workflow of {REF}. Take the"
-                    " rest of the action of its result.\n",
+                    "ACTION Neither a usage limit nor an expired login stopped the"
+                    f" Workflow of {REF}. Take the rest of the action of its result.\n",
                 )
                 self.assertEqual(state_of(Path(tmp, "run")), before)
 
@@ -5701,7 +5758,7 @@ class UsageLimitTest(unittest.TestCase):
             self.assertIn(f"{REF} is approved", refusal(output_file(tmp, LIMIT)))
             self.assertEqual(state_of(Path(tmp, "run")), before)
 
-    def test_a_new_run_takes_the_usage_limit(self):
+    def test_a_new_run_takes_the_usage_limit_and_the_expired_login(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, env = launchable_repo(tmp)
             earlier, script = in_session(env, "first"), earlier_skill(tmp)
@@ -5709,11 +5766,15 @@ class UsageLimitTest(unittest.TestCase):
             ultraclose("init", "--run", first, cwd=repo, env=earlier, script=script)
             triage(tmp, repo, earlier, {"ref": REF})
             ultraclose("next", cwd=repo, env=earlier)
-            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=earlier)
+            for error in (LIMIT, LOGIN):
+                file = output_file(tmp, error)
+                ultraclose("stopped", REF, file, cwd=repo, env=earlier)
             later = in_session(env, "second")
             second = str(Path(tmp, "second"))
             ultraclose("init", "--run", second, cwd=repo, env=later)
-            self.assertIn(self.WAIT, self.action(repo, later))
+            self.assertIn(self.SIGN_IN, self.action(repo, later))
+            signed_in = finished("next", "--signed-in", cwd=repo, env=later)
+            self.assertIn(self.WAIT, signed_in.stderr)
             reset = finished("next", "--usage-reset", cwd=repo, env=later)
             self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
 
@@ -7012,7 +7073,7 @@ class LandTest(LandCase):
             self.assertEqual(status, 0, lines)
             listed, action = self.after_result(lines)
             self.assertEqual(listed, "[]")
-            self.assertTrue(action.startswith(f"ACTION {UsageLimitTest.WAIT}"), action)
+            self.assertTrue(action.startswith(f"ACTION {StoppedLaunchTest.WAIT}"), action)
             self.assertEqual(
                 self.task_states(tmp),
                 {REF: "landed", stopped: "inflight", self.OTHER: "pending"},
@@ -13161,6 +13222,12 @@ class SkillTest(unittest.TestCase):
         self.assertIn("run each relaunch that you recorded in step 1", resume)
         self.assertIn("the model that the `usage limit` line names", resume)
 
+    def test_resume_file_tells_how_to_go_on_after_an_expired_login(self):
+        resume = " ".join(reference("resume.md").split())
+        self.assertIn("## Expired login", resume)
+        self.assertIn("Ask the user to run `/login`", resume)
+        self.assertIn("run `ultraclose.py next --signed-in`", resume)
+
     def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
         # A refused launch leaves its task inflight with no Workflow. The
         # resumed session keeps its id, so the session line of status does
@@ -13910,8 +13977,8 @@ class WorkflowActionTest(WorkflowCase):
     CHECK = (
         f"First run `ultraclose.py stopped {REF} <output-file>` with the path that"
         " the <output-file> tag of the notification names. When its ACTION line"
-        " names a usage limit, take only that action. Otherwise take the action"
-        " that follows. "
+        " names a usage limit or an expired login, take only that action."
+        " Otherwise take the action that follows. "
     )
     # The rest of the action of an error result, with the command of the
     # relaunch, and the end of that action.

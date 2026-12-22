@@ -392,6 +392,9 @@ WRAPPER = {
 # The error of an agent that a usage limit stopped, as Claude Code 2.1
 # writes it.
 LIMIT = "You've hit your Fable limit \u00b7 resets Dec 24, 8am (America/New_York)"
+# The error of an agent that an expired login stopped, as Claude Code 2.1
+# writes it.
+LOGIN = "Login expired \u00b7 Please run /login"
 
 
 def progress(ref, *errors):
@@ -916,6 +919,68 @@ class LaunchTest(Case):
                 self.assertLess(action.index("replies `ok`"), relaunch)
                 self.assertLess(relaunch, action.index("`ultrareview.py next --usage-reset`"))
 
+    def test_status_in_another_session_asks_for_a_login_before_the_relaunches(self):
+        self.env[SESSION] = "first"
+        self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
+        self.stopped("APP-0001", LOGIN, LOGIN)
+        self.env[SESSION] = "second"
+        action = self.cmd("status").rpartition("\nACTION ")[2]
+        self.assertTrue(action.startswith("Do not launch a Workflow"), action)
+        relaunch = action.index("`ultrareview.py relaunch <ref>`")
+        self.assertLess(action.index("run `/login`"), relaunch)
+        self.assertLess(relaunch, action.index("`ultrareview.py next --signed-in`"))
+
+    def test_another_session_checks_a_usage_limit_between_a_login_and_the_relaunches(self):
+        # A relaunch right after the sign-in fails at the recorded limit.
+        for paused in (False, True):
+            with self.subTest(paused=paused):
+                self.setUp()
+                self.env[SESSION] = "first"
+                refs = ("APP-0001", "APP-0002", "APP-0003")
+                self.started(*refs, flags=("--limit", "3"))
+                self.stopped("APP-0001", LIMIT, LIMIT)
+                self.stopped("APP-0002", LOGIN, LOGIN)
+                if paused:
+                    self.cmd("pause")
+                self.env[SESSION] = "second"
+                # A next command without a flag does not change the steps.
+                for command in ("status", "next", "status"):
+                    action = self.cmd(command).rpartition("ACTION ")[2]
+                    self.assertIn("run `/login`", action)
+                    self.assertIn("`ultrareview.py next --signed-in`", action)
+                    self.assertNotIn("`ultrareview.py relaunch", action)
+                for command in (("next", "--signed-in"), ("status",)):
+                    action = self.cmd(*command).rpartition("ACTION ")[2]
+                    self.assertEqual(self.state()["session"], "first")
+                    relaunch = action.index("`ultrareview.py relaunch <ref>`")
+                    self.assertLess(action.index("replies `ok`"), relaunch)
+                    self.assertLess(
+                        relaunch, action.index("`ultrareview.py next --usage-reset`")
+                    )
+                self.cmd("relaunch", "APP-0003")
+                launched, _ = self.launches(self.cmd("next", "--usage-reset"))
+                self.assertEqual(len(launched), 0 if paused else 2)
+                self.assertEqual(self.state()["session"], "second")
+
+    def test_next_in_another_session_records_that_session(self):
+        # Without the record, status in the second session asks for a
+        # second Workflow of each task that the session started.
+        for flags in ((), ("--signed-in",)):
+            with self.subTest(flags=flags):
+                self.setUp()
+                self.env[SESSION] = "first"
+                self.started("APP-0001")
+                if flags:
+                    self.stopped("APP-0001", LOGIN, LOGIN)
+                else:
+                    self.result("APP-0001", "approved")
+                    self.task("APP-0002")
+                self.env[SESSION] = "second"
+                launched, _ = self.launches(self.cmd("next", *flags))
+                self.assertEqual(len(launched), 1)
+                self.assertEqual(self.state()["session"], "second")
+                self.assertNotIn("Another session started", self.cmd("status"))
+
     def test_relaunch_refuses_a_settled_task(self):
         self.started("APP-0001")
         self.result("APP-0001", "approved")
@@ -1193,27 +1258,49 @@ class ResultTest(Case):
         self.assertEqual(self.states()["APP-0001"], "pending")
         self.assertEqual(self.aven("APP-0001")["notes"], [])
 
-    def test_only_a_usage_limit_that_ends_the_review_stops_the_launches(self):
+    def test_an_expired_login_does_not_count_as_an_error(self):
+        self.started("APP-0001")
+        for _ in range(3):
+            out = self.stopped("APP-0001", LOGIN, LOGIN, notes="the reviewer returned nothing")
+            self.assertIn("RESULT APP-0001 pending, until the user signs in", out)
+            self.assertEqual(self.state()["tasks"]["APP-0001"]["errors"], 0)
+            self.launches(self.cmd("next", "--signed-in"))
+        self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.assertEqual(self.aven("APP-0001")["notes"], [])
+
+    def test_only_a_limit_or_a_login_that_ends_the_review_stops_the_launches(self):
+        # Each text of an error, with the cause that the script finds.
         texts = {
-            LIMIT: True,
-            "You've hit your weekly limit \u00b7 resets Nov 26, 8am \u00b7 out of usage credits": True,
-            "You've hit your limit": True,
-            "You're out of usage credits. Run /usage-credits to keep using Fable": True,
-            "Usage limit reached": True,
-            "Login reached its time limit \u00b7 Please run /login": False,
-            "Login expired \u00b7 Please run /login": False,
-            "Context limit reached": False,
+            LIMIT: "usageLimit",
+            "You've hit your weekly limit \u00b7 resets Nov 26, 8am \u00b7 out of usage credits": "usageLimit",
+            "You've hit your limit": "usageLimit",
+            "You're out of usage credits. Run /usage-credits to keep using Fable": "usageLimit",
+            "Usage limit reached": "usageLimit",
+            LOGIN: "expiredLogin",
+            "Login reached its time limit \u00b7 Please run /login": "expiredLogin",
+            "Failed to authenticate: this login reached its time limit": "expiredLogin",
+            "Failed to authenticate: OAuth session expired and could not be refreshed": "expiredLogin",
+            "Failed to authenticate: your claude.ai login expired. Claude Code tried to renew it": "expiredLogin",
+            "Failed to authenticate: OAuth token revoked. Log in again.": "expiredLogin",
+            "Failed to authenticate. API Error: 401 OAuth access token has expired": "expiredLogin",
+            "OAuth token revoked \u00b7 Please run /login": "expiredLogin",
+            "Context limit reached": None,
         }
-        usage_limit = load_script().usage_limit
-        for text, found in texts.items():
+        stop_of = load_script().stop_of
+        for text, cause in texts.items():
             with self.subTest(text=text):
-                limit = usage_limit({"workflowProgress": progress("APP-0001", "x", text)})
+                stop = stop_of({"workflowProgress": progress("APP-0001", "x", text)})
                 self.assertEqual(
-                    limit, {"text": text, "model": "claude-fable-5-2"} if found else None
+                    stop,
+                    cause and {"cause": cause, "text": text, "model": "claude-fable-5-2"},
                 )
-        # The retry of the agent finished, so the limit did not end the review.
-        self.assertIsNone(usage_limit({"workflowProgress": progress("APP-0001", LIMIT, None)}))
-        self.assertIsNone(usage_limit({}))
+        # The retry of the agent finished, so the error did not end the review.
+        for text in (LIMIT, LOGIN):
+            self.assertIsNone(
+                stop_of({"workflowProgress": progress("APP-0001", text, None)})
+            )
+        self.assertIsNone(stop_of({}))
 
     def test_a_usage_limit_stops_the_launches_until_its_reset(self):
         self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
@@ -1232,6 +1319,42 @@ class ResultTest(Case):
         launched, _ = self.launches(self.cmd("next", "--usage-reset"))
         self.assertEqual([o["task"]["ref"] for o in launched], ["APP-0001", "APP-0003"])
         self.assertNotIn("usage limit:", self.cmd("status"))
+
+    def test_an_expired_login_stops_the_launches_until_the_user_signs_in(self):
+        self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
+        self.task("APP-0003")
+        out = self.stopped("APP-0001", LOGIN, LOGIN)
+        action = out.rpartition("\nACTION ")[2]
+        self.assertTrue(action.startswith("Do not launch a Workflow"), action)
+        for part in (LOGIN, "ask the user to run `/login`", "`ultrareview.py next --signed-in`"):
+            self.assertIn(part, action)
+        self.assertIn(str(REFERENCES / "resume.md"), action)
+        self.assertIn(action, self.stopped("APP-0002", LOGIN, LOGIN))
+        # The reset of a usage limit does not renew the login.
+        for flags in ([], ["--usage-reset"]):
+            self.assertEqual(self.launches(self.cmd("next", *flags)), ([], action.strip()))
+        status = self.cmd("status")
+        self.assertIn(f"\nexpired login: {LOGIN}\n", status)
+        self.assertIn(action, status)
+        launched, _ = self.launches(self.cmd("next", "--signed-in"))
+        self.assertEqual([o["task"]["ref"] for o in launched], ["APP-0001", "APP-0002"])
+        self.assertNotIn("expired login:", self.cmd("status"))
+
+    def test_a_usage_limit_outlasts_an_expired_login(self):
+        # The check of the limit needs a login, so the login comes first,
+        # whichever error the run recorded last.
+        for first, second in ((LIMIT, LOGIN), (LOGIN, LIMIT)):
+            with self.subTest(first=first):
+                self.setUp()
+                self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
+                self.stopped("APP-0001", first, first)
+                out = self.stopped("APP-0002", second, second)
+                self.assertIn("`ultrareview.py next --signed-in`", out)
+                launched, action = self.launches(self.cmd("next", "--signed-in"))
+                self.assertEqual(launched, [])
+                self.assertIn("`ultrareview.py next --usage-reset`", action)
+                launched, _ = self.launches(self.cmd("next", "--usage-reset"))
+                self.assertEqual(len(launched), 2)
 
     def test_the_user_answers_the_rest_of_a_batch_during_a_usage_limit(self):
         self.started("APP-0001", "APP-0002")
@@ -3834,6 +3957,13 @@ class SkillTest(unittest.TestCase):
         self.assertIn("## Usage limits", resume)
         self.assertIn("run `ultrareview.py next --usage-reset`", resume)
         self.assertIn("the model that the `usage limit` line names", resume)
+
+    def test_resume_file_tells_how_to_go_on_after_an_expired_login(self):
+        resume = " ".join(reference("resume.md").split())
+        self.assertIn("## Expired login", resume)
+        self.assertIn("Ask the user to run `/login`", resume)
+        self.assertIn("run `ultrareview.py next --signed-in`", resume)
+        self.assertIn("only after the agent of that section replies", resume)
 
     def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
         # A refused launch leaves its task inflight with no Workflow. The

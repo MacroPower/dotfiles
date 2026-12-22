@@ -55,7 +55,7 @@ compaction, read it again before you continue its procedure:
 | File | Read it |
 | --- | --- |
 | `setup.md` | Before you start a run, change its config, or triage a task |
-| `resume.md` | When you continue a run in a new session, when a usage limit stops a launch, or when Workflow refuses one |
+| `resume.md` | When you continue a run in a new session, when a usage limit or an expired login stops a launch, or when Workflow refuses one |
 | `landing.md` | When a landing fails, is slow, or leaves a failed command |
 | `pull-requests.md` | When a landing ends with `PR`, and when a pull request merges, closes, or has a conflict |
 | `repositories.md` | When a task changes another repository |
@@ -110,13 +110,16 @@ the run. Repeat until the run ends:
 When `next` or a landing prints an empty list, triage the tasks that
 `ultraclose.py untriaged --project <key>` lists, as `setup.md` says. Then
 run `next` again when the triage added a task. When the `ACTION` line after
-the list names a usage limit, take that action instead.
+the list names a usage limit or an expired login, take that action
+instead.
 
-When a usage limit stops an agent, its Workflow returns `error` or
-`unconverged`, and the action of the result starts with
-`ultraclose.py stopped`. When that command finds the limit, the launch does
-not count as the one relaunch of the task. No task starts again until you
-check that the limit has reset, as `resume.md` says.
+When a usage limit or an expired login stops an agent, its Workflow
+returns `error` or `unconverged`, and the action of the result starts with
+`ultraclose.py stopped`. When that command finds one of them, the launch
+does not count as the one relaunch of the task. No task starts again until
+you check that the limit has reset, or until the user runs `/login`, as
+`resume.md` says. The command does not recognize every error text of an
+expired login, and `resume.md` gives examples of missed texts.
 
 These commands act on one task outside the loop:
 

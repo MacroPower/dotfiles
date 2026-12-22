@@ -65,10 +65,14 @@ ask is open, and each action leads back to the asks command.
 A launch ends in an error when one of its agents returns nothing twice.
 The result command still stores the questions, the proposal, the issues,
 and the fixes of the agents that finished, and the task gets one
-relaunch. A launch that a usage limit stops does not count as an error
-of its task. The next command then starts a task again only with
---usage-reset, and the action says how to check that the limit has
-reset.
+relaunch. A launch that a usage limit or an expired login stops does not
+count as an error of its task. After a usage limit, the next command
+starts a task again only with --usage-reset, and the action says how to
+check that the limit has reset. After an expired login, it starts a task
+again only with --signed-in, and the action says to ask the user to run
+/login. The result command does not recognize every error text of an
+expired login, as the comment of EXPIRED_LOGIN says. A launch with
+another text counts as an error of its task.
 
 The pause command records in state.json that the user paused the run. The
 next command then does not start a task, and relaunch takes only an
@@ -138,12 +142,31 @@ SESSION = "CLAUDE_CODE_SESSION_ID"
 MARKER = "review"
 RESULTS = ("approved", "needs-user", "close", "unconverged", "error")
 # The texts with which Claude Code ends an agent at a usage limit, such
-# as "You've hit your weekly limit". The expired login "Login reached its
-# time limit" is not a usage limit.
+# as "You've hit your weekly limit".
 USAGE_LIMIT = re.compile(
     r"\bhit your\b.*\blimit\b|\bout of (usage credits|extra usage)\b|\busage limit reached\b",
     re.I,
 )
+# Texts with which Claude Code ends an agent whose login does not
+# work, such as "Login expired" or "Login reached its time limit". Such
+# a login does not renew itself, so the user must sign in. A session of
+# `claude -p` writes other texts than an interactive session, such as
+# "Failed to authenticate: OAuth session expired and could not be
+# refreshed". The pattern does not match every text of an expired login.
+# It misses "Failed to authenticate. API Error: 401 OAuth token has
+# expired" of a `claude -p` session, and the "Login expired" text that
+# names an Anthropic profile. A launch that ends with one of them
+# counts as an error of its task.
+EXPIRED_LOGIN = re.compile(
+    r"\bplease run /login\b|\blogin reached its time limit\b"
+    r"|\bfailed to authenticate: .*\b(session|login) expired\b"
+    r"|\boauth token revoked\b|\boauth access token has expired\b",
+    re.I,
+)
+# The causes that stop every launch of the run, by the field of
+# state.json that records each one. stop_action() names the login first,
+# because the check of a usage limit needs a login.
+STOPS = {"expiredLogin": EXPIRED_LOGIN, "usageLimit": USAGE_LIMIT}
 # The aven status that a close of each kind sets. The QUESTION and CLOSE
 # schemas of review-task.js list the same kinds, so update both together.
 CLOSE_STATUS = {"fixed": "done", "duplicate": "canceled", "invalid": "canceled"}
@@ -629,7 +652,7 @@ def new_task(title, priority):
         "passed": False,
         "launches": 0,
         # The errors since the last result. A launch that a usage limit
-        # stopped does not count.
+        # or an expired login stopped does not count.
         "errors": 0,
         # The answers of the user that a launch has not yet applied, and
         # the fixes that the reviews of other tasks handed to the task.
@@ -1244,20 +1267,34 @@ def ended(st):
     )
 
 
-def usage_action(limit, relaunch=False):
-    """The action while a usage limit stops the launches of the run.
+def stop_action(st, relaunch=False):
+    """The action while a cause of STOPS stops the launches of the run, or None.
 
     With relaunch, another session started the inflight tasks, and the
-    caller relaunches them after the check of the limit.
+    caller relaunches them after the cause ends. While the state holds
+    both causes, the action for the login does not name the relaunches,
+    because they fail at the usage limit. The next command then gives
+    the action for the limit, which names them.
     """
-    model = f" on the model {limit['model']}" if limit["model"] else ""
+    login, limit = st.get("expiredLogin"), st.get("usageLimit")
     then = "run"
-    if relaunch:
+    if relaunch and not (login and limit):
         then = (
             "and the session that started the inflight tasks has ended, relaunch each"
             " of them with `ultrareview.py relaunch <ref>`, and launch the script of"
             " each LAUNCH line. Then run"
         )
+    if login:
+        return (
+            "Do not launch a Workflow, because an expired login stopped an agent with"
+            f" the error `{login['text']}`. When the user has not signed in since that"
+            " error, ask the user to run `/login`, and end the turn. After the user"
+            f" signs in, {then} `ultrareview.py next --signed-in`, and take its action."
+            f" {reference('resume.md')} gives the steps."
+        )
+    if not limit:
+        return None
+    model = f" on the model {limit['model']}" if limit["model"] else ""
     return (
         "Do not launch a Workflow, because a usage limit stopped an agent with the"
         f" error `{limit['text']}`. Tell the user. After the limit resets, start one"
@@ -1278,25 +1315,25 @@ def action(st):
     starts each task that can start and then asks again, whether or not a
     task is inflight.
 
-    After a usage limit stopped a launch, no task can start. The caller
-    then waits for the reset of the limit and checks it. While the user is
-    answering, the caller asks first.
+    After a usage limit or an expired login stopped a launch, no task can
+    start. The caller then takes the action of stop_action(). While the
+    user is answering, the caller asks first.
 
     While the run is paused, no task can start, whether or not a usage
-    limit is recorded.
+    limit or an expired login is recorded.
     """
     cfg = st["config"]
     inflight = in_state(st, "inflight")
     free = cfg["limit"] - len(inflight)
-    limit = st.get("usageLimit")
+    stop = stop_action(st)
     if (
         free > 0
         and not st.get("paused")
-        and not (limit and answering(st))
+        and not (stop and answering(st))
         and (next(startable(st), None) or unheld(st))
     ):
-        if limit:
-            return usage_action(limit)
+        if stop:
+            return stop
         return (
             "Run `ultrareview.py next`, and launch one Workflow per LAUNCH line"
             f" that it prints.{ask_again(st)}"
@@ -1359,13 +1396,13 @@ def status_action(st):
     The Workflows of another session ended with it, so the caller
     relaunches each inflight task before it takes the action of the run.
     That action waits for a notification that never comes. A relaunch
-    during a usage limit fails, so the caller checks a recorded limit
-    first.
+    during a usage limit or with an expired login fails, so the caller
+    first takes the steps for a recorded one.
     """
     if not (elsewhere(st) and in_state(st, "inflight")):
         return action(st)
-    if limit := st.get("usageLimit"):
-        return usage_action(limit, relaunch=True)
+    if stop := stop_action(st, relaunch=True):
+        return stop
     return (
         "Another session started the inflight tasks. When that session"
         f" has ended, relaunch each of them as {reference('resume.md')} says."
@@ -1535,6 +1572,8 @@ def print_status(run, st):
     print(f"session: {st['session'] or 'not recorded'}{other}")
     if st.get("paused"):
         print("paused: next does not start a task until resume")
+    if login := st.get("expiredLogin"):
+        print(f"expired login: {login['text']}")
     if limit := st.get("usageLimit"):
         print(f"usage limit: {limit['text']} model={limit['model'] or 'unknown'}")
     print("tasks: " + " ".join(f"{s}={len(in_state(st, s))}" for s in STATES))
@@ -1685,18 +1724,29 @@ def cmd_resume(a):
 
 
 def cmd_next(a):
+    """Start one task per free slot.
+
+    In a new session, status_action() names the relaunches of the inflight
+    tasks only while the state names the earlier session. So while a cause
+    of STOPS delays those relaunches, the command does not claim the run.
+    """
     repo = main_checkout()
     run = run_dir(repo)
-    with edited(run) as st:
+    with edited(run, claim=False) as st:
         cfg = st["config"]
         if a.usage_reset:
             st.pop("usageLimit", None)
+        if a.signed_in:
+            st.pop("expiredLogin", None)
         sync_closed(st)
+        stop = stop_action(st)
+        if not (stop and elsewhere(st) and in_state(st, "inflight")):
+            st["session"] = session() or st["session"]
         for row in unheld(st):
             st["tasks"][row["ref"]] = new_task(row["title"], row["priority"])
         free = cfg["limit"] - len(in_state(st, "inflight"))
         launched = 0
-        if free > 0 and "usageLimit" not in st and not st.get("paused"):
+        if free > 0 and not stop and not st.get("paused"):
             for ref in startable(st):
                 start(st, run, ref)
                 launched += 1
@@ -1710,7 +1760,7 @@ def cmd_next(a):
                 f" line as scriptPath and without args.{then}",
             )
         else:
-            print_action(st)
+            print_action(st, status_action(st))
 
 
 def cmd_relaunch(a):
@@ -1784,8 +1834,10 @@ def whole_result(path, wrapper, returned):
     return json.loads(text)
 
 
-def usage_limit(wrapper):
-    """The usage limit that stopped a Workflow, or None.
+def stop_of(wrapper):
+    """The usage limit or the expired login that stopped a Workflow, or None.
+
+    The cause field of the value holds a key of STOPS.
 
     review-task.js learns only that an agent returned nothing. The output
     file lists the agents of the Workflow in the order of their start,
@@ -1800,9 +1852,13 @@ def usage_limit(wrapper):
     ]
     last = agents[-1] if agents else {}
     text = str(last.get("error") or "")
-    if last.get("state") != "error" or not USAGE_LIMIT.search(text):
+    if last.get("state") != "error":
         return None
-    return {"text": clip(text, 200), "model": str(last.get("model") or "")}
+    for cause, pattern in STOPS.items():
+        if pattern.search(text):
+            model = str(last.get("model") or "")
+            return {"cause": cause, "text": clip(text, 200), "model": model}
+    return None
 
 
 def load_result(path, ref):
@@ -1814,10 +1870,10 @@ def load_result(path, ref):
     A Workflow that fails or that someone stops leaves the file empty.
     Return None when the file does not hold a result.
 
-    A usage limit that stopped the Workflow comes back in the usageLimit
-    field, and the status is then error. The script returns unconverged
-    when its final reviewer or the last challenger returns nothing. After
-    a usage limit, a relaunch can still finish that review.
+    A usage limit or an expired login that stopped the Workflow comes back
+    in the stop field, and the status is then error. The script returns
+    unconverged when its final reviewer or the last challenger returns
+    nothing. After such a stop, a relaunch can still finish that review.
     """
     if not path.is_file():
         die(
@@ -1839,8 +1895,8 @@ def load_result(path, ref):
     if str(res.get("ref", "")).lower() != ref.lower():
         die(f"{path} holds the result of {res.get('ref')}, not of {ref}")
     res = whole_result(path, wrapper, res)
-    if res["status"] in ("error", "unconverged") and (limit := usage_limit(wrapper)):
-        res["status"], res["usageLimit"] = "error", limit
+    if res["status"] in ("error", "unconverged") and (stop := stop_of(wrapper)):
+        res["status"], res["stop"] = "error", stop
     status = res["status"]
     questions = res.get("questions") or []
     for q in questions:
@@ -2059,12 +2115,12 @@ def cmd_result(a):
         unsent = [x for x in t["answers"] if not x.get("sent")]
 
         if status == "error":
-            limit = res.get("usageLimit")
+            stop = res.get("stop")
             # The questions of the agents that finished. The relaunch
             # waits for their answers, because the agents of a relaunch do
             # not raise an earlier question again.
             questions = res.get("questions") or []
-            again = bool(limit or questions or t["errors"] + 1 < 2)
+            again = bool(stop or questions or t["errors"] + 1 < 2)
             # The round of the agent that failed. The relaunch repeats that
             # round, because history.md holds the rounds before it.
             reached = max(int(res.get("rounds") or 0), t["round"])
@@ -2090,8 +2146,8 @@ def cmd_result(a):
                 note_answers(st, repo, ref)
             raise_asks(st, d, ref, res, questions, full)
             hand_fixes(st, repo, ref, res, step)
-            if limit:
-                st["usageLimit"] = limit
+            if stop:
+                st[stop["cause"]] = {"text": stop["text"], "model": stop["model"]}
             else:
                 t["errors"] += 1
             for answer in t["answers"]:
@@ -2103,8 +2159,13 @@ def cmd_result(a):
                 t["passed"] = False
             if questions:
                 t["state"], outcome = "waiting", "waiting for the user"
-            elif limit:
-                t["state"], outcome = "pending", "pending, until the usage limit resets"
+            elif stop:
+                until = (
+                    "the user signs in"
+                    if stop["cause"] == "expiredLogin"
+                    else "the usage limit resets"
+                )
+                t["state"], outcome = "pending", f"pending, until {until}"
             elif again:
                 t["state"], outcome = "pending", "pending, for one relaunch"
             else:
@@ -2828,6 +2889,12 @@ def main():
         action="store_true",
         help="start tasks again after a usage limit stopped a launch. Pass it"
         " only after an agent on the model of the limit replied",
+    )
+    s.add_argument(
+        "--signed-in",
+        action="store_true",
+        help="start tasks again after an expired login stopped a launch. Pass it"
+        " only after the user signed in with /login",
     )
     s.set_defaults(fn=cmd_next)
 
