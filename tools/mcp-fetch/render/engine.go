@@ -79,6 +79,7 @@ func newInterruptWatchdog(ctx context.Context) *interruptWatchdog {
 
 func (w *interruptWatchdog) register(vm *sobek.Runtime) {
 	w.mu.Lock()
+
 	w.vms = append(w.vms, vm)
 	w.mu.Unlock()
 
@@ -118,8 +119,8 @@ func sobekRuntime(sc html.ScriptContext) *sobek.Runtime {
 	}
 
 	//nolint:gosec // G103: unexported-field read; the pointer never outlives the value
-	vm, ok := reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).
-		Elem().Interface().(*sobek.Runtime)
+	vm, ok := reflect.TypeAssert[*sobek.Runtime](reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).
+		Elem())
 	if !ok {
 		return nil
 	}

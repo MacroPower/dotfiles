@@ -233,6 +233,7 @@ func (a *Auth) LoginURL(ctx context.Context) (string, error) {
 	state := hex.EncodeToString(raw)
 
 	a.mu.Lock()
+
 	a.state = state
 	a.mu.Unlock()
 
@@ -253,6 +254,7 @@ func (a *Auth) CompleteLogin(ctx context.Context, pasted string) (Tokens, error)
 	}
 
 	a.mu.Lock()
+
 	want := a.state
 	a.mu.Unlock()
 
@@ -279,6 +281,7 @@ func (a *Auth) CompleteLogin(ctx context.Context, pasted string) (Tokens, error)
 	}
 
 	a.mu.Lock()
+
 	a.state = ""
 	a.mu.Unlock()
 

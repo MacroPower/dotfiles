@@ -288,6 +288,7 @@ func TestServeSocketHandlerWaitsForCleanup(t *testing.T) {
 	t.Cleanup(cancel)
 
 	h.mu.Lock()
+
 	h.socketListener = l
 	h.mu.Unlock()
 
@@ -339,6 +340,7 @@ func newServeSocketHandler(t *testing.T, tokenStdout []byte, tokenErr error) *ha
 	h := &handler{}
 	h.runHost = func(_ context.Context, sub string, _ []string) ([]byte, error) {
 		require.Equal(t, "token", sub)
+
 		return tokenStdout, tokenErr
 	}
 

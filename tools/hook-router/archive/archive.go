@@ -101,6 +101,7 @@ func (a *Archive) Annotate(
 		suffix, err := randHex()
 		if err != nil {
 			logger.Warn("minting compaction output filename", slog.Any("error", err))
+
 			return "", "", false
 		}
 

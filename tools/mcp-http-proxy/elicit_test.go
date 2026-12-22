@@ -71,6 +71,7 @@ func newApprovalUpstream(t *testing.T, opts *mcp.ServerOptions) *approvalUpstrea
 
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
 	})
+
 	// A stateless handler speaks protocol 2026-07-28, as Google's servers
 	// do, so it returns input_required instead of sending
 	// elicitation/create.
@@ -87,6 +88,7 @@ func newApprovalUpstream(t *testing.T, opts *mcp.ServerOptions) *approvalUpstrea
 				Method string          `json:"method"`
 				Params json.RawMessage `json:"params"`
 			}
+
 			if json.Unmarshal(body, &msg) == nil {
 				switch msg.Method {
 				case "tools/call":
@@ -152,6 +154,7 @@ func TestProxyRelaysElicitation(t *testing.T) {
 			cs := connectThroughProxy(t, up.ts.URL, &mcp.ClientOptions{
 				ElicitationHandler: func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					asked.Store(req.Params)
+
 					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"ok": true}}, nil
 				},
 			}, tc.protocol)
@@ -185,6 +188,7 @@ func TestProxyRelaysElicitation(t *testing.T) {
 					} `json:"elicitation"`
 				} `json:"capabilities"`
 			}
+
 			if json.Unmarshal(raw, &init) == nil && init.Capabilities.Elicitation == nil {
 				// server/discover carries the capabilities in _meta.
 				var disc struct {
@@ -196,6 +200,7 @@ func TestProxyRelaysElicitation(t *testing.T) {
 						} `json:"io.modelcontextprotocol/clientCapabilities"`
 					} `json:"_meta"`
 				}
+
 				require.NoError(t, json.Unmarshal(raw, &disc))
 
 				init.Capabilities.Elicitation = disc.Meta.Caps.Elicitation

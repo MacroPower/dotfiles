@@ -62,6 +62,7 @@ func IsNotFound(err error) bool {
 // out of retries.
 func IsRejected(err error) bool {
 	var status apierrors.APIStatus
+
 	if !errors.As(err, &status) {
 		return false
 	}

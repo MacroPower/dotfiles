@@ -210,6 +210,7 @@ func TestFilter(t *testing.T) {
 			t.Parallel()
 
 			var got []uint32
+
 			for _, row := range Filter(rows, tc.query, tc.rewards) {
 				got = append(got, row.Hash)
 			}

@@ -120,6 +120,7 @@ func TestCacheEmptyBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
 		w.Header().Set("Content-Type", "text/markdown")
+
 		// Empty 200 body.
 	}))
 	t.Cleanup(srv.Close)
@@ -161,6 +162,7 @@ func TestCacheConcurrent(t *testing.T) {
 	c := NewClient(WithBaseURL(srv.URL))
 
 	var wg sync.WaitGroup
+
 	wg.Add(goroutines)
 
 	for range goroutines {

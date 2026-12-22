@@ -1065,6 +1065,7 @@ func (g gun) optimalKill(e effect) Kill {
 	}
 
 	var dealt float64
+
 	for _, scale := range scales {
 		dealt += g.frame.Precision * scale
 	}

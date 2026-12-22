@@ -43,6 +43,48 @@ const (
 	// terrariumConfigPath is the XDG config path where terrarium
 	// looks for its configuration YAML.
 	terrariumConfigPath = homeDir + "/.config/terrarium/config.yaml"
+
+	// claudeStateDir is the mount point of the claude-state cache
+	// volume, which holds the state of Claude Code.
+	claudeStateDir = "/claude-state"
+
+	// commandHistoryDir is the mount point of the cache volume that
+	// holds the shell history.
+	commandHistoryDir = "/commandhistory"
+
+	// anthropicDomain is the domain of the Anthropic API.
+	anthropicDomain = "anthropic.com"
+
+	// githubDomain is the domain of GitHub.
+	githubDomain = "github.com"
+
+	// terrariumBin is the program that configures and starts the
+	// sandbox.
+	terrariumBin = "terrarium"
+
+	// generateSubcommand is the terrarium subcommand that writes the
+	// config files of the sandbox.
+	generateSubcommand = "generate"
+
+	// initSubcommand is the terrarium subcommand that starts the
+	// sandbox and runs a command in it.
+	initSubcommand = "init"
+
+	// containerInitBin is the runtime init script of the shell image,
+	// which prepares the persisted state and then runs its arguments.
+	containerInitBin = "container-init"
+
+	// setprivBin is the program that runs a command as another user.
+	setprivBin = "setpriv"
+
+	// mkdirCmd is the program that creates a directory.
+	mkdirCmd = "mkdir"
+
+	// testCmd is the program that checks the type of a file.
+	testCmd = "test"
+
+	// whichCmd is the program that finds a command on PATH.
+	whichCmd = "which"
 )
 
 // Tests provides integration tests for the [Dev] module.
@@ -204,7 +246,7 @@ func (m *Tests) TestDevBase(ctx context.Context) error {
 		"nh",
 	}
 	for _, tool := range tools {
-		_, err := ctr.WithExec([]string{"which", tool}).Sync(ctx)
+		_, err := ctr.WithExec([]string{whichCmd, tool}).Sync(ctx)
 		if err != nil {
 			return fmt.Errorf("%s not found in dev container: %w", tool, err)
 		}
@@ -305,9 +347,9 @@ func (m *Tests) TestDevBaseShellConfig(ctx context.Context) error {
 	ctr := dag.Dev().DevBase()
 
 	checks := map[string][]string{
-		"fish config dir":      {"test", "-d", "/home/dev/.config/fish/conf.d"},
-		"fish history symlink": {"test", "-L", "/home/dev/.local/share/fish/fish_history"},
-		"fish functions dir":   {"test", "-d", "/home/dev/.config/fish/functions"},
+		"fish config dir":      {testCmd, "-d", "/home/dev/.config/fish/conf.d"},
+		"fish history symlink": {testCmd, "-L", "/home/dev/.local/share/fish/fish_history"},
+		"fish functions dir":   {testCmd, "-d", "/home/dev/.config/fish/functions"},
 	}
 
 	for desc, cmd := range checks {
@@ -328,7 +370,7 @@ func (m *Tests) TestDevBaseShellConfig(ctx context.Context) error {
 func (m *Tests) TestDevBaseNoBuildArtifacts(ctx context.Context) error {
 	ctr := dag.Dev().DevBase()
 
-	_, err := ctr.WithExec([]string{"test", "!", "-e", "/dotfiles"}).Sync(ctx)
+	_, err := ctr.WithExec([]string{testCmd, "!", "-e", "/dotfiles"}).Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("/dotfiles should not exist in dev container: %w", err)
 	}
@@ -406,8 +448,8 @@ func (m *Tests) TestDevBaseMcpSync(ctx context.Context) error {
 	// files that the dev container persists in the cache volumes as they
 	// are.
 	_, err := dag.Dev().DevBase().
-		WithoutMount("/claude-state").
-		WithoutMount("/commandhistory").
+		WithoutMount(claudeStateDir).
+		WithoutMount(commandHistoryDir).
 		WithExec([]string{"sh", "-c", mcpSyncScript}).
 		Sync(ctx)
 	if err != nil {
@@ -504,14 +546,14 @@ func (m *Tests) TestSandboxBase(ctx context.Context) error {
 		return fmt.Errorf("reading config.yaml: %w", err)
 	}
 
-	for _, want := range []string{"egress", "toFQDNs", "matchName", "anthropic.com", "github.com", "golang.org"} {
+	for _, want := range []string{"egress", "toFQDNs", "matchName", anthropicDomain, githubDomain, "golang.org"} {
 		if !strings.Contains(cfgContent, want) {
 			return fmt.Errorf("config.yaml missing %q", want)
 		}
 	}
 
 	// Verify terrarium binary is on PATH and executable.
-	_, err = ctr.WithExec([]string{"which", "terrarium"}).Sync(ctx)
+	_, err = ctr.WithExec([]string{whichCmd, terrariumBin}).Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("terrarium not on PATH: %w", err)
 	}
@@ -527,7 +569,7 @@ func (m *Tests) TestSandboxBase(ctx context.Context) error {
 	}
 
 	// Verify that binaries referenced by terrarium init are reachable.
-	for _, bin := range []string{"envoy", "setpriv"} {
+	for _, bin := range []string{"envoy", setprivBin} {
 		_, err := ctr.WithExec([]string{"sh", "-c", hmBin + "/" + bin + " --version"}).Sync(ctx)
 		if err != nil {
 			return fmt.Errorf("%s not reachable at %s/%s: %w", bin, hmBin, bin, err)
@@ -563,7 +605,7 @@ func (m *Tests) TestSandboxBase(ctx context.Context) error {
 //
 // +check
 func (m *Tests) TestSandboxStateVolumes(ctx context.Context) error {
-	for _, dir := range []string{"/claude-state", "/commandhistory"} {
+	for _, dir := range []string{claudeStateDir, commandHistoryDir} {
 		shell, err := volumeID(ctx, dag.Dev().DevBase(), dir)
 		if err != nil {
 			return fmt.Errorf("volume of the dev shell: %w", err)
@@ -736,16 +778,16 @@ func (m *Tests) TestSandboxPersistedState(ctx context.Context) error {
 	// root file system of this container. The test therefore leaves the
 	// files that the sandbox persists in the cache volumes as they are.
 	_, err := dag.Dev().SandboxBase().
-		WithoutMount("/claude-state").
-		WithoutMount("/commandhistory").
+		WithoutMount(claudeStateDir).
+		WithoutMount(commandHistoryDir).
 		WithExec([]string{"sh", "-c", rootStateScript}).
 		WithExec([]string{
-			"container-init",
-			"setpriv", "--reuid=1000", "--regid=1000", "--clear-groups",
+			containerInitBin,
+			setprivBin, "--reuid=1000", "--regid=1000", "--clear-groups",
 			"sh", "-c", sessionStateScript,
 		}).
 		WithExec([]string{"sh", "-c", plantLinksScript}).
-		WithExec([]string{"container-init", "sh", "-c", linkedStateScript}).
+		WithExec([]string{containerInitBin, "sh", "-c", linkedStateScript}).
 		Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("persisted state of the sandbox user: %w", err)
@@ -810,10 +852,10 @@ echo OK
 // +check
 func (m *Tests) TestSandboxHistoryLink(ctx context.Context) error {
 	_, err := dag.Dev().SandboxBase().
-		WithoutMount("/claude-state").
-		WithoutMount("/commandhistory").
+		WithoutMount(claudeStateDir).
+		WithoutMount(commandHistoryDir).
 		WithExec([]string{"sh", "-c", historyLinkScript}).
-		WithExec([]string{"container-init", "sh", "-c", historyLinkStateScript}).
+		WithExec([]string{containerInitBin, "sh", "-c", historyLinkStateScript}).
 		Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("fish history link of the sandbox: %w", err)
@@ -979,12 +1021,12 @@ func (m *Tests) TestSandboxLockedVolumes(ctx context.Context) error {
 	run := strconv.FormatInt(time.Now().UnixNano(), 10)
 
 	_, err := dag.Dev().SandboxBase().
-		WithoutMount("/claude-state").
-		WithoutMount("/commandhistory").
+		WithoutMount(claudeStateDir).
+		WithoutMount(commandHistoryDir).
 		WithExec([]string{"sh", "-c", lockedVolumesScript}).
-		WithExec([]string{"timeout", "300", "container-init", "sh", "-c", lockedVolumesStateScript}).
+		WithExec([]string{"timeout", "300", containerInitBin, "sh", "-c", lockedVolumesStateScript}).
 		WithExec([]string{"sh", "-c", backupFifoScript, "sh", run}).
-		WithExec([]string{"timeout", "300", "container-init", "sh", "-c", backupFifoStateScript}).
+		WithExec([]string{"timeout", "300", containerInitBin, "sh", "-c", backupFifoStateScript}).
 		WithExec([]string{"sh", "-c", sparseStartScript, "sh", sparseStateScript}).
 		Sync(ctx)
 	if err != nil {
@@ -1073,12 +1115,12 @@ echo OK
 // +check
 func (m *Tests) TestSandboxFreshState(ctx context.Context) error {
 	_, err := dag.Dev().SandboxBase().
-		WithoutMount("/claude-state").
-		WithoutMount("/commandhistory").
+		WithoutMount(claudeStateDir).
+		WithoutMount(commandHistoryDir).
 		WithExec([]string{"sh", "-c", freshPrepScript}).
 		WithExec([]string{
-			"container-init",
-			"setpriv", "--reuid=1000", "--regid=1000", "--clear-groups",
+			containerInitBin,
+			setprivBin, "--reuid=1000", "--regid=1000", "--clear-groups",
 			"sh", "-c", freshStateScript,
 		}).
 		Sync(ctx)
@@ -1221,14 +1263,14 @@ func (m *Tests) TestSandboxEgressRules(ctx context.Context) error {
 		return fmt.Errorf("config.yaml missing golang.org")
 	}
 
-	for _, unwanted := range []string{"github.com", "anthropic.com"} {
+	for _, unwanted := range []string{githubDomain, anthropicDomain} {
 		if strings.Contains(cfgContent, unwanted) {
 			return fmt.Errorf("config.yaml should not contain %q with only go domains", unwanted)
 		}
 	}
 
 	// Verify terrarium can generate config from the provided YAML.
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	envoyConf, err := ctr.File("/etc/envoy-sandbox.yaml").Contents(ctx)
 	if err != nil {
@@ -1239,7 +1281,7 @@ func (m *Tests) TestSandboxEgressRules(ctx context.Context) error {
 		return fmt.Errorf("generated envoy config missing golang.org")
 	}
 
-	for _, unwanted := range []string{"github.com", "anthropic.com"} {
+	for _, unwanted := range []string{githubDomain, anthropicDomain} {
 		if strings.Contains(envoyConf, unwanted) {
 			return fmt.Errorf("generated envoy config should not contain %s with only go domains", unwanted)
 		}
@@ -1263,7 +1305,7 @@ func (m *Tests) TestSandboxAdditionalPorts(ctx context.Context) error {
 `),
 	})
 
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	rules, err := ctr.File("/etc/iptables-sandbox.rules").Contents(ctx)
 	if err != nil {
@@ -1303,7 +1345,7 @@ func (m *Tests) TestSandboxTCPForward(ctx context.Context) error {
 `),
 	})
 
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	rules, err := ctr.File("/etc/iptables-sandbox.rules").Contents(ctx)
 	if err != nil {
@@ -1319,7 +1361,7 @@ func (m *Tests) TestSandboxTCPForward(ctx context.Context) error {
 		return fmt.Errorf("reading envoy config: %w", err)
 	}
 
-	for _, want := range []string{"tcp_forward_22", "STRICT_DNS", "github.com"} {
+	for _, want := range []string{"tcp_forward_22", "STRICT_DNS", githubDomain} {
 		if !strings.Contains(envoyConf, want) {
 			return fmt.Errorf("envoy config missing %q for tcp forward", want)
 		}
@@ -1346,7 +1388,7 @@ func (m *Tests) TestSandboxLogging(ctx context.Context) error {
 `),
 	})
 
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	envoyConf, err := ctr.File("/etc/envoy-sandbox.yaml").Contents(ctx)
 	if err != nil {
@@ -1383,7 +1425,7 @@ func (m *Tests) TestSandboxCIDRNoExcept(ctx context.Context) error {
 `),
 	})
 
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	rules, err := ctr.File("/etc/iptables-sandbox.rules").Contents(ctx)
 	if err != nil {
@@ -1441,7 +1483,7 @@ func (m *Tests) TestSandboxMethodRestriction(ctx context.Context) error {
 `),
 	})
 
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	envoyConf, err := ctr.File("/etc/envoy-sandbox.yaml").Contents(ctx)
 	if err != nil {
@@ -1530,9 +1572,9 @@ echo "=== All sandbox network assertions passed ==="
 `
 
 	_, err := ctr.
-		WithExec([]string{"mkdir", "-p", "/commandhistory", "/claude-state"}).
+		WithExec([]string{mkdirCmd, "-p", commandHistoryDir, claudeStateDir}).
 		WithExec(
-			[]string{"terrarium", "init", "--", "sh", "-c", script},
+			[]string{terrariumBin, initSubcommand, "--", "sh", "-c", script},
 			dagger.ContainerWithExecOpts{
 				InsecureRootCapabilities: true,
 			},
@@ -1592,9 +1634,9 @@ echo "=== All runtime config assertions passed ==="
 `
 
 	_, err := ctr.
-		WithExec([]string{"mkdir", "-p", "/commandhistory", "/claude-state"}).
+		WithExec([]string{mkdirCmd, "-p", commandHistoryDir, claudeStateDir}).
 		WithExec(
-			[]string{"terrarium", "init", "--", "sh", "-c", script},
+			[]string{terrariumBin, initSubcommand, "--", "sh", "-c", script},
 			dagger.ContainerWithExecOpts{
 				InsecureRootCapabilities: true,
 			},
@@ -1676,7 +1718,7 @@ func (m *Tests) TestPublishSandboxImage(ctx context.Context) error {
 	}
 
 	// Verify terrarium binary is on PATH.
-	_, err = ctr.WithExec([]string{"which", "terrarium"}).Sync(ctx)
+	_, err = ctr.WithExec([]string{whichCmd, terrariumBin}).Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("terrarium not found: %w", err)
 	}
@@ -1703,7 +1745,7 @@ func (m *Tests) TestPublishSandboxImage(ctx context.Context) error {
 		"/etc/iptables-sandbox.rules",
 		"/etc/ip6tables-sandbox.rules",
 	} {
-		_, err := ctr.WithExec([]string{"test", "!", "-f", path}).Sync(ctx)
+		_, err := ctr.WithExec([]string{testCmd, "!", "-f", path}).Sync(ctx)
 		if err != nil {
 			return fmt.Errorf("pre-baked config should not exist at %s", path)
 		}
@@ -1734,7 +1776,7 @@ func (m *Tests) TestSandboxGenDefault(ctx context.Context) error {
 	ctr := dag.Container().From(addr)
 
 	// Run terrarium generate.
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	// Verify generated files exist and contain expected content.
 	envoyConf, err := ctr.File("/etc/envoy-sandbox.yaml").Contents(ctx)
@@ -1742,7 +1784,7 @@ func (m *Tests) TestSandboxGenDefault(ctx context.Context) error {
 		return fmt.Errorf("reading generated envoy config: %w", err)
 	}
 
-	for _, want := range []string{"github.com", "golang.org", "anthropic.com"} {
+	for _, want := range []string{githubDomain, "golang.org", anthropicDomain} {
 		if !strings.Contains(envoyConf, want) {
 			return fmt.Errorf("generated envoy config missing %q", want)
 		}
@@ -1759,7 +1801,7 @@ func (m *Tests) TestSandboxGenDefault(ctx context.Context) error {
 
 	// dnsmasq config is no longer generated by generate; it is
 	// produced at runtime by init when the upstream DNS is known.
-	_, err = ctr.WithExec([]string{"test", "!", "-f", "/etc/dnsmasq-sandbox.conf.tmpl"}).Sync(ctx)
+	_, err = ctr.WithExec([]string{testCmd, "!", "-f", "/etc/dnsmasq-sandbox.conf.tmpl"}).Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("dnsmasq template should not exist after generate: %w", err)
 	}
@@ -1800,7 +1842,7 @@ func (m *Tests) TestSandboxGenCustomConfig(ctx context.Context) error {
 
 	ctr := dag.Container().From(addr).
 		WithNewFile(terrariumConfigPath, customConfig).
-		WithExec([]string{"terrarium", "generate"})
+		WithExec([]string{terrariumBin, generateSubcommand})
 
 	envoyConf, err := ctr.File("/etc/envoy-sandbox.yaml").Contents(ctx)
 	if err != nil {
@@ -1816,7 +1858,7 @@ func (m *Tests) TestSandboxGenCustomConfig(ctx context.Context) error {
 	}
 
 	// github.com should NOT be present (only go domains + custom).
-	if strings.Contains(envoyConf, "github.com") {
+	if strings.Contains(envoyConf, githubDomain) {
 		return fmt.Errorf("generated envoy config should not contain github.com")
 	}
 
@@ -1889,9 +1931,9 @@ echo "=== All MITM path assertions passed ==="
 `
 
 	_, err := ctr.
-		WithExec([]string{"mkdir", "-p", "/commandhistory", "/claude-state"}).
+		WithExec([]string{mkdirCmd, "-p", commandHistoryDir, claudeStateDir}).
 		WithExec(
-			[]string{"terrarium", "init", "--", "sh", "-c", script},
+			[]string{terrariumBin, initSubcommand, "--", "sh", "-c", script},
 			dagger.ContainerWithExecOpts{
 				InsecureRootCapabilities: true,
 			},
@@ -1961,9 +2003,9 @@ echo "=== All MITM method assertions passed ==="
 `
 
 	_, err := ctr.
-		WithExec([]string{"mkdir", "-p", "/commandhistory", "/claude-state"}).
+		WithExec([]string{mkdirCmd, "-p", commandHistoryDir, claudeStateDir}).
 		WithExec(
-			[]string{"terrarium", "init", "--", "sh", "-c", script},
+			[]string{terrariumBin, initSubcommand, "--", "sh", "-c", script},
 			dagger.ContainerWithExecOpts{
 				InsecureRootCapabilities: true,
 			},
@@ -2009,9 +2051,9 @@ echo "=== All HTTP filtering assertions passed ==="
 `
 
 	_, err := ctr.
-		WithExec([]string{"mkdir", "-p", "/commandhistory", "/claude-state"}).
+		WithExec([]string{mkdirCmd, "-p", commandHistoryDir, claudeStateDir}).
 		WithExec(
-			[]string{"terrarium", "init", "--", "sh", "-c", script},
+			[]string{terrariumBin, initSubcommand, "--", "sh", "-c", script},
 			dagger.ContainerWithExecOpts{
 				InsecureRootCapabilities: true,
 			},
@@ -2040,7 +2082,7 @@ func (m *Tests) TestSandboxOpenPortRange(ctx context.Context) error {
 `),
 	})
 
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	rules, err := ctr.File("/etc/iptables-sandbox.rules").Contents(ctx)
 	if err != nil {
@@ -2074,7 +2116,7 @@ func (m *Tests) TestSandboxPathNormalization(ctx context.Context) error {
 `),
 	})
 
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	envoyConf, err := ctr.File("/etc/envoy-sandbox.yaml").Contents(ctx)
 	if err != nil {
@@ -2111,7 +2153,7 @@ func (m *Tests) TestSandboxWildcardDnsmasq(ctx context.Context) error {
 	})
 
 	// Run terrarium generate to produce the dnsmasq config.
-	ctr = ctr.WithExec([]string{"terrarium", "generate"})
+	ctr = ctr.WithExec([]string{terrariumBin, generateSubcommand})
 
 	dnsmasqConf, err := ctr.File("/etc/dnsmasq.conf").Contents(ctx)
 	if err != nil {
@@ -2219,9 +2261,9 @@ echo "=== All REFUSED DNS assertions passed ==="
 `
 
 	_, err := ctr.
-		WithExec([]string{"mkdir", "-p", "/commandhistory", "/claude-state"}).
+		WithExec([]string{mkdirCmd, "-p", commandHistoryDir, claudeStateDir}).
 		WithExec(
-			[]string{"terrarium", "init", "--", "sh", "-c", script},
+			[]string{terrariumBin, initSubcommand, "--", "sh", "-c", script},
 			dagger.ContainerWithExecOpts{
 				InsecureRootCapabilities: true,
 			},
@@ -2285,9 +2327,9 @@ echo "=== All path normalization assertions passed ==="
 `
 
 	_, err := ctr.
-		WithExec([]string{"mkdir", "-p", "/commandhistory", "/claude-state"}).
+		WithExec([]string{mkdirCmd, "-p", commandHistoryDir, claudeStateDir}).
 		WithExec(
-			[]string{"terrarium", "init", "--", "sh", "-c", script},
+			[]string{terrariumBin, initSubcommand, "--", "sh", "-c", script},
 			dagger.ContainerWithExecOpts{
 				InsecureRootCapabilities: true,
 			},
@@ -2452,6 +2494,7 @@ func (m *Tests) TestShellSSHReady(ctx context.Context) error {
 	// Root's passwd entry: HOME at /home/dev, login shell at the fish
 	// wrapper.
 	var rootOK bool
+
 	for line := range strings.SplitSeq(passwd, "\n") {
 		fields := strings.Split(line, ":")
 		if len(fields) == 7 && fields[0] == "root" {
@@ -2477,9 +2520,9 @@ func (m *Tests) TestShellSSHReady(ctx context.Context) error {
 	}
 
 	// Helper scripts are baked in, executable, and on PATH.
-	for _, script := range []string{"fish-login", "container-init", "sshd-entrypoint", "relink-managed"} {
+	for _, script := range []string{"fish-login", containerInitBin, "sshd-entrypoint", "relink-managed"} {
 		path := "/usr/local/bin/" + script
-		_, err := ctr.WithExec([]string{"test", "-x", path}).Sync(ctx)
+		_, err := ctr.WithExec([]string{testCmd, "-x", path}).Sync(ctx)
 		if err != nil {
 			return fmt.Errorf("%s not executable: %w", path, err)
 		}
@@ -2492,8 +2535,8 @@ func (m *Tests) TestShellSSHReady(ctx context.Context) error {
 
 	// sshd runtime prerequisites.
 	for desc, cmd := range map[string][]string{
-		"privsep chroot": {"test", "-d", "/var/empty"},
-		"lastlog":        {"test", "-f", "/var/log/lastlog"},
+		"privsep chroot": {testCmd, "-d", "/var/empty"},
+		"lastlog":        {testCmd, "-f", "/var/log/lastlog"},
 		"sshd binary":    {"sh", "-c", "command -v sshd"},
 	} {
 		_, err := ctr.WithExec(cmd).Sync(ctx)
@@ -2531,7 +2574,7 @@ func (m *Tests) TestShellSSHLogin(ctx context.Context) error {
 		WithExposedPort(22).
 		AsService(dagger.ContainerAsServiceOpts{
 			// Through container-init to cover its exec pass-through.
-			Args: []string{"container-init", "sshd-entrypoint"},
+			Args: []string{containerInitBin, "sshd-entrypoint"},
 		})
 
 	out, err := keygen.
@@ -2851,6 +2894,7 @@ func (m *Tests) TestFormatExitStatus(ctx context.Context) error {
 	want := 3
 
 	var execErr *dagger.ExecError
+
 	if !errors.As(err, &execErr) || execErr.ExitCode != want {
 		return fmt.Errorf("expected exit status %d of golangci-lint, got: %w", want, err)
 	}
@@ -2877,6 +2921,7 @@ func (m *Tests) TestFormatTypeError(ctx context.Context) error {
 	}
 
 	var execErr *dagger.ExecError
+
 	if !errors.As(err, &execErr) {
 		return fmt.Errorf("expected the error of a failed step, got: %w", err)
 	}

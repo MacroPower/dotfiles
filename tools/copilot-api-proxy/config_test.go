@@ -131,6 +131,7 @@ func TestAccountTypeBaseURL(t *testing.T) {
 			got, err := Config{AccountType: tc.accountType}.AccountTypeBaseURL()
 			if tc.wantErr {
 				require.Error(t, err)
+
 				return
 			}
 

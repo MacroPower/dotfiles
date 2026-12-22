@@ -1375,6 +1375,7 @@ func weaponTypeItems(t *testing.T) []*inventory.Item {
 	}
 
 	var vault []string
+
 	for hash := 500; hash <= 510; hash++ {
 		vault = append(vault, fmt.Sprintf(
 			`{"itemHash": %d, "itemInstanceId": "%d", "quantity": 1, "location": 2, "bucketHash": %d}`,
@@ -1552,6 +1553,7 @@ func TestCategoryWords(t *testing.T) {
 	// The items hold one category each, so a word matches only the item of
 	// its own category.
 	var items []*inventory.Item
+
 	for _, tc := range tests {
 		id := strconv.FormatInt(tc.category, 10)
 		if !slices.ContainsFunc(items, func(item *inventory.Item) bool { return item.InstanceID == id }) {
@@ -2517,6 +2519,7 @@ func TestElementWords(t *testing.T) {
 	t.Parallel()
 
 	var items []*inventory.Item
+
 	for element := range 8 {
 		items = append(items, &inventory.Item{InstanceID: strconv.Itoa(element), Element: element})
 	}

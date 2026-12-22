@@ -28,7 +28,7 @@ const (
 	homeConfigFmt = "dev@%s"
 
 	// golangciLintVersion is the golangci-lint image tag used by [Dev.CheckLint].
-	golangciLintVersion = "v2.11" // renovate: datasource=github-releases depName=golangci/golangci-lint
+	golangciLintVersion = "v2.13" // renovate: datasource=github-releases depName=golangci/golangci-lint
 
 	// toolchainSubpath is the path of this toolchain from the root of
 	// the repository.
@@ -53,6 +53,12 @@ const (
 	// terrariumConfigPath is the XDG config path where terrarium
 	// looks for its configuration YAML.
 	terrariumConfigPath = homeDir + "/.config/terrarium/config.yaml"
+
+	// fishShell is the login shell of the dev container user.
+	fishShell = "fish"
+
+	// mkdirCmd is the program that creates a directory.
+	mkdirCmd = "mkdir"
 )
 
 // goModules holds the path of each Go module of the toolchain from the
@@ -320,9 +326,9 @@ func (m *Dev) buildBase(ctx context.Context, ctr *dagger.Container) (*dagger.Con
 		WithDirectory("/dotfiles", m.Source).
 		WithWorkdir("/dotfiles").
 		WithExec([]string{"nix", "build", config}).
-		WithExec([]string{"mkdir", "-p", homeDir}).
-		WithExec([]string{"mkdir", "-p", homeDir + "/.local/state/nix/profiles"}).
-		WithExec([]string{"mkdir", "-p", "/nix/var/nix/profiles/per-user/" + username}).
+		WithExec([]string{mkdirCmd, "-p", homeDir}).
+		WithExec([]string{mkdirCmd, "-p", homeDir + "/.local/state/nix/profiles"}).
+		WithExec([]string{mkdirCmd, "-p", "/nix/var/nix/profiles/per-user/" + username}).
 		WithEnvVariable("HOME", homeDir).
 		WithEnvVariable("USER", username).
 		WithExec([]string{"./result/activate"}).
@@ -663,7 +669,7 @@ func (m *Dev) Sandbox(
 		tz, colorterm, termProgram, termProgramVersion)
 
 	if len(cmd) == 0 {
-		cmd = []string{"fish"}
+		cmd = []string{fishShell}
 	}
 
 	// container-init runs ahead of terrarium init, because it needs root
@@ -722,7 +728,7 @@ func (m *Dev) BuildShell(
 		WithoutDirectory("/nix").
 		WithDirectory("/nix", nixDir).
 		WithWorkdir(homeDir).
-		WithDefaultArgs([]string{"fish", "-l"}).
+		WithDefaultArgs([]string{fishShell, "-l"}).
 		WithLabel("org.opencontainers.image.source", "https://github.com/MacroPower/dotfiles").
 		WithLabel("org.opencontainers.image.description", "Development container with nix home-manager tools")
 
@@ -934,7 +940,7 @@ func (m *Dev) buildSandboxForPlatform(
 		WithDirectory("/nix", nixDir).
 		WithWorkdir(homeDir).
 		WithEntrypoint([]string{"terrarium", "init", "--"}).
-		WithDefaultArgs([]string{"fish"}).
+		WithDefaultArgs([]string{fishShell}).
 		WithLabel("org.opencontainers.image.source", "https://github.com/MacroPower/dotfiles").
 		WithLabel(
 			"org.opencontainers.image.description",
@@ -1053,7 +1059,7 @@ func (m *Dev) Shell(
 		tz, colorterm, termProgram, termProgramVersion)
 
 	if len(cmd) == 0 {
-		cmd = []string{"fish"}
+		cmd = []string{fishShell}
 	}
 
 	devCtr = devCtr.Terminal(dagger.ContainerTerminalOpts{

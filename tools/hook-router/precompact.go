@@ -31,6 +31,7 @@ func handlePreCompact(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "unparsable hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -41,6 +42,7 @@ func handlePreCompact(
 	err = store.RecordCompaction(ctx, h.SessionID, h.Trigger)
 	if err != nil {
 		logger.ErrorContext(ctx, "recording compaction", slog.Any("error", err))
+
 		return nil
 	}
 

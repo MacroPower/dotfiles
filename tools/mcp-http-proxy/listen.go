@@ -84,7 +84,7 @@ type sessionHandler struct {
 func newSessionHandler(u *upstream, idleTimeout time.Duration) *sessionHandler {
 	h := &sessionHandler{
 		upstream:    u,
-		stub:        mcp.NewServer(&mcp.Implementation{Name: "mcp-http-proxy", Version: version}, nil),
+		stub:        mcp.NewServer(&mcp.Implementation{Name: serverName, Version: version}, nil),
 		sessions:    make(map[string]*downstreamSession),
 		idleTimeout: idleTimeout,
 	}
@@ -120,14 +120,17 @@ func (h *sessionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method != http.MethodPost {
 		h.sdk.ServeHTTP(w, r)
+
 		return
 	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
 	if err != nil {
 		var mbe *http.MaxBytesError
+
 		if errors.As(err, &mbe) {
 			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", mbe.Limit), http.StatusRequestEntityTooLarge)
+
 			return
 		}
 
@@ -140,6 +143,7 @@ func (h *sessionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !startsSession(r, body) {
 		h.sdk.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), proxyServerKey{}, h.stub)))
+
 		return
 	}
 
@@ -163,6 +167,7 @@ func (h *sessionHandler) open(w http.ResponseWriter, r *http.Request) {
 	s := &downstreamSession{cs: cs, active: 1}
 
 	h.mu.Lock()
+
 	if h.closed {
 		h.mu.Unlock()
 
@@ -186,11 +191,13 @@ func (h *sessionHandler) open(w http.ResponseWriter, r *http.Request) {
 // with ctx, which outlives the request that opened the session.
 func (h *sessionHandler) track(ctx context.Context, id string, s *downstreamSession, srv *mcp.Server) {
 	var ss *mcp.ServerSession
+
 	for x := range srv.Sessions() {
 		ss = x
 	}
 
 	h.mu.Lock()
+
 	if ss == nil || h.closed {
 		delete(h.sessions, id)
 		h.mu.Unlock()
@@ -220,6 +227,7 @@ func (h *sessionHandler) track(ctx context.Context, id string, s *downstreamSess
 		closeSession(h.upstream.logger, "upstream", s.cs)
 
 		h.mu.Lock()
+
 		s.ended = true
 		if s.idle != nil {
 			s.idle.Stop()
@@ -272,6 +280,7 @@ func (h *sessionHandler) arm(id string, s *downstreamSession) {
 
 	if s.idle != nil {
 		s.idle.Reset(h.idleTimeout)
+
 		return
 	}
 
@@ -289,6 +298,7 @@ func (h *sessionHandler) arm(id string, s *downstreamSession) {
 // returns, and the downstream session can then finish its graceful close.
 func (h *sessionHandler) close() {
 	h.mu.Lock()
+
 	h.closed = true
 	sessions := maps.Clone(h.sessions)
 
@@ -372,6 +382,7 @@ const batchlessProtocol = "2025-06-18"
 // depth to the array itself.
 func readBatch(body []byte) ([]jsonrpc.Message, bool, error) {
 	var raws []json.RawMessage
+
 	if json.NewDecoder(bytes.NewReader(body)).Decode(&raws) != nil {
 		msg, err := jsonrpc.DecodeMessage(body)
 		if err != nil {
@@ -473,11 +484,13 @@ func metaProtocol(req *jsonrpc.Request) string {
 	// Maps match keys by case, as the SDK's decoder does. A struct field
 	// in encoding/json also matches "_META".
 	var params, meta map[string]json.RawMessage
+
 	if json.Unmarshal(req.Params, &params) != nil || json.Unmarshal(params["_meta"], &meta) != nil {
 		return ""
 	}
 
 	var version string
+
 	if json.Unmarshal(meta[mcp.MetaKeyProtocolVersion], &version) != nil {
 		return ""
 	}
@@ -518,6 +531,7 @@ func passesSDKChecks(r *http.Request) bool {
 	// The SDK requires an Accept header that takes both JSON and an SSE
 	// stream.
 	var jsonOK, streamOK bool
+
 	for _, value := range r.Header.Values("Accept") {
 		for token := range strings.SplitSeq(value, ",") {
 			base, _, _ := strings.Cut(token, ";")
@@ -564,6 +578,7 @@ func serveHTTP(ctx context.Context, ln net.Listener, u *upstream, idleTimeout ti
 	go func() { errc <- srv.Serve(ln) }()
 
 	var err error
+
 	select {
 	case serveErr := <-errc:
 		if !errors.Is(serveErr, http.ErrServerClosed) {

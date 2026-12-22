@@ -30,6 +30,16 @@ const canaryKey = "gittest.developerConfig"
 // a case of [CheckConfigEnv] sets.
 const canaryAttribute = "gittest-developer"
 
+// homeEnv names the variable that holds the home directory.
+const homeEnv = "HOME"
+
+// xdgConfigHomeEnv names the variable that holds the XDG config
+// directory.
+const xdgConfigHomeEnv = "XDG_CONFIG_HOME"
+
+// gitDirName is the name of the git directory of a repository.
+const gitDirName = ".git"
+
 // canaryPath names the path that a process of a case of
 // [CheckConfigEnv] passes to git check-ignore and to git check-attr.
 // The file does not exist.
@@ -70,7 +80,7 @@ var configEnv = map[string]string{
 	"GIT_CONFIG_NOSYSTEM": "1",
 	"GIT_CONFIG_GLOBAL":   os.DevNull,
 	"GIT_TEMPLATE_DIR":    "",
-	"XDG_CONFIG_HOME":     os.DevNull,
+	xdgConfigHomeEnv:      os.DevNull,
 	"GIT_ATTR_NOSYSTEM":   "1",
 }
 
@@ -229,28 +239,28 @@ func CheckRepositoryEnv(t *testing.T, setup func(t *testing.T)) {
 	// every points each variable of the list at the git directory.
 	every := map[string]string{}
 	for _, name := range names {
-		every[name] = ".git"
+		every[name] = gitDirName
 	}
 
 	// Each case maps a variable to a path inside the repository that
 	// stands for the repository of a developer.
 	tcs := map[string]map[string]string{
 		"git directory": {
-			"GIT_DIR": ".git",
+			"GIT_DIR": gitDirName,
 		},
 		// git sets these variables for the hooks of a commit in a
 		// linked worktree.
 		"git directory and index file": {
-			"GIT_DIR":        ".git",
-			"GIT_INDEX_FILE": filepath.Join(".git", "index"),
+			"GIT_DIR":        gitDirName,
+			"GIT_INDEX_FILE": filepath.Join(gitDirName, "index"),
 		},
 		// With this variable alone, a git add in another repository
 		// succeeds, and it writes the index of the developer.
 		"index file": {
-			"GIT_INDEX_FILE": filepath.Join(".git", "index"),
+			"GIT_INDEX_FILE": filepath.Join(gitDirName, "index"),
 		},
 		"common directory": {
-			"GIT_COMMON_DIR": ".git",
+			"GIT_COMMON_DIR": gitDirName,
 		},
 		"every variable that git lists": every,
 	}
@@ -390,11 +400,11 @@ func CheckConfigEnv(t *testing.T, setup func(t *testing.T)) {
 			env: "GIT_CONFIG_GLOBAL",
 		},
 		"config in the home directory": {
-			env:  "HOME",
+			env:  homeEnv,
 			file: ".gitconfig",
 		},
 		"config in the XDG directory": {
-			env:  "XDG_CONFIG_HOME",
+			env:  xdgConfigHomeEnv,
 			file: filepath.Join("git", "config"),
 		},
 		// git reads the init.templateDir key from the config, which
@@ -409,22 +419,22 @@ func CheckConfigEnv(t *testing.T, setup func(t *testing.T)) {
 		// cases cover. Without the keys, git reads the files of these
 		// cases.
 		"ignore file in the XDG directory": {
-			env:     "XDG_CONFIG_HOME",
+			env:     xdgConfigHomeEnv,
 			file:    filepath.Join("git", "ignore"),
 			content: ignore,
 		},
 		"ignore file in the home directory": {
-			env:     "HOME",
+			env:     homeEnv,
 			file:    filepath.Join(".config", "git", "ignore"),
 			content: ignore,
 		},
 		"attributes file in the XDG directory": {
-			env:     "XDG_CONFIG_HOME",
+			env:     xdgConfigHomeEnv,
 			file:    filepath.Join("git", "attributes"),
 			content: attributes,
 		},
 		"attributes file in the home directory": {
-			env:     "HOME",
+			env:     homeEnv,
 			file:    filepath.Join(".config", "git", "attributes"),
 			content: attributes,
 		},
@@ -512,7 +522,7 @@ func CheckConfigEnv(t *testing.T, setup func(t *testing.T)) {
 			// inherits no XDG_CONFIG_HOME, and a case that names the
 			// home directory leaves the variable unset. Every other
 			// case names an XDG directory of its own.
-			if tc.env != "HOME" {
+			if tc.env != homeEnv {
 				env = append(env, "XDG_CONFIG_HOME="+xdg)
 			}
 
@@ -584,6 +594,7 @@ func checkDeveloperFiles(t *testing.T) {
 	_, err := cmd.Output()
 
 	var configErr *exec.ExitError
+
 	if assert.ErrorAs(t, err, &configErr, "git read the config of the developer") {
 		assert.Equal(t, 1, configErr.ExitCode(), "%s", configErr.Stderr)
 	}
@@ -607,6 +618,7 @@ func checkDeveloperFiles(t *testing.T) {
 	out, err = cmd.Output()
 
 	var ignoreErr *exec.ExitError
+
 	if assert.ErrorAs(t, err, &ignoreErr, "git read the ignore file of the developer: %s", out) {
 		assert.Equal(t, 1, ignoreErr.ExitCode(), "%s", ignoreErr.Stderr)
 	}

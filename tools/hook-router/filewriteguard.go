@@ -40,6 +40,7 @@ func handleFileWritePre(input []byte, stdout io.Writer, cfg config, logger *slog
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.Info("invalid JSON, falling through", slog.Any("error", err))
+
 		return nil
 	}
 

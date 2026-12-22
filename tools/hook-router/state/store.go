@@ -649,7 +649,8 @@ func (s *Store) ConsumePendingPlan(
 	query := fmt.Sprintf(
 		`DELETE FROM pending_plans
 		 WHERE claude_pid = ? AND updated_at >= datetime('now', '-%d seconds')
-		 RETURNING plan_path, base_sha`, ttlSeconds)
+		 RETURNING plan_path, base_sha`, ttlSeconds,
+	)
 
 	var planPath, baseSHA string
 
@@ -710,6 +711,7 @@ type BashFailure struct {
 // it is handed.
 func (s *Store) RecordBashFailure(ctx context.Context, f BashFailure) error {
 	var exitCode any
+
 	if f.ExitCode != nil {
 		exitCode = *f.ExitCode
 	}

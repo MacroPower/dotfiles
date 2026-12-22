@@ -242,6 +242,7 @@ func TestCheckUnresolvable(t *testing.T) {
 			reason, deny := rmguard.Check(mustParse(t, tc.command), tc.command)
 			if tc.want == "" {
 				assert.False(t, deny, reason)
+
 				return
 			}
 
@@ -325,6 +326,7 @@ func TestCheckInline(t *testing.T) {
 			reason, deny := rmguard.Check(mustParse(t, tc.command), tc.command)
 			if tc.want == "" {
 				assert.False(t, deny, reason)
+
 				return
 			}
 

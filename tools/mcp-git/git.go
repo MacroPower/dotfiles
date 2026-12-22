@@ -19,6 +19,13 @@ import (
 )
 
 const (
+	// gitWorktree is the git subcommand that manages linked worktrees.
+	gitWorktree = "worktree"
+
+	// noRecurseSubmodules is the git option that keeps a command out of
+	// the submodules of a repository.
+	noRecurseSubmodules = "--no-recurse-submodules"
+
 	// defaultRemote is the remote used when a caller omits one.
 	defaultRemote = "origin"
 
@@ -581,6 +588,7 @@ func configHooks(ctx context.Context, repo, event string) ([]string, error) {
 		// A signal that kills git also gives an [*exec.ExitError],
 		// but git did not exit with a status then.
 		var exitErr *exec.ExitError
+
 		if errors.As(err, &exitErr) && exitErr.Exited() {
 			return nil, nil
 		}
@@ -1121,6 +1129,7 @@ func configValue(ctx context.Context, repo, key string, options ...string) (stri
 	if err != nil {
 		// git config exits 1 when the config does not set the key.
 		var exitErr *exec.ExitError
+
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return "", nil
 		}
@@ -1155,6 +1164,7 @@ func configEntries(ctx context.Context, repo, pattern string) ([]configEntry, er
 		// git config exits 1 when the config sets no key that pattern
 		// matches.
 		var exitErr *exec.ExitError
+
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return nil, nil
 		}

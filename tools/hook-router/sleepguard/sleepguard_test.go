@@ -272,6 +272,7 @@ func TestParse(t *testing.T) {
 			got, err := sleepguard.Parse(tc.input)
 			if tc.err {
 				require.Error(t, err)
+
 				return
 			}
 

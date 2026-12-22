@@ -170,12 +170,25 @@ type taskfileProbe struct {
 	command string
 }
 
+// Commands of the probes of [checkTaskfileProbes], as
+// [checkTaskfileCommands] reads them.
+const (
+	// plainCommand runs Plain, which lacks the +check pragma.
+	plainCommand = "dagger check nix:plain"
+
+	// checkedCommand runs Checked, which carries the pragma.
+	checkedCommand = "dagger check nix:checked"
+
+	// checkedPlainCommand runs Checked and Plain in one command.
+	checkedPlainCommand = "dagger check nix:checked nix:plain"
+)
+
 var (
 	// unrunnableProbes holds probes whose command names a function of
 	// taskfileProbeGo that the command does not run.
 	unrunnableProbes = []taskfileProbe{
 		// Plain lacks the +check pragma.
-		{"- dagger check nix:plain", "dagger check nix:plain"},
+		{"- dagger check nix:plain", plainCommand},
 		// taskfileProbeGo declares no function named missing.
 		{"- dagger check nix:missing", "dagger check nix:missing"},
 		{"- dagger call nix missing", "dagger call nix missing"},
@@ -186,20 +199,20 @@ var (
 		// Dagger passes a command of several patterns when one pattern
 		// matches a check, so the command passes without running
 		// Plain.
-		{"- dagger check nix:checked nix:plain", "dagger check nix:checked nix:plain"},
+		{"- dagger check nix:checked nix:plain", checkedPlainCommand},
 		// YAML joins the two lines of a plain scalar with a space. It
 		// joins the two lines of this folded block scalar the same way,
 		// because the second line has the same indent as the first line.
 		// So each entry runs one command with two patterns.
-		{"- dagger check nix:checked\n  nix:plain", "dagger check nix:checked nix:plain"},
-		{"- >\n  dagger check nix:checked\n  nix:plain", "dagger check nix:checked nix:plain"},
+		{"- dagger check nix:checked\n  nix:plain", checkedPlainCommand},
+		{"- >\n  dagger check nix:checked\n  nix:plain", checkedPlainCommand},
 		// YAML keeps the line break before a line of a folded block
 		// scalar that has a deeper indent than the first line of the
 		// scalar. So the shell runs the second line of this block as a
 		// command of its own, not as arguments of the first command. A
 		// checker that joins the two lines with a space reads one
 		// `dagger call` command, and it passes the entry.
-		{"- >\n  dagger call nix plain\n    dagger check nix:plain", "dagger check nix:plain"},
+		{"- >\n  dagger call nix plain\n    dagger check nix:plain", plainCommand},
 		// A flag before the pattern hides the pattern from
 		// checkCommandRe.
 		{"- dagger check --fail-fast nix:plain", "dagger check --fail-fast nix:plain"},
@@ -211,17 +224,17 @@ var (
 		{"- dagger checks nix:plain", "dagger checks nix:plain"},
 		// The shell joins a line that ends in a backslash to the next
 		// line. So each of these literal blocks runs one command.
-		{"- |\n  dagger \\\n    check nix:plain", "dagger check nix:plain"},
-		{"- |\n  dagger check nix:checked \\\n  nix:plain", "dagger check nix:checked nix:plain"},
+		{"- |\n  dagger \\\n    check nix:plain", plainCommand},
+		{"- |\n  dagger check nix:checked \\\n  nix:plain", checkedPlainCommand},
 		{"- |\n  dagger call nix \\\n    missing", "dagger call nix missing"},
 		// The shell also joins the two parts of a word that a backslash
 		// splits. So the first block runs dagger, and the second block
 		// calls plainx.
-		{"- |\n  dag\\\n  ger check nix:plain", "dagger check nix:plain"},
+		{"- |\n  dag\\\n  ger check nix:plain", plainCommand},
 		{"- |\n  dagger call nix plain\\\n  x", "dagger call nix plainx"},
 		// A comment line ends at its newline, even after a backslash.
 		// So the shell runs the line after the comment.
-		{"- |\n  # note \\\n  dagger check nix:plain", "dagger check nix:plain"},
+		{"- |\n  # note \\\n  dagger check nix:plain", plainCommand},
 		// After a line that ends in a backslash, a line that starts
 		// with # can hold a command. The # can end a word or sit in a
 		// quote that an earlier line opens. In each of these blocks, the
@@ -232,15 +245,15 @@ var (
 		// comment, so both shells join the two lines.
 		{
 			"- |\n  dagger call nix plain --arg=x\\\n  #y; dagger check nix:plain",
-			"dagger check nix:plain",
+			plainCommand,
 		},
 		{
 			"- |\n  dagger call nix plain --arg \\\\\\\n  #y; dagger check nix:plain",
-			"dagger check nix:plain",
+			plainCommand,
 		},
 		{
 			"- |\n  dagger call nix plain --arg=\"#\"x\\\n  #y; dagger check nix:plain",
-			"dagger check nix:plain",
+			plainCommand,
 		},
 		// The # of this block sits in a double-quoted string that the
 		// line before opens, and a space stands before the #. So the
@@ -248,7 +261,7 @@ var (
 		// semicolon.
 		{
 			"- |\n  echo \"a \\\n    #\"; dagger check nix:plain",
-			"dagger check nix:plain",
+			plainCommand,
 		},
 		// After a comment that ends in a backslash, the shell of Task
 		// continues the command on the next line. So Task passes
@@ -262,7 +275,7 @@ var (
 		// a command.
 		{
 			"- |\n  dagger call nix plain # note \\\n  dagger check nix:plain",
-			"dagger check nix:plain",
+			plainCommand,
 		},
 		// shellText does not join a line that holds a #, and both
 		// shells join the lines of each of these blocks. daggerCommandRe
@@ -305,7 +318,7 @@ var (
 		// it runs the second line of this block as a command.
 		{
 			"- |\n  dagger call nix plain --arg \\\\\n  dagger check nix:plain",
-			"dagger check nix:plain",
+			plainCommand,
 		},
 		// In each of these blocks, the literal backslash is a word of
 		// the dagger command, such as the name of a function or a
@@ -320,24 +333,24 @@ var (
 		// A backslash at the end of an entry does not join the next
 		// entry to it. With no newline after it, the backslash is a
 		// literal character, so the last command names no check.
-		{"- dagger call nix plain \\\n- dagger check nix:plain", "dagger check nix:plain"},
+		{"- dagger call nix plain \\\n- dagger check nix:plain", plainCommand},
 		{"- dagger check nix:checked\\", "dagger check nix:checked\\"},
 		// The shell also runs a second command on the line of a first
 		// command. The second command follows a shell operator, or it
 		// sits in a command substitution.
 		{
 			"- dagger call nix plain && dagger check nix:checked nix:plain",
-			"dagger check nix:checked nix:plain",
+			checkedPlainCommand,
 		},
 		{
 			"- dagger call nix plain; dagger check nix:checked nix:plain",
-			"dagger check nix:checked nix:plain",
+			checkedPlainCommand,
 		},
 		{
 			"- dagger call nix plain | dagger check nix:checked nix:plain",
-			"dagger check nix:checked nix:plain",
+			checkedPlainCommand,
 		},
-		{"- dagger check nix:checked &dagger check nix:plain", "dagger check nix:plain"},
+		{"- dagger check nix:checked &dagger check nix:plain", plainCommand},
 		// A right command later on the line does not stand in for the
 		// command before it.
 		{"- dagger checks nix:plain; dagger check nix:checked", "dagger checks nix:plain"},
@@ -347,19 +360,19 @@ var (
 		},
 		{
 			"- dagger call nix plain $(dagger check nix:checked nix:plain)",
-			"dagger check nix:checked nix:plain",
+			checkedPlainCommand,
 		},
 		{
 			"- dagger call nix plain `dagger check nix:checked nix:plain`",
-			"dagger check nix:checked nix:plain",
+			checkedPlainCommand,
 		},
 		// The shell reads more words of a command after a quote, a
 		// backtick, or the redirect &>. So each of these commands
 		// passes a second pattern or a flag to `dagger check`.
-		{"- dagger check nix:checked 'nix:plain'", "dagger check nix:checked"},
-		{"- dagger check nix:checked \"--fail-fast\"", "dagger check nix:checked"},
-		{"- dagger check nix:checked `echo nix:plain`", "dagger check nix:checked"},
-		{"- dagger check nix:checked &>/dev/null nix:plain", "dagger check nix:checked"},
+		{"- dagger check nix:checked 'nix:plain'", checkedCommand},
+		{"- dagger check nix:checked \"--fail-fast\"", checkedCommand},
+		{"- dagger check nix:checked `echo nix:plain`", checkedCommand},
+		{"- dagger check nix:checked &>/dev/null nix:plain", checkedCommand},
 		// A quote right after the name of a function adds the quoted
 		// text to the name, so the command calls plainx.
 		{"- dagger call nix plain'x'", "dagger call nix plain"},

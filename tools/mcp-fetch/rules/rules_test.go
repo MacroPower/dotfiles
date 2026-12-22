@@ -381,6 +381,7 @@ func TestLoad(t *testing.T) {
 
 			if tt.err != "" {
 				require.ErrorContains(t, err, tt.err)
+
 				return
 			}
 

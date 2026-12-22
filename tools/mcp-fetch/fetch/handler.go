@@ -716,6 +716,7 @@ func (h *Handler) renderPage(
 	notice := h.oversizedNotice(rendered.Oversized)
 
 	var processed string
+
 	if err == nil {
 		processed, err = h.processBody(rendered.HTML, contentType, false)
 	}
@@ -799,6 +800,7 @@ func isHTML(body []byte, contentType string) bool {
 func (h *Handler) processBody(body []byte, contentType string, raw bool) (string, error) {
 	if !isHTML(body, contentType) || raw {
 		var prefix string
+
 		if contentType != "" {
 			prefix = "Content-Type: " + contentType + "\n\n"
 		}

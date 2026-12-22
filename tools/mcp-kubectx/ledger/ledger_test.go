@@ -312,6 +312,7 @@ func TestFind(t *testing.T) {
 			got, err := l.Find(tc.key(stored))
 			if !tc.found {
 				require.ErrorIs(t, err, ledger.ErrNotFound)
+
 				return
 			}
 

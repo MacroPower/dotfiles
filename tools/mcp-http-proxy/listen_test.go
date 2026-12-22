@@ -71,6 +71,7 @@ func (p *listeningProxy) stop() {
 // Streamable HTTP.
 func connectHTTP(t *testing.T, url string, opts *mcp.ClientOptions) *mcp.ClientSession {
 	t.Helper()
+
 	return connectHTTPClient(t, url, opts, nil)
 }
 
@@ -176,6 +177,7 @@ func TestListenRoutesElicitation(t *testing.T) {
 		"upstream answers input_required": {
 			upstreamURL: func(t *testing.T) string {
 				t.Helper()
+
 				return newApprovalUpstream(t, nil).ts.URL
 			},
 			want: func(action string) string {
@@ -209,7 +211,8 @@ func TestListenRoutesElicitation(t *testing.T) {
 				})
 
 				ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(
-					func(*http.Request) *mcp.Server { return srv }, nil))
+					func(*http.Request) *mcp.Server { return srv }, nil,
+				))
 				t.Cleanup(ts.Close)
 
 				return ts.URL
@@ -232,14 +235,17 @@ func TestListenRoutesElicitation(t *testing.T) {
 			t.Cleanup(cancelAsked)
 
 			var asked sync.WaitGroup
+
 			asked.Add(2)
 
 			answer := func(action string, count *int, mu *sync.Mutex) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 				return func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 					mu.Lock()
+
 					*count++
 					first := *count == 1
 					mu.Unlock()
+
 					if first {
 						asked.Done()
 					}
@@ -280,6 +286,7 @@ func TestListenRoutesElicitation(t *testing.T) {
 
 					mu.Lock()
 					defer mu.Unlock()
+
 					if err != nil {
 						errs[action] = err
 						return
@@ -299,6 +306,7 @@ func TestListenRoutesElicitation(t *testing.T) {
 
 			for action := range sessions {
 				assert.Equal(t, 1, *counts[action], "client %q should be asked once", action)
+
 				if tc.json {
 					assert.JSONEq(t, tc.want(action), results[action])
 				} else {
@@ -355,6 +363,7 @@ type crashingDialer struct {
 func (d *crashingDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
 	if d.crashed {
 		return nil, errors.New("client crashed")
 	}
@@ -433,12 +442,14 @@ func TestListenOpensUpstreamOnlyForInitialize(t *testing.T) {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
+
 				return
 			}
 
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			if strings.Contains(string(body), `"method":"initialize"`) {
 				mu.Lock()
+
 				inits++
 				mu.Unlock()
 			}
@@ -610,6 +621,7 @@ const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":`
 // header replaces the default of the same name.
 func postInitialize(ctx context.Context, t *testing.T, url, host string, header http.Header) *http.Response {
 	t.Helper()
+
 	return postRaw(ctx, t, url, host, header, initializeBody)
 }
 
@@ -624,6 +636,7 @@ func postRaw(ctx context.Context, t *testing.T, url, host string, header http.He
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	maps.Copy(req.Header, header)
+
 	if host != "" {
 		req.Host = host
 	}

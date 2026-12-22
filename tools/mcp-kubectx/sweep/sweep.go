@@ -134,7 +134,8 @@ func CollectOrphans(
 		wg.Go(func() {
 			refs, err := l.fn(ctx, selector)
 			if err != nil {
-				slog.WarnContext(ctx, "sweep list "+l.name,
+				slog.WarnContext(ctx, "sweep list",
+					slog.String("resources", l.name),
 					slog.String("selector", selector),
 					slog.Any("error", fmt.Errorf("%w: %w", ErrList, err)),
 				)

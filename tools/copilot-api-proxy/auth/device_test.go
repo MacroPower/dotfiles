@@ -33,11 +33,14 @@ func TestLogin(t *testing.T) {
 	})
 
 	var polls atomic.Int32
+
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
 		assert.NoError(t, r.ParseForm())
 		assert.Equal(t, "dc", r.PostForm.Get("device_code"))
+
 		if polls.Add(1) < 2 {
 			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"error": "authorization_pending"}))
+
 			return
 		}
 

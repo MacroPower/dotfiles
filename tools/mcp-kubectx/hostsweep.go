@@ -216,6 +216,7 @@ func runHostSweep(ctx context.Context, kubeconfigPath string, args []string) err
 	records := hostLedger()
 
 	var dead []ledger.Record
+
 	if *contextName == "" {
 		dead = deadRecords(ctx, records, kubeconfigPath, ownerDigest, live, liveAsOf)
 	}

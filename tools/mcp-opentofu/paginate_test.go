@@ -129,8 +129,8 @@ func TestTruncateMultibyteAcrossBoundary(t *testing.T) {
 	second := Truncate(body, 7, 7)
 	require.Contains(t, second, "Use start_index=14 to continue reading")
 
-	prefix := strings.Split(first, "\n\n<content truncated")[0]
-	suffix := strings.Split(second, "\n\n<content truncated")[0]
+	prefix, _, _ := strings.Cut(first, "\n\n<content truncated")
+	suffix, _, _ := strings.Cut(second, "\n\n<content truncated")
 
 	joined := prefix + suffix
 	wantRunes := []rune(body)[:14]
@@ -162,6 +162,7 @@ func TestTruncateMultiCallTraversal(t *testing.T) {
 		idx := strings.Index(out, "\n\n<content truncated:")
 		if idx < 0 {
 			got.WriteString(out)
+
 			break
 		}
 

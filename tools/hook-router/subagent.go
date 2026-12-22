@@ -28,6 +28,7 @@ func handleSubagentStart(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "unparsable hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -42,6 +43,7 @@ func handleSubagentStart(
 	})
 	if err != nil {
 		logger.ErrorContext(ctx, "recording subagent start", slog.Any("error", err))
+
 		return nil
 	}
 

@@ -70,6 +70,7 @@ func TestPreparePreservesBodyAndRewritesModel(t *testing.T) {
 	assert.False(t, out.vision)
 
 	var got map[string]json.RawMessage
+
 	require.NoError(t, json.Unmarshal(out.body, &got))
 	assert.JSONEq(t, `"claude-opus-5.5"`, string(got["model"]))
 	// A large integer must survive re-marshaling without float rounding.
@@ -180,6 +181,7 @@ func TestHandleMessagesForwardsAndRetries(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if upstreamCalls.Add(1) == 1 {
 			w.WriteHeader(http.StatusUnauthorized)
+
 			return
 		}
 
@@ -283,6 +285,7 @@ func TestCountTokensAndHealth(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 
 	var ct map[string]int
+
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &ct))
 	assert.Positive(t, ct["input_tokens"])
 }

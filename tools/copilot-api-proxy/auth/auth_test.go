@@ -82,6 +82,7 @@ func TestManagerStartAndCurrent(t *testing.T) {
 			err = m.Start(t.Context())
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
+
 				return
 			}
 
@@ -271,6 +272,7 @@ func TestForceRefreshCoalesces(t *testing.T) {
 	require.NoError(t, err)
 
 	var wg sync.WaitGroup
+
 	for range 20 {
 		wg.Go(func() {
 			_, err := m.ForceRefresh(t.Context(), first.Bearer)

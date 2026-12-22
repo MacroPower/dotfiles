@@ -145,6 +145,7 @@ func TestGrouped(t *testing.T) {
 			t.Parallel()
 
 			var got []uint32
+
 			for _, v := range Grouped(tc.vendors) {
 				got = append(got, v.Hash)
 			}

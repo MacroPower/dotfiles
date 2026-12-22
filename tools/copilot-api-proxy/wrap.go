@@ -146,6 +146,7 @@ func launchClaude(args []string, baseURL, secret string) (int, error) {
 	close(sigCh)
 
 	var exitErr *exec.ExitError
+
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitCode(), nil
 	}

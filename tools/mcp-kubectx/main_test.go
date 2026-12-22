@@ -73,6 +73,7 @@ func TestOpenLoggerRefusesSymlink(t *testing.T) {
 			data, err := os.ReadFile(target)
 			if tc.before == nil {
 				require.ErrorIs(t, err, os.ErrNotExist)
+
 				return
 			}
 

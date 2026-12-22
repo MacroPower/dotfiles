@@ -130,6 +130,7 @@ func TestHandleGrep(t *testing.T) {
 </html>`
 
 	var manyLines strings.Builder
+
 	for i := range 50 {
 		fmt.Fprintf(&manyLines, "match line %d\n", i)
 	}

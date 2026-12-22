@@ -98,6 +98,7 @@ func TestServerHost(t *testing.T) {
 			got, err := kubeconfig.ServerHost(tc.cluster)
 			if tc.wantErr {
 				require.Error(t, err)
+
 				return
 			}
 

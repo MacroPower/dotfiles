@@ -26,6 +26,13 @@ type Config struct {
 	Find         bool     `json:"find"`
 }
 
+// The command words of the find rewrite: find is the original, and bfs
+// is the tool that replaces it.
+const (
+	findCommand = "find"
+	bfsCommand  = "bfs"
+)
+
 var (
 	// readOnlyCommands is the allowlist of command words that keep a
 	// statement read-only: the search tools (both the original `grep`/`find`
@@ -33,20 +40,20 @@ var (
 	// pipeline is read-only only when every stage's command word is in this
 	// set.
 	readOnlyCommands = map[string]bool{
-		"grep":   true,
-		"rg":     true,
-		"find":   true,
-		"bfs":    true,
-		"head":   true,
-		"tail":   true,
-		"wc":     true,
-		"sort":   true,
-		"uniq":   true,
-		"cut":    true,
-		"cat":    true,
-		"bat":    true,
-		"less":   true,
-		"column": true,
+		"grep":      true,
+		"rg":        true,
+		findCommand: true,
+		bfsCommand:  true,
+		"head":      true,
+		"tail":      true,
+		"wc":        true,
+		"sort":      true,
+		"uniq":      true,
+		"cut":       true,
+		"cat":       true,
+		"bat":       true,
+		"less":      true,
+		"column":    true,
 	}
 
 	// findActionWords are find/bfs primaries that run a command or mutate the
@@ -148,7 +155,7 @@ func Rewrite(prog *syntax.File, command string, cfg Config) (string, bool, bool)
 		}
 
 		switch {
-		case cfg.Find && name == "find":
+		case cfg.Find && name == findCommand:
 			word := call.Args[0]
 			edits = append(edits, edit{
 				start:   offset(word.Pos()),
@@ -194,7 +201,7 @@ func Rewrite(prog *syntax.File, command string, cfg Config) (string, bool, bool)
 func findPrefix(excludes []string) string {
 	expr := excludeExpr(excludes)
 	if expr == "" {
-		return "bfs"
+		return bfsCommand
 	}
 
 	return `bfs -exclude \( ` + expr + ` \)`
@@ -449,7 +456,7 @@ func readOnlyCall(call *syntax.CallExpr) bool {
 		return false
 	}
 
-	if name == "find" || name == "bfs" {
+	if name == findCommand || name == bfsCommand {
 		for _, arg := range call.Args[1:] {
 			if lit, ok := singleLit(arg); ok && findActionWords[lit] {
 				return false

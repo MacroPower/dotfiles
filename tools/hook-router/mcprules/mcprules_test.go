@@ -74,11 +74,13 @@ func TestParse(t *testing.T) {
 			rs, err := mcprules.Parse(tc.input)
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err)
+
 				return
 			}
 
 			if tc.wantErr {
 				require.Error(t, err)
+
 				return
 			}
 
@@ -284,6 +286,7 @@ func TestNewRule(t *testing.T) {
 			_, err := mcprules.NewRule(tc.tool, tc.conditions...)
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err)
+
 				return
 			}
 
@@ -1010,6 +1013,7 @@ func TestParsePullRequestLookup(t *testing.T) {
 	// input decodes args the way the hook decodes tool_input.
 	input := func(args string) map[string]any {
 		var m map[string]any
+
 		require.NoError(t, json.Unmarshal([]byte(args), &m))
 
 		return m

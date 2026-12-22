@@ -590,6 +590,7 @@ func TestRun(t *testing.T) {
 		err = run(t.Context(), strings.NewReader(string(input)), &stdout, "PostToolUse", "", nil, lintCfg, logger)
 
 		var blocked *blockError
+
 		require.ErrorAs(t, err, &blocked)
 		assert.Contains(t, blocked.Reason, "prose-lint: 1 finding in "+target)
 		assert.Contains(t, blocked.Reason, "Style::ProsePassive")
@@ -1164,11 +1165,15 @@ func TestOpenLogger(t *testing.T) {
 
 		path := filepath.Join(t.TempDir(), "router.log")
 
-		for _, msg := range []string{"first", "second", "third"} {
+		for _, log := range []func(*slog.Logger){
+			func(l *slog.Logger) { l.Info("first") },
+			func(l *slog.Logger) { l.Info("second") },
+			func(l *slog.Logger) { l.Info("third") },
+		} {
 			logger, closeLog, err := openLogger(path, 1, 1)
 			require.NoError(t, err)
 
-			logger.Info(msg)
+			log(logger)
 			closeLog()
 		}
 

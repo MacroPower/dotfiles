@@ -193,6 +193,7 @@ func TestPolicyCheck(t *testing.T) {
 
 			if !tc.refused {
 				assert.Empty(t, reason)
+
 				return
 			}
 
@@ -266,6 +267,7 @@ func TestDirsFromEnv(t *testing.T) {
 			got, err := writeguard.DirsFromEnv(func(key string) string { return tc.env[key] }, tc.cwd)
 			if tc.err != nil {
 				require.ErrorIs(t, err, tc.err)
+
 				return
 			}
 

@@ -55,6 +55,7 @@ func writePerks(b *strings.Builder, perks []inventory.Perk, tested clarity.State
 		perk := &perks[i]
 
 		var details []string
+
 		if perk.Type != "" {
 			details = append(details, perk.Type)
 		}

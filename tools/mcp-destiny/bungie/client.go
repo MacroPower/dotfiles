@@ -35,6 +35,18 @@ const (
 	bungieAccessTokenStale = 2111
 )
 
+// Keys of the JSON bodies that the item and loadout actions send.
+const (
+	// keyItemID is the key of the instance id of the item.
+	keyItemID = "itemId"
+	// keyCharacterID is the key of the id of the character.
+	keyCharacterID = "characterId"
+	// keyMembershipType is the key of the membership type of the account.
+	keyMembershipType = "membershipType"
+	// keyLoadoutIndex is the key of the index of the loadout.
+	keyLoadoutIndex = "loadoutIndex"
+)
+
 // socketArrayDefault is the Bungie DestinySocketArrayType value that
 // selects the socket list of an item, which the sockets component of a
 // profile reports.
@@ -919,9 +931,9 @@ func (b *Client) Transfer(ctx context.Context, creds Credentials, action ItemAct
 		"itemReferenceHash": action.ItemHash,
 		"stackSize":         max(action.StackSize, 1),
 		"transferToVault":   toVault,
-		"itemId":            action.InstanceID,
-		"characterId":       action.CharacterID,
-		"membershipType":    action.Membership.Type,
+		keyItemID:           action.InstanceID,
+		keyCharacterID:      action.CharacterID,
+		keyMembershipType:   action.Membership.Type,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Items/TransferItem/", body, nil)
@@ -930,9 +942,9 @@ func (b *Client) Transfer(ctx context.Context, creds Credentials, action ItemAct
 // Equip equips an item that the character already holds.
 func (b *Client) Equip(ctx context.Context, creds Credentials, action ItemAction) error {
 	body := map[string]any{
-		"itemId":         action.InstanceID,
-		"characterId":    action.CharacterID,
-		"membershipType": action.Membership.Type,
+		keyItemID:         action.InstanceID,
+		keyCharacterID:    action.CharacterID,
+		keyMembershipType: action.Membership.Type,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Items/EquipItem/", body, nil)
@@ -944,9 +956,9 @@ func (b *Client) PullFromPostmaster(ctx context.Context, creds Credentials, acti
 	body := map[string]any{
 		"itemReferenceHash": action.ItemHash,
 		"stackSize":         1,
-		"itemId":            action.InstanceID,
-		"characterId":       action.CharacterID,
-		"membershipType":    action.Membership.Type,
+		keyItemID:           action.InstanceID,
+		keyCharacterID:      action.CharacterID,
+		keyMembershipType:   action.Membership.Type,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Items/PullFromPostmaster/", body, nil)
@@ -955,10 +967,10 @@ func (b *Client) PullFromPostmaster(ctx context.Context, creds Credentials, acti
 // SetLockState locks or unlocks an instanced item.
 func (b *Client) SetLockState(ctx context.Context, creds Credentials, action ItemAction, locked bool) error {
 	body := map[string]any{
-		"state":          locked,
-		"itemId":         action.InstanceID,
-		"characterId":    action.CharacterID,
-		"membershipType": action.Membership.Type,
+		"state":           locked,
+		keyItemID:         action.InstanceID,
+		keyCharacterID:    action.CharacterID,
+		keyMembershipType: action.Membership.Type,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Items/SetLockState/", body, nil)
@@ -981,9 +993,9 @@ func (b *Client) InsertSocketPlugFree(
 			"socketArrayType": socketArrayDefault,
 			"plugItemHash":    plugHash,
 		},
-		"itemId":         action.InstanceID,
-		"characterId":    action.CharacterID,
-		"membershipType": action.Membership.Type,
+		keyItemID:         action.InstanceID,
+		keyCharacterID:    action.CharacterID,
+		keyMembershipType: action.Membership.Type,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Items/InsertSocketPlugFree/", body, nil)
@@ -992,9 +1004,9 @@ func (b *Client) InsertSocketPlugFree(
 // EquipLoadout equips a loadout that the character saved in the game.
 func (b *Client) EquipLoadout(ctx context.Context, creds Credentials, action LoadoutAction) error {
 	body := map[string]any{
-		"loadoutIndex":   action.Index,
-		"characterId":    action.CharacterID,
-		"membershipType": action.Membership.Type,
+		keyLoadoutIndex:   action.Index,
+		keyCharacterID:    action.CharacterID,
+		keyMembershipType: action.Membership.Type,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Loadouts/EquipLoadout/", body, nil)
@@ -1011,12 +1023,12 @@ func (b *Client) SnapshotLoadout(
 	ids LoadoutIdentifiers,
 ) error {
 	body := map[string]any{
-		"loadoutIndex":   action.Index,
-		"characterId":    action.CharacterID,
-		"membershipType": action.Membership.Type,
-		"nameHash":       ids.NameHash,
-		"iconHash":       ids.IconHash,
-		"colorHash":      ids.ColorHash,
+		keyLoadoutIndex:   action.Index,
+		keyCharacterID:    action.CharacterID,
+		keyMembershipType: action.Membership.Type,
+		"nameHash":        ids.NameHash,
+		"iconHash":        ids.IconHash,
+		"colorHash":       ids.ColorHash,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Loadouts/SnapshotLoadout/", body, nil)
@@ -1025,9 +1037,9 @@ func (b *Client) SnapshotLoadout(
 // ClearLoadout empties one loadout slot of the character.
 func (b *Client) ClearLoadout(ctx context.Context, creds Credentials, action LoadoutAction) error {
 	body := map[string]any{
-		"loadoutIndex":   action.Index,
-		"characterId":    action.CharacterID,
-		"membershipType": action.Membership.Type,
+		keyLoadoutIndex:   action.Index,
+		keyCharacterID:    action.CharacterID,
+		keyMembershipType: action.Membership.Type,
 	}
 
 	return b.call(ctx, creds, http.MethodPost, "/Destiny2/Actions/Loadouts/ClearLoadout/", body, nil)

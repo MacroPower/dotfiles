@@ -293,6 +293,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		slog.String("token_endpoint", m.endpoints.CopilotToken),
 		slog.String("token_source", m.tokenSource),
 	)
+
 	// Only a ghu_ device-flow token is reliably accepted by the exchange; a
 	// gho_ (gh CLI) or PAT typically 404s/403s. Surface a likely mismatch so a
 	// shadowing GITHUB_TOKEN is diagnosable rather than a bare 404.
@@ -322,6 +323,7 @@ func (m *Manager) Current(ctx context.Context) (CopilotToken, error) {
 
 	cur := m.current
 	m.mu.RUnlock()
+
 	if cur.fresh(time.Now()) {
 		return cur, nil
 	}
@@ -348,11 +350,13 @@ func (m *Manager) doRefresh(ctx context.Context, stale string) (CopilotToken, er
 
 		cur := m.current
 		m.mu.RUnlock()
+
 		// Coalesce only if a peer already minted a different, still-fresh token;
 		// otherwise fall through and exchange so a forced refresh always yields a
 		// usable token.
 		if cur.Bearer != stale && cur.fresh(time.Now()) {
 			m.log.DebugContext(ctx, "reusing token minted by concurrent refresh")
+
 			return cur, nil
 		}
 	}
@@ -363,6 +367,7 @@ func (m *Manager) doRefresh(ctx context.Context, stale string) (CopilotToken, er
 	}
 
 	m.mu.Lock()
+
 	m.current = tok
 	m.mu.Unlock()
 
@@ -384,6 +389,7 @@ func (m *Manager) refreshLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+
 			return
 
 		case <-timer.C:

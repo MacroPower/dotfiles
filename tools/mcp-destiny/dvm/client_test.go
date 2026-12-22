@@ -501,6 +501,7 @@ func TestServiceStats(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 
 			var queries []string
+
 			for _, req := range rec.All() {
 				queries = append(queries, req.Query)
 			}

@@ -245,6 +245,7 @@ func (s *Store) readCache(ctx context.Context) *Database {
 	}
 
 	var db *Database
+
 	if err == nil {
 		db, err = Decode(content.Version, content.Descriptions)
 	}

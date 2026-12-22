@@ -266,6 +266,7 @@ func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *h
 	ss := downstreamFrom(ctx)
 
 	h.mu.Lock()
+
 	if h.tokenChanged(req) { //nolint:contextcheck // A refresh outlives the request that needs it.
 		h.mu.Unlock()
 		discardBody(ctx, h.logger, resp)
@@ -275,6 +276,7 @@ func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *h
 
 	if ss == nil || !elicitsURL(ss) {
 		h.mu.Unlock()
+
 		return h.fallback.Authorize(ctx, req, resp) //nolint:wrapcheck // The error already names the login command.
 	}
 
@@ -423,6 +425,7 @@ func (h *serveHandler) signIn(ctx context.Context, p *pendingSignIn, req *http.R
 // got the authorization URL.
 func (h *serveHandler) finish(p *pendingSignIn, err error) {
 	h.mu.Lock()
+
 	h.pending = nil
 	p.err = err
 	close(p.done)
@@ -432,6 +435,7 @@ func (h *serveHandler) finish(p *pendingSignIn, err error) {
 
 	if err != nil {
 		h.logger.Error("sign-in failed", slog.String("error", err.Error()))
+
 		return
 	}
 
@@ -664,6 +668,7 @@ func (s *savingTokenSource) Token() (*oauth2.Token, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if tok.AccessToken == s.last {
 		return tok, nil
 	}
@@ -735,6 +740,7 @@ func (s *fileTokenSource) Token() (*oauth2.Token, error) {
 
 	if s.src == nil {
 		s.reload()
+
 		if s.src == nil {
 			return nil, s.noToken()
 		}
@@ -748,6 +754,7 @@ func (s *fileTokenSource) Token() (*oauth2.Token, error) {
 	s.rejected = s.tok.RefreshToken
 	s.src = nil
 	s.reload()
+
 	if s.src == nil {
 		return nil, fmt.Errorf("refreshing OAuth token: %w", err)
 	}
@@ -887,6 +894,7 @@ func (s *fileTokenSource) noToken() error {
 // 6749 section 5.2.
 func isInvalidGrant(err error) bool {
 	var re *oauth2.RetrieveError
+
 	return errors.As(err, &re) && re.ErrorCode == "invalid_grant"
 }
 
@@ -908,6 +916,7 @@ func login(ctx context.Context, args []string, opts loginOptions) error {
 	rawURL := fs.String("url", "", "upstream Streamable HTTP MCP endpoint")
 
 	var of oauthFlags
+
 	of.register(fs)
 
 	err := fs.Parse(args)
@@ -1054,12 +1063,14 @@ func callbackHandler(results chan<- callbackResult) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
+
 			return
 		}
 
 		q := r.URL.Query()
 
 		var res callbackResult
+
 		switch {
 		case q.Get("error") != "":
 			res.err = fmt.Errorf("%w: %s: %s", errAuthorizeDenied, q.Get("error"), q.Get("error_description"))
@@ -1077,6 +1088,7 @@ func callbackHandler(results chan<- callbackResult) http.Handler {
 
 		default:
 			http.Error(w, "The redirect does not carry a code.", http.StatusBadRequest)
+
 			return
 		}
 

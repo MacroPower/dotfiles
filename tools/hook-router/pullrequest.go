@@ -49,12 +49,14 @@ func handlePostCreatePullRequest(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "unparsable hook input", slog.Any("error", err))
+
 		return nil
 	}
 
 	pr, ok := openedPullRequest(h.ToolInput, h.ToolContent)
 	if !ok {
 		logger.InfoContext(ctx, "no pull request in the tool result", slog.String("tool", h.ToolName))
+
 		return nil
 	}
 
@@ -68,6 +70,7 @@ func handlePostCreatePullRequest(
 	err = store.RecordPullRequest(ctx, pr, h.SessionID)
 	if err != nil {
 		logger.ErrorContext(ctx, "recording pull request", append(attrs, slog.Any("error", err))...)
+
 		return nil
 	}
 

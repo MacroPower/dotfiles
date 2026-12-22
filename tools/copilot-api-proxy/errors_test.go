@@ -46,6 +46,7 @@ func TestWriteAnthropicError(t *testing.T) {
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 
 	var got anthropicError
+
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	assert.Equal(t, "error", got.Type)
 	assert.Equal(t, "rate_limit_error", got.Error.Type)

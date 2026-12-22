@@ -38,6 +38,7 @@ func handlePostFileWrite(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -87,6 +88,7 @@ func handlePostBashEdits(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -103,6 +105,7 @@ func handlePostBashEdits(
 	for _, entry := range changed {
 		if ctx.Err() != nil {
 			logger.WarnContext(ctx, "stopped formatting bash edits", slog.Any("error", ctx.Err()))
+
 			return nil //nolint:nilerr // formatting is best-effort, so a canceled run does not fail the hook
 		}
 
@@ -149,7 +152,10 @@ func formatPath(ctx context.Context, cfg config, filePath string, logger *slog.L
 	defer func() {
 		err := lock.Close()
 		if err != nil {
-			logger.WarnContext(ctx, "closing locked file", slog.String("file_path", filePath), slog.Any("error", err))
+			logger.WarnContext(ctx, "closing locked file",
+				slog.String("file_path", filePath),
+				slog.Any("error", err),
+			)
 		}
 	}()
 
@@ -338,13 +344,17 @@ func freshFindings(
 	dir, err := os.MkdirTemp("", "hook-router-lint-")
 	if err != nil {
 		logger.WarnContext(ctx, "creating pre-edit lint dir", slog.Any("error", err))
+
 		return nil
 	}
 
 	defer func() {
 		err := os.RemoveAll(dir)
 		if err != nil {
-			logger.Warn("removing pre-edit lint dir", slog.String("dir", dir), slog.Any("error", err))
+			logger.WarnContext(ctx, "removing pre-edit lint dir",
+				slog.String("dir", dir),
+				slog.Any("error", err),
+			)
 		}
 	}()
 

@@ -45,6 +45,7 @@ func run() int {
 	err := dispatch(ctx, os.Args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
+
 		return 1
 	}
 
@@ -143,6 +144,7 @@ func runServe(ctx context.Context, args []string) error {
 	}
 
 	h.mu.Lock()
+
 	h.socketPath = sockPath
 	h.socketListener = listener
 	h.mu.Unlock()

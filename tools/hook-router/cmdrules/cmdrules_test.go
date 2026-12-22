@@ -179,6 +179,7 @@ func TestParseCommandRules(t *testing.T) {
 			rules, err := cmdrules.Parse(tc.in)
 			if tc.err {
 				require.Error(t, err)
+
 				return
 			}
 
@@ -1859,6 +1860,7 @@ func TestCommandRulesCheck_Generality(t *testing.T) {
 		t.Parallel()
 
 		var rules *cmdrules.Engine
+
 		assert.True(t, rules.Empty())
 	})
 }

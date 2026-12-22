@@ -100,6 +100,7 @@ func TestLockFile(t *testing.T) {
 			got := <-done
 			if tc.err != nil {
 				require.ErrorIs(t, got.err, tc.err)
+
 				return
 			}
 

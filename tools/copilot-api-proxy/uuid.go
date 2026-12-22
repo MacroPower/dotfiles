@@ -15,6 +15,7 @@ func newRequestID() string {
 	b[8] = (b[8] & 0x3f) | 0x80
 
 	var dst [36]byte
+
 	hex.Encode(dst[0:8], b[0:4])
 
 	dst[8] = '-'

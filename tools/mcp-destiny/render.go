@@ -2093,6 +2093,7 @@ func renderActivities(rows []activities.Row, offset, total, kept, listed int, ow
 		}
 
 		var flags string
+
 		if row.Featured {
 			flags = "featured"
 		}
@@ -2752,13 +2753,15 @@ func unnamedNote(defs *definitions.Defs, unnamed []uint32) string {
 		sentences = append(sentences, fmt.Sprintf(
 			"The definitions of manifest version %s and the live manifest of Bungie both lack %s, "+
 				"so the server cannot name %s.",
-			defs.Version, hashPhrase(undefined), pronounOf(undefined)))
+			defs.Version, hashPhrase(undefined), pronounOf(undefined),
+		))
 	}
 
 	if len(classified) > 0 {
 		sentences = append(sentences, fmt.Sprintf(
 			"Bungie classifies %s and does not show a name yet, so the server cannot name %s.",
-			hashPhrase(classified), pronounOf(classified)))
+			hashPhrase(classified), pronounOf(classified),
+		))
 	}
 
 	if len(nameless) > 0 {
@@ -2804,14 +2807,16 @@ func serviceSentences(defs *definitions.Defs, hashes []uint32) []string {
 		sentences = append(sentences, fmt.Sprintf(
 			"The service withholds the definitions of dummy items, classified items, and items without a name, "+
 				"so the server cannot name %s.",
-			hashPhrase(withheld)))
+			hashPhrase(withheld),
+		))
 	}
 
 	if len(missing) > 0 {
 		sentences = append(sentences, fmt.Sprintf(
 			"The definitions of manifest version %s lack %s, so the server cannot name %s. "+
 				"The game can hold an item that Bungie added in a later manifest version.",
-			defs.Version, hashPhrase(missing), pronounOf(missing)))
+			defs.Version, hashPhrase(missing), pronounOf(missing),
+		))
 	}
 
 	return sentences
@@ -2859,7 +2864,8 @@ func lookupSentences(defs *definitions.Defs, hashes []uint32) []string {
 		sentences = append(sentences, fmt.Sprintf(
 			"This call reached the limit of its lookups at Bungie before %s, so it did not look %s up. "+
 				"A later call looks %s up.",
-			hashPhrase(skipped), pronounOf(skipped), pronounOf(skipped)))
+			hashPhrase(skipped), pronounOf(skipped), pronounOf(skipped),
+		))
 	}
 
 	return sentences

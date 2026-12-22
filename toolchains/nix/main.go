@@ -59,6 +59,28 @@ func New(
 // nixImage is the pinned lix container image.
 const nixImage = "ghcr.io/lix-project/lix:2.94.0@sha256:25f5eee428aa1bc217cfcfa7c6d1e072274001ba07d4bb10a92fb7e3e16d1838"
 
+// Words of the commands that the functions of the module run. Each
+// command spells the program nix as a literal, because
+// TestProfileCommands of the test module finds a `nix profile` command
+// by that literal.
+const (
+	// nixBuild is the nix subcommand that builds an installable.
+	nixBuild = "build"
+
+	// nixEval is the nix subcommand that evaluates an expression.
+	nixEval = "eval"
+
+	// nixRun is the nix subcommand that runs the program of an
+	// installable.
+	nixRun = "run"
+
+	// mkdirCmd is the program that creates a directory.
+	mkdirCmd = "mkdir"
+
+	// testCmd is the program that checks the type of a file.
+	testCmd = "test"
+)
+
 // nixSystem maps a Dagger container platform to a Nix system string.
 func nixSystem(ctx context.Context, ctr *dagger.Container) (string, error) {
 	plat, err := ctr.Platform(ctx)
@@ -122,7 +144,7 @@ func (m *Nix) FlakeCheck(ctx context.Context) error {
 func (m *Nix) configNames(ctx context.Context, output string) ([]string, error) {
 	out, err := m.base().
 		WithExec([]string{
-			"nix", "eval", "--json",
+			"nix", nixEval, "--json",
 			".#" + output, "--apply", "builtins.attrNames",
 		}).
 		Stdout(ctx)
@@ -153,7 +175,7 @@ type homeInfo struct {
 func (m *Nix) evalHomeInfo(ctx context.Context, ctr *dagger.Container, name string) (*homeInfo, error) {
 	ref := fmt.Sprintf(".#homeConfigurations.%q", name)
 	out, err := ctr.
-		WithExec([]string{"nix", "eval", "--json", ref, "--apply", `hm: {
+		WithExec([]string{"nix", nixEval, "--json", ref, "--apply", `hm: {
 			homeDirectory = hm.config.home.homeDirectory;
 			username = hm.config.home.username;
 			xdgFiles = builtins.filter (n: hm.config.xdg.configFile.${n}.enable) (builtins.attrNames hm.config.xdg.configFile);
@@ -184,14 +206,14 @@ func (m *Nix) validateHome(ctx context.Context, name string) error {
 		return fmt.Errorf("home %s: eval info: %w", name, err)
 	}
 
-	ctr = ctr.WithExec([]string{"nix", "build", ref + ".activationPackage"})
+	ctr = ctr.WithExec([]string{"nix", nixBuild, ref + ".activationPackage"})
 
 	ctr = ctr.
 		WithEnvVariable("HOME", info.HomeDirectory).
 		WithEnvVariable("USER", info.Username).
-		WithExec([]string{"mkdir", "-p", info.HomeDirectory}).
-		WithExec([]string{"mkdir", "-p", fmt.Sprintf("%s/.local/state/nix/profiles", info.HomeDirectory)}).
-		WithExec([]string{"mkdir", "-p", fmt.Sprintf("/nix/var/nix/profiles/per-user/%s", info.Username)}).
+		WithExec([]string{mkdirCmd, "-p", info.HomeDirectory}).
+		WithExec([]string{mkdirCmd, "-p", fmt.Sprintf("%s/.local/state/nix/profiles", info.HomeDirectory)}).
+		WithExec([]string{mkdirCmd, "-p", fmt.Sprintf("/nix/var/nix/profiles/per-user/%s", info.Username)}).
 		WithExec([]string{"./result/activate"})
 
 	for _, f := range info.XdgFiles {
@@ -200,7 +222,7 @@ func (m *Nix) validateHome(ctx context.Context, name string) error {
 			path = f
 		}
 
-		ctr = ctr.WithExec([]string{"test", "-e", path})
+		ctr = ctr.WithExec([]string{testCmd, "-e", path})
 	}
 
 	for _, f := range info.HomeFiles {
@@ -209,11 +231,11 @@ func (m *Nix) validateHome(ctx context.Context, name string) error {
 			path = f
 		}
 
-		ctr = ctr.WithExec([]string{"test", "-e", path})
+		ctr = ctr.WithExec([]string{testCmd, "-e", path})
 	}
 
 	ctr = ctr.WithExec([]string{
-		"test", "-d",
+		testCmd, "-d",
 		fmt.Sprintf("%s/.local/state/home-manager/gcroots/current-home/home-path/bin", info.HomeDirectory),
 	})
 
@@ -302,7 +324,7 @@ func (m *Nix) Build(ctx context.Context) error {
 	for _, ref := range refs {
 		eg.Go(func() error {
 			_, err := m.base().
-				WithExec([]string{"nix", "eval", ref}).
+				WithExec([]string{"nix", nixEval, ref}).
 				Sync(ctx)
 			if err != nil {
 				return fmt.Errorf("%s: %w", ref, err)
@@ -343,7 +365,7 @@ func (m *Nix) Editorconfig(ctx context.Context) error {
 	// persistent /nix/var/nix cache volume, and reinstalling after a
 	// nixpkgs-unstable bump conflicts with the previously installed copy.
 	_, err := m.base().
-		WithExec([]string{"nix", "run", "nixpkgs#editorconfig-checker", "--", "-no-color"}).
+		WithExec([]string{"nix", nixRun, "nixpkgs#editorconfig-checker", "--", "-no-color"}).
 		Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("running editorconfig-checker: %w", err)
@@ -378,7 +400,7 @@ func (m *Nix) Sbom(ctx context.Context) (*dagger.File, error) {
 	config := fmt.Sprintf(`.#homeConfigurations."dev@%s".activationPackage`, sys)
 
 	out, err := base.
-		WithExec([]string{"nix", "build", config, "--no-link", "--print-out-paths"}).
+		WithExec([]string{"nix", nixBuild, config, "--no-link", "--print-out-paths"}).
 		Stdout(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("building home closure: %w", err)
@@ -388,7 +410,7 @@ func (m *Nix) Sbom(ctx context.Context) (*dagger.File, error) {
 
 	return base.
 		WithExec([]string{
-			"nix", "run", "nixpkgs#sbomnix", "--",
+			"nix", nixRun, "nixpkgs#sbomnix", "--",
 			storePath, "--cdx", "/tmp/sbom.cdx.json",
 		}).
 		File("/tmp/sbom.cdx.json"), nil
@@ -518,7 +540,7 @@ func (m *Nix) grypeBase(ctx context.Context) (*dagger.Container, error) {
 	grypeConfig := m.Source.File(".grype.yaml")
 
 	return m.base().
-		WithExec([]string{"nix", "build", "nixpkgs#grype", "--out-link", grypeLink}).
+		WithExec([]string{"nix", nixBuild, "nixpkgs#grype", "--out-link", grypeLink}).
 		WithMountedCache("/root/.cache/grype", dag.CacheVolume("grype-db"),
 			dagger.ContainerWithMountedCacheOpts{Sharing: dagger.CacheSharingModeLocked}).
 		WithFile("/tmp/sbom.cdx.json", sbom).
@@ -630,6 +652,7 @@ func packageNamesFromSarif(raw string) []string {
 	seen := make(map[string]bool)
 
 	var names []string
+
 	for _, run := range doc.Runs {
 		for _, r := range run.Results {
 			m := cveRuleIDRe.FindStringSubmatch(r.RuleID)
@@ -668,6 +691,7 @@ func (m *Nix) findPackageLocations(ctx context.Context, names []string) map[stri
 	}
 
 	var pkgPatterns, barePatterns []string
+
 	for _, name := range names {
 		pkgPatterns = append(pkgPatterns, `pkgs\.`+name+`\b`, `pkgs\."`+name+`"`)
 		barePatterns = append(barePatterns, `^\s+`+regexp.QuoteMeta(name)+`\s*$`)

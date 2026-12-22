@@ -827,6 +827,7 @@ func (h *handler) storedOrigin(ctx context.Context, dest, origin string) (string
 
 		// git config exits 1 when the config does not set the key.
 		var exitErr *exec.ExitError
+
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return "", nil
 		}

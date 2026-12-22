@@ -160,10 +160,12 @@ func TestHandlePostFileWriteLint(t *testing.T) {
 			err = handlePostFileWrite(t.Context(), input, cfg, logger)
 			if tc.wantLines == nil {
 				require.NoError(t, err)
+
 				return
 			}
 
 			var blocked *blockError
+
 			require.ErrorAs(t, err, &blocked)
 			assert.Contains(t, blocked.Reason, "prose-lint: ")
 			assert.Contains(t, blocked.Reason, target)
@@ -214,6 +216,7 @@ func TestHandlePostFileWriteFormatsBeforeLinting(t *testing.T) {
 	err = handlePostFileWrite(t.Context(), input, cfg, logger)
 
 	var blocked *blockError
+
 	require.ErrorAs(t, err, &blocked)
 	assert.Contains(t, blocked.Reason, target+":2:1:", "the linter should see the formatted two-line file")
 }
@@ -377,6 +380,7 @@ func TestHandlePostFileWriteNoMatch(t *testing.T) {
 	target := filepath.Join(tmp, "doc.md")
 
 	const before = "# t\n\n\n\nbar\n"
+
 	require.NoError(t, os.WriteFile(target, []byte(before), 0o644))
 
 	// Glob in an unrelated directory — rule must not fire.

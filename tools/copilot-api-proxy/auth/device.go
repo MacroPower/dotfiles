@@ -119,6 +119,7 @@ func pollForToken(ctx context.Context, o options, dc deviceCode) (string, error)
 		switch {
 		case poll.AccessToken != "":
 			o.logger.DebugContext(ctx, "device authorization granted")
+
 			return poll.AccessToken, nil
 
 		case errCode == "authorization_pending":

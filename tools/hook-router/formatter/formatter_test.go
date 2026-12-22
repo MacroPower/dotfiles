@@ -68,6 +68,7 @@ func TestParseFormatterRules(t *testing.T) {
 			rules, err := formatter.Parse(tc.in)
 			if tc.err {
 				require.Error(t, err)
+
 				return
 			}
 
@@ -226,6 +227,7 @@ func TestFormatterRulesNilAndEmpty(t *testing.T) {
 		t.Parallel()
 
 		var rules *formatter.Engine
+
 		assert.True(t, rules.Empty())
 
 		_, ok := rules.Match("/tmp/x.md")

@@ -306,6 +306,7 @@ func TestRelayHostLog(t *testing.T) {
 			assert.Equal(t, tc.text, text)
 
 			var got []string
+
 			for line := range strings.Lines(buf.String()) {
 				got = append(got, strings.TrimSuffix(line, "\n"))
 			}

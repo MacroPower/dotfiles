@@ -92,6 +92,7 @@ func (h *handler) handleSocketConn(ctx context.Context, conn net.Conn) {
 // kubeconfig.
 func (h *handler) socketShutdown() {
 	h.mu.Lock()
+
 	l := h.socketListener
 	h.socketListener = nil
 	h.mu.Unlock()

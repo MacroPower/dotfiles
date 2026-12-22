@@ -1113,6 +1113,7 @@ func TestSelectLocalContextWriteFailureKeepsPriorState(t *testing.T) { //nolint:
 	assert.False(t, released, "prior cleanup must not be drained on write failure")
 
 	h.mu.Lock()
+
 	n := len(h.cleanupFuncs)
 	h.mu.Unlock()
 	assert.Equal(t, 1, n, "prior cleanup list must be untouched on write failure")
@@ -1301,6 +1302,7 @@ func TestSessionDirCleanupOrdering(t *testing.T) { //nolint:paralleltest // uses
 	require.NoError(t, err, "sidecar must exist after socket.Listen with a non-empty instance id")
 
 	h.mu.Lock()
+
 	h.socketListener = listener
 	h.mu.Unlock()
 
@@ -1406,6 +1408,7 @@ func TestSessionDirKeepsLaterSlotOwner(t *testing.T) { //nolint:paralleltest // 
 	require.NoError(t, err)
 
 	h.mu.Lock()
+
 	h.socketListener = listener
 	h.mu.Unlock()
 

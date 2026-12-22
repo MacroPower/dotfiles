@@ -100,6 +100,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.InfoContext(ctx, "invalid JSON, falling through", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -359,6 +360,7 @@ func handlePostBash(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -375,6 +377,7 @@ func handlePostBash(
 	interrupted := field[bool](h.ToolResponse, "interrupted")
 
 	var exitCode *int
+
 	if v, ok := h.ToolResponse["exit_code"].(float64); ok {
 		ec := int(v)
 		exitCode = &ec
@@ -383,6 +386,7 @@ func handlePostBash(
 	failure := isError || interrupted || (exitCode != nil && *exitCode != 0)
 	if !failure {
 		logger.DebugContext(ctx, "bash command succeeded", slog.String("command", command))
+
 		return nil
 	}
 
@@ -462,6 +466,7 @@ func handlePostBashCompact(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.Warn("failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 

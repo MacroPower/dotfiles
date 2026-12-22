@@ -246,6 +246,7 @@ func currentBranchRef(ctx context.Context, repo string) (string, error) {
 	if err != nil {
 		// With --quiet, git exits 1 when HEAD is detached.
 		var exitErr *exec.ExitError
+
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return "", fmt.Errorf("%w. %s", ErrNoBranch, advice)
 		}

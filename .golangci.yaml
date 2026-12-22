@@ -31,7 +31,8 @@ formatters:
           replacement: "any"
     gofumpt:
       module-path: dagger/dev
-      extra-rules: true
+      extra:
+        group-params: true
     golines:
       reformat-tags: false
       max-len: 120
@@ -126,6 +127,13 @@ linters:
 
     exhaustive:
       default-signifies-exhaustive: true
+
+    goconst:
+      # The commands of the nix toolchain spell the program nix as a
+      # literal, because TestProfileCommands of its test module finds a
+      # `nix profile` command by that literal.
+      ignore-string-values:
+        - "^nix$"
 
     wsl_v5:
       allow-whole-block: true

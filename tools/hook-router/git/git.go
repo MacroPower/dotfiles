@@ -70,6 +70,7 @@ func (g *Runner) CurrentBranch(ctx context.Context) (string, error) {
 	if err != nil {
 		// With --quiet, exit code 1 is the answer for a detached HEAD.
 		var exit *exec.ExitError
+
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
 			return "", ErrNoBranch
 		}

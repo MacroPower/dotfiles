@@ -20,7 +20,7 @@ var rustPackages = []string{"prose-lint"}
 //
 // +check
 func (m *Nix) CheckClippy(ctx context.Context) error {
-	args := []string{"nix", "build", "--no-link"}
+	args := []string{"nix", nixBuild, "--no-link"}
 	for _, pkg := range rustPackages {
 		args = append(args, ".#"+pkg+".tests.clippy")
 	}

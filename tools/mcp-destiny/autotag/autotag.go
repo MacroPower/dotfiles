@@ -141,6 +141,7 @@ func EvalRules(
 		root, err := search.ParseQuery(rule.Query)
 		if err != nil {
 			var queryErr *search.QueryError
+
 			if errors.As(err, &queryErr) && queryErr.WebClientRuns() {
 				evals[i].Class = RuleBlocked
 				evals[i].Reason = "the web client runs this rule, and the server cannot evaluate it: " + err.Error()
@@ -170,6 +171,7 @@ func EvalRules(
 	}
 
 	var ratings map[string]rolls.RatingSource
+
 	if rated {
 		ratings = sources()
 	}

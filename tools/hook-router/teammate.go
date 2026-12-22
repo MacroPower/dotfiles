@@ -41,6 +41,7 @@ func handleTeammateIdle(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "unparsable hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -51,6 +52,7 @@ func handleTeammateIdle(
 	_, planPath, baseSHA, err := store.Session(ctx, h.SessionID)
 	if err != nil {
 		logger.ErrorContext(ctx, "reading session", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -67,6 +69,7 @@ func handleTeammateIdle(
 	claimed, err := store.MarkTeammateIdleBlocked(ctx, h.SessionID, h.TeammateName)
 	if err != nil {
 		logger.ErrorContext(ctx, "claiming teammate idle block", slog.Any("error", err))
+
 		return nil
 	}
 

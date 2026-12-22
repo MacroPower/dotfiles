@@ -194,6 +194,7 @@ func betaAllowPrefixes() []string {
 // splitList splits a comma-separated list into trimmed, non-empty tokens.
 func splitList(s string) []string {
 	var out []string
+
 	for tok := range strings.SplitSeq(s, ",") {
 		if tok = strings.TrimSpace(tok); tok != "" {
 			out = append(out, tok)

@@ -11,6 +11,9 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/hook"
 )
 
+// tmuxCommand is the command word of a tmux call.
+const tmuxCommand = "tmux"
+
 // unsandboxedReason is the reason of the prompt that [handleBash]
 // forces in an unsandboxed session (see the unsandboxed field of
 // [config]).
@@ -121,9 +124,9 @@ func monitoringCall(args []string) bool {
 			return false
 		}
 
-	case "tmux":
-		return slices.Equal(args, []string{"tmux", "display-message", "-p"}) ||
-			slices.Equal(args, []string{"tmux", "display-message", "-p", "ok"})
+	case tmuxCommand:
+		return slices.Equal(args, []string{tmuxCommand, "display-message", "-p"}) ||
+			slices.Equal(args, []string{tmuxCommand, "display-message", "-p", "ok"})
 
 	case "printenv":
 		return slices.Equal(args, []string{"printenv", unsandboxedEnv})

@@ -24,6 +24,7 @@ func TestEmbeddedData(t *testing.T) {
 	require.NoError(t, err)
 
 	var f file
+
 	require.NoError(t, json.Unmarshal(embedded, &f))
 
 	assert.NotEmpty(t, f.License)

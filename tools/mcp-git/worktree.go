@@ -248,7 +248,7 @@ func checkWorktreeTarget(input WorktreeAddInput) error {
 // holds -B or --force. With noCheckout, git does not write any file
 // into the new worktree.
 func buildWorktreeAddArgs(target string, input WorktreeAddInput) []string {
-	args := []string{"worktree", "add"}
+	args := []string{gitWorktree, "add"}
 	if input.noCheckout {
 		args = append(args, "--no-checkout")
 	}
@@ -275,7 +275,7 @@ func buildWorktreeAddArgs(target string, input WorktreeAddInput) []string {
 // the git directory of the worktree, and it keeps the branch of the
 // worktree.
 func buildWorktreeRemoveArgs(target string, input WorktreeRemoveInput) []string {
-	args := []string{"worktree", "remove"}
+	args := []string{gitWorktree, "remove"}
 	if input.Force {
 		args = append(args, "--force")
 	}
@@ -428,6 +428,7 @@ func checkBranchExists(ctx context.Context, repo, branch string) error {
 
 	// git show-ref --verify exits 1 when the ref does not exist.
 	var exitErr *exec.ExitError
+
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return fmt.Errorf("%w: the branch %s does not exist. Set create_branch to create it", ErrWorktreeTarget, branch)
 	}

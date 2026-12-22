@@ -17,6 +17,10 @@ import (
 // repository does not have the remote.
 type RemoteResolver func(ctx context.Context, dir, name string) (string, bool)
 
+// originOption is the git clone option that names the remote. The
+// short form -o means the same.
+const originOption = "--origin"
+
 // cloneValueOptions lists the long options of git clone that take a
 // value.
 var cloneValueOptions = []string{
@@ -26,7 +30,7 @@ var cloneValueOptions = []string{
 	"--depth",
 	"--filter",
 	"--jobs",
-	"--origin",
+	originOption,
 	"--ref-format",
 	"--reference",
 	"--reference-if-able",
@@ -132,6 +136,7 @@ func (s *script) assign(assigns []*syntax.Assign) {
 
 		if !ok || a.Append || a.Index != nil || a.Array != nil {
 			delete(s.vars, name)
+
 			continue
 		}
 
@@ -152,7 +157,7 @@ func (s *script) run(call *syntax.CallExpr) {
 		s.dir = s.cdTarget(call.Args[1:])
 	case "pushd", "popd":
 		s.dir = ""
-	case "git":
+	case gitCommand:
 		s.runGit(call)
 	}
 }
@@ -170,7 +175,7 @@ func (s *script) runGit(call *syntax.CallExpr) {
 	}
 
 	for _, sub := range subcommands {
-		if rest, ok := matchRule(call, Rule{Command: "git", Args: sub.args}); ok {
+		if rest, ok := matchRule(call, Rule{Command: gitCommand, Args: sub.args}); ok {
 			sub.record(rest)
 		}
 	}
@@ -240,7 +245,7 @@ func (s *script) clone(args []*syntax.Word) {
 			i++
 		}
 
-		if option != "--origin" || i >= len(args) {
+		if option != originOption || i >= len(args) {
 			continue
 		}
 
@@ -287,7 +292,7 @@ func cloneOption(word string) (string, int) {
 
 	option := "-" + word[i:i+1]
 	if option == "-o" {
-		option = "--origin"
+		option = originOption
 	}
 
 	if i+1 == len(word) {
@@ -452,6 +457,7 @@ func (s *script) config(args []*syntax.Word) {
 func (s *script) giveURL(name string, url *syntax.Word) {
 	if text, ok := s.expand(url); ok {
 		s.give(name, !isRemoteURL(text))
+
 		return
 	}
 

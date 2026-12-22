@@ -81,6 +81,7 @@ func handleExitPlanModePre(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -106,6 +107,7 @@ func handleExitPlanModePre(
 			// Fail-closed: silently swallowing this error would let the first
 			// ExitPlanMode call through without ever invoking plan-reviewer.
 			logger.ErrorContext(ctx, "failed to increment exit plan count", slog.Any("error", err))
+
 			return writeDecision(stdout, hook.Deny("plan-guard store unavailable, please retry"))
 		}
 
@@ -133,6 +135,7 @@ func handleExitPlanModePre(
 		// review. The counter is already bumped; the user's retry will
 		// reach count == 3 and re-attempt SetPlanPath.
 		logger.ErrorContext(ctx, "failed to set plan path", slog.Any("error", err))
+
 		return writeDecision(stdout, hook.Deny("plan-guard store unavailable, please retry"))
 	}
 
@@ -215,6 +218,7 @@ func handlePostAskUserQuestion(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -237,6 +241,7 @@ func handlePostAskUserQuestion(
 	err = store.ClearSession(ctx, h.SessionID)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to clear session for post-impl AUQ", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -306,6 +311,7 @@ func handleEnterPlanMode(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -357,6 +363,7 @@ func handleUserPromptSubmit(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -462,6 +469,7 @@ func handleStop(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -492,6 +500,7 @@ func handleStop(
 		// the post-impl review guard. Block instead so the user retries.
 		// The stop_hook_active escape hatch above is preserved.
 		logger.ErrorContext(ctx, "failed to read session", slog.Any("error", err))
+
 		return writeDecision(stdout, hook.Block("plan-guard store unavailable, please retry"))
 	}
 
@@ -500,6 +509,7 @@ func handleStop(
 	inPlanMode, err := store.InPlanMode(ctx, h.SessionID)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to read in_plan_mode", slog.Any("error", err))
+
 		return writeDecision(stdout, hook.Block("plan-guard store unavailable, please retry"))
 	}
 
@@ -509,6 +519,7 @@ func handleStop(
 	// would silently allow Stop in plan mode.
 	if inPlanMode {
 		logger.InfoContext(ctx, "blocking stop in plan mode", slog.String("session", h.SessionID))
+
 		return writeDecision(stdout, hook.Block(planModeBlockReason))
 	}
 
@@ -517,6 +528,7 @@ func handleStop(
 	// plan_path and Stop allows for the rest of the plan cycle.
 	if planPath == "" {
 		logger.InfoContext(ctx, "no plan path, allowing through", slog.String("session", h.SessionID))
+
 		return nil
 	}
 
@@ -566,6 +578,7 @@ func handleSessionStart(
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -576,6 +589,7 @@ func handleSessionStart(
 	planPath, baseSHA, found, err := store.ConsumePendingPlan(ctx, claudePID, pendingPlanTTLSeconds)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to consume pending plan", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -586,6 +600,7 @@ func handleSessionStart(
 	err = store.SetPlanPath(ctx, h.SessionID, planPath, baseSHA)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to migrate plan path to new session", slog.Any("error", err))
+
 		return nil
 	}
 

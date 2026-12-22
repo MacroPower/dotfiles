@@ -153,6 +153,7 @@ func TestNilAndEmpty(t *testing.T) {
 		t.Parallel()
 
 		var rules *linter.Engine
+
 		assert.True(t, rules.Empty())
 		assert.Nil(t, rules.Rules())
 
@@ -408,6 +409,7 @@ func TestFresh(t *testing.T) {
 			after := linter.ParseFindings(tc.after.out)
 
 			var got []string
+
 			for _, f := range linter.Fresh(after, tc.after.content, before, tc.before.content) {
 				got = append(got, f.Text)
 			}

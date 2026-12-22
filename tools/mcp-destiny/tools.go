@@ -502,6 +502,7 @@ func (h *handler) handleListItems(
 	// the reason. The snapshot keeps no rating, so the minimums and the
 	// renderer each rate a weapon from the sources.
 	var sources map[string]rolls.RatingSource
+
 	if in.IncludeRatings || len(minimums) > 0 {
 		sources = h.ratingSources(ctx)
 	}
@@ -556,6 +557,7 @@ func (h *handler) handleGetItem(
 	// change edits the cached snapshot in place, so a kept rating does
 	// not follow the change.
 	var ratings map[string]rolls.Rating
+
 	if item.Kind == inventory.KindWeapon {
 		sources := h.ratingSources(ctx)
 		ratings = make(map[string]rolls.Rating, len(rolls.Modes))
@@ -569,6 +571,7 @@ func (h *handler) handleGetItem(
 	// request for its database. A database that the server cannot load
 	// costs only the tested descriptions, and the output says so.
 	var tested clarity.State
+
 	if len(item.Perks) > 0 {
 		tested = h.clarity.Load(ctx)
 	}
@@ -702,6 +705,7 @@ func (h *handler) handleListPatterns(
 	// copy, so the call reads only the sheets and not the perk
 	// preferences. A call without include_ratings reads neither.
 	var sheets map[string]rolls.SheetState
+
 	if in.IncludeRatings {
 		sheets = h.sheets.Load(ctx)
 	}

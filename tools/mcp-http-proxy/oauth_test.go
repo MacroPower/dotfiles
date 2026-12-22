@@ -96,6 +96,7 @@ func newFakeOAuthServer(t *testing.T, expiresIn int) *fakeOAuthServer {
 			"authorization_response_iss_parameter_supported": true,
 		}
 		f.mu.Lock()
+
 		if f.asScopes != nil {
 			meta["scopes_supported"] = f.asScopes
 		}
@@ -149,6 +150,7 @@ func (f *fakeOAuthServer) serveAuthorize(w http.ResponseWriter, r *http.Request)
 	q := r.URL.Query()
 
 	f.mu.Lock()
+
 	f.authorize = append(f.authorize, q)
 	f.next++
 	code := fmt.Sprintf("code-%d", f.next)
@@ -159,6 +161,7 @@ func (f *fakeOAuthServer) serveAuthorize(w http.ResponseWriter, r *http.Request)
 	redirect, err := url.Parse(q.Get("redirect_uri"))
 	if err != nil || q.Get("client_id") != testClientID || q.Get("code_challenge") == "" {
 		http.Error(w, "bad authorization request", http.StatusBadRequest)
+
 		return
 	}
 
@@ -180,6 +183,7 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 	err := r.ParseForm()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+
 		return
 	}
 
@@ -192,6 +196,7 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 
 	if form.Get("client_id") != testClientID || form.Get("client_secret") != testClientSecret {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
+
 		return
 	}
 
@@ -208,6 +213,7 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 		rt, ok := f.codes[form.Get("code")]
 		if !ok || form.Get("code_verifier") == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+
 			return
 		}
 
@@ -220,6 +226,7 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 		// Like Google, a refresh response does not carry a refresh token.
 		if !f.refresh[form.Get("refresh_token")] {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+
 			return
 		}
 
@@ -232,6 +239,7 @@ func (f *fakeOAuthServer) serveToken(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported_grant_type"})
+
 		return
 	}
 
@@ -420,6 +428,7 @@ func readSavedToken(t *testing.T, path string) *savedToken {
 	require.NoError(t, err)
 
 	var st savedToken
+
 	require.NoError(t, json.Unmarshal(data, &st))
 	require.NotNil(t, st.Token)
 
@@ -508,6 +517,7 @@ func TestLoginRequestsOfflineAccess(t *testing.T) {
 
 			f := newFakeOAuthServer(t, 3600)
 			f.mu.Lock()
+
 			f.asScopes = []string{"offline_access"}
 			f.mu.Unlock()
 
@@ -699,6 +709,7 @@ func TestServeKeepsLoginWrittenDuringRefresh(t *testing.T) {
 	// The hook stands in for a login that renames its token file while the
 	// token endpoint answers the proxy's refresh.
 	f.mu.Lock()
+
 	f.onRefresh = func() {
 		f.access["login-access"] = true
 		f.refresh["login-refresh"] = true
@@ -721,6 +732,7 @@ func TestServeKeepsLoginWrittenDuringRefresh(t *testing.T) {
 
 	require.NoError(t, callEcho(t, cs))
 	f.mu.Lock()
+
 	fired := f.onRefresh == nil
 	f.mu.Unlock()
 	require.True(t, fired, "tools/call should refresh the token")
@@ -1018,12 +1030,14 @@ func signInRequired(t *testing.T, err error) *mcp.ElicitParams {
 	t.Helper()
 
 	var rpcErr *jsonrpc.Error
+
 	require.ErrorAs(t, err, &rpcErr)
 	require.Equal(t, int64(mcp.CodeURLElicitationRequired), rpcErr.Code, "error: %v", err)
 
 	var data struct {
 		Elicitations []*mcp.ElicitParams `json:"elicitations"`
 	}
+
 	require.NoError(t, json.Unmarshal(rpcErr.Data, &data))
 	require.Len(t, data.Elicitations, 1)
 
@@ -1109,6 +1123,7 @@ func TestServeSignsInOnceForConcurrentCalls(t *testing.T) {
 	errs := make(chan error, 3)
 
 	var wg sync.WaitGroup
+
 	for range 3 {
 		wg.Go(func() { errs <- callEcho(t, cs) })
 	}
@@ -1117,6 +1132,7 @@ func TestServeSignsInOnceForConcurrentCalls(t *testing.T) {
 	close(errs)
 
 	var ids []string
+
 	for err := range errs {
 		p := signInRequired(t, err)
 		ids = append(ids, p.ElicitationID)
@@ -1221,6 +1237,7 @@ func TestServeWithoutURLElicitation(t *testing.T) {
 	cs := startProxyWithClient(t, append([]string{"--url", f.mcpURL()}, oauthArgs(tokenFile)...), &mcp.ClientOptions{
 		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 			elicits.Add(1)
+
 			return &mcp.ElicitResult{Action: "accept"}, nil
 		},
 	}, "2025-11-25")
@@ -1362,6 +1379,7 @@ func TestServeRetriesWithTokenOfFile(t *testing.T) {
 	tok := readSavedToken(t, tokenFile).Token.AccessToken
 
 	var signIn *signInRequiredError
+
 	require.ErrorAs(t, authorizeCall(t.Context(), t, h, f, ss, "Bearer "+tok), &signIn)
 
 	p := h.pending
@@ -1463,12 +1481,14 @@ func TestServeSignInEndsBeforeURL(t *testing.T) {
 			err := authorizeCall(t.Context(), t, h, f, ss, "")
 			if tc.err == nil {
 				require.NoError(t, err)
+
 				return
 			}
 
 			require.ErrorIs(t, err, errSignIn)
 
 			var signIn *signInRequiredError
+
 			assert.NotErrorAs(t, err, &signIn)
 		})
 	}

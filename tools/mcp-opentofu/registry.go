@@ -369,6 +369,7 @@ func latestVersion(vs []Version) string {
 	}
 
 	var bestCanonical, bestRaw string
+
 	for _, v := range vs {
 		canonical := v.ID
 		if !strings.HasPrefix(canonical, "v") {

@@ -25,6 +25,10 @@ const (
 	version        = "0.1.0"
 	connectTimeout = 30 * time.Second
 
+	// serverName is the name of the proxy in its flag set and in the
+	// implementation info that it reports to MCP clients.
+	serverName = "mcp-http-proxy"
+
 	// methodCallTool is the MCP method that calls a tool.
 	methodCallTool = "tools/call"
 )
@@ -89,7 +93,7 @@ type runOptions struct {
 // run parses args and runs the proxy until ctx ends. Without --listen, it
 // also returns when the stdio transport closes.
 func run(ctx context.Context, args []string, opts runOptions) error {
-	fs := flag.NewFlagSet("mcp-http-proxy", flag.ContinueOnError)
+	fs := flag.NewFlagSet(serverName, flag.ContinueOnError)
 	url := fs.String("url", "", "upstream Streamable HTTP MCP endpoint")
 	listen := fs.String("listen", "",
 		"serve downstream clients over Streamable HTTP on this address, such as 127.0.0.1:8090, in place of stdio")
@@ -98,6 +102,7 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 	logFile := fs.String("log-file", "", "path to JSON log file (append)")
 
 	var headers, allowTools, denyTools multiFlag
+
 	fs.Var(&headers, "header", "HTTP header K=V (repeatable; values are expanded with os.ExpandEnv)")
 	fs.Var(
 		&allowTools,
@@ -111,6 +116,7 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 	)
 
 	var of oauthFlags
+
 	of.register(fs)
 
 	err := fs.Parse(args)
@@ -145,6 +151,7 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 	defer closeLog()
 
 	var oauthHandler auth.OAuthHandler
+
 	if oauthOn {
 		h, err := newServeHandler(oc, logger)
 		if err != nil {
@@ -217,7 +224,7 @@ func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSe
 	var localServer atomic.Pointer[mcp.Server]
 
 	client := mcp.NewClient(
-		&mcp.Implementation{Name: "mcp-http-proxy", Version: version},
+		&mcp.Implementation{Name: serverName, Version: version},
 		&mcp.ClientOptions{
 			Capabilities:       &mcp.ClientCapabilities{},
 			ElicitationHandler: elicitationRelay(&localServer),
@@ -235,6 +242,7 @@ func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSe
 	cs, err := client.Connect(connectCtx, transport, nil)
 
 	cancelConnect()
+
 	if err != nil {
 		return nil, nil, fmt.Errorf("connecting upstream: %w", err)
 	}
@@ -330,7 +338,7 @@ func newProxyServer(
 	}
 
 	srv := mcp.NewServer(
-		&mcp.Implementation{Name: "mcp-http-proxy", Version: version},
+		&mcp.Implementation{Name: serverName, Version: version},
 		opts,
 	)
 	srv.AddReceivingMiddleware(forwardingMiddleware(cs, logger, filter))
@@ -393,6 +401,7 @@ func filterTools(ctx context.Context, tools []*mcp.Tool, f *toolFilter, logger *
 	kept := make([]*mcp.Tool, 0, len(tools))
 
 	var dropped []string
+
 	for _, t := range tools {
 		if f.permits(t.Name) {
 			kept = append(kept, t)
@@ -528,6 +537,7 @@ func callTool(ctx context.Context, cs *mcp.ClientSession, req mcp.Request) (mcp.
 	})
 
 	var need *signInRequiredError
+
 	if errors.As(err, &need) {
 		return nil, need.rpcError()
 	}

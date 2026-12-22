@@ -61,6 +61,7 @@ func TestParseHeaders(t *testing.T) {
 			got, err := parseHeaders(tc.in)
 			if tc.wantErr {
 				require.ErrorIs(t, err, errBadHeader)
+
 				return
 			}
 
@@ -130,6 +131,7 @@ func TestProxyRoundTrip(t *testing.T) {
 				initializePostSeen.Store(true)
 			} else if initializePostSeen.Load() {
 				postAfterInitialize.Add(1)
+
 				if v := r.Header.Get("Mcp-Protocol-Version"); v != "" {
 					protoVersionAfterInit.Store(v)
 				}
@@ -260,6 +262,7 @@ func TestLogFile(t *testing.T) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		var entry map[string]any
+
 		require.NoError(t, json.Unmarshal(sc.Bytes(), &entry))
 
 		entries = append(entries, entry)
@@ -268,6 +271,7 @@ func TestLogFile(t *testing.T) {
 	require.NoError(t, sc.Err())
 
 	var toolsListEntry map[string]any
+
 	for _, e := range entries {
 		if m, ok := e["method"].(string); ok && m == "tools/list" {
 			toolsListEntry = e
@@ -442,6 +446,7 @@ func TestForwardDropsSessionMeta(t *testing.T) {
 					Meta map[string]any `json:"_meta"`
 				} `json:"params"`
 			}
+
 			if json.Unmarshal(body, &msg) == nil && msg.Method == "tools/call" {
 				callMeta.Store(msg.Params.Meta)
 			}

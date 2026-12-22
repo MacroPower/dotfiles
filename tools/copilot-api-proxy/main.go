@@ -21,11 +21,13 @@ func main() {
 	args := os.Args[1:]
 
 	var cmd string
+
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
 	}
 
 	var err error
+
 	switch cmd {
 	case "login":
 		err = runLogin()
@@ -41,6 +43,7 @@ func main() {
 
 	case "", "-h", "-help", "--help":
 		usage()
+
 		return
 
 	default:

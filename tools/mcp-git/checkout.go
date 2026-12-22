@@ -239,7 +239,7 @@ func (h *handler) pruneCheckouts(ctx context.Context, root, commonDir string) er
 	}
 
 	_, err = h.runGit(ctx, slices.Concat(guardOptions(), hookOptions(cfg.hooks), []string{
-		"-C", root, "worktree", "prune",
+		"-C", root, gitWorktree, "prune",
 	})...)
 
 	return err
@@ -367,7 +367,7 @@ func (h *handler) populateCheckout(ctx context.Context, input CloneInput, common
 		return fmt.Errorf("setting the sparse checkout: %w", err)
 	}
 
-	_, err = h.runGit(ctx, slices.Concat(opts, []string{"reset", "-q", "--hard", "--no-recurse-submodules"})...)
+	_, err = h.runGit(ctx, slices.Concat(opts, []string{"reset", "-q", "--hard", noRecurseSubmodules})...)
 	if err != nil {
 		return fmt.Errorf("writing the files: %w", err)
 	}
@@ -417,7 +417,7 @@ func (h *handler) moveCheckout(ctx context.Context, input CloneInput, commonDir,
 	}
 
 	_, err = h.runGit(ctx, slices.Concat(opts, []string{
-		"checkout", "-q", "--no-recurse-submodules", "--detach", commit,
+		"checkout", "-q", noRecurseSubmodules, "--detach", commit,
 	})...)
 	if err != nil {
 		return fmt.Errorf("checking out %s in the checkout %s: %w", commit, target, err)

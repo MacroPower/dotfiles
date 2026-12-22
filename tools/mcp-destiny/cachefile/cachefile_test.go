@@ -46,6 +46,7 @@ func TestSaveConcurrentWrites(t *testing.T) {
 	// Each write has its own length, so a file that mixes two writes does
 	// not decode as either of them.
 	var writes []string
+
 	for i := range 8 {
 		writes = append(writes, strings.Repeat("x", 4096*(i+1)))
 	}

@@ -111,6 +111,7 @@ func TestSelectDrainsPriorCleanupOnSuccess(t *testing.T) { //nolint:paralleltest
 	assert.Contains(t, calls[2].args, "claude-sa-1")
 
 	h.mu.Lock()
+
 	fns := h.cleanupFuncs
 	h.mu.Unlock()
 
@@ -168,6 +169,7 @@ func TestSelectRestoresPrevCleanupOnFailure(t *testing.T) { //nolint:paralleltes
 	assert.Zero(t, releaseCalls, "prev release must not run when new provision fails")
 
 	h.mu.Lock()
+
 	fns := h.cleanupFuncs
 	h.mu.Unlock()
 
@@ -230,6 +232,7 @@ func TestSelectRunsFailedReleaseOneTime(t *testing.T) { //nolint:paralleltest //
 		"the second select must drain the release of the first SA")
 
 	h.mu.Lock()
+
 	fns := h.cleanupFuncs
 	h.mu.Unlock()
 
@@ -411,6 +414,7 @@ func TestSelectReleasesServiceAccountWhenWriteFails(t *testing.T) { //nolint:par
 	assert.False(t, prevReleased)
 
 	h.mu.Lock()
+
 	fns := h.cleanupFuncs
 	h.mu.Unlock()
 

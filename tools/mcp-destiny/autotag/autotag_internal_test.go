@@ -107,6 +107,7 @@ func TestNewItems(t *testing.T) {
 
 			ids := func(items []*inventory.Item) []string {
 				var out []string
+
 				for _, item := range items {
 					out = append(out, item.InstanceID)
 				}
@@ -148,6 +149,7 @@ func TestEvalRulesSources(t *testing.T) {
 			t.Parallel()
 
 			var rules []dvm.AutotagRule
+
 			for _, query := range tc.queries {
 				rules = append(rules, dvm.AutotagRule{Query: query, Enabled: true})
 			}

@@ -212,6 +212,7 @@ func (r Rule) Run(ctx context.Context, filePath string) ([]Finding, error) {
 	}
 
 	var exitErr *exec.ExitError
+
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return ParseFindings(stdout.String()), nil
 	}
@@ -352,6 +353,7 @@ func findingKey(f Finding, lines []string) string {
 	}
 
 	var anchor string
+
 	if f.Line <= len(lines) {
 		anchor = anchorIndent.ReplaceAllString(lines[f.Line-1], "")
 	}

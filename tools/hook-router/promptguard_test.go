@@ -409,6 +409,7 @@ func TestHandlePermissionRequest(t *testing.T) {
 
 			if !tc.deny {
 				assert.Empty(t, stdout.String())
+
 				return
 			}
 

@@ -343,6 +343,7 @@ func TestBugFix_OnlyDenied_StopAllowsThrough(t *testing.T) {
 	// PreToolUse:ExitPlanMode fires once -- denied.
 	// The session never reaches the "allow" path (plan review cycle ongoing).
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
 
 	// Stop fires -- should allow through because plan_path is empty
@@ -370,6 +371,7 @@ func TestStopBlocksWithChanges(t *testing.T) {
 
 	// Full flow: deny then allow (which records plan path).
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
 
 	stdout.Reset()
@@ -423,6 +425,7 @@ func TestStop_BlocksImplementationWithNoChanges(t *testing.T) {
 
 	// Full flow: deny then allow.
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
 
 	stdout.Reset()
@@ -466,6 +469,7 @@ func TestStop_AllowsAfterPostImplAUQ(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
 
 	stdout.Reset()
@@ -882,6 +886,7 @@ func TestStop_AllowsAfterAsk_DespiteCommittedEdits(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
 
 	stdout.Reset()
@@ -946,6 +951,7 @@ func TestStop_AllowsAfterAsk_DespiteUncommittedEdits(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
 
 	stdout.Reset()
@@ -1001,6 +1007,7 @@ func TestStop_ReArmsOnNextPlanCycle(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
 
 	stdout.Reset()
@@ -1155,6 +1162,7 @@ func TestHandleExitPlanModePre_FirstCallDoesNotSetPendingPlan(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
 
 	// First call denies; pending_plans must be empty.
@@ -1177,6 +1185,7 @@ func TestHandleExitPlanModePre_SecondCallSetsPendingPlan(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
 
 	stdout.Reset()
@@ -1353,6 +1362,7 @@ func TestHandleStop_StopHookActive_DeletesPendingPlan(t *testing.T) {
 	})
 
 	var stdout bytes.Buffer
+
 	require.NoError(t, handleStop(t.Context(), stopInput, &stdout, store, cfg, logger))
 
 	_, _, found, err := store.ConsumePendingPlan(ctx, testPID, 300)

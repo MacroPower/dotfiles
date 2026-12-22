@@ -171,6 +171,7 @@ func splitLogicalLines(text string) []string {
 		c := text[i]
 		if c != '\n' {
 			cur.WriteByte(c)
+
 			continue
 		}
 
@@ -186,6 +187,7 @@ func splitLogicalLines(text string) []string {
 
 		if i+1 < len(text) && (text[i+1] == ' ' || text[i+1] == '\t') {
 			flush()
+
 			continue
 		}
 

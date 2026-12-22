@@ -1032,6 +1032,7 @@ func checkGrypeFailure(name string, err error) error {
 	}
 
 	var execErr *dagger.ExecError
+
 	if !errors.As(err, &execErr) || len(execErr.Cmd) == 0 || !strings.HasSuffix(execErr.Cmd[0], "/grype") {
 		return fmt.Errorf("%s: want the error of a grype command, got: %w", name, err)
 	}

@@ -828,6 +828,7 @@ func AmmoName(ammoType int) string {
 // itemCategories leaves the table out.
 func itemCategories(categories []uint32) []int64 {
 	var out []int64
+
 	for _, category := range categories {
 		out = append(out, int64(category))
 	}
@@ -908,6 +909,7 @@ func perksOf(
 	armor := def.ItemType == bungie.ItemTypeArmor
 
 	var sets []uint32
+
 	if exclusive || armor {
 		sets = defs.Sockets[pi.Hash]
 	}
@@ -923,6 +925,7 @@ func perksOf(
 
 	for i, socket := range profile.ItemComponents.Sockets.Data[pi.InstanceID].Sockets {
 		var set uint32
+
 		if i < len(sets) {
 			set = sets[i]
 		}

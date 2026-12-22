@@ -96,6 +96,7 @@ func TestParseCompactConfig(t *testing.T) {
 			c, err := compact.Parse(tc.in)
 			if tc.err {
 				require.Error(t, err)
+
 				return
 			}
 

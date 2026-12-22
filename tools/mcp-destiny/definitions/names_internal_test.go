@@ -40,6 +40,7 @@ type fakeItems struct {
 
 func (f *fakeItems) ItemDefinition(ctx context.Context, hash uint32) (*bungie.ItemDefinition, error) {
 	f.mu.Lock()
+
 	f.calls = append(f.calls, hash)
 	f.active++
 	f.most = max(f.most, f.active)
@@ -47,6 +48,7 @@ func (f *fakeItems) ItemDefinition(ctx context.Context, hash uint32) (*bungie.It
 
 	defer func() {
 		f.mu.Lock()
+
 		f.active--
 		f.mu.Unlock()
 	}()

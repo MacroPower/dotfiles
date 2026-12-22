@@ -61,6 +61,7 @@ func preToolDecision(t *testing.T, stdout *bytes.Buffer) map[string]any {
 	t.Helper()
 
 	var result map[string]any
+
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 	hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -106,6 +107,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -130,6 +132,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -152,6 +155,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -179,6 +183,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -224,6 +229,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 			require.NoError(t, err)
 
 			var result map[string]any
+
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 			hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -247,6 +253,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -276,6 +283,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -333,6 +341,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -355,6 +364,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -377,6 +387,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -399,6 +410,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -422,6 +434,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -465,6 +478,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -489,6 +503,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -512,6 +527,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -536,6 +552,7 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -615,6 +632,7 @@ func TestHandleBashSearchRewrite(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -647,6 +665,7 @@ func TestHandleBashSearchRewrite(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -726,6 +745,7 @@ func TestHandleBashSearchRewrite(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -751,6 +771,7 @@ func TestHandleBashSearchRewrite(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -779,6 +800,7 @@ func TestHandleBashSearchRewrite(t *testing.T) {
 		require.NoError(t, err)
 
 		var result map[string]any
+
 		require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
@@ -871,6 +893,7 @@ func TestHandleBashSleepGuard(t *testing.T) {
 
 			if !tc.wantDeny {
 				assert.Empty(t, stdout.Bytes())
+
 				return
 			}
 
@@ -969,6 +992,7 @@ func TestHandleBashRmGuard(t *testing.T) {
 
 			if !tc.wantDeny {
 				assert.Empty(t, stdout.Bytes())
+
 				return
 			}
 
@@ -1447,6 +1471,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledCompactor("stdout", "stderr"), logger))
 
 		updated, ok := decodeUpdatedOutput(t, stdout.Bytes())
@@ -1473,6 +1498,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		cfg := config{compactor: compact.New(compact.Config{})}
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, cfg, logger))
 		assert.Empty(t, stdout.Bytes())
 	})
@@ -1485,6 +1511,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, config{}, logger))
 		assert.Empty(t, stdout.Bytes())
 	})
@@ -1497,6 +1524,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledCompactor("stdout", "stderr"), logger))
 		assert.Empty(t, stdout.Bytes())
 	})
@@ -1516,6 +1544,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, cfg, logger))
 		assert.Empty(t, stdout.Bytes())
 	})
@@ -1526,6 +1555,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		input := postBashPayload(t, "noisy", nil)
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledCompactor("stdout", "stderr"), logger))
 		assert.Empty(t, stdout.Bytes())
 	})
@@ -1557,6 +1587,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledCompactor("stdout", "stderr"), logger))
 
 		updated, ok := decodeUpdatedOutput(t, stdout.Bytes())
@@ -1582,6 +1613,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledCompactor("stdout", "stderr"), logger))
 
 		updated, ok := decodeUpdatedOutput(t, stdout.Bytes())
@@ -1604,6 +1636,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledCompactor("stdout"), logger))
 		assert.Empty(t, stdout.Bytes(),
 			"with stderr out of streams and clean stdout, no updatedToolOutput is emitted")
@@ -1663,6 +1696,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		warnLogger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, cfg, warnLogger))
 
 		assert.Empty(t, stdout.Bytes(), "a pure archive failure reverts every stream, so nothing is emitted")
@@ -1688,6 +1722,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 		input := postBashPayload(t, "noisy", map[string]any{"stdout": raw})
 
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledArchiveCompactor(dir, "stdout"), logger))
 
 		assert.Empty(t, stdout.Bytes(), "a gate-miss reverts to raw; with no other change, nothing is emitted")
@@ -1749,6 +1784,7 @@ func TestHandlePostBashCompact(t *testing.T) {
 
 		// enabledCompactor leaves outputArchive nil (archiving off).
 		var stdout bytes.Buffer
+
 		require.NoError(t, handlePostBashCompact(input, &stdout, enabledCompactor("stdout", "stderr"), logger))
 
 		updated, ok := decodeUpdatedOutput(t, stdout.Bytes())
@@ -1895,6 +1931,7 @@ func TestHandleBashLocalRemote(t *testing.T) {
 
 			if tc.want == "" {
 				assert.Empty(t, stdout.String())
+
 				return
 			}
 

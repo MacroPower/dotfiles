@@ -22,6 +22,10 @@ import (
 // DEFAULT_SHADER.
 const hashDefaultShader uint32 = 4248210736
 
+// dupeItem is the value of the dupe: filter that matches the items that
+// share the item hash.
+const dupeItem = "item"
+
 // Filter names of the search syntax that the preview evaluates.
 const (
 	filterIs        = "is"
@@ -134,7 +138,7 @@ var (
 	// dupeTypes lists the values of the dupe: filter that DIM knows, which
 	// are the keys of its table dupeTypeLookupRaw.
 	dupeTypes = []string{
-		"item", "stats", "untunedstats", "archetype", "tertiarystat", "nonzerostats",
+		dupeItem, "stats", "untunedstats", "archetype", "tertiarystat", "nonzerostats",
 		"tunedstat", "setbonus", "perks", "traits", "statlower", "customstatlower",
 	}
 
@@ -294,7 +298,7 @@ var (
 		{name: filterIs, word: "haslight", match: hasPower},
 		{name: filterIs, word: "autotagged", match: isAutotagged},
 		{name: filterTag, value: itemValue(tagMatch)},
-		{name: filterDupe, word: "item", value: dupeValue},
+		{name: filterDupe, word: dupeItem, value: dupeValue},
 		{name: filterCount, value: countValue},
 		{name: filterID, value: itemValue(idMatch)},
 		{name: filterHash, value: itemValue(hashMatch)},
@@ -1047,7 +1051,7 @@ func isDupe(ctx Context) func(*inventory.Item) bool {
 // check the query with the validator of DIM. They skip a query that fails
 // the check, so the completion never reaches an autotag rule.
 func dupeValue(value string) (QueryTest, error) {
-	if value == "item" {
+	if value == dupeItem {
 		return fromDecided(isDupe), nil
 	}
 

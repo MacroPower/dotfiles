@@ -252,6 +252,7 @@ func junkIDsOf(plan JunkPlan) junkIDs {
 	}
 
 	var unmovable []string
+
 	for _, item := range plan.Unmovable {
 		unmovable = append(unmovable, item.Name)
 	}

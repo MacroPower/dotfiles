@@ -7,6 +7,16 @@ import (
 	"io"
 )
 
+// Keys and values of the hookSpecificOutput object of a PreToolUse
+// decision.
+const (
+	hookEventNameKey            = "hookEventName"
+	hookSpecificOutputKey       = "hookSpecificOutput"
+	preToolUseEvent             = "PreToolUse"
+	permissionDecisionKey       = "permissionDecision"
+	permissionDecisionReasonKey = "permissionDecisionReason"
+)
+
 // Input is the JSON payload Claude Code sends to hooks.
 //
 // Cwd, HookEventName, and TranscriptPath are sent on every event.
@@ -96,10 +106,10 @@ func ParseInput(data []byte) (Input, error) {
 // Deny returns a PreToolUse decision that blocks the tool call.
 func Deny(reason string) map[string]any {
 	return map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "deny",
-			"permissionDecisionReason": reason,
+		hookSpecificOutputKey: map[string]any{
+			hookEventNameKey:            preToolUseEvent,
+			permissionDecisionKey:       "deny",
+			permissionDecisionReasonKey: reason,
 		},
 	}
 }
@@ -110,10 +120,10 @@ func Deny(reason string) map[string]any {
 // allow rule or sandbox auto-allow would otherwise let the command run.
 func Ask(reason string) map[string]any {
 	return map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "ask",
-			"permissionDecisionReason": reason,
+		hookSpecificOutputKey: map[string]any{
+			hookEventNameKey:            preToolUseEvent,
+			permissionDecisionKey:       "ask",
+			permissionDecisionReasonKey: reason,
 		},
 	}
 }
@@ -124,8 +134,8 @@ func Ask(reason string) map[string]any {
 // call.
 func DenyPermissionRequest(message string) map[string]any {
 	return map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName": "PermissionRequest",
+		hookSpecificOutputKey: map[string]any{
+			hookEventNameKey: "PermissionRequest",
 			"decision": map[string]any{
 				"behavior": "deny",
 				"message":  message,
@@ -139,10 +149,10 @@ func DenyPermissionRequest(message string) map[string]any {
 // in settings still fire even when a hook returns "allow".
 func Allow(reason string) map[string]any {
 	return map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "allow",
-			"permissionDecisionReason": reason,
+		hookSpecificOutputKey: map[string]any{
+			hookEventNameKey:            preToolUseEvent,
+			permissionDecisionKey:       "allow",
+			permissionDecisionReasonKey: reason,
 		},
 	}
 }
@@ -158,11 +168,11 @@ func Allow(reason string) map[string]any {
 // must carry every field that should survive (description, timeout, etc.).
 func AllowWithInput(reason string, updated map[string]any) map[string]any {
 	return map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":            "PreToolUse",
-			"permissionDecision":       "allow",
-			"permissionDecisionReason": reason,
-			"updatedInput":             updated,
+		hookSpecificOutputKey: map[string]any{
+			hookEventNameKey:            preToolUseEvent,
+			permissionDecisionKey:       "allow",
+			permissionDecisionReasonKey: reason,
+			"updatedInput":              updated,
 		},
 	}
 }
@@ -182,8 +192,8 @@ func Block(reason string) map[string]any {
 // tool_response map with only the rewritten fields overwritten.
 func UpdatedOutput(updated map[string]any) map[string]any {
 	return map[string]any{
-		"hookSpecificOutput": map[string]any{
-			"hookEventName":     "PostToolUse",
+		hookSpecificOutputKey: map[string]any{
+			hookEventNameKey:    "PostToolUse",
 			"updatedToolOutput": updated,
 		},
 	}

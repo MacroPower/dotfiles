@@ -1356,6 +1356,7 @@ func TestOfPlugs(t *testing.T) {
 			assert.Equal(t, tt.unmodeled, got.Unmodeled)
 
 			var perks []string
+
 			for _, f := range got.Perks {
 				perks = append(perks, f.Perk+" "+f.State)
 			}

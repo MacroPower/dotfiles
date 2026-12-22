@@ -98,6 +98,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		writeReadError(w, err)
+
 		return
 	}
 
@@ -305,6 +306,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, prepared prepar
 	// data-plane failure (e.g. a Business 404: path-not-found vs model-not-found
 	// vs network-routing-blocked), which the status alone cannot distinguish.
 	var errBody string
+
 	if status >= http.StatusBadRequest {
 		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if readErr != nil {
@@ -367,7 +369,7 @@ func (s *Server) do(
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Openai-Intent", "conversation-panel")
 	req.Header.Set("X-Initiator", prepared.initiator)
-	req.Header.Set("X-Request-Id", reqID)
+	req.Header.Set("X-Request-ID", reqID)
 
 	if prepared.vision {
 		req.Header.Set("Copilot-Vision-Request", "true")
@@ -422,6 +424,7 @@ func (s *Server) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		writeReadError(w, err)
+
 		return
 	}
 
@@ -503,8 +506,10 @@ func secretEqual(got, want string) bool {
 // other read errors such as a client disconnect.
 func writeReadError(w http.ResponseWriter, err error) {
 	var mbe *http.MaxBytesError
+
 	if errors.As(err, &mbe) {
 		writeAnthropicError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body too large")
+
 		return
 	}
 

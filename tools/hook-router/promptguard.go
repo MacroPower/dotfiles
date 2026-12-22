@@ -47,6 +47,7 @@ func handlePermissionRequest(input []byte, stdout io.Writer, cfg config, logger 
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.Info("invalid JSON, falling through", slog.Any("error", err))
+
 		return nil
 	}
 

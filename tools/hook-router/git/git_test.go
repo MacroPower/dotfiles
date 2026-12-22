@@ -574,6 +574,7 @@ func TestRemoteURL(t *testing.T) {
 			got, err := (&git.Runner{Dir: dir}).RemoteURL(t.Context(), tc.name)
 			if tc.err {
 				require.Error(t, err)
+
 				return
 			}
 

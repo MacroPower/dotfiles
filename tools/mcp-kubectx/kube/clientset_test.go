@@ -134,7 +134,8 @@ func TestClientsetListCarriesCreationTime(t *testing.T) {
 				writeStatus(t, w, http.StatusOK, fmt.Sprintf(
 					`{"kind":%q,"apiVersion":%q,"metadata":{},"items":[{"metadata":`+
 						`{"name":"claude-sa-0123abcd",%s"creationTimestamp":%q,"labels":{"a":"b"}}}]}`,
-					tc.kind, tc.apiVersion, namespace, created.Format(time.RFC3339)))
+					tc.kind, tc.apiVersion, namespace, created.Format(time.RFC3339),
+				))
 			}))
 			t.Cleanup(server.Close)
 

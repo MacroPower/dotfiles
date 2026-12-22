@@ -90,5 +90,5 @@ func buildFetchArgs(remote string, input FetchInput) []string {
 // the default of git, and it wins over remote.<name>.uploadpack. git
 // runs that program on the host of an ssh remote.
 func fetchGuardArgs() []string {
-	return []string{"--no-recurse-submodules", "--upload-pack=git-upload-pack"}
+	return []string{noRecurseSubmodules, "--upload-pack=git-upload-pack"}
 }

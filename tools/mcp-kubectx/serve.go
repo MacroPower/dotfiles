@@ -90,6 +90,7 @@ func (h *handler) registerCleanup(fn func(context.Context)) {
 // fails midway, so it still runs at shutdown.
 func (h *handler) restoreCleanups(prev []func(context.Context)) {
 	h.mu.Lock()
+
 	h.cleanupFuncs = prev
 	h.mu.Unlock()
 }
@@ -189,6 +190,7 @@ func (h *handler) sessionDir() func() {
 	// the SA.
 	runResourceCleanup := func() { //nolint:contextcheck // see comment above
 		h.mu.Lock()
+
 		fns := h.cleanupFuncs
 		h.mu.Unlock()
 
@@ -208,6 +210,7 @@ func (h *handler) sessionDir() func() {
 		h.socketShutdown()
 
 		h.mu.Lock()
+
 		outPath := h.lastOutputPath
 		h.mu.Unlock()
 
@@ -347,6 +350,7 @@ func (h *handler) selectCtx(
 	}
 
 	h.mu.Lock()
+
 	prev := h.cleanupFuncs
 	h.cleanupFuncs = nil
 	h.mu.Unlock()
@@ -366,6 +370,7 @@ func (h *handler) selectCtx(
 	stdout, err := h.runHost(ctx, "select", args)
 	if err != nil {
 		rollback()
+
 		return toolError(err), nil, nil
 	}
 
@@ -374,6 +379,7 @@ func (h *handler) selectCtx(
 	err = json.Unmarshal(stdout, &result)
 	if err != nil {
 		rollback()
+
 		return toolError(fmt.Errorf("%w: %w", ErrParseHostResult, err)), nil, nil
 	}
 
@@ -395,6 +401,7 @@ func (h *handler) selectCtx(
 	h.registerCleanup(releaseFn)
 
 	h.mu.Lock()
+
 	h.lastOutputPath = outPath
 	h.mu.Unlock()
 
@@ -473,6 +480,7 @@ func drainCleanups(prev []func(context.Context)) {
 //     drain the prior closures to release any prior external SA.
 func (h *handler) selectLocalCtx(name string) (*mcp.CallToolResult, any, error) {
 	h.mu.Lock()
+
 	prev := h.cleanupFuncs
 	h.mu.Unlock()
 
@@ -484,6 +492,7 @@ func (h *handler) selectLocalCtx(name string) (*mcp.CallToolResult, any, error) 
 	}
 
 	h.mu.Lock()
+
 	h.cleanupFuncs = nil
 	h.mu.Unlock()
 

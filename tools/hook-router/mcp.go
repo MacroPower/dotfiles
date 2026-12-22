@@ -71,6 +71,7 @@ func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, 
 	h, err := hook.ParseInput(input)
 	if err != nil {
 		logger.InfoContext(ctx, "invalid JSON, falling through", slog.Any("error", err))
+
 		return nil
 	}
 

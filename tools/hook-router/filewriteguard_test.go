@@ -178,10 +178,12 @@ func TestHandleFileWritePre(t *testing.T) {
 
 			if tc.want == nil {
 				assert.Empty(t, stdout.String())
+
 				return
 			}
 
 			var result map[string]any
+
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
 
 			hso, ok := result["hookSpecificOutput"].(map[string]any)

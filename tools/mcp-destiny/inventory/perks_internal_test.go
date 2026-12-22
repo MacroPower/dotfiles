@@ -1005,6 +1005,7 @@ func TestSetPerk(t *testing.T) {
 			assert.Equal(t, tc.want, mover.Steps)
 
 			var active []string
+
 			for _, perk := range item.Perks {
 				active = append(active, perk.Name)
 			}

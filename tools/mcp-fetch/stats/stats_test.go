@@ -295,6 +295,7 @@ func TestParseSince(t *testing.T) {
 			got, err := stats.ParseSince(tt.input)
 			if tt.err {
 				require.Error(t, err)
+
 				return
 			}
 

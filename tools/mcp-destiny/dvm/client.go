@@ -22,6 +22,10 @@ import (
 // Manager that a [*Client] calls when no option sets one.
 const DefaultURL = "https://destiny-vault-manager.penumbraos.workers.dev"
 
+// keyKind is the key of the body of an autotag state change that names the
+// kind of the change.
+const keyKind = "kind"
+
 const (
 	defaultUserAgent = "MCP-Destiny"
 	defaultTimeout   = 60 * time.Second
@@ -422,9 +426,9 @@ func (s *Client) WriteAutotagRules(ctx context.Context, session string, changes 
 // service applied the change. Turning it on stores mark as the highest
 // instance id that the rules skip, unless autotagging is already on.
 func (s *Client) SetAutotagEnabled(ctx context.Context, session string, enabled bool, mark string) (bool, error) {
-	body := map[string]any{"kind": "disable"}
+	body := map[string]any{keyKind: "disable"}
 	if enabled {
-		body = map[string]any{"kind": "enable", "mark": mark}
+		body = map[string]any{keyKind: "enable", "mark": mark}
 	}
 
 	return s.changeAutotagState(ctx, session, body)
@@ -437,7 +441,7 @@ func (s *Client) SetAutotagEnabled(ctx context.Context, session string, enabled 
 // claims the items between the two marks. The service refuses a claim
 // whose to mark is not higher than its from mark.
 func (s *Client) ClaimAutotag(ctx context.Context, session, from, to string) (bool, error) {
-	return s.changeAutotagState(ctx, session, map[string]any{"kind": "claim", "from": from, "to": to})
+	return s.changeAutotagState(ctx, session, map[string]any{keyKind: "claim", "from": from, "to": to})
 }
 
 // changeAutotagState posts one change of the autotag state and returns the

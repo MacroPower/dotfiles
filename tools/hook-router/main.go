@@ -408,6 +408,7 @@ func main() {
 	// exit-1 path uses, because Claude Code hands the blocking event
 	// this stderr text verbatim as the feedback the agent reads.
 	var blocked *blockError
+
 	if errors.As(err, &blocked) {
 		fmt.Fprintln(os.Stderr, blocked.Reason)
 		os.Exit(2)
@@ -449,6 +450,7 @@ func mainErr(
 	// lookup of the MCP rules and the message-lint waiver open it
 	// through this opener.
 	var openStore func(context.Context) (*state.Store, error)
+
 	if dbPath != "" {
 		openStore = func(ctx context.Context) (*state.Store, error) {
 			return state.Open(ctx, dbPath)

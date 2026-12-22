@@ -15,7 +15,7 @@ import (
 const (
 	// golangciLintVersion is the golangci-lint image tag used by
 	// [Nix.CheckLint] and [Nix.CheckLintTools].
-	golangciLintVersion = "v2.11" // renovate: datasource=github-releases depName=golangci/golangci-lint
+	golangciLintVersion = "v2.13" // renovate: datasource=github-releases depName=golangci/golangci-lint
 
 	// toolchainSubpath is the path of this toolchain from the root of
 	// the project source.

@@ -150,6 +150,7 @@ func (c Config) Lint(ctx context.Context, text string) ([]linter.Finding, error)
 	}
 
 	var exitErr *exec.ExitError
+
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return linter.ParseFindings(stdout.String()), nil
 	}

@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// filterResource is the value of the type filter of a search that keeps only
+// the resources of providers.
+const filterResource = "resource"
+
 const (
 	typeProvider   = "provider"
 	typeModule     = "module"
@@ -23,6 +27,7 @@ func renderSearch(query, typeFilter string, items []SearchResultItem) string {
 	}
 
 	var b strings.Builder
+
 	fmt.Fprintf(&b, "Found %d results for %q in the OpenTofu Registry:\n\n", len(filtered), query)
 
 	for i := range filtered {
@@ -39,10 +44,10 @@ func filterByType(items []SearchResultItem, typeFilter string) []SearchResultIte
 	}
 
 	want := map[string]string{
-		typeProvider:  typeProvider,
-		typeModule:    typeModule,
-		"resource":    typeResource,
-		"data-source": typeDatasource,
+		typeProvider:   typeProvider,
+		typeModule:     typeModule,
+		filterResource: typeResource,
+		"data-source":  typeDatasource,
 	}[typeFilter]
 
 	if want == "" {
@@ -177,6 +182,7 @@ func renderDocSection(b *strings.Builder, s docSection) {
 
 	if len(s.items) == 0 {
 		b.WriteString("\n")
+
 		return
 	}
 

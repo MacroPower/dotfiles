@@ -66,6 +66,7 @@ func TestDrops(t *testing.T) {
 			t.Parallel()
 
 			var got []string
+
 			for _, drop := range table.Drops(tc.name) {
 				got = append(got, drop.Place)
 			}

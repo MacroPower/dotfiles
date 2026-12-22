@@ -3571,6 +3571,7 @@ func startAuthProxy(t *testing.T, backend http.Handler) *authProxy {
 		user, password, ok := r.BasicAuth()
 		if ok {
 			p.mu.Lock()
+
 			p.creds = append(p.creds, user+":"+password)
 			p.mu.Unlock()
 		}
@@ -3587,6 +3588,7 @@ func startAuthProxy(t *testing.T, backend http.Handler) *authProxy {
 		}
 
 		p.mu.Lock()
+
 		p.hosts = append(p.hosts, r.Host)
 		p.mu.Unlock()
 

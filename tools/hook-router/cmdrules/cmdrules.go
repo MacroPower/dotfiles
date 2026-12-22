@@ -33,6 +33,9 @@ const (
 	actionAsk  = "ask"
 )
 
+// gitCommand is the command word of a git call.
+const gitCommand = "git"
+
 // Rule matches a Bash command whose AST contains a call
 // matching Command + Args and resolves it to a PreToolUse decision
 // per Action: "deny" (or "") blocks the call, "ask" forces a
@@ -301,7 +304,7 @@ func matchRule(call *syntax.CallExpr, rule Rule) ([]*syntax.Word, bool) {
 			continue
 		}
 
-		if head := leadingLit(arg); rule.Command == "git" && strings.HasPrefix(head, "-") {
+		if head := leadingLit(arg); rule.Command == gitCommand && strings.HasPrefix(head, "-") {
 			// `--flag=value` carries the value inline, so only
 			// consume the next arg for the bare form.
 			if len(arg.Parts) == 1 && gitFlagsTakingValue[head] {

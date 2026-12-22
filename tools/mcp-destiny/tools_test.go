@@ -107,6 +107,7 @@ func TestServerListsTools(t *testing.T) {
 	require.NoError(t, err)
 
 	var names []string
+
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
@@ -2927,6 +2928,7 @@ func TestRatingReasons(t *testing.T) {
 			}
 
 			var lines strings.Builder
+
 			for _, line := range got {
 				lines.WriteString("- " + line + "\n")
 			}
@@ -4435,6 +4437,7 @@ func TestListActivityHistory(t *testing.T) {
 
 			for _, path := range []string{bungietest.PathHunterHistory, bungietest.PathTitanHistory} {
 				var queries []string
+
 				for _, req := range f.bungie.Calls(http.MethodGet, path) {
 					queries = append(queries, req.Query)
 				}
@@ -5363,6 +5366,7 @@ func TestLogMoveFailure(t *testing.T) {
 			h.logMoveFailure(t.Context(), tc.item, tc.moveErr)
 
 			var got map[string]any
+
 			require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
 			assert.Equal(t, tc.want, got)
 		})
@@ -9565,6 +9569,7 @@ func TestRunAutotagRulesVault(t *testing.T) {
 			// The claim and the tag write, also a failed one, precede every
 			// Bungie action, as in the web client.
 			mu.Lock()
+
 			atMoves := slices.Clone(writesAtMove)
 			mu.Unlock()
 

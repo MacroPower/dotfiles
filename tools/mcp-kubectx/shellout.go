@@ -114,6 +114,7 @@ func runHostCommand(ctx context.Context, logger *slog.Logger, sub, cmd string, a
 
 	if err != nil {
 		var exitErr *exec.ExitError
+
 		if errors.As(err, &exitErr) {
 			return stdout.Bytes(), fmt.Errorf(
 				"%w %q: exit %d: %s",

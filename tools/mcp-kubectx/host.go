@@ -576,6 +576,7 @@ func runHostRelease(ctx context.Context, kubeconfigPath string, args []string) e
 		// Like every other failure of a release, a parse error
 		// becomes a structured warning and exits 0.
 		slog.WarnContext(ctx, "parse host release flags", slog.Any("error", err))
+
 		return nil
 	}
 
@@ -622,7 +623,7 @@ func runHostRelease(ctx context.Context, kubeconfigPath string, args []string) e
 		slog.WarnContext(ctx, "release service account",
 			slog.String("namespace", *namespace),
 			slog.String("name", *saName),
-			slog.Bool("clusterScoped", record.ClusterScoped),
+			slog.Bool("cluster_scoped", record.ClusterScoped),
 			slog.Any("error", err),
 		)
 

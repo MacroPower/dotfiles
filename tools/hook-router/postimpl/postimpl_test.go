@@ -42,6 +42,7 @@ func TestParsePostImplSkills(t *testing.T) {
 			check: func(t *testing.T, cat *postimpl.Catalog) {
 				t.Helper()
 				assert.True(t, cat.HasLabel("commit"))
+
 				// BuildAskReason renders the single bullet.
 				reason := cat.BuildAskReason("/p.md", "abc123")
 				assert.Contains(t, reason, "commit: Create a git commit.")
@@ -72,6 +73,7 @@ func TestParsePostImplSkills(t *testing.T) {
 			cat, err := postimpl.Parse(tc.in)
 			if tc.err {
 				require.Error(t, err)
+
 				return
 			}
 

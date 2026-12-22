@@ -116,6 +116,7 @@ func Run(args []string) int {
 	}()
 
 	var sinceTime time.Time
+
 	if since > 0 {
 		sinceTime = time.Now().Add(-since)
 	}
@@ -131,6 +132,7 @@ func Run(args []string) int {
 	}
 
 	var recent []store.FetchRecord
+
 	if *last > 0 {
 		recent, err = st.RecentFetches(ctx, *last)
 		if err != nil {

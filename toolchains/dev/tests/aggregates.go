@@ -71,6 +71,10 @@ type aggregateProbe struct {
 	line string
 }
 
+// probeMethod is the name of the method that each probe of
+// [aggregateProbes] declares.
+const probeMethod = "TestProbe"
+
 var (
 	// sources holds the Go files of the module, which
 	// [Tests.TestAggregates] parses.
@@ -90,11 +94,11 @@ var (
 	// aggregateProbes holds the probes of [checkAggregateProbes].
 	aggregateProbes = []aggregateProbe{
 		// The pragma stands on a line of its own.
-		{"TestProbe", "// TestProbe is a check.\n//\n// +check", ""},
+		{probeMethod, "// TestProbe is a check.\n//\n// +check", ""},
 		// A word or a comma follows +check on its line, so Dagger reads
 		// no pragma from the comment.
-		{"TestProbe", "// TestProbe does not carry +check because it needs root.", ""},
-		{"TestProbe", "// TestProbe does not carry +check, so only AllFull calls it.", ""},
+		{probeMethod, "// TestProbe does not carry +check because it needs root.", ""},
+		{probeMethod, "// TestProbe does not carry +check, so only AllFull calls it.", ""},
 		// Dagger does not publish an unexported method, so it does not
 		// read the doc comment of the method.
 		{"probe", "// probe is a helper, so Dagger does not read +check\n// from this comment.", ""},
@@ -103,7 +107,7 @@ var (
 		// its own finds no pragma in the comment, and it passes the
 		// probe.
 		{
-			"TestProbe",
+			probeMethod,
 			"// TestProbe needs root, so it does not carry +check\n// and only AllFull calls it.",
 			"TestProbe needs root, so it does not carry +check",
 		},
@@ -118,17 +122,17 @@ var (
 		// Dagger reads a pragma before an = at any place in a line.
 		// Here it reads the value false, so the method is not a check.
 		{
-			"TestProbe",
+			probeMethod,
 			"// TestProbe sets +check=false in a sentence.",
 			"TestProbe sets +check=false in a sentence.",
 		},
 		// Dagger also reads the pragma when a space follows the + sign.
-		{"TestProbe", "// TestProbe is a check.\n//\n// + check", "+ check"},
+		{probeMethod, "// TestProbe is a check.\n//\n// + check", "+ check"},
 		// The method carries the pragma on a line of its own. Dagger
 		// still drops the +check that ends the first line from the
 		// description of the method.
 		{
-			"TestProbe",
+			probeMethod,
 			"// TestProbe is a check, and its last line holds +check\n// alone.\n//\n// +check",
 			"TestProbe is a check, and its last line holds +check",
 		},
