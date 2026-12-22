@@ -24,12 +24,15 @@ def nix_eval(attr: str) -> str:
     return proc.stdout
 
 
-# Name of each inventory entry of a wrapped package, and the attribute of
-# the package that the wrapper wraps.
+# Name of each inventory entry of a package inside a wrapper, and the
+# attribute of that package. The helm wrapper also holds the Helm plugins.
 WRAPPED = {
     "comma": "comma",
     "copilot-api-proxy": "copilot-api-proxy",
     "helm": "kubernetes-helm",
+    "helm-diff": "kubernetes-helmPlugins.helm-diff",
+    "helm-schema": "helm-schema",
+    "helm-unittest": "kubernetes-helmPlugins.helm-unittest",
     "nix-index": "nix-index-unwrapped",
     "tflint": "tflint",
     "tfswitch": "tfswitch",

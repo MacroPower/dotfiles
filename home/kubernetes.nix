@@ -9,19 +9,19 @@ let
   inherit (lib) mkOption types;
   cfg = config.dotfiles.kubernetes;
 
+  helmPlugins = [
+    pkgs.kubernetes-helmPlugins.helm-diff
+    pkgs.kubernetes-helmPlugins.helm-unittest
+    pkgs.helm-schema
+  ]
+  ++ cfg.extraHelmPlugins;
+
   # The wrapper of nixpkgs puts the version in its name and sets neither
   # pname nor version. Set both, so that the inventory lists the version
   # and `task nix:pkg-diff` reports the bumps of helm.
   helmWrapped =
     (pkgs.wrapHelm pkgs.kubernetes-helm {
-      plugins =
-        with pkgs.kubernetes-helmPlugins;
-        [
-          helm-diff
-          helm-unittest
-        ]
-        ++ [ pkgs.helm-schema ]
-        ++ cfg.extraHelmPlugins;
+      plugins = helmPlugins;
     }).overrideAttrs
       {
         pname = "helm";
@@ -50,6 +50,10 @@ in
   };
 
   config = {
+    # The inventory does not see the plugins inside the helm wrapper, so
+    # list them here. `task nix:pkg-diff` then reports their bumps.
+    dotfiles.extraInventoryPackages = helmPlugins;
+
     home = {
       packages =
         with pkgs;
