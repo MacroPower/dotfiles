@@ -75,26 +75,37 @@ func run() error {
 	}, h.handleSearch)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        toolProviderDetails,
-		Description: "OpenTofu provider details. Omit the 'terraform-provider-' prefix in the name.",
+		Name: toolProviderDetails,
+		Description: "Show an OpenTofu provider: its description, its versions, " +
+			"and the name and a short description of each resource and data source of the latest version. " +
+			"Use it to find the names that get_resource_docs and get_datasource_docs take. " +
+			"Returns at most 5000 characters by default, and the end of a cut result gives the start_index of the next part.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.handleProviderDetails)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        toolModuleDetails,
-		Description: "OpenTofu module details. Use the simple module name, not the full repository name.",
+		Name: toolModuleDetails,
+		Description: "Show an OpenTofu module: its description, its versions, its popularity, and its forks. " +
+			"The result does not hold the inputs, the outputs, or the usage of the module, " +
+			"so read those in the repository of the module.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.handleModuleDetails)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        toolResourceDocs,
-		Description: "OpenTofu resource documentation.",
+		Name: toolResourceDocs,
+		Description: "Get the registry documentation of one provider resource, " +
+			"for the latest provider version unless version names another one. " +
+			"Use get_datasource_docs for a data source, and search_registry when you do not know the exact name. " +
+			"Returns at most 5000 characters by default, and the end of a cut result gives the start_index of the next part.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.handleResourceDocs)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        toolDatasourceDocs,
-		Description: "OpenTofu data source documentation.",
+		Name: toolDatasourceDocs,
+		Description: "Get the registry documentation of one provider data source, " +
+			"for the latest provider version unless version names another one. " +
+			"Use get_resource_docs for a resource, and search_registry when you do not know the exact name. " +
+			"Returns at most 5000 characters by default, and the end of a cut result gives the start_index of the next part.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.handleDatasourceDocs)
 

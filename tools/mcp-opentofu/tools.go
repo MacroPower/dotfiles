@@ -30,7 +30,7 @@ type SearchInput struct {
 // ProviderDetailsInput is the input schema for the get_provider_details tool.
 type ProviderDetailsInput struct {
 	Namespace  string `json:"namespace"            jsonschema:"Provider namespace (e.g., 'hashicorp', 'opentofu')"`
-	Name       string `json:"name"                 jsonschema:"Provider name WITHOUT 'terraform-provider-' prefix (e.g., 'aws', 'kubernetes', 'azurerm')"`
+	Name       string `json:"name"                 jsonschema:"Provider name without the 'terraform-provider-' prefix (e.g., 'aws', 'kubernetes', 'azurerm')"`
 	MaxLength  int    `json:"max_length,omitzero"  jsonschema:"Maximum number of characters to return (default 5000)"`
 	StartIndex int    `json:"start_index,omitzero" jsonschema:"Character offset to start reading from (default 0)"`
 }
@@ -38,7 +38,7 @@ type ProviderDetailsInput struct {
 // ModuleDetailsInput is the input schema for the get_module_details tool.
 type ModuleDetailsInput struct {
 	Namespace  string `json:"namespace"            jsonschema:"Module namespace without prefix (e.g., 'terraform-aws-modules')"`
-	Name       string `json:"name"                 jsonschema:"Simple module name WITHOUT 'terraform-aws-' or similar prefix (e.g., 'vpc', 's3-bucket')"`
+	Name       string `json:"name"                 jsonschema:"Simple module name without the 'terraform-aws-' or a similar prefix (e.g., 'vpc', 's3-bucket')"`
 	Target     string `json:"target"               jsonschema:"Module target platform (e.g., 'aws', 'kubernetes', 'azurerm')"`
 	MaxLength  int    `json:"max_length,omitzero"  jsonschema:"Maximum number of characters to return (default 5000)"`
 	StartIndex int    `json:"start_index,omitzero" jsonschema:"Character offset to start reading from (default 0)"`
@@ -47,8 +47,8 @@ type ModuleDetailsInput struct {
 // ResourceDocsInput is the input schema for the get_resource_docs tool.
 type ResourceDocsInput struct {
 	Namespace  string `json:"namespace"            jsonschema:"Provider namespace (e.g., 'hashicorp', 'opentofu')"`
-	Name       string `json:"name"                 jsonschema:"Provider name WITHOUT 'terraform-provider-' prefix (e.g., 'aws', 'kubernetes')"`
-	Resource   string `json:"resource"             jsonschema:"Resource name WITHOUT provider prefix (e.g., 's3_bucket', 'instance')"`
+	Name       string `json:"name"                 jsonschema:"Provider name without the 'terraform-provider-' prefix (e.g., 'aws', 'kubernetes')"`
+	Resource   string `json:"resource"             jsonschema:"Resource name without the provider prefix (e.g., 's3_bucket', 'instance')"`
 	Version    string `json:"version,omitzero"     jsonschema:"Provider version (e.g., 'v4.0.0'); if omitted, the latest version is used"`
 	MaxLength  int    `json:"max_length,omitzero"  jsonschema:"Maximum number of characters to return (default 5000)"`
 	StartIndex int    `json:"start_index,omitzero" jsonschema:"Character offset to start reading from (default 0)"`
@@ -57,8 +57,8 @@ type ResourceDocsInput struct {
 // DataSourceDocsInput is the input schema for the get_datasource_docs tool.
 type DataSourceDocsInput struct {
 	Namespace  string `json:"namespace"            jsonschema:"Provider namespace (e.g., 'hashicorp', 'opentofu')"`
-	Name       string `json:"name"                 jsonschema:"Provider name WITHOUT 'terraform-provider-' prefix (e.g., 'aws', 'kubernetes')"`
-	DataSource string `json:"data_source"          jsonschema:"Data source name WITHOUT provider prefix (e.g., 'ami', 'vpc')"`
+	Name       string `json:"name"                 jsonschema:"Provider name without the 'terraform-provider-' prefix (e.g., 'aws', 'kubernetes')"`
+	DataSource string `json:"data_source"          jsonschema:"Data source name without the provider prefix (e.g., 'ami', 'vpc')"`
 	Version    string `json:"version,omitzero"     jsonschema:"Provider version (e.g., 'v4.0.0'); if omitted, the latest version is used"`
 	MaxLength  int    `json:"max_length,omitzero"  jsonschema:"Maximum number of characters to return (default 5000)"`
 	StartIndex int    `json:"start_index,omitzero" jsonschema:"Character offset to start reading from (default 0)"`
