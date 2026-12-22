@@ -1916,6 +1916,8 @@ let
   # Uses symlinkJoin so share/fish/vendor_completions.d/ from workmux-bin is preserved.
   workmuxWrapped = pkgs.symlinkJoin {
     name = "workmux-wrapped";
+    pname = "workmux";
+    inherit (pkgs.workmux-bin) version meta;
     paths = [ pkgs.workmux-bin ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
