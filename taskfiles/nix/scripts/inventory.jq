@@ -7,7 +7,6 @@
 # with useful meta attributes. Entries with null values are excluded from
 # the inventory entirely (configuration-only modules, not standalone tools).
 def overrides: {
-  "carapace":          { "homepage": "https://carapace.sh",                             "description": "Multi-shell multi-command argument completer",   "license": "MIT" },
   "docker-cli":        { "homepage": "https://www.docker.com",                          "description": "Docker CLI",                                     "license": "Apache-2.0" },
   "npm":               { "homepage": "https://www.npmjs.com",                            "description": "Package manager for JavaScript",                 "license": "Artistic-2.0" },
   "terminal-notifier": { "homepage": "https://github.com/julienXX/terminal-notifier",   "description": "Send macOS notifications from the terminal",     "license": "MIT" },

@@ -1,4 +1,5 @@
-"""Tests for the `inventory` flake output of this repository.
+"""Tests for the `inventory` flake output of this repository and the
+README table that inventory.jq makes from it.
 
 The tests evaluate the flake with the real `nix`, so the first run
 fetches the flake inputs that the store does not hold.
@@ -11,7 +12,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parents[2]
 HOST = "terrarium-x86_64"
 
 
@@ -36,13 +38,33 @@ WRAPPED = {
 
 
 class InventoryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.inventory = nix_eval("inventory")
+
     def test_lists_wrapped_packages_with_their_versions(self) -> None:
-        packages = json.loads(nix_eval("inventory"))[HOST]["nixPackages"]
+        packages = json.loads(self.inventory)[HOST]["nixPackages"]
         for name, attr in WRAPPED.items():
             with self.subTest(name):
                 versions = [p["version"] for p in packages if p["name"] == name]
                 want = nix_eval(f"nixosConfigurations.{HOST}.pkgs.{attr}.version")
                 self.assertEqual(versions, [want])
+
+    def test_table_lists_carapace_once_with_its_version(self) -> None:
+        # home-manager installs a wrapper named carapace-wrapped, which has
+        # no version. The table merges it into the entry of the program.
+        table = subprocess.run(
+            ["jq", "-r", "-f", str(SCRIPT_DIR / "inventory.jq")],
+            input=self.inventory,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        rows = [[cell.strip() for cell in line.split("|")[1:3]] for line in table.splitlines() if "carapace" in line]
+        self.assertEqual(len(rows), 1, rows)
+        name, version = rows[0]
+        self.assertRegex(name, r"^\[carapace\]\(")
+        self.assertEqual(version, nix_eval(f"nixosConfigurations.{HOST}.pkgs.carapace.version"))
 
 
 if __name__ == "__main__":
