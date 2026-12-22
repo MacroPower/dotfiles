@@ -89,8 +89,11 @@ def flags(name):
 
 
 def find(ref):
+    # aven finds a task by the part of its ref after the prefix, so the
+    # ref from before a project move still names the task.
+    prefix, _, suffix = ref.upper().partition("-")
     for known in db["tasks"]:
-        if known.lower() == ref.lower():
+        if prefix in db["projects"].values() and known.split("-", 1)[1] == suffix:
             return known
     fail(f"error unknown-ref input={ref}")
 
@@ -269,6 +272,13 @@ class Case(unittest.TestCase):
     def change(self, ref, **fields):
         db = self.db()
         db["tasks"][ref].update(fields)
+        self.db_path.write_text(json.dumps(db))
+
+    def move(self, ref):
+        """Move a task to the project other, as `aven edit --project` does."""
+        db = self.db()
+        t = db["tasks"].pop(ref)
+        db["tasks"][f"OTH-{ref.split('-', 1)[1]}"] = {**t, "project": "other"}
         self.db_path.write_text(json.dumps(db))
 
     def aven(self, ref):
@@ -2304,6 +2314,75 @@ class AskTest(Case):
         self.assertEqual(self.aven("OTH-0001")["project"], "other")
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertEqual(self.asks(), [])
+
+    MOVE = {"status": "", "priority": "", "project": "other", "reason": "r"}
+
+    def test_a_split_does_not_relaunch_a_task_that_moved(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001", "approved", proposal=self.MOVE, issues=[{**ISSUE, "split": True}]
+        )
+        self.cmd("answer", "A1", "Apply")
+        self.cmd("answer", "A2", "Create and review")
+        self.task("APP-0002")
+        # A note that fails leaves the ask for a second call.
+        self.fail_file.write_text("note")
+        self.refused("add", "APP-0002", "--issue", "A2")
+        self.assertEqual([a["id"] for a in self.asks("accepted")], ["A2"])
+        self.assertNotIn("APP-0002", self.states())
+        out = self.cmd("add", "APP-0002", "--issue", "A2")
+        self.assertIn("SPLIT APP-0001 got the split of APP-0002 as a note", out)
+        self.assertEqual(self.states(), {"APP-0001": "reviewed", "APP-0002": "pending"})
+        note = self.aven("OTH-0001")["notes"][-1]
+        self.assertIn(f'a second change in this task: "{ISSUE["title"]}"', note)
+        self.assertIn("the new task APP-0002. Remove its content from this task", note)
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0002"])
+
+    def test_a_fix_to_a_task_that_moved_becomes_a_note(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved", proposal=self.MOVE)
+        self.cmd("answer", "A1", "Apply")
+        out = self.result(
+            "APP-0002",
+            "approved",
+            fixes=[{"ref": "APP-0001", "problem": "The title is stale.", "fix": "Retitle it."}],
+        )
+        self.assertIn("FIX APP-0001 got the fix from APP-0002 as a note", out)
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+        self.assertEqual(self.aven("OTH-0001")["notes"][-1], self.FIX_NOTE)
+        self.assertIn("No fix is queued", (self.run / "fixes.md").read_text())
+        self.assertEqual(self.launch(), [])
+
+    def test_an_overturned_answer_does_not_relaunch_a_task_that_moved(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "needs-user", questions=[QUESTION], proposal=self.MOVE)
+        self.cmd("answer", "A1", "Retry", "--orchestrator", "The session settled it.")
+        self.cmd("answer", "A2", "Apply")
+        out = self.cmd("answer", "A1", "Fail")
+        self.assertIn("this run does not review it again", out)
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertIn("and answered: Fail", self.aven("OTH-0001")["notes"][-1])
+        self.assertEqual(self.launch(), [])
+
+    def test_next_notes_a_task_that_someone_moved_outside_the_run(self):
+        self.fixed()
+        self.move("APP-0001")
+        p = self.call("next")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("APP-0001 moved to the project other", p.stderr)
+        self.assertEqual(self.launches(p.stdout)[0], [])
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertEqual(self.asks(), [])
+        self.assertEqual(self.aven("OTH-0001")["notes"], [self.FIX_NOTE])
+
+    def test_relaunch_refuses_a_task_that_moved(self):
+        self.started("APP-0001")
+        self.move("APP-0001")
+        err = self.refused("relaunch", "APP-0001")
+        self.assertIn("APP-0001 moved to the project other", err)
+        self.assertIn("set APP-0001 noted", err)
+        self.cmd("set", "APP-0001", "noted", "--note", "the task moved")
+        self.assertEqual(self.states()["APP-0001"], "noted")
 
     def test_an_accepted_issue_waits_for_its_task(self):
         self.started("APP-0001")

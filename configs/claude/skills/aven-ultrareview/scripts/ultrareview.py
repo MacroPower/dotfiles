@@ -59,6 +59,9 @@ light launch does not hold back the tasks that depend on it. The script
 lists the queued fixes of the run in fixes.md. The agents read that file
 and do not report the same fault again.
 
+A run does not launch a task that moved to another project. Such a task
+gets each later answer and each later fix as a note.
+
 After the asks command prints a batch, the user is answering until no
 ask is open, and each action leads back to the asks command.
 
@@ -267,6 +270,20 @@ def count_of(task):
 
 def is_open(task):
     return task["task"]["status"] in AVEN_OPEN and not task["task"]["deleted"]
+
+
+def moved_to(st, full):
+    """The project that a shown task of the run moved to, or None.
+
+    aven finds a task by the part of its ref after the prefix. So the
+    ref that the run holds still names a task after the move, though the
+    prefix of the task changed. The result is None for a deleted task and
+    for a task that aven does not know.
+    """
+    if full is None or full["task"]["deleted"]:
+        return None
+    project = full["task"]["project"]
+    return project if project != st["config"]["project"] else None
 
 
 def main_checkout():
@@ -669,11 +686,13 @@ def new_task(title, priority):
     }
 
 
-def sync_closed(st):
-    """Close each waiting or pending task that someone closed outside the run.
+def sync_tasks(st):
+    """Settle each waiting or pending task that left the queue outside the run.
 
-    A closed task that aven still shows gets a note for each answer that
-    no launch applied.
+    A task that someone closed becomes closed. An open task that someone
+    moved to another project becomes noted, because the run reviews only
+    the tasks of its own project. Each such task that aven still shows gets
+    a note for each answer that no launch applied.
     """
     cfg = st["config"]
     for ref in in_state(st, "pending", "waiting"):
@@ -684,6 +703,11 @@ def sync_closed(st):
             st["tasks"][ref]["state"] = "closed"
             for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
                 settle(ask, "the task closed outside the run")
+        elif project := moved_to(st, full):
+            note_answers(st, cfg["repo"], ref)
+            st["tasks"][ref]["state"] = "noted"
+            leave(st, ref, "the task moved to another project")
+            warn(f"{ref} moved to the project {project}, so this run stops its review")
 
 
 # Asks
@@ -844,13 +868,15 @@ def hand_fix(st, repo, ref, fix):
     returns to pending for that launch, which is light when the task
     passed its review. When the task settles before a launch applies the
     fix, note_answers writes the fix into the task as a note. A closed
-    task, or a task outside the run, gets the fix as a note at once.
+    task, a task that moved to another project, or a task outside the
+    run gets the fix as a note at once.
     """
     target_ref = fix["ref"].strip().upper()
     question = f"The review of {ref} found a fault in the text of this task: {fix['problem']}"
     answer = f"Apply this fix: {fix['fix']}"
     target = st["tasks"].get(target_ref)
-    if target is not None and target["state"] != "closed":
+    full = shown(repo, target_ref)
+    if target is not None and target["state"] != "closed" and not moved_to(st, full):
         target["answers"].append(
             {
                 "question": question,
@@ -865,7 +891,7 @@ def hand_fix(st, repo, ref, fix):
             target["errors"] = 0
         print(f"FIX {target_ref} gets the fix from {ref} in its next launch")
         return
-    if shown(repo, target_ref) is None:
+    if full is None:
         warn(f"the review of {ref} names {target_ref}, which aven does not know: {fix['problem']}")
         return
     aven_note(repo, target_ref, f"{question}\n\n{answer}")
@@ -1227,6 +1253,12 @@ def start(st, run, ref):
     full = shown(repo, ref)
     if full is None or not is_open(full):
         die(f"{ref} is not an open task of aven")
+    if project := moved_to(st, full):
+        die(
+            f"{ref} moved to the project {project}, and this run reviews the project"
+            f" {cfg['project']}. End its review in this run with"
+            f" set {ref} noted --note '<reason>'"
+        )
     d = run / "tasks" / ref
     (d / "scratch").mkdir(parents=True, exist_ok=True)
     before = d / "before.md"
@@ -1619,6 +1651,28 @@ def cmd_status(a):
     print_status(run, read(run))
 
 
+def split_answer(st, repo, ask, new_ref):
+    """The answer that tells a task to drop the content of a filed split issue.
+
+    The task still holds the content of the new task, and the reviser of
+    its next launch removes that content. A settled task that moved to
+    another project does not get a launch in this run. So the function
+    writes the answer into such a task as a note, and it marks the answer
+    as noted.
+    """
+    ref = ask["ref"]
+    answer = {
+        "question": f'The review found a second change in this task: "{ask["data"]["title"]}".',
+        "answer": f"The user moved that change to the new task {new_ref}. Remove its"
+        " content from this task, and link the two tasks.",
+        "full": True,
+    }
+    if st["tasks"][ref]["state"] in SETTLED and moved_to(st, shown(repo, ref)):
+        aven_note(repo, ref, f"{answer['question']}\n\n{answer['answer']}")
+        answer["noted"] = True
+    return answer
+
+
 def cmd_add(a):
     repo = main_checkout()
     run = run_dir(repo)
@@ -1646,6 +1700,13 @@ def cmd_add(a):
             if not is_open(full):
                 die(f"{task['ref']} is {task['status']}, so the run does not review it")
             found[task["ref"]] = task
+        # The notes come before the first change of the state, because a
+        # write that fails must leave each ask accepted for a second call.
+        splits = {
+            ask["id"]: split_answer(st, repo, ask, next(iter(found)))
+            for ask in issues
+            if ask["data"].get("split")
+        }
         known = {ref for ref in found if ref in st["tasks"]}
         for ref, task in found.items():
             t = st["tasks"].get(ref)
@@ -1664,20 +1725,11 @@ def cmd_add(a):
             settle(ask, f"created {new_ref}")
             ask["created"] = new_ref
             origin = st["tasks"][ask["ref"]]
-            if ask["data"].get("split"):
-                # The first task still holds the content of the new
-                # task. Its next reviser removes that content.
-                origin["answers"].append(
-                    {
-                        "question": f"The review found a second change in this"
-                        f' task: "{ask["data"]["title"]}".',
-                        "answer": f"The user moved that change to the new task"
-                        f" {new_ref}. Remove its content from this task, and link"
-                        " the two tasks.",
-                        "full": True,
-                    }
-                )
-                if origin["state"] in SETTLED:
+            if answer := splits.get(ask["id"]):
+                origin["answers"].append(answer)
+                if answer.get("noted"):
+                    print(f"SPLIT {ask['ref']} got the split of {new_ref} as a note")
+                elif origin["state"] in SETTLED:
                     origin["state"] = "pending"
             if new_ref in known:
                 # The user sent the issue to a task that the run already
@@ -1736,7 +1788,7 @@ def cmd_next(a):
             st.pop("usageLimit", None)
         if a.signed_in:
             st.pop("expiredLogin", None)
-        sync_closed(st)
+        sync_tasks(st)
         stop = stop_action(st)
         if not (stop and elsewhere(st) and in_state(st, "inflight")):
             st["session"] = session() or st["session"]
@@ -2250,7 +2302,7 @@ def cmd_asks(a):
     repo = main_checkout()
     run = run_dir(repo)
     with edited(run) as st:
-        sync_closed(st)
+        sync_tasks(st)
         batch = asks_of(st)
         if not batch:
             print("no ask is open")
@@ -2308,7 +2360,9 @@ def overturn(st, repo, ask, text, seen):
     answer one of them again. The note of the user overturns the note of
     the orchestrator, and the next launch of the task applies the answer
     of the user. A launch that already applied the answer of the
-    orchestrator settled the task, so the task returns to pending.
+    orchestrator settled the task, so the task returns to pending. A task
+    that moved to another project does not return, and the note holds the
+    answer for its next reader.
     """
     ref, d = ask["ref"], ask["data"]
     t = st["tasks"][ref]
@@ -2341,6 +2395,11 @@ def overturn(st, repo, ask, text, seen):
     ask["by"] = "user"
     ask.pop("reason", None)
     if t["state"] in SETTLED and t["state"] != "closed":
+        if project := moved_to(st, shown(repo, ref)):
+            return (
+                f" {ref} moved to the project {project}, so this run does not review"
+                " it again. A note on the task holds the answer."
+            )
         t["state"] = "pending"
         t["errors"] = 0
     return ""

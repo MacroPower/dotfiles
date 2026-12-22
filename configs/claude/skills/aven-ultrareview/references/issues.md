@@ -21,7 +21,8 @@ to the task that it names and prints a `FIX` line:
   Settled tasks go back to pending for that launch.
   When the task settles before that launch, such as after `defer`, the
   script writes the fix into the task as a note.
-- Closed tasks and tasks outside the run get the fix as a note.
+- Closed tasks, tasks that moved to another project, and tasks outside
+  the run get the fix as a note.
 
 When a task passed its review and then gets only fixes, its next launch
 is light. One reviser checks and applies the fixes, and a reviewer reads
@@ -61,6 +62,9 @@ these steps:
 
 For a second change that a task holds, `add --issue` also sends the first
 task through the review again, and its agents remove the moved content.
+When the first task moved to another project after its review, this run
+does not review it again. `add --issue` then writes the instruction to
+remove the content into that task as a note.
 When you pass a task that the run already holds, `add --issue` gives its
 next reviser the description of the issue, because no new task carries it.
 

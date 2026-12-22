@@ -90,6 +90,8 @@ Repeat until `ultrareview.py status` prints an `ended` line:
    and it prints one `LAUNCH <ref> <script>` line per started task. It
    adds each task that joined the queue by itself. It holds a task back
    while a related task must settle first, and `status` names that task.
+   It ends the review of a pending or waiting task that moved to another
+   project, and a warning names that task.
 2. Launch one Workflow per `LAUNCH` line:
    `Workflow({scriptPath: "<script>"})`. For `<script>`, pass the path of
    the line, never the `review-task.js` of the skill directory. The script

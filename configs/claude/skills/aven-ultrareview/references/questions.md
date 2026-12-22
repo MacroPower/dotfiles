@@ -53,7 +53,7 @@ The script asks four kinds of question:
 | --- | --- | --- |
 | A question of the agents | The options that the agents wrote | The next launch of the task writes the decision into the task. An option with a `closes` list also closes each task of that list, as the Closes section says. |
 | Close | `Close`, `Keep open` | `Close` sets the task to `done` or `canceled`. `Keep open` sends the task through the review again as a valid task. |
-| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. |
+| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. After a move to another project, this run does not launch the task again. |
 | New issue | `Create and review`, `Skip` | `issues.md` gives your steps after `Create and review`. |
 
 `answer` records each decision in a note on the task, and the agents of a
@@ -113,11 +113,13 @@ option with a `closes` list, because those decisions belong to the user.
 The note on the task opens with `Orchestrator answer:` and gives your
 reason, so no agent credits the user with the answer. In your next
 message to the user, list each ask that you settled with its id, its
-task, your answer, and your reason. `status` also lists them. The user
-can overturn one at any later point. Pass the user's answer with
+task, your answer, and your reason. `status` also lists them.
+
+The user can overturn one at any later point. Pass the user's answer with
 `ultrareview.py answer <id> '<answer>'`. The task then records the
 decision of the user, and a settled task returns to pending for
-another launch.
+another launch. A closed task and a task that moved to another project
+do not return to pending.
 
 ## Merging
 
