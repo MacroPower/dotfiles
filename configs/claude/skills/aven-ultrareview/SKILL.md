@@ -57,7 +57,7 @@ compaction, read it again before you continue its procedure:
 | `setup.md` | Before you start a run |
 | `questions.md` | Before you ask the user the open questions |
 | `issues.md` | Before you file the task of an accepted issue |
-| `resume.md` | When another session ran the run, or when Workflow refuses a launch |
+| `resume.md` | When another session ran the run, when a usage limit stops a launch, or when Workflow refuses one |
 
 The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `fixes.md`, and `tasks/<ref>/`. The
@@ -109,6 +109,12 @@ Repeat until `ultrareview.py status` prints an `ended` line:
 for the user, and sets the state of the task. Do not copy a result into a
 note yourself, and do not act on its status in another way. A waiting task
 does not hold a slot, so the run continues with the other tasks.
+
+When a usage limit stops an agent, `result` keeps what the finished agents
+returned, and the launch does not count as an error of the task. The
+`ACTION` line then says to stop launching. `next` starts a task again only
+after you check that the limit has reset and pass `--usage-reset`, as
+`resume.md` says.
 
 These commands act on one task outside the loop:
 

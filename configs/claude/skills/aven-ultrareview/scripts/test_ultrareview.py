@@ -356,6 +356,12 @@ class Case(unittest.TestCase):
         res = {"ref": ref, "status": status, "rounds": 1, "summary": "s", **fields}
         return self.write_output(json.dumps(wrapped(res)))
 
+    def stopped(self, ref, *errors, status="error", **fields):
+        """Apply the result of a Workflow whose last agents failed with errors."""
+        value = wrapped({"ref": ref, "status": status, "rounds": 1, "summary": "s", **fields})
+        value["workflowProgress"] = progress(ref, *errors)
+        return self.cmd("result", ref, str(self.write_output(json.dumps(value))))
+
     def write_output(self, text):
         """Write an output file outside the run, as Claude Code does, and return its path."""
         outputs = self.tmp / "outputs"
@@ -381,6 +387,30 @@ WRAPPER = {
     "totalToolCalls": 10,
     "workflowProgress": [],
 }
+
+
+# The error of an agent that a usage limit stopped, as Claude Code 2.1
+# writes it.
+LIMIT = "You've hit your Fable limit \u00b7 resets Dec 24, 8am (America/New_York)"
+
+
+def progress(ref, *errors):
+    """The workflowProgress list of an output file.
+
+    A reviewer and a reviser finished, and one more agent failed with each
+    error. An error of None stands for an agent that finished.
+    """
+    rows = [{"type": "workflow_phase", "index": 1, "title": "Review"}]
+    for n, error in enumerate((None, None, *errors), 1):
+        row = {
+            "type": "workflow_agent",
+            "index": n,
+            "label": f"agent {n} {ref}",
+            "model": "claude-fable-5-2",
+            "state": "error" if error else "done",
+        }
+        rows.append({**row, "error": error} if error else row)
+    return rows
 
 
 def wrapped(res):
@@ -851,6 +881,27 @@ class LaunchTest(Case):
         self.cmd("relaunch", "APP-0001")
         self.assertNotIn("Another session", self.cmd("status"))
 
+    def test_status_in_another_session_checks_a_usage_limit_before_the_relaunches(self):
+        # The task that the limit stopped is pending and can start, or it
+        # waits for the user and leaves only the inflight task.
+        for fields in ({}, {"questions": [QUESTION]}):
+            with self.subTest(fields=fields):
+                self.setUp()
+                self.env[SESSION] = "first"
+                self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
+                self.stopped("APP-0001", LIMIT, LIMIT, **fields)
+                self.assertEqual(
+                    self.states(),
+                    {"APP-0001": "waiting" if fields else "pending", "APP-0002": "inflight"},
+                )
+                self.env[SESSION] = "second"
+                action = self.cmd("status").rpartition("\nACTION ")[2]
+                self.assertTrue(action.startswith("Do not launch a Workflow"), action)
+                self.assertIn(LIMIT, action)
+                relaunch = action.index("`ultrareview.py relaunch <ref>`")
+                self.assertLess(action.index("replies `ok`"), relaunch)
+                self.assertLess(relaunch, action.index("`ultrareview.py next --usage-reset`"))
+
     def test_relaunch_refuses_a_settled_task(self):
         self.started("APP-0001")
         self.result("APP-0001", "approved")
@@ -1116,6 +1167,185 @@ class ResultTest(Case):
         self.result("APP-0001", "error", notes="the reviewer returned nothing")
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertIn("two launches in a row", self.aven("APP-0001")["notes"][0])
+
+    def test_a_usage_limit_does_not_count_as_an_error(self):
+        self.started("APP-0001")
+        for _ in range(3):
+            out = self.stopped("APP-0001", LIMIT, LIMIT, notes="the reviewer returned nothing")
+            self.assertIn("RESULT APP-0001 pending, until the usage limit resets", out)
+            self.assertEqual(self.state()["tasks"]["APP-0001"]["errors"], 0)
+            self.launches(self.cmd("next", "--usage-reset"))
+        self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.assertEqual(self.aven("APP-0001")["notes"], [])
+
+    def test_only_a_usage_limit_that_ends_the_review_stops_the_launches(self):
+        texts = {
+            LIMIT: True,
+            "You've hit your weekly limit \u00b7 resets Nov 26, 8am \u00b7 out of usage credits": True,
+            "You've hit your limit": True,
+            "You're out of usage credits. Run /usage-credits to keep using Fable": True,
+            "Usage limit reached": True,
+            "Login reached its time limit \u00b7 Please run /login": False,
+            "Login expired \u00b7 Please run /login": False,
+            "Context limit reached": False,
+        }
+        usage_limit = load_script().usage_limit
+        for text, found in texts.items():
+            with self.subTest(text=text):
+                limit = usage_limit({"workflowProgress": progress("APP-0001", "x", text)})
+                self.assertEqual(
+                    limit, {"text": text, "model": "claude-fable-5-2"} if found else None
+                )
+        # The retry of the agent finished, so the limit did not end the review.
+        self.assertIsNone(usage_limit({"workflowProgress": progress("APP-0001", LIMIT, None)}))
+        self.assertIsNone(usage_limit({}))
+
+    def test_a_usage_limit_stops_the_launches_until_its_reset(self):
+        self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
+        self.task("APP-0003")
+        out = self.stopped("APP-0001", LIMIT, LIMIT)
+        action = out.rpartition("\nACTION ")[2]
+        self.assertTrue(action.startswith("Do not launch a Workflow"), action)
+        for part in (LIMIT, "on the model claude-fable-5-2", "`ultrareview.py next --usage-reset`"):
+            self.assertIn(part, action)
+        # A result of another Workflow and a plain next change nothing.
+        self.assertIn(action, self.result("APP-0002", "approved"))
+        self.assertEqual(self.launches(self.cmd("next")), ([], action.strip()))
+        status = self.cmd("status")
+        self.assertIn(f"usage limit: {LIMIT} model=claude-fable-5-2\n", status)
+        self.assertIn(action, status)
+        launched, _ = self.launches(self.cmd("next", "--usage-reset"))
+        self.assertEqual([o["task"]["ref"] for o in launched], ["APP-0001", "APP-0003"])
+        self.assertNotIn("usage limit:", self.cmd("status"))
+
+    def test_the_user_answers_the_rest_of_a_batch_during_a_usage_limit(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[QUESTION], issues=[ISSUE])
+        self.cmd("asks")
+        self.assertIn("ultrareview.py asks", self.stopped("APP-0002", LIMIT, LIMIT))
+        self.cmd("answer", "A1", "Retry")
+        self.assertIn("ACTION Do not launch", self.cmd("answer", "A2", "Skip"))
+
+    def test_an_error_stores_what_the_finished_agents_returned(self):
+        self.stores("Connection error.")
+
+    def test_a_usage_limit_keeps_what_the_finished_agents_returned(self):
+        self.stores(LIMIT)
+
+    def stores(self, error):
+        """Check a launch whose reviewer of round 2 failed with an error."""
+        fix = {"ref": "APP-0002", "problem": "The title is stale.", "fix": "Retitle it."}
+        self.started("APP-0001", "APP-0002")
+        self.change("APP-0001", description="rewritten")
+        out = self.stopped(
+            "APP-0001",
+            error,
+            error,
+            rounds=2,
+            questions=[QUESTION],
+            issues=[ISSUE],
+            fixes=[fix],
+            proposal={"status": "", "priority": "high", "project": "", "reason": "r"},
+        )
+        self.assertIn("RESULT APP-0001 waiting for the user", out)
+        self.assertIn("FIX APP-0002 gets the fix from APP-0001", out)
+        self.assertEqual([a["kind"] for a in self.asks()], ["question", "proposal", "issue"])
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertIn("description before the review", note)
+        self.cmd("answer", "A1", "Retry")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        (o,), _ = self.launches(self.cmd("next", "--usage-reset"))
+        resume = o["task"]["resume"]
+        self.assertEqual(resume["round"], 2)
+        self.assertEqual(len(resume["answers"]), 1)
+        self.assertEqual(resume["reported"], [ISSUE["title"]])
+        self.assertEqual(o["rounds"], 2)
+
+    PROPOSAL = {"status": "", "priority": "high", "project": "", "reason": "r"}
+
+    def test_the_proposal_of_an_error_outlives_a_relaunch_without_one(self):
+        self.started("APP-0001")
+        self.stopped("APP-0001", LIMIT, LIMIT, rounds=2, proposal=self.PROPOSAL)
+        self.launches(self.cmd("next", "--usage-reset"))
+        self.result("APP-0001", "error", rounds=2)
+        self.launch()
+        out = self.result("APP-0001", "approved", rounds=2)
+        self.assertEqual([(a["id"], a["kind"]) for a in self.asks()], [("A1", "proposal")])
+        self.assertIn("ultrareview.py asks", out.rpartition("\nACTION ")[2])
+
+    def test_a_later_proposal_replaces_the_proposal_of_an_error(self):
+        self.started("APP-0001")
+        self.stopped("APP-0001", LIMIT, LIMIT, rounds=2, proposal=self.PROPOSAL)
+        self.launches(self.cmd("next", "--usage-reset"))
+        self.result("APP-0001", "approved", proposal={**self.PROPOSAL, "priority": "low"})
+        (ask,) = self.asks()
+        self.assertEqual((ask["id"], ask["data"]["priority"]), ("A2", "low"))
+        # A finished review made that proposal, so a later review without
+        # a proposal settles it.
+        self.cmd("add", "APP-0001")
+        self.launch()
+        self.result("APP-0001", "approved")
+        self.assertEqual(self.asks(), [])
+
+    def test_an_error_keeps_the_open_proposal_of_an_earlier_review(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", proposal=self.PROPOSAL)
+        self.cmd("add", "APP-0001")
+        self.launch()
+        self.result("APP-0001", "error")
+        self.assertEqual([(a["id"], a["kind"]) for a in self.asks()], [("A1", "proposal")])
+
+    def test_an_error_of_a_task_that_aven_does_not_know_does_not_edit_aven(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        db = self.db()
+        del db["tasks"]["APP-0001"]
+        db["log"] = []
+        self.db_path.write_text(json.dumps(db))
+        out = self.stopped(
+            "APP-0001", LIMIT, LIMIT, rounds=2, issues=[ISSUE], proposal=self.PROPOSAL
+        )
+        self.assertIn("RESULT APP-0001 pending", out)
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        self.assertEqual([a["kind"] for a in self.asks()], ["issue"])
+        self.assertEqual(self.ran("edit") + self.ran("note"), [])
+
+    def test_a_second_error_with_a_question_waits_for_the_user(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "error")
+        self.launch()
+        self.assertIn("waiting for the user", self.result("APP-0001", "error", questions=[QUESTION]))
+        self.cmd("answer", "A1", "Retry")
+        self.launch()
+        self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+
+    def test_an_error_after_a_change_removes_the_marker(self):
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
+        self.launch()
+        self.result("APP-0001", "error", rounds=1)
+        self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "1"})
+        self.launch()
+        self.stopped("APP-0001", LIMIT, LIMIT, rounds=2)
+        self.assertEqual(self.aven("APP-0001")["metadata"], {})
+        self.launches(self.cmd("next", "--usage-reset"))
+        self.result("APP-0001", "approved", rounds=2)
+        self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "2"})
+
+    def test_a_usage_limit_in_the_final_review_keeps_the_review_open(self):
+        # review-task.js returns unconverged when the final reviewer
+        # returns nothing.
+        self.started("APP-0001")
+        out = self.stopped(
+            "APP-0001", LIMIT, LIMIT, status="unconverged", rounds=3, findings=[FINDING]
+        )
+        self.assertIn("RESULT APP-0001 pending, until the usage limit resets", out)
+        self.assertEqual(self.aven("APP-0001")["notes"], [])
+        (o,), _ = self.launches(self.cmd("next", "--usage-reset"))
+        self.assertEqual(o["task"]["resume"]["round"], 3)
 
     def test_two_errors_note_a_fix_that_no_launch_applied(self):
         self.started("APP-0001", "APP-0002")
@@ -2106,16 +2336,22 @@ class LaunchRoundsTest(Case):
         (old,) = self.asks("settled")
         self.assertEqual((old["id"], old["outcome"]), ("A1", "a later launch replaced the ask"))
 
-    def test_an_error_that_owes_a_review_brings_the_reviewer_back(self):
+    def test_an_error_after_the_fixes_brings_the_reviewer_back(self):
         self.started("APP-0001", "APP-0002")
         self.result("APP-0001", "approved")
         self.result("APP-0002", "approved", fixes=[self.FIX])
         (o,) = self.launch()
         self.assertTrue(o["task"]["resume"]["light"])
-        self.result("APP-0001", "error", needs_review=True)
+        # The task holds the fix, so the relaunch gets only the fix that
+        # another review handed to the task during the launch.
+        self.cmd("add", "APP-0002")
+        self.launch()
+        self.result("APP-0002", "approved", fixes=[{**self.FIX, "problem": "The title is old."}])
+        self.result("APP-0001", "error", applied=True)
         (o,) = self.launch()
         self.assertFalse(o["task"]["resume"]["light"])
-        self.assertEqual(len(o["task"]["resume"]["fixes"]), 1)
+        self.assertEqual([x["problem"] for x in o["task"]["resume"]["fixes"]], ["The title is old."])
+        self.assertEqual(o["rounds"], 2)
 
     def test_a_fix_after_two_errors_gets_a_reviewer(self):
         self.started("APP-0001", "APP-0002")
@@ -2896,7 +3132,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("light", result)
         self.assertEqual(result["rounds"], 3)
 
-    def test_a_light_launch_that_loses_its_reviewer_still_owes_the_review(self):
+    def test_an_error_says_whether_the_task_holds_the_answers(self):
         result, _ = self.run_workflow(
             {
                 "answers": revised(0, responses=[], needs_review=True),
@@ -2906,13 +3142,27 @@ class WorkflowTest(unittest.TestCase):
             resume=self.LIGHT,
         )
         self.assertEqual(result["status"], "error")
-        self.assertTrue(result["needs_review"])
-        # A launch that is not light runs a reviewer again anyway.
+        self.assertTrue(result["applied"])
         result, _ = self.run_workflow(
-            {"answers": revised(0, responses=[]), "review r3": None, "review r3 retry": None},
-            resume={**self.LIGHT, "light": False},
+            {"answers": None, "answers retry": None}, resume=self.LIGHT
         )
-        self.assertNotIn("needs_review", result)
+        self.assertEqual(result["status"], "error")
+        self.assertFalse(result["applied"])
+
+    def test_an_error_keeps_what_the_finished_agents_returned(self):
+        fix = {"ref": "APP-0002", "problem": "p", "fix": "f"}
+        result, _ = self.run_workflow(
+            {
+                "review r1": {**CHANGES, "issues": [ISSUE], "fixes": [fix]},
+                "revise r1": revised(1, questions=[QUESTION]),
+                "review r2": None,
+                "review r2 retry": None,
+            }
+        )
+        self.assertEqual((result["status"], result["rounds"]), ("error", 2))
+        self.assertEqual(result["questions"], [QUESTION])
+        self.assertEqual(result["issues"], [ISSUE])
+        self.assertEqual(result["fixes"], [fix])
 
     def test_a_launch_that_is_not_light_does_not_offer_to_skip_the_review(self):
         _, calls = self.run_workflow(
@@ -3148,6 +3398,12 @@ class SkillTest(unittest.TestCase):
         self.assertRegex(
             resume, r'claude -p "/aven-ultrareview[^"]*" --allowedTools Workflow\n'
         )
+
+    def test_resume_file_tells_how_to_check_a_usage_limit(self):
+        resume = " ".join(reference("resume.md").split())
+        self.assertIn("## Usage limits", resume)
+        self.assertIn("run `ultrareview.py next --usage-reset`", resume)
+        self.assertIn("the model that the `usage limit` line names", resume)
 
     def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
         # A refused launch leaves its task inflight with no Workflow. The

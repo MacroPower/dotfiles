@@ -468,8 +468,11 @@ const attempt = async (prompt, { role, ...opts }) => {
 // The fields of the result after ref and status. The result holds the
 // open findings of a task that did not converge, and the minor findings
 // of a final review that settled the task. history.md holds every other
-// finding.
-const out = { title: T.title, rounds: FIRST - 1, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], fixes: [], findings: [] }
+// finding. The applied field says whether the reviser of the answers and
+// the routed fixes finished. When a later agent then ends the launch in
+// an error, `ultrareview.py result` does not pass the answers to the
+// relaunch again, and the relaunch runs a reviewer.
+const out = { title: T.title, rounds: FIRST - 1, applied: false, summary: '', notes: '', questions: [], close: null, proposal: null, issues: [], fixes: [], findings: [] }
 
 // The action of every result. `ultrareview.py result` maps the status to
 // the state of the task and to the aven writes, and it prints what the
@@ -512,11 +515,11 @@ const done = (status, { action = ACTION, ...extra } = {}) => {
   for (let i = 0; i < text.length; i += PART) log(RESULT_LOG + text.slice(i, i + PART))
   return { action, ref: T.ref, status, reason: reasonOf(result).slice(0, REASON), characters: text.length }
 }
-// Whether the reviser of a light launch asked for a reviewer. Each later
-// error result then carries needs_review, and `ultrareview.py result`
-// drops the approval, so that the relaunch runs a reviewer.
-let reviewOwed = false
-const failed = (who, role) => done('error', { notes: `${who} returned nothing`, action: ACTION + modelCheck(role), ...(reviewOwed ? { needs_review: true } : {}) })
+// End the review after an agent and its retry returned nothing. The
+// result keeps what the earlier agents returned. The script does not learn
+// why an agent failed, so `ultrareview.py result` reads the errors of the
+// agents from the output file to find a usage limit.
+const failed = (who, role) => done('error', { notes: `${who} returned nothing`, action: ACTION + modelCheck(role) })
 
 // Add the issues of one agent to the result. The prompts ask for new
 // issues only, and this check drops an entry that an agent repeats.
@@ -577,6 +580,7 @@ if (ANSWERS.length || ORCHESTRATED.length || ROUTED.length) {
   const applied = await attempt(answersPrompt(out), { role: 'reviser', label: `answers ${T.ref}`, phase: 'Revise', schema: LIGHT ? LIGHT_SCHEMA : REVISE_SCHEMA })
   if (!applied) return failed('the reviser that applies the answers and the fixes', 'reviser')
   revised(applied)
+  out.applied = true
   // This result has no light field, also in a light launch. So
   // `ultrareview.py result` settles the open proposal of the earlier
   // review, although no reviewer ran.
@@ -585,7 +589,6 @@ if (ANSWERS.length || ORCHESTRATED.length || ROUTED.length) {
   // the task does not claim another review and the open proposal of the
   // earlier review stands.
   if (LIGHT && !applied.needs_review) return settled({ light: true })
-  reviewOwed = LIGHT
 }
 
 const rebutted = []

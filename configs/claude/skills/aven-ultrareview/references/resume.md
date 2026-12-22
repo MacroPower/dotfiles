@@ -2,14 +2,48 @@
 
 ## Interrupted run
 
-After a usage limit, a model switch, or a new session, run
-`ultrareview.py status`. The Workflows of an earlier session do not run
-any more. Relaunch each inflight task with
-`ultrareview.py relaunch <ref>`, and launch the script of the `LAUNCH`
-line that it prints, as the Loop section of `SKILL.md` says. The agents
-find the earlier rounds in `history.md`.
+After a model switch or in a new session, run `ultrareview.py status`.
+When it prints a `usage limit` line, check the limit first, as the Usage
+limits section says. The Workflows of an earlier session do not run any
+more. Relaunch each inflight task with `ultrareview.py relaunch <ref>`,
+and launch the script of the `LAUNCH` line that it prints, as the Loop
+section of `SKILL.md` says. The agents find the earlier rounds in
+`history.md`.
 
 Then take the `ACTION` line of `status`, and continue the loop.
+
+## Usage limits
+
+Claude Code ends an agent that reaches a usage limit with an error such as
+`You've hit your weekly limit`. `result` finds that error in the output
+file. It then does these things:
+
+- It stores the questions, the proposal, the issues, and the fixes of the
+  agents that finished. A task with a question waits for the user.
+- It returns a task without a question to pending. The launch does not
+  count as an error, so the task keeps its one relaunch.
+- It keeps the finished rounds. The next launch starts at the round of the
+  agent that the limit stopped. It does not apply an answer or a fix that
+  the task already holds.
+- It records the limit. `status` prints it in the `usage limit` line, and
+  `next` does not start a task.
+
+Take these steps:
+
+1. Do not launch a Workflow. Run `result` for each other Workflow that
+   ends.
+2. Tell the user the text of the limit, which often names the time of the
+   reset. To continue without the user, start one background command that
+   sleeps until a few minutes after that time. Then end the turn.
+3. After the reset, start one agent with the prompt `Do not use a tool.
+   Reply with the word ok.` Run it on the model that the `usage limit` line
+   names, such as with the `model` value `fable` for `claude-fable-5-2`. A
+   limit can cover one model only, so an agent on another model does not
+   check it.
+4. When the agent replies, run `ultrareview.py next --usage-reset`, and
+   take its action. In a new session, first relaunch each inflight task,
+   as the Interrupted run section says.
+5. When the limit stops the agent as well, go back to step 2.
 
 ## Refused launches
 

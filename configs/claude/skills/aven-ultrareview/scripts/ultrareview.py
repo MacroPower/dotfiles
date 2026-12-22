@@ -59,6 +59,14 @@ and do not report the same fault again.
 After the asks command prints a batch, the user is answering until no
 ask is open, and each action leads back to the asks command.
 
+A launch ends in an error when one of its agents returns nothing twice.
+The result command still stores the questions, the proposal, the issues,
+and the fixes of the agents that finished, and the task gets one
+relaunch. A launch that a usage limit stops does not count as an error
+of its task. The next command then starts a task again only with
+--usage-reset, and the action says how to check that the limit has
+reset.
+
 Each command that changes the run ends with an ACTION line, which names
 what the caller does next. The line of a step that takes a longer
 procedure names the file of the references directory that holds it.
@@ -119,6 +127,13 @@ SESSION = "CLAUDE_CODE_SESSION_ID"
 # The metadata key that counts the reviews that a task has passed.
 MARKER = "review"
 RESULTS = ("approved", "needs-user", "close", "unconverged", "error")
+# The texts with which Claude Code ends an agent at a usage limit, such
+# as "You've hit your weekly limit". The expired login "Login reached its
+# time limit" is not a usage limit.
+USAGE_LIMIT = re.compile(
+    r"\bhit your\b.*\blimit\b|\bout of (usage credits|extra usage)\b|\busage limit reached\b",
+    re.I,
+)
 # The aven status that a close of each kind sets.
 CLOSE_STATUS = {"fixed": "done", "duplicate": "canceled", "invalid": "canceled"}
 KINDS = ("question", "close", "proposal", "issue")
@@ -505,7 +520,8 @@ def light(t):
     qualifies when its latest result was an approval and each of its
     answers is a fix from the review of another task. Any other answer,
     and the `add` command, bring the reviewer back. So does a light
-    launch that ends in an error after its reviser asked for a reviewer.
+    launch that ends in an error after its reviser finished, because the
+    reviser asked for a reviewer.
     """
     return bool(
         t.get("passed")
@@ -588,14 +604,17 @@ def new_task(title, priority):
         # continue from one launch to the next.
         "round": 1,
         # Whether the next launch gets the full count of rounds, though it
-        # follows a launch of the run. launch_rounds reads it.
+        # follows a launch of the run. The add command sets it, and so does
+        # an error after an agent changed the task. launch_rounds reads it.
         "full": False,
         # Whether the latest result of the task in the run was an
         # approval that still holds. An error keeps the approval only
-        # when the task gets a relaunch and does not owe a review. light
-        # reads it.
+        # when the task gets a relaunch and no agent of the launch changed
+        # the task. light reads it.
         "passed": False,
         "launches": 0,
+        # The errors since the last result. A launch that a usage limit
+        # stopped does not count.
         "errors": 0,
         # The answers of the user that a launch has not yet applied, and
         # the fixes that the reviews of other tasks handed to the task.
@@ -1066,10 +1085,11 @@ def launch_rounds(cfg, t):
     to the task. Each answer that changes what the task covers carries
     the full flag. A split, a routed issue, and a close that the user
     turned down give such answers. Each launch with such an answer gets
-    the full count of the run. So do the first launch of a task and the
-    launch after `add` of a settled task. A light launch reviews the task
-    only when its reviser asks for a reviewer, and the count then applies
-    to that review.
+    the full count of the run. So do the first launch of a task, the
+    launch after `add` of a settled task, and the launch after an error
+    that left a change to the task without a review. A light launch
+    reviews the task only when its reviser asks for a reviewer, and the
+    count then applies to that review.
     """
     if (
         t["round"] > 1
@@ -1177,6 +1197,29 @@ def ended(st):
     )
 
 
+def usage_action(limit, relaunch=False):
+    """The action while a usage limit stops the launches of the run.
+
+    With relaunch, another session started the inflight tasks, and the
+    caller relaunches them after the check of the limit.
+    """
+    model = f" on the model {limit['model']}" if limit["model"] else ""
+    then = "run"
+    if relaunch:
+        then = (
+            "and the session that started the inflight tasks has ended, relaunch each"
+            " of them with `ultrareview.py relaunch <ref>`, and launch the script of"
+            " each LAUNCH line. Then run"
+        )
+    return (
+        "Do not launch a Workflow, because a usage limit stopped an agent with the"
+        f" error `{limit['text']}`. Tell the user. After the limit resets, start one"
+        f" agent{model} that uses no tool and replies `ok`. When it replies, {then}"
+        " `ultrareview.py next --usage-reset`. When the limit stops the agent as well,"
+        f" wait and check again. {reference('resume.md')} gives the steps."
+    )
+
+
 def action(st):
     """What the caller does next, from the state of the run.
 
@@ -1185,11 +1228,22 @@ def action(st):
     can while the user is away. While the user is answering, the caller
     starts each task that can start and then asks again, whether or not a
     task is inflight.
+
+    After a usage limit stopped a launch, no task can start. The caller
+    then waits for the reset of the limit and checks it. While the user is
+    answering, the caller asks first.
     """
     cfg = st["config"]
     inflight = in_state(st, "inflight")
     free = cfg["limit"] - len(inflight)
-    if free > 0 and (next(startable(st), None) or unheld(st)):
+    limit = st.get("usageLimit")
+    if (
+        free > 0
+        and not (limit and answering(st))
+        and (next(startable(st), None) or unheld(st))
+    ):
+        if limit:
+            return usage_action(limit)
         return (
             "Run `ultrareview.py next`, and launch one Workflow per LAUNCH line"
             f" that it prints.{ask_again(st)}"
@@ -1383,6 +1437,8 @@ def print_status(run, st):
     mine = session()
     other = " (another session)" if mine and st["session"] not in ("", mine) else ""
     print(f"session: {st['session'] or 'not recorded'}{other}")
+    if limit := st.get("usageLimit"):
+        print(f"usage limit: {limit['text']} model={limit['model'] or 'unknown'}")
     print("tasks: " + " ".join(f"{s}={len(in_state(st, s))}" for s in STATES))
     now = time.time()
     for state in STATES:
@@ -1421,12 +1477,17 @@ def print_status(run, st):
     elif other and in_state(st, "inflight"):
         # The Workflows of another session ended with it, so the caller
         # relaunches each inflight task before it takes the action of the
-        # run. That action waits for a notification that never comes.
-        print(
-            "ACTION Another session started the inflight tasks. When that session"
-            f" has ended, relaunch each of them as {reference('resume.md')} says."
-            f" Then: {action(st)}"
-        )
+        # run. That action waits for a notification that never comes. A
+        # relaunch during a usage limit fails, so the caller checks a
+        # recorded limit first.
+        if limit:
+            print(f"ACTION {usage_action(limit, relaunch=True)}")
+        else:
+            print(
+                "ACTION Another session started the inflight tasks. When that session"
+                f" has ended, relaunch each of them as {reference('resume.md')} says."
+                f" Then: {action(st)}"
+            )
     else:
         print_action(st)
 
@@ -1519,12 +1580,14 @@ def cmd_next(a):
     run = run_dir(repo)
     with edited(run) as st:
         cfg = st["config"]
+        if a.usage_reset:
+            st.pop("usageLimit", None)
         sync_closed(st)
         for row in unheld(st):
             st["tasks"][row["ref"]] = new_task(row["title"], row["priority"])
         free = cfg["limit"] - len(in_state(st, "inflight"))
         launched = 0
-        if free > 0:
+        if free > 0 and "usageLimit" not in st:
             for ref in startable(st):
                 start(st, run, ref)
                 launched += 1
@@ -1604,6 +1667,27 @@ def whole_result(path, wrapper, returned):
     return json.loads(text)
 
 
+def usage_limit(wrapper):
+    """The usage limit that stopped a Workflow, or None.
+
+    review-task.js learns only that an agent returned nothing. The output
+    file lists the agents of the Workflow in the order of their start,
+    each with its model and its error. review-task.js ends after the
+    failed retry of an agent. So the last agent of the list failed only
+    when its failure ended the review.
+    """
+    agents = [
+        p
+        for p in wrapper.get("workflowProgress") or []
+        if isinstance(p, dict) and p.get("type") == "workflow_agent"
+    ]
+    last = agents[-1] if agents else {}
+    text = str(last.get("error") or "")
+    if last.get("state") != "error" or not USAGE_LIMIT.search(text):
+        return None
+    return {"text": clip(text, 200), "model": str(last.get("model") or "")}
+
+
 def load_result(path, ref):
     """Read and check the result in the output file of a Workflow.
 
@@ -1612,6 +1696,11 @@ def load_result(path, ref):
     under its result key and the log of the script under its logs key.
     A Workflow that fails or that someone stops leaves the file empty.
     Return None when the file does not hold a result.
+
+    A usage limit that stopped the Workflow comes back in the usageLimit
+    field, and the status is then error. The script returns unconverged
+    when its final reviewer or the last challenger returns nothing. After
+    a usage limit, a relaunch can still finish that review.
     """
     if not path.is_file():
         die(
@@ -1633,6 +1722,8 @@ def load_result(path, ref):
     if str(res.get("ref", "")).lower() != ref.lower():
         die(f"{path} holds the result of {res.get('ref')}, not of {ref}")
     res = whole_result(path, wrapper, res)
+    if res["status"] in ("error", "unconverged") and (limit := usage_limit(wrapper)):
+        res["status"], res["usageLimit"] = "error", limit
     status = res["status"]
     questions = res.get("questions") or []
     for q in questions:
@@ -1693,6 +1784,89 @@ def findings_text(res):
     return "\n".join(lines)
 
 
+def raise_asks(st, d, ref, res, questions, full):
+    """Store each decision of a result that belongs to the user as an ask.
+
+    The asks of this result replace the asks of an earlier launch of the
+    task. A light launch does not check the status, the priority,
+    or the project. So the proposal of the earlier review stands when a
+    result with the light field holds none. The proposal also stands when
+    a launch without a proposal ends in an error, because the review did
+    not finish. The result of a light launch whose reviser gave up lacks
+    the light field, and the function then settles the earlier proposal
+    although no reviewer ran.
+
+    The unfinished field marks the proposal of a launch that ended in an
+    error. The relaunch does not get that proposal, and history.md holds
+    its finding as answered, so the relaunch has no reason to propose it
+    again. Only a later proposal replaces such an ask.
+
+    The full argument holds the task as aven shows it, or None when aven
+    does not know the task of an error.
+    """
+    t = st["tasks"][ref]
+    data = proposal_of(res, full) if full is not None else None
+    partial = res.get("light") or res["status"] == "error"
+    for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
+        if ask["kind"] == "proposal" and data is None and (partial or ask.get("unfinished")):
+            continue
+        settle(ask, "a later launch replaced the ask")
+    for q in questions:
+        new_ask(
+            st,
+            "question",
+            ref,
+            {
+                "question": q["question"],
+                "header": q.get("header", ""),
+                "options": [
+                    {
+                        "label": o["label"],
+                        "description": o.get("description", ""),
+                    }
+                    for o in q["options"]
+                ],
+            },
+        )
+        t["asked"].append(q["question"])
+    if res["status"] == "close":
+        new_ask(st, "close", ref, dict(res["close"]))
+    if data is not None:
+        ask = new_ask(st, "proposal", ref, data)
+        if res["status"] == "error":
+            ask["unfinished"] = True
+    known = {a["data"]["title"].lower() for a in st["asks"] if a["kind"] == "issue"}
+    (d / "issues").mkdir(exist_ok=True)
+    for issue in res.get("issues") or []:
+        if issue["title"].lower() in known:
+            continue
+        known.add(issue["title"].lower())
+        n = len(list((d / "issues").glob("*.md"))) + 1
+        file = d / "issues" / f"{n}.md"
+        file.write_text(issue["description"].rstrip() + "\n")
+        data = {
+            "title": issue["title"],
+            "description": issue["description"],
+            "split": bool(issue.get("split")),
+            "file": str(file),
+        }
+        # typed() leaves an issue without a type when its agent
+        # gave none, and the orchestrator then picks the type.
+        if issue.get("type"):
+            data["type"] = issue["type"]
+        new_ask(st, "issue", ref, data)
+        t["reported"].append(issue["title"])
+
+
+def hand_fixes(st, repo, ref, res, step):
+    """Hand each fix of a result to its task, one time per launch."""
+    for fix in res.get("fixes") or []:
+        step(
+            f"fix {fix['ref']} {fix['problem']}",
+            lambda fix=fix: hand_fix(st, repo, ref, fix),
+        )
+
+
 def cmd_result(a):
     repo = main_checkout()
     run = run_dir(repo)
@@ -1733,8 +1907,48 @@ def cmd_result(a):
             if t["marked"]:
                 sh("aven", "edit", ref, "--remove-metadata", MARKER, cwd=repo)
 
+        full = shown(repo, ref)
+        if full is None and status != "error":
+            die(f"aven does not know the task {ref}")
+        original = d / "before-description.md"
+        if (
+            full is not None
+            and not t["snapshot"]
+            and original.is_file()
+            and original.read_text().strip()
+            and original.read_text().strip() != (full.get("description") or "").strip()
+        ):
+            step(
+                "snapshot",
+                lambda: aven_note(
+                    repo,
+                    ref,
+                    "The review rewrote the description of this task. The"
+                    f" description before the review:\n\n{original.read_text()}",
+                ),
+            )
+            t["snapshot"] = True
+        unsent = [x for x in t["answers"] if not x.get("sent")]
+
         if status == "error":
-            again = t["errors"] + 1 < 2
+            limit = res.get("usageLimit")
+            # The questions of the agents that finished. The relaunch
+            # waits for their answers, because the agents of a relaunch do
+            # not raise an earlier question again.
+            questions = res.get("questions") or []
+            again = bool(limit or questions or t["errors"] + 1 < 2)
+            # The round of the agent that failed. The relaunch repeats that
+            # round, because history.md holds the rounds before it.
+            reached = max(int(res.get("rounds") or 0), t["round"])
+            # Whether an agent of the launch changed the task and no
+            # reviewer read the change.
+            unread = bool(res.get("applied")) or reached > t["round"]
+            if unread and full is not None:
+                step("unmark", unmark)
+            if res.get("applied"):
+                # The task holds the answers that the launch got, so the
+                # next launch does not apply them again.
+                t["answers"] = unsent
             if not again:
                 step(
                     "note",
@@ -1746,25 +1960,29 @@ def cmd_result(a):
                     ),
                 )
                 note_answers(st, repo, ref)
-            t["errors"] += 1
-            # The launch did not apply an answer, so the next launch passes
-            # each answer again.
+            raise_asks(st, d, ref, res, questions, full)
+            hand_fixes(st, repo, ref, res, step)
+            if limit:
+                st["usageLimit"] = limit
+            else:
+                t["errors"] += 1
             for answer in t["answers"]:
                 answer.pop("sent", None)
-            # The launch can end after its reviser changed the work and
-            # before a reviewer read the change, so the next launch must
-            # run a reviewer.
-            if res.get("needs_review") or not again:
+            t["round"] = reached
+            if unread:
+                t["full"] = True
+            if unread or not again:
                 t["passed"] = False
-            t["state"] = "pending" if again else "noted"
-            if not again:
+            if questions:
+                t["state"], outcome = "waiting", "waiting for the user"
+            elif limit:
+                t["state"], outcome = "pending", "pending, until the usage limit resets"
+            elif again:
+                t["state"], outcome = "pending", "pending, for one relaunch"
+            else:
+                t["state"], outcome = "noted", "noted"
                 leave(st, ref, "the review stopped after two errors")
-            outcome = "pending, for one relaunch" if again else "noted"
         else:
-            full = shown(repo, ref)
-            if full is None:
-                die(f"aven does not know the task {ref}")
-            unsent = [x for x in t["answers"] if not x.get("sent")]
             # The questions that the user gets from this result. A task
             # with one waits, and the launch after the answers also gets
             # each answer that no launch has applied.
@@ -1780,24 +1998,6 @@ def cmd_result(a):
             # approval. The task passes now, and a light launch then
             # applies them.
             passed = status == "approved" and all(x.get("from") for x in unsent)
-            original = d / "before-description.md"
-            if (
-                not t["snapshot"]
-                and original.is_file()
-                and original.read_text().strip()
-                and original.read_text().strip()
-                != (full.get("description") or "").strip()
-            ):
-                step(
-                    "snapshot",
-                    lambda: aven_note(
-                        repo,
-                        ref,
-                        "The review rewrote the description of this task. The"
-                        f" description before the review:\n\n{original.read_text()}",
-                    ),
-                )
-                t["snapshot"] = True
             if passed:
                 count = t["count"] + 1
                 step(
@@ -1829,62 +2029,8 @@ def cmd_result(a):
                     f" {notes}".rstrip() + f"\n\n{findings_text(res)}"
                 ).strip()
                 step("note", lambda: aven_note(repo, ref, body))
-            # The asks of an earlier launch of this task give way to the
-            # asks of this result. A light launch does not check the
-            # status, the priority, or the project. So the proposal of
-            # the earlier review stands when a result with the light
-            # field holds none. The result of a light launch whose
-            # reviser gave up lacks that field, and the loop then settles
-            # the earlier proposal although no reviewer ran.
-            data = proposal_of(res, full)
-            replaced = OWN if res.get("light") and data is None else (*OWN, "proposal")
-            for ask in asks_of(st, ref, kinds=replaced):
-                settle(ask, "a later launch replaced the ask")
-            for q in questions:
-                new_ask(
-                    st,
-                    "question",
-                    ref,
-                    {
-                        "question": q["question"],
-                        "header": q.get("header", ""),
-                        "options": [
-                            {
-                                "label": o["label"],
-                                "description": o.get("description", ""),
-                            }
-                            for o in q["options"]
-                        ],
-                    },
-                )
-                t["asked"].append(q["question"])
-            if status == "close":
-                new_ask(st, "close", ref, dict(res["close"]))
-            if data is not None:
-                new_ask(st, "proposal", ref, data)
-            known = {a["data"]["title"].lower() for a in st["asks"] if a["kind"] == "issue"}
-            (d / "issues").mkdir(exist_ok=True)
-            for issue in res.get("issues") or []:
-                if issue["title"].lower() in known:
-                    continue
-                known.add(issue["title"].lower())
-                n = len(list((d / "issues").glob("*.md"))) + 1
-                file = d / "issues" / f"{n}.md"
-                file.write_text(issue["description"].rstrip() + "\n")
-                data = {
-                    "title": issue["title"],
-                    "description": issue["description"],
-                    "split": bool(issue.get("split")),
-                    "file": str(file),
-                }
-                # typed() leaves an issue without a type when its agent
-                # gave none, and the orchestrator then picks the type.
-                if issue.get("type"):
-                    data["type"] = issue["type"]
-                new_ask(st, "issue", ref, data)
-                t["reported"].append(issue["title"])
-            for fix in res.get("fixes") or []:
-                step(f"fix {fix['ref']} {fix['problem']}", lambda fix=fix: hand_fix(st, repo, ref, fix))
+            raise_asks(st, d, ref, res, questions, full)
+            hand_fixes(st, repo, ref, res, step)
             t["answers"] = unsent
             t["errors"] = 0
             t["round"] = max(int(res.get("rounds") or 0) + 1, t["round"])
@@ -2445,6 +2591,12 @@ def main():
     s.set_defaults(fn=cmd_add)
 
     s = sub.add_parser("next", help="start at most one task per free slot")
+    s.add_argument(
+        "--usage-reset",
+        action="store_true",
+        help="start tasks again after a usage limit stopped a launch. Pass it"
+        " only after an agent on the model of the limit replied",
+    )
     s.set_defaults(fn=cmd_next)
 
     s = sub.add_parser("relaunch", help="start one pending or inflight task again")
