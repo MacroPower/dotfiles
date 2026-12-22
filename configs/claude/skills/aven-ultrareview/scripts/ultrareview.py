@@ -153,14 +153,12 @@ USAGE_LIMIT = re.compile(
 # `claude -p` writes other texts than an interactive session, such as
 # "Failed to authenticate: OAuth session expired and could not be
 # refreshed". The pattern does not match every text of an expired login.
-# It misses "Failed to authenticate. API Error: 401 OAuth token has
-# expired" of a `claude -p` session, and the "Login expired" text that
-# names an Anthropic profile. A launch that ends with one of them
-# counts as an error of its task.
+# It misses the "Login expired" text that names an Anthropic profile. A
+# launch that ends with such a text counts as an error of its task.
 EXPIRED_LOGIN = re.compile(
     r"\bplease run /login\b|\blogin reached its time limit\b"
     r"|\bfailed to authenticate: .*\b(session|login) expired\b"
-    r"|\boauth token revoked\b|\boauth access token has expired\b",
+    r"|\boauth token revoked\b|\boauth (access )?token has expired\b",
     re.I,
 )
 # The causes that stop every launch of the run, by the field of

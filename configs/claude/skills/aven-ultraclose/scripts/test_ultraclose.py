@@ -5585,6 +5585,7 @@ class StoppedLaunchTest(unittest.TestCase):
             "Failed to authenticate: your claude.ai login expired. Claude Code tried to renew it": "expiredLogin",
             "Failed to authenticate: OAuth token revoked. Log in again.": "expiredLogin",
             "Failed to authenticate. API Error: 401 OAuth access token has expired": "expiredLogin",
+            "Failed to authenticate. API Error: 401 OAuth token has expired. Please obtain a new token": "expiredLogin",
             "OAuth token revoked \u00b7 Please run /login": "expiredLogin",
             "Context limit reached": None,
             BROKEN: None,

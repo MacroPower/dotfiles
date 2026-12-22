@@ -120,7 +120,7 @@ after you check that the limit has reset and pass `--usage-reset`, as
 `resume.md` says. An expired login stops the run in the same way. Then ask
 the user to run `/login`, and pass `--signed-in` after the user signs in.
 `result` does not recognize every error text of an expired login, and
-`resume.md` gives examples of missed texts.
+`resume.md` gives an example of a missed text.
 
 When the user asks to pause the run or to stop starting reviews, run
 `ultrareview.py pause`. The Workflows that run can finish, and you still

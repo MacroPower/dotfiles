@@ -119,7 +119,7 @@ returns `error` or `unconverged`, and the action of the result starts with
 does not count as the one relaunch of the task. No task starts again until
 you check that the limit has reset, or until the user runs `/login`, as
 `resume.md` says. The command does not recognize every error text of an
-expired login, and `resume.md` gives examples of missed texts.
+expired login, and `resume.md` gives an example of a missed text.
 
 These commands act on one task outside the loop:
 

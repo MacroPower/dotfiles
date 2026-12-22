@@ -105,13 +105,9 @@ The task remains inflight, and it keeps its one relaunch. `status` prints
 the error in the `expired login` line. `next` and the landings do not
 start a task, and `args` refuses each relaunch.
 
-The command does not recognize every error text of an expired login. It
-misses texts such as these:
-
-- `Failed to authenticate. API Error: 401 OAuth token has expired`, which
-  a session of `claude -p` can write
-- `Login expired · Run /login to sign in again, or re-authenticate your
-  Anthropic profile`
+The command does not recognize every error text of an expired login. For
+example, it misses `Login expired · Run /login to sign in again, or
+re-authenticate your Anthropic profile`.
 
 After such an error, the `ACTION` line of `stopped` says that neither a
 usage limit nor an expired login stopped the Workflow. The launch then

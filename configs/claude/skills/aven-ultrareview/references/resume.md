@@ -60,13 +60,9 @@ the launch does not count as an error. It records the expired login.
 `status` prints it in the `expired login` line, and `next` does not start
 a task.
 
-`result` does not recognize every error text of an expired login. It
-misses texts such as these:
-
-- `Failed to authenticate. API Error: 401 OAuth token has expired`, which
-  a session of `claude -p` can write
-- `Login expired · Run /login to sign in again, or re-authenticate your
-  Anthropic profile`
+`result` does not recognize every error text of an expired login. For
+example, it misses `Login expired · Run /login to sign in again, or
+re-authenticate your Anthropic profile`.
 
 A launch that ends with such an error counts as an error of the task. The
 `ACTION` line does not name the login, and the run does not record it.
