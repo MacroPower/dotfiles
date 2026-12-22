@@ -4937,37 +4937,37 @@ in
           fetchRules.deny = [
             {
               host = "api\\.github\\.com";
-              reason = "-> mcp__github__* / mcp__git__*";
+              reason = "Use the mcp__github__* tools instead of the GitHub API. For the files or the history of a repository, clone it with mcp__git__git_clone.";
             }
             {
               host = "github\\.com";
               path = "/[^/]+/[^/]+/issues(/.*)?";
-              reason = "-> mcp__github__list_issues / mcp__github__issue_read";
+              reason = "Use mcp__github__issue_read for one issue, or mcp__github__list_issues for the issues of a repository.";
             }
             {
               host = "github\\.com";
               path = "/[^/]+/[^/]+/pulls?(/.*)?";
-              reason = "-> mcp__github__list_pull_requests / mcp__github__pull_request_read";
+              reason = "Use mcp__github__pull_request_read for one pull request, or mcp__github__list_pull_requests for the pull requests of a repository.";
             }
             {
               host = "github\\.com";
               path = "/[^/]+/[^/]+/(commit|compare)(/.*)?";
-              reason = "-> mcp__git__git_clone -> git show / git log";
+              reason = "Clone the repository with mcp__git__git_clone. Then run git show for a commit, or git log and git diff for a comparison, in the checkout.";
             }
             {
               host = "github\\.com";
               path = "/[^/]+/[^/]+/releases(/.*)?";
-              reason = "-> mcp__github__list_releases / mcp__github__get_latest_release";
+              reason = "Use mcp__github__get_latest_release for the newest release, mcp__github__get_release_by_tag for the release of one tag, or mcp__github__list_releases for all of them.";
             }
             {
               host = "github\\.com";
               path = "/[^/]+/[^/]+/tags(/.*)?";
-              reason = "-> mcp__github__list_tags / mcp__github__get_tag";
+              reason = "Use mcp__github__get_tag for one tag, or mcp__github__list_tags for the tags of a repository.";
             }
             {
               host = "github\\.com";
               path = "/search(/.*)?";
-              reason = "-> mcp__github__search_*";
+              reason = "Use the mcp__github__search_* tool for what you want to find, such as mcp__github__search_code or mcp__github__search_issues.";
             }
           ];
           instructions = {
