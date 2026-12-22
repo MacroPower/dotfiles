@@ -178,6 +178,11 @@
                     guest = home;
                   };
 
+                  claude-effort = import ./lib/claude-effort-check.nix {
+                    inherit (host) pkgs;
+                    inherit home;
+                  };
+
                   lix-eval-cache = import ./lib/lix-eval-cache-check.nix {
                     inherit (host) pkgs;
                     inherit lib;

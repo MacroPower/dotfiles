@@ -624,9 +624,10 @@ in
 
       # `wma xhigh` starts the sandboxed agent at that effort level, and
       # its subagents too. Since Claude Code 2.1.317 a subagent on another
-      # model falls back to that model's default effort instead of the
-      # session's. Arguments after the level, or all arguments when the
-      # first is not a level, pass through to `workmux sandbox agent`.
+      # model runs at the level that modelSettings in home/claude.nix
+      # sets for that model, or at the default of the model, instead of
+      # the session's. Arguments after the level, or all arguments when
+      # the first is not a level, pass through to `workmux sandbox agent`.
       wma = {
         description = "workmux sandbox agent with an optional effort level";
         body = ''

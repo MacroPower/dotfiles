@@ -810,12 +810,12 @@ let
         "ATUIN_PASSWORD"
         # Per-launch effort for the sandboxed agent, set as
         # `CLAUDE_CODE_EFFORT_LEVEL=high workmux sandbox agent` or through
-        # the `wma high` fish function in home/fish.nix. /effort
-        # cannot save a level because home-manager links settings.json
-        # from the read-only nix store. Since Claude Code 2.1.317 a
-        # subagent on a different model no longer inherits the session
-        # level. The generated CLAUDE.md asks for such downgrades on
-        # Explore agents, so `wma` sets the subagent variable too.
+        # the `wma high` fish function in home/fish.nix. The variable
+        # overrides the levels that modelSettings sets below. Since
+        # Claude Code 2.1.317 a subagent on a different model no longer
+        # inherits the session level. The generated CLAUDE.md asks for
+        # such downgrades on Explore agents, so `wma` sets the subagent
+        # variable too.
         "CLAUDE_CODE_EFFORT_LEVEL"
         "CLAUDE_CODE_SUBAGENT_EFFORT"
       ];
@@ -6135,6 +6135,19 @@ in
               };
             autoMemoryEnabled = false;
             alwaysThinkingEnabled = true;
+            # Opus 5.6 and Sonnet 5.6 start at medium effort. /effort
+            # cannot save another level, because settings.json is a link
+            # into the read-only nix store. In the user settings, Claude
+            # Code ignores a top-level effortLevel for these models, so
+            # each model needs its own entry. An entry does not apply to
+            # the next model version. The flake check claude-effort
+            # fails when the opus or sonnet alias moves to a model
+            # without an entry. CLAUDE_CODE_EFFORT_LEVEL and --effort
+            # override the entries for one launch.
+            modelSettings = {
+              "claude-opus-5-6".effortLevel = "high";
+              "claude-sonnet-5-6".effortLevel = "high";
+            };
             skipDangerousModePermissionPrompt = true;
             teammateMode = "in-process";
             showThinkingSummaries = true;
