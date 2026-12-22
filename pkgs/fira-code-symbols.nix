@@ -20,6 +20,12 @@
 
 runCommand "fira-code-symbols-${nerd-fonts.fira-code.version}"
   {
+    # runCommand sets neither pname nor version. Set both, so that the
+    # inventory lists the version and `task nix:pkg-diff` reports the
+    # bumps of the Nerd Font.
+    pname = "fira-code-symbols";
+    inherit (nerd-fonts.fira-code) version;
+
     nativeBuildInputs = [ (python3.withPackages (ps: [ ps.fonttools ])) ];
     meta = {
       description = "FiraCode Nerd Font Mono with the symbols of JuliaMono";

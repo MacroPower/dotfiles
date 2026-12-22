@@ -24,11 +24,14 @@ def nix_eval(attr: str) -> str:
     return proc.stdout
 
 
-# Name of each inventory entry of a package inside a wrapper, and the
-# attribute of that package. The helm wrapper also holds the Helm plugins.
-WRAPPED = {
+# Name of each inventory entry that
+# test_lists_derived_packages_with_their_versions checks, and the
+# attribute of the package that gives the entry its version. The helm
+# wrapper also holds the Helm plugins.
+VERSION_SOURCES = {
     "comma": "comma",
     "copilot-api-proxy": "copilot-api-proxy",
+    "fira-code-symbols": "nerd-fonts.fira-code",
     "helm": "kubernetes-helm",
     "helm-diff": "kubernetes-helmPlugins.helm-diff",
     "helm-schema": "helm-schema",
@@ -45,9 +48,9 @@ class InventoryTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.inventory = nix_eval("inventory")
 
-    def test_lists_wrapped_packages_with_their_versions(self) -> None:
+    def test_lists_derived_packages_with_their_versions(self) -> None:
         packages = json.loads(self.inventory)[HOST]["nixPackages"]
-        for name, attr in WRAPPED.items():
+        for name, attr in VERSION_SOURCES.items():
             with self.subTest(name):
                 versions = [p["version"] for p in packages if p["name"] == name]
                 want = nix_eval(f"nixosConfigurations.{HOST}.pkgs.{attr}.version")
