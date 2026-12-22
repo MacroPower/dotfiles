@@ -2,14 +2,15 @@
 """Run state and aven writes for the aven-ultrareview skill.
 
 Run every command from inside the repository. The run directory holds
-state.json, rules.md, notes.md, and one directory per task. Each host
-records the path of the run directory of each repository in a file of
-its own, in the directory that the DOTFILES_SKILL_RUNS_DIR variable
-names. So a later session of the host finds the run without arguments.
-Every session continues that run. Sandboxed commands can write that
-directory, and they cannot write the git config of a repository. Each
-host keeps its own records, because the run directory of one host does
-not exist on another host that mounts the same repository.
+state.json, rules.md, notes.md, fixes.md, and one directory per task.
+Each host records the path of the run directory of each repository in a
+file of its own, in the directory that the DOTFILES_SKILL_RUNS_DIR
+variable names. So a later session of the host finds the run without
+arguments. Every session continues that run. Sandboxed commands can
+write that directory, and they cannot write the git config of a
+repository. Each host keeps its own records, because the run directory
+of one host does not exist on another host that mounts the same
+repository.
 
 A run reviews aven tasks and changes only those tasks. The agents of
 review-task.js edit the description, the title, the labels, and the
@@ -38,9 +39,19 @@ applies each answer. The
 defer command ends asks without an answer and writes each one into its
 task as a note. Each command that settles a task without a launch also
 writes into the task each answer that no launch applied. A fix that the
-review of another task handed to the task is such an answer. After the
-asks command prints a batch, the user is answering until no ask is open,
-and each action leads back to the asks command.
+review of another task handed to the task is such an answer.
+
+A task that passed its review and then gets only such fixes takes a
+light launch. One reviser checks and applies the fixes, and no reviewer
+reads the task again unless the reviser asks for one. The next command
+starts the light launches after every other task that can start, so one
+launch collects the fixes of several reviews. A task that waits for its
+light launch does not hold back the tasks that depend on it. The script
+lists the queued fixes of the run in fixes.md. The agents read that file
+and do not report the same fault again.
+
+After the asks command prints a batch, the user is answering until no
+ask is open, and each action leads back to the asks command.
 
 Each command that changes the run ends with an ACTION line, which names
 what the caller does next. The line of a step that takes a longer
@@ -347,10 +358,37 @@ def locked(path):
         yield
 
 
+def replace_text(path, text):
+    """Write a file whole, so a reader never sees a part of it."""
+    tmp = path.with_name(f"{path.name}.tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+def fixes_text(st):
+    """The text of fixes.md, which lists each fix that no launch has applied.
+
+    The agents read the file before they report a fault in the text of
+    another task. Without the list, the reviews of several tasks report
+    the same fault in other words.
+    """
+    parts = ["# Queued fixes\n"]
+    for ref, t in sorted(st["tasks"].items()):
+        rows = [
+            f"- From the review of {x['from']}: {x['problem']}\n  Change: {x['fix']}\n"
+            for x in t["answers"]
+            if x.get("from")
+        ]
+        if rows:
+            parts.append(f"## {ref}\n\n{''.join(rows)}")
+    if len(parts) == 1:
+        parts.append("No fix is queued.\n")
+    return "\n".join(parts)
+
+
 def save(run, st):
-    tmp = run / "state.json.tmp"
-    tmp.write_text(json.dumps(st, indent=1, sort_keys=True) + "\n")
-    tmp.replace(run / "state.json")
+    replace_text(run / "state.json", json.dumps(st, indent=1, sort_keys=True) + "\n")
+    replace_text(run / "fixes.md", fixes_text(st))
 
 
 @contextmanager
@@ -418,6 +456,11 @@ def blocker(st, ref):
     that it depends on settles first, so its reviewers read the settled
     text. The result is None when the task can start.
 
+    A pending task whose next launch is light does not hold back the
+    tasks that depend on it. A review already approved its text, and
+    fixes.md lists its queued fixes. The reviews of those tasks can hand
+    it more fixes, and its light launch then applies all of them.
+
     aven refuses a cycle of dependencies. So each chain of waits ends at
     a task that can start, at an inflight task, or at a waiting task.
     """
@@ -430,7 +473,10 @@ def blocker(st, ref):
         return None
     after, before = links(st["config"]["repo"], ref)
     for dep in after:
-        if found := unsettled.get(dep.lower()):
+        found = unsettled.get(dep.lower())
+        if found and not (
+            st["tasks"][found]["state"] == "pending" and light(st["tasks"][found])
+        ):
             return found
     for dep in before:
         found = unsettled.get(dep.lower())
@@ -439,14 +485,37 @@ def blocker(st, ref):
     return None
 
 
+def light(t):
+    """Whether the next launch of a task applies only fixes to an approved text.
+
+    Such a launch runs one reviser, and the reviser asks for a reviewer
+    only when a fix changes the work that the task describes. A task
+    qualifies when its latest result was an approval and each of its
+    answers is a fix from the review of another task. Any other answer,
+    and the `add` command, bring the reviewer back. So does a light
+    launch that ends in an error after its reviser asked for a reviewer.
+    """
+    return bool(
+        t.get("passed")
+        and not t.get("full")
+        and t["answers"]
+        and all(x.get("from") for x in t["answers"])
+    )
+
+
 def startable(st):
     """Yield each pending task that can start, highest priority first.
+
+    The tasks whose launch is light come last, whatever their priority.
+    The reviews that run before them can hand them more fixes, and one
+    launch then applies all of them.
 
     The generator checks each task against the state at the moment that
     it reaches the task. So a caller that starts each task that it takes
     keeps a later task from starting beside a linked task.
     """
-    for ref in order(st, in_state(st, "pending")):
+    refs = order(st, in_state(st, "pending"))
+    for ref in sorted(refs, key=lambda r: light(st["tasks"][r])):
         if st["tasks"][ref]["state"] == "pending" and blocker(st, ref) is None:
             yield ref
 
@@ -509,6 +578,11 @@ def new_task(title, priority):
         # Whether the next launch gets the full count of rounds, though it
         # follows a launch of the run. launch_rounds reads it.
         "full": False,
+        # Whether the latest result of the task in the run was an
+        # approval that still holds. An error keeps the approval only
+        # when the task gets a relaunch and does not owe a review. light
+        # reads it.
+        "passed": False,
         "launches": 0,
         "errors": 0,
         # The answers of the user that a launch has not yet applied, and
@@ -697,11 +771,11 @@ def hand_fix(st, repo, ref, fix):
     takes an edit of that task, not a task of its own. So the user does
     not get a question about it. A task of the run gets the fix in its
     list of answers, tagged with the ref of the review that found it.
-    The reviser of its next launch applies the fix. A
-    settled task returns to pending for that launch. When the task
-    settles before a launch applies the fix, note_answers writes the fix
-    into the task as a note. A closed task, or a task outside the run,
-    gets the fix as a note at once.
+    The reviser of its next launch applies the fix. A settled task
+    returns to pending for that launch, which is light when the task
+    passed its review. When the task settles before a launch applies the
+    fix, note_answers writes the fix into the task as a note. A closed
+    task, or a task outside the run, gets the fix as a note at once.
     """
     target_ref = fix["ref"].strip().upper()
     question = f"The review of {ref} found a fault in the text of this task: {fix['problem']}"
@@ -960,7 +1034,9 @@ def launch_rounds(cfg, t):
     the full flag. A split, a routed issue, and a close that the user
     turned down give such answers. Each launch with such an answer gets
     the full count of the run. So do the first launch of a task and the
-    launch after `add` of a settled task.
+    launch after `add` of a settled task. A light launch reviews the task
+    only when its reviser asks for a reviewer, and the count then applies
+    to that review.
     """
     if (
         t["round"] > 1
@@ -979,7 +1055,9 @@ def workflow_args(st, run, ref, wt):
     orchestrator, and the routed fixes of the task in lists of their own.
     In one list, the agents read each fix or each answer of the
     orchestrator as an answer of the user and credit the user with it.
-    Later reviews then quote that claim as a decision of the user.
+    Later reviews then quote that claim as a decision of the user. The
+    light field tells the script that the reviser of the fixes decides
+    whether a reviewer reads the task.
     """
     cfg, t = st["config"], st["tasks"][ref]
     task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref), "wt": str(wt)}
@@ -1003,6 +1081,7 @@ def workflow_args(st, run, ref, wt):
             ],
             "asked": t["asked"],
             "reported": t["reported"],
+            "light": light(t),
         }
     return {
         "run": str(run),
@@ -1616,6 +1695,11 @@ def cmd_result(a):
             # each answer again.
             for answer in t["answers"]:
                 answer.pop("sent", None)
+            # The launch can end after its reviser changed the work and
+            # before a reviewer read the change, so the next launch must
+            # run a reviewer.
+            if res.get("needs_review") or not again:
+                t["passed"] = False
             t["state"] = "pending" if again else "noted"
             if not again:
                 leave(st, ref, "the review stopped after two errors")
@@ -1636,6 +1720,10 @@ def cmd_result(a):
             again = (
                 bool(unsent) and not questions and status in ("approved", "unconverged")
             )
+            # Fixes from the reviews of other tasks do not undo an
+            # approval. The task passes now, and a light launch then
+            # applies them.
+            passed = status == "approved" and all(x.get("from") for x in unsent)
             original = d / "before-description.md"
             if (
                 not t["snapshot"]
@@ -1654,7 +1742,7 @@ def cmd_result(a):
                     ),
                 )
                 t["snapshot"] = True
-            if status == "approved" and not again:
+            if passed:
                 count = t["count"] + 1
                 step(
                     "marker",
@@ -1664,13 +1752,19 @@ def cmd_result(a):
                 )
                 # A final review can settle the task with minor findings,
                 # and no reviser applies them, so the note keeps them.
-                passed = f"Review {count} passed. {summary}".strip()
+                verdict = (
+                    f"Review {count} still stands after the fixes from the reviews of"
+                    " other tasks."
+                    if res.get("light")
+                    else f"Review {count} passed."
+                )
+                body = f"{verdict} {summary}".strip()
                 if res.get("findings"):
-                    passed += (
+                    body += (
                         "\n\nThe final review left these minor findings open:"
                         f"\n\n{findings_text(res)}"
                     )
-                step("note", lambda: aven_note(repo, ref, passed))
+                step("note", lambda: aven_note(repo, ref, body))
             else:
                 step("unmark", unmark)
             if status == "unconverged" and not again:
@@ -1680,8 +1774,15 @@ def cmd_result(a):
                 ).strip()
                 step("note", lambda: aven_note(repo, ref, body))
             # The asks of an earlier launch of this task give way to the
-            # asks of this result.
-            for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
+            # asks of this result. A light launch does not check the
+            # status, the priority, or the project. So the proposal of
+            # the earlier review stands when a result with the light
+            # field holds none. The result of a light launch whose
+            # reviser gave up lacks that field, and the loop then settles
+            # the earlier proposal although no reviewer ran.
+            data = proposal_of(res, full)
+            replaced = OWN if res.get("light") and data is None else (*OWN, "proposal")
+            for ask in asks_of(st, ref, kinds=replaced):
                 settle(ask, "a later launch replaced the ask")
             for q in questions:
                 new_ask(
@@ -1703,7 +1804,7 @@ def cmd_result(a):
                 t["asked"].append(q["question"])
             if status == "close":
                 new_ask(st, "close", ref, dict(res["close"]))
-            if (data := proposal_of(res, full)) is not None:
+            if data is not None:
                 new_ask(st, "proposal", ref, data)
             known = {a["data"]["title"].lower() for a in st["asks"] if a["kind"] == "issue"}
             (d / "issues").mkdir(exist_ok=True)
@@ -1732,7 +1833,10 @@ def cmd_result(a):
             t["errors"] = 0
             t["round"] = max(int(res.get("rounds") or 0) + 1, t["round"])
             t["full"] = False
-            if again:
+            t["passed"] = passed
+            if again and passed:
+                t["state"], outcome = "pending", "pending, for the new fixes"
+            elif again:
                 t["state"], outcome = "pending", "pending, for the new answers"
             elif status == "approved":
                 t["state"], outcome = "reviewed", f"reviewed {MARKER}={t['count'] + 1}"

@@ -47,6 +47,10 @@ const ANSWERS = RESUME.answers || []
 // reviews then quote that claim as a decision of the user, so the fixes
 // come in a list of their own.
 const ROUTED = RESUME.fixes || []
+// Whether a review already approved the task and this launch applies only
+// routed fixes to it. The reviser of the fixes then decides whether a
+// reviewer reads the task again.
+const LIGHT = Boolean(RESUME.light)
 // The questions of an earlier launch that the orchestrator answered from
 // the context of its session, each with its answer and its reason. The
 // user did not see them, so they come in a list of their own, and no
@@ -219,6 +223,16 @@ const REVISE_SCHEMA = {
   required: ['responses', 'gave_up', 'summary', 'notes', 'questions', 'proposal', 'issues', 'fixes'],
 }
 
+// The result of the reviser of a light launch.
+const LIGHT_SCHEMA = {
+  ...REVISE_SCHEMA,
+  properties: {
+    ...REVISE_SCHEMA.properties,
+    needs_review: { type: 'boolean', description: 'true when the listed fixes, with each one that an earlier agent already wrote into the task, make an implementer build or test something else than the approved task said' },
+  },
+  required: [...REVISE_SCHEMA.required, 'needs_review'],
+}
+
 // The rules of every agent.
 //
 // The rule about the directory of a shell command keeps the main
@@ -298,7 +312,7 @@ The proposal for the status, the priority, and the project so far: ${current.pro
 const issuesRule = `
 Issues outside the task: you might find a fault that the task does not cover, such as a wrong fact in a doc or a bug in code that you only read. Do not widen the task to cover it. Return it as one entry of issues with split set to false, and the user decides whether it becomes a task. The task can also hold a second change that an implementer cannot land together with the first one. Return that change as one entry of issues with split set to true, and leave its content in the task. Write each entry so that it stands alone for a reader who never saw this task, and follow the description template of rules.md for its type. Do not return an issue that the list of reported issues already holds.
 
-Faults in other tasks: an issue is a fault that takes a change to code, config, or documentation in a repository. A fault in the text of another aven task is not an issue, because a task whose only work is to edit another task is never worth filing. Such faults include a wrong claim in its description, a stale title or scope, an epic description that misses a child, and a wrong link. Do not edit that task yourself. Return the fault as one entry of fixes, with the ref of that task, the fault and its proof, and the exact change.`
+Faults in other tasks: an issue is a fault that takes a change to code, config, or documentation in a repository. A fault in the text of another aven task is not an issue, because a task whose only work is to edit another task is never worth filing. Such faults include a wrong claim in its description, a stale title or scope, an epic description that misses a child, and a wrong link. Do not edit that task yourself. Return the fault as one entry of fixes, with the ref of that task, the fault and its proof, and the exact change. Before you return a fix, read ${run}/fixes.md and the notes of that task. That file lists each fix that a review already handed to a task of this run and that the task does not hold yet. Do not return a fix for a fault that the file or a note already names, even in other words.`
 
 const reviewPrompt = (summary, current, extra) => `You are an adversarial reviewer of one tracked task. Task ${T.ref}: "${T.title}". An implementer will act on this task without you, so each wrong claim in it costs a failed attempt. Find what is wrong with the task. Assume that it has faults until you have checked.
 ${rules}
@@ -416,10 +430,11 @@ ${settledNote(current)}
 Steps:
 1. Read the task, each note, and ${HISTORY} when it exists.
 2. An earlier agent with your assignment might have stopped in the middle of its work. So check first which decisions and fixes the task already holds, and do not write one twice.
-3. Check each fix from the review of another task against the code and the task, as you check a finding. Apply each fix that holds. Write each decision of the user and each answer of the orchestrator into the task where it applies, such as in the proposed solution and in the acceptance criteria. Credit each answer of the orchestrator to the orchestrator, never to the user. Remove each sentence that says a part depends on an answer that the user or the orchestrator has now given. When an answer names a new task that took over a part of this task, remove that part, and link the two tasks with \`aven related add\`.
+3. Check each fix from the review of another task against the code and the task, as you check a finding. Several fixes can name the same fault in other words, so compare them first, and make one change that settles all of them. Apply each fix that holds. Write each decision of the user and each answer of the orchestrator into the task where it applies, such as in the proposed solution and in the acceptance criteria. Credit each answer of the orchestrator to the orchestrator, never to the user. Remove each sentence that says a part depends on an answer that the user or the orchestrator has now given. When an answer names a new task that took over a part of this task, remove that part, and link the two tasks with \`aven related add\`.
 4. Follow each consequence of the decisions and the fixes through the task: the root cause, the solution, the alternatives, and the links.
 5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Answers before round ${FIRST}\`. List each question with the answer of the user and with what you changed. List each answer of the orchestrator under a \`### Answers of the orchestrator\` heading, with its reason and with what you changed. List each fix with the ref of the review that found it and with what you changed, or with the proof that rebuts the fix.
-6. Return an empty list of responses. Return the summary of the whole task as you leave it. Return in questions only the questions that the answers left open or raised.
+6. Return an empty list of responses. Return the summary of the whole task as you leave it. Return in questions only the questions that the answers left open or raised.${LIGHT ? `
+7. A review already approved this task, and only the fixes are new. So change only what they require. Then judge the effect of all the listed fixes on the approved task. Include each fix that an earlier agent with your assignment already wrote into the task, because no reviewer has read its change. Set needs_review to true when the fixes make an implementer build or test something else than the approved task said, such as after a change of the root cause, of the proposed solution, or of what an acceptance criterion checks. A reviewer then reviews the task again. Set it to false when the work remains the same, such as after a change of wording, of a reference to another task, or of a detail that the work does not depend on, and when no fix holds.` : ''}
 ${writingRule}
 ${editRule}
 ${askRule}
@@ -469,7 +484,11 @@ const modelCheck = role => MODELS[role]
 // A key that a later spread sets keeps its first position, so extra can
 // replace the action and keep it first.
 const done = (status, extra) => ({ action: ACTION, ref: T.ref, status, ...out, ...extra })
-const failed = (who, role) => done('error', { notes: `${who} returned nothing`, action: ACTION + modelCheck(role) })
+// Whether the reviser of a light launch asked for a reviewer. Each later
+// error result then carries needs_review, and `ultrareview.py result`
+// drops the approval, so that the relaunch runs a reviewer.
+let reviewOwed = false
+const failed = (who, role) => done('error', { notes: `${who} returned nothing`, action: ACTION + modelCheck(role), ...(reviewOwed ? { needs_review: true } : {}) })
 
 // Add the issues of one agent to the result. The prompts ask for new
 // issues only, and this check drops an entry that an agent repeats.
@@ -527,10 +546,18 @@ const serious = findings => findings.filter(f => f.severity !== 'minor')
 const challenge = (close, label) => attempt(challengePrompt(close), { role: 'reviewer', label, phase: 'Challenge', schema: CHALLENGE_SCHEMA })
 
 if (ANSWERS.length || ORCHESTRATED.length || ROUTED.length) {
-  const applied = await attempt(answersPrompt(out), { role: 'reviser', label: `answers ${T.ref}`, phase: 'Revise', schema: REVISE_SCHEMA })
+  const applied = await attempt(answersPrompt(out), { role: 'reviser', label: `answers ${T.ref}`, phase: 'Revise', schema: LIGHT ? LIGHT_SCHEMA : REVISE_SCHEMA })
   if (!applied) return failed('the reviser that applies the answers and the fixes', 'reviser')
   revised(applied)
+  // This result has no light field, also in a light launch. So
+  // `ultrareview.py result` settles the open proposal of the earlier
+  // review, although no reviewer ran.
   if (applied.gave_up) return done('unconverged', { notes: applied.notes })
+  // `ultrareview.py result` reads the light field, so that the note on
+  // the task does not claim another review and the open proposal of the
+  // earlier review stands.
+  if (LIGHT && !applied.needs_review) return settled({ light: true })
+  reviewOwed = LIGHT
 }
 
 const rebutted = []

@@ -22,6 +22,17 @@ to the task that it names and prints a `FIX` line:
   script writes the fix into the task as a note.
 - Closed tasks and tasks outside the run get the fix as a note.
 
+When a task passed its review and then gets only fixes, its next launch
+is light. One reviser checks and applies the fixes, and a reviewer reads
+the task again only when a fix changes the work that the task describes.
+`next` starts the light launches after every other task that can start,
+so that one launch applies the fixes of several reviews. Until its light
+launch starts, the task does not hold back the tasks that depend on it.
+
+`fixes.md` in the run directory lists each fix that no launch has applied.
+The script writes it, and the agents read it so that they do not report
+the same fault twice. Do not edit it.
+
 When a question about an issue still names a fault in the text of another
 task, do not file a task for it. Apply the fix to that task yourself when
 no Workflow runs for it, or pass that task to `add --issue` so that its

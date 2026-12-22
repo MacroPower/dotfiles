@@ -60,10 +60,12 @@ compaction, read it again before you continue its procedure:
 | `resume.md` | When another session ran the run, or when Workflow refuses a launch |
 
 The run directory holds everything that must outlive your context:
-`state.json`, `rules.md`, `notes.md`, and `tasks/<ref>/`. The directory of
-a task holds the task as it was before the review (`before.md`), the
-history of its findings (`history.md`), and each issue that its agents
-reported (`issues/<n>.md`).
+`state.json`, `rules.md`, `notes.md`, `fixes.md`, and `tasks/<ref>/`. The
+script writes `fixes.md`, which lists the queued fixes to the text of
+tasks, as `issues.md` says. The directory of a task holds the task as it
+was before the review (`before.md`), the history of its findings
+(`history.md`), and each issue that its agents reported
+(`issues/<n>.md`).
 
 ## Start
 

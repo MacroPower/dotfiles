@@ -990,6 +990,7 @@ class ResultTest(Case):
                 "fixes": [],
                 "asked": ["Should the client retry?"],
                 "reported": [],
+                "light": False,
             },
         )
 
@@ -1361,6 +1362,7 @@ class AskTest(Case):
                 "fixes": [],
                 "asked": ["Should the client retry?", "Which timeout?"],
                 "reported": [],
+                "light": False,
             },
         )
 
@@ -1961,6 +1963,189 @@ class LaunchRoundsTest(Case):
         # The rounds of history.md go on from the earlier launch.
         self.assertEqual(o["task"]["resume"]["round"], 4)
 
+    def test_a_fix_to_an_approved_task_gets_a_light_launch(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "1"})
+        (o,) = self.launch()
+        self.assertTrue(o["task"]["resume"]["light"])
+        self.result("APP-0001", "error")
+        (o,) = self.launch()
+        self.assertTrue(o["task"]["resume"]["light"])
+        self.result("APP-0001", "approved", light=True, summary="Retitled.")
+        self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "1"})
+        self.assertEqual(
+            self.aven("APP-0001")["notes"],
+            [
+                "Review 1 passed. s",
+                "Review 1 still stands after the fixes from the reviews of other"
+                " tasks. Retitled.",
+            ],
+        )
+        # A later fix gets a light launch again.
+        self.cmd("add", "APP-0002")
+        self.launch()
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertTrue(o["task"]["resume"]["light"])
+
+    def test_a_light_launch_keeps_the_open_proposal(self):
+        self.started("APP-0001", "APP-0002")
+        proposal = {"status": "", "priority": "high", "project": "", "reason": "r"}
+        self.result("APP-0001", "approved", proposal=proposal)
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.launch()
+        out = self.result("APP-0001", "approved", light=True, proposal=None)
+        (ask,) = self.asks()
+        self.assertEqual((ask["id"], ask["kind"]), ("A1", "proposal"))
+        self.assertIn("ultrareview.py asks", out)
+        # A light result with a proposal of its own replaces the ask.
+        self.cmd("add", "APP-0002")
+        self.launch()
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.launch()
+        self.result(
+            "APP-0001", "approved", light=True, proposal={**proposal, "priority": "low"}
+        )
+        (ask,) = self.asks()
+        self.assertEqual(ask["data"]["priority"], "low")
+        (old,) = self.asks("settled")
+        self.assertEqual((old["id"], old["outcome"]), ("A1", "a later launch replaced the ask"))
+
+    def test_an_error_that_owes_a_review_brings_the_reviewer_back(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertTrue(o["task"]["resume"]["light"])
+        self.result("APP-0001", "error", needs_review=True)
+        (o,) = self.launch()
+        self.assertFalse(o["task"]["resume"]["light"])
+        self.assertEqual(len(o["task"]["resume"]["fixes"]), 1)
+
+    def test_a_fix_after_two_errors_gets_a_reviewer(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        for _ in range(2):
+            (o,) = self.launch()
+            self.assertTrue(o["task"]["resume"]["light"])
+            self.result("APP-0001", "error")
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.cmd("add", "APP-0002")
+        self.launch()
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertEqual(o["task"]["ref"], "APP-0001")
+        self.assertFalse(o["task"]["resume"]["light"])
+
+    def test_a_fix_during_a_launch_keeps_the_approval(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        out = self.result("APP-0001", "approved")
+        self.assertIn("RESULT APP-0001 pending, for the new fixes", out)
+        self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "1"})
+        self.assertEqual(self.aven("APP-0001")["notes"], ["Review 1 passed. s"])
+        (o,) = self.launch()
+        self.assertTrue(o["task"]["resume"]["light"])
+        self.assertEqual(len(o["task"]["resume"]["fixes"]), 1)
+
+    def test_a_fix_to_a_task_without_an_approval_gets_a_reviewer(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "unconverged", findings=[FINDING])
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertFalse(o["task"]["resume"]["light"])
+
+    def test_another_answer_beside_a_fix_brings_the_reviewer_back(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved", issues=[{**ISSUE, "split": True}])
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.cmd("answer", "A1", "Create and review")
+        self.task("APP-0003")
+        self.cmd("add", "APP-0003", "--issue", "A1")
+        launched = {o["task"]["ref"]: o for o in self.launch()}
+        resume = launched["APP-0001"]["task"]["resume"]
+        self.assertFalse(resume["light"])
+        self.assertEqual((len(resume["answers"]), len(resume["fixes"])), (1, 1))
+
+    def test_add_of_an_approved_task_with_a_fix_brings_the_reviewer_back(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved")
+        self.cmd("add", "APP-0001")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertFalse(o["task"]["resume"]["light"])
+        self.assertEqual(o["rounds"], 2)
+
+    def test_a_light_launch_starts_last_and_collects_the_fixes(self):
+        self.task("APP-0001", priority="urgent")
+        self.task("APP-0002", priority="high")
+        self.task("APP-0003")
+        self.init("--limit", "1")
+        self.launch()
+        self.result("APP-0001", "approved")
+        self.launch()
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertEqual(o["task"]["ref"], "APP-0003")
+        self.result("APP-0003", "approved", fixes=[{**self.FIX, "problem": "The title is old."}])
+        (o,) = self.launch()
+        self.assertEqual(o["task"]["ref"], "APP-0001")
+        self.assertEqual(
+            [x["from"] for x in o["task"]["resume"]["fixes"]], ["APP-0002", "APP-0003"]
+        )
+
+    def test_a_light_launch_does_not_hold_back_a_dependent(self):
+        self.task("APP-0001", priority="urgent")
+        self.task("APP-0002", priority="high", depends_on=["APP-0001"])
+        self.task("APP-0003", priority="low")
+        self.init("--limit", "2")
+        self.assertEqual(
+            [o["task"]["ref"] for o in self.launch()], ["APP-0001", "APP-0003"]
+        )
+        self.result("APP-0003", "approved", fixes=[self.FIX])
+        self.result("APP-0001", "approved")
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        # The dependent starts first, and the light launch waits for it
+        # although a slot is free.
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0002"])
+        self.assertIn("(waits for APP-0002)", self.cmd("status"))
+        self.result("APP-0002", "approved", fixes=[{**self.FIX, "problem": "The title is old."}])
+        (o,) = self.launch()
+        resume = o["task"]["resume"]
+        self.assertEqual(o["task"]["ref"], "APP-0001")
+        self.assertTrue(resume["light"])
+        self.assertEqual([x["from"] for x in resume["fixes"]], ["APP-0003", "APP-0002"])
+
+    def test_an_inflight_light_launch_holds_back_a_dependent(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "approved")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        (o,) = self.launch()
+        self.assertTrue(o["task"]["resume"]["light"])
+        self.task("APP-0003", depends_on=["APP-0001"])
+        self.cmd("add", "APP-0003")
+        self.assertEqual(self.launch(), [])
+        self.assertIn("(waits for APP-0001)", self.cmd("status"))
+
+    def test_the_run_lists_each_fix_until_a_launch_applies_it(self):
+        self.started("APP-0001", "APP-0002")
+        fixes = self.run / "fixes.md"
+        self.assertIn("No fix is queued.", fixes.read_text())
+        self.result("APP-0001", "approved")
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        entry = (
+            "## APP-0001\n\n- From the review of APP-0002: The title is stale.\n"
+            "  Change: Retitle it.\n"
+        )
+        self.assertIn(entry, fixes.read_text())
+        self.launch()
+        self.assertIn(entry, fixes.read_text())
+        self.result("APP-0001", "approved", light=True)
+        self.assertIn("No fix is queued.", fixes.read_text())
+
     def test_a_fix_from_another_review_gets_one_round(self):
         self.started("APP-0001", "APP-0002")
         self.result("APP-0001", "approved")
@@ -2492,6 +2677,78 @@ class WorkflowTest(unittest.TestCase):
             calls["review r3"]["prompt"],
         )
         self.assertIn("carry each fix that holds.", prompt)
+
+    # The resume of a light launch.
+    LIGHT = {
+        "round": 3,
+        "answers": [],
+        "fixes": [{"from": "APP-0002", "problem": "The title is stale.", "fix": "Retitle it."}],
+        "asked": [],
+        "reported": [],
+        "light": True,
+    }
+
+    def test_a_light_launch_settles_without_a_reviewer(self):
+        result, calls = self.run_workflow(
+            {"answers": revised(0, responses=[], needs_review=False)}, resume=self.LIGHT
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertTrue(result["light"])
+        self.assertEqual(result["rounds"], 2)
+        call = calls["answers"]
+        self.assertIn("A review already approved this task", call["prompt"])
+        # A reviser that finds the fixes in the task judges them too.
+        self.assertIn("judge the effect of all the listed fixes", call["prompt"])
+        self.assertIn(
+            "Include each fix that an earlier agent with your assignment already wrote",
+            call["prompt"],
+        )
+        self.assertIn("make one change that settles all of them", call["prompt"])
+        self.assertIn("/run/fixes.md", call["prompt"])
+        self.assertIn("needs_review", call["schema"]["properties"])
+        self.assertEqual(sorted(call["schema"]["required"]), sorted(call["schema"]["properties"]))
+
+    def test_a_light_launch_with_a_question_needs_the_user(self):
+        result, _ = self.run_workflow(
+            {"answers": revised(0, responses=[], needs_review=False, questions=[QUESTION])},
+            resume=self.LIGHT,
+        )
+        self.assertEqual(result["status"], "needs-user")
+
+    def test_a_light_launch_whose_fix_changes_the_work_gets_a_reviewer(self):
+        result, _ = self.run_workflow(
+            {"answers": revised(0, responses=[], needs_review=True), "review r3": APPROVE},
+            resume=self.LIGHT,
+        )
+        self.assertEqual(result["status"], "approved")
+        self.assertNotIn("light", result)
+        self.assertEqual(result["rounds"], 3)
+
+    def test_a_light_launch_that_loses_its_reviewer_still_owes_the_review(self):
+        result, _ = self.run_workflow(
+            {
+                "answers": revised(0, responses=[], needs_review=True),
+                "review r3": None,
+                "review r3 retry": None,
+            },
+            resume=self.LIGHT,
+        )
+        self.assertEqual(result["status"], "error")
+        self.assertTrue(result["needs_review"])
+        # A launch that is not light runs a reviewer again anyway.
+        result, _ = self.run_workflow(
+            {"answers": revised(0, responses=[]), "review r3": None, "review r3 retry": None},
+            resume={**self.LIGHT, "light": False},
+        )
+        self.assertNotIn("needs_review", result)
+
+    def test_a_launch_that_is_not_light_does_not_offer_to_skip_the_review(self):
+        _, calls = self.run_workflow(
+            {"answers": revised(0, responses=[]), "review r3": APPROVE},
+            resume={**self.LIGHT, "light": False},
+        )
+        self.assertNotIn("needs_review", calls["answers"]["prompt"])
+        self.assertNotIn("needs_review", calls["answers"]["schema"]["properties"])
 
     def test_a_resume_credits_the_orchestrator_with_its_answers(self):
         resume = {
