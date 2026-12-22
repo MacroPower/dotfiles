@@ -366,7 +366,7 @@ func fillerReason(src string) string {
 // rather than idle, and bounds the one legitimate use of a short
 // foreground sleep.
 func guidance() string {
-	return "Do not wait by sleeping, and do not bide time with no-op filler (`true`, `jobs`, bare `echo`) between tool calls. If you are waiting on a background task or notification, END YOUR TURN: the notification arrives without you idling, and idle turns only delay it. Otherwise pick the shape that matches what you need:\n" +
+	return "Do not wait by sleeping, and do not bide time with no-op filler (`true`, `jobs`, bare `echo`) between tool calls. If you are waiting on a background task or notification, end your turn: the notification arrives without you idling, and idle turns only delay it. Otherwise pick the shape that matches what you need:\n" +
 		"\n" +
 		"- Run the long thing in the background: set run_in_background: true on the Bash call. You get one notification when it exits, and the Read tool fetches its captured output.\n" +
 		"- Wait on a condition: put the poll loop inside a background Bash call, e.g. run_in_background: true with `until <check>; do sleep 1; done`. sleep is always allowed in a background call.\n" +

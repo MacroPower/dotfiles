@@ -183,7 +183,7 @@ func TestCheckReason(t *testing.T) {
 
 		assert.Contains(t, reason, "Filler wait denied")
 		assert.Contains(t, reason, "`sleep 6`")
-		assert.Contains(t, reason, "END YOUR TURN")
+		assert.Contains(t, reason, "end your turn")
 		assert.Contains(t, reason, "run_in_background")
 		assert.Equal(t, -1, strings.IndexFunc(reason, func(r rune) bool { return r > unicode.MaxASCII }),
 			"deny reason must be pure ASCII")

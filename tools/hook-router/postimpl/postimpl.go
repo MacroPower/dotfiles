@@ -89,21 +89,20 @@ func (c *Catalog) BuildAskReason(planPath, baseSHA string) string {
 	b.WriteString("If you are not done, keep working.\n")
 
 	if len(c.skills) > 0 {
-		b.WriteString("Only when you have completed the implementation AND have no" +
+		b.WriteString("Only when you have completed the implementation and have no" +
 			" outstanding question for the user, call AskUserQuestion with the" +
-			" post-implementation review options below. Each option's `label` MUST" +
-			" be exactly one of:\n")
+			" post-implementation review options below. Copy each option's `label`" +
+			" exactly from this list, because you run the label as a slash command:\n")
 
 		for _, s := range c.skills {
 			fmt.Fprintf(&b, "  - %s: %s\n", s.Label, s.Description)
 		}
 
-		b.WriteString("Each option's `label` is itself a slash-command invocation." +
-			" After the user answers, run each chosen option's label as the" +
-			" corresponding slash command. Order the commands intelligently: edits" +
-			" first, then reviews, then any finalizers.")
+		b.WriteString("After the user answers, run each chosen label as its slash" +
+			" command. Run commands that edit first, then reviews, then finalizers" +
+			" such as a commit.")
 	} else {
-		b.WriteString("Only when you have completed the implementation AND have no" +
+		b.WriteString("Only when you have completed the implementation and have no" +
 			" outstanding question for the user, call AskUserQuestion with the" +
 			" post-implementation review options provided by your environment.")
 	}
