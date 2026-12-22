@@ -1,8 +1,111 @@
+diff --git a/src/command/status.rs b/src/command/status.rs
+index 57c54e6..63d93c8 100644
+--- a/src/command/status.rs
++++ b/src/command/status.rs
+@@ -647,10 +647,13 @@ mod tests {
+             &root,
+             &["worktree", "add", "--detach", workspace.to_str().unwrap()],
+         );
+-        git(
+-            &root,
+-            &["config", "workmux.worktree.workspace.bookmark", "feature"],
+-        );
++        git::set_worktree_meta_in(
++            "workspace",
++            crate::jj::BOOKMARK_META_KEY,
++            "feature",
++            Some(&root),
++        )
++        .unwrap();
+ 
+         assert_eq!(git::get_branch_for_worktree(&workspace).unwrap(), "feature");
+         assert!(
 diff --git a/src/git/branch.rs b/src/git/branch.rs
-index d9b18bdf..19d5b751 100644
+index 3edd50a..00a4256 100644
 --- a/src/git/branch.rs
 +++ b/src/git/branch.rs
-@@ -381,7 +381,9 @@ pub fn set_branch_base(branch: &str, base: &str) -> Result<()> {
+@@ -220,14 +220,46 @@ pub fn list_local_branches_in(workdir: Option<&Path>) -> Result<Vec<String>> {
+ 
+ /// Rename a local branch using `git branch -m`.
+ ///
+-/// Git automatically migrates `branch.<old>.*` config (including
+-/// `branch.<old>.workmux-base`) to `branch.<new>.*`, so we don't need to
+-/// touch branch-base metadata manually.
++/// Git migrates `branch.<old>.*` to `branch.<new>.*` only in `.git/config`, so
++/// this function also migrates `branch.<old>.workmux-base` in workmux's
++/// metadata file.
+ pub fn rename_branch(old: &str, new: &str) -> Result<()> {
+     Cmd::new("git")
+         .args(&["branch", "-m", old, new])
+         .run()
+         .with_context(|| format!("Failed to rename branch {} -> {}", old, new))?;
++    migrate_branch_base(old, new)
++}
++
++/// Move the stored base of `old` to `new`, replacing any base that `new` holds.
++fn migrate_branch_base(old: &str, new: &str) -> Result<()> {
++    if old == new {
++        return Ok(());
++    }
++    let old_section = format!("branch.{}", old);
++    let new_section = format!("branch.{}", new);
++    let common_dir = super::repo::get_git_common_dir()?;
++    let cfg = common_dir.join(super::repo::WORKMUX_CONFIG_FILE);
++    let cfg_s = cfg.to_string_lossy().into_owned();
++
++    // A branch named `new` that someone deleted with git can leave its base
++    // behind.
++    remove_branch_base_at(new, &common_dir);
++
++    if get_branch_base(old).is_err() {
++        return Ok(());
++    }
++    Cmd::new("git")
++        .args(&[
++            "config",
++            "--file",
++            &cfg_s,
++            "--rename-section",
++            &old_section,
++            &new_section,
++        ])
++        .run()
++        .with_context(|| format!("Failed to migrate the base of branch {} -> {}", old, new))?;
+     Ok(())
+ }
+ 
+@@ -244,9 +276,30 @@ pub fn delete_branch_in(branch_name: &str, force: bool, git_common_dir: &Path) -
+     cmd.arg(branch_name)
+         .run()
+         .context("Failed to delete branch")?;
++    remove_branch_base_at(branch_name, git_common_dir);
+     Ok(())
+ }
+ 
++/// Remove the stored base of a deleted branch.
++///
++/// Deleting a branch with git removes `branch.<name>.*` only from
++/// `.git/config`. Ignores errors, because a branch without a stored base has no
++/// section to remove.
++pub fn remove_branch_base_at(branch: &str, git_common_dir: &Path) {
++    let cfg = git_common_dir.join(super::repo::WORKMUX_CONFIG_FILE);
++    let section = format!("branch.{}", branch);
++    let _ = Cmd::new("git")
++        .workdir(git_common_dir)
++        .args(&[
++            "config",
++            "--file",
++            &cfg.to_string_lossy(),
++            "--remove-section",
++            &section,
++        ])
++        .run();
++}
++
+ /// Get the base branch for merge checks, preferring local branch over remote
+ pub fn get_merge_base(main_branch: &str) -> Result<String> {
+     get_merge_base_in(None, main_branch)
+@@ -405,7 +458,9 @@ pub fn set_branch_base(branch: &str, base: &str) -> Result<()> {
  /// Store the base branch/commit in a specific workdir
  pub fn set_branch_base_in(branch: &str, base: &str, workdir: Option<&Path>) -> Result<()> {
      let config_key = format!("branch.{}.workmux-base", branch);
@@ -13,7 +116,7 @@ index d9b18bdf..19d5b751 100644
      let cmd = match workdir {
          Some(path) => cmd.workdir(path),
          None => cmd,
-@@ -398,7 +400,9 @@ pub fn get_branch_base(branch: &str) -> Result<String> {
+@@ -422,7 +477,9 @@ pub fn get_branch_base(branch: &str) -> Result<String> {
  /// Get the base branch for a given branch in a specific workdir
  pub fn get_branch_base_in(branch: &str, workdir: Option<&Path>) -> Result<String> {
      let config_key = format!("branch.{}.workmux-base", branch);
@@ -24,32 +127,247 @@ index d9b18bdf..19d5b751 100644
      let cmd = match workdir {
          Some(path) => cmd.workdir(path),
          None => cmd,
+@@ -442,6 +499,34 @@ pub fn get_branch_base_in(branch: &str, workdir: Option<&Path>) -> Result<String
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn rename_branch_moves_the_stored_base() {
++        const TEST_NAME: &str = "git::branch::tests::rename_branch_moves_the_stored_base";
++        if !crate::test_support::is_isolated_child(TEST_NAME) {
++            let repo = tempfile::tempdir().unwrap();
++            crate::test_support::init_repo(repo.path());
++            crate::test_support::run_isolated_test(TEST_NAME, repo.path(), &[]);
++            return;
++        }
++        println!("{}", crate::test_support::ISOLATED_TEST_CANARY);
++
++        let git = |args: &[&str]| crate::test_support::run_git(Path::new("."), args);
++        git(&["branch", "fix/old.1"]);
++        set_branch_base("fix/old.1", "other").unwrap();
++        // The base of a deleted branch must not win over the moved base.
++        set_branch_base("fix/new.1", "stale").unwrap();
++        rename_branch("fix/old.1", "fix/new.1").unwrap();
++        assert_eq!(get_branch_base("fix/new.1").unwrap(), "other");
++        assert!(get_branch_base("fix/old.1").is_err());
++
++        // A branch without a base does not take the base of a deleted branch.
++        git(&["branch", "plain"]);
++        set_branch_base("renamed", "stale").unwrap();
++        rename_branch("plain", "renamed").unwrap();
++        assert!(get_branch_base("renamed").is_err());
++        assert_eq!(get_branch_base("fix/new.1").unwrap(), "other");
++    }
++
+     #[test]
+     fn valid_branch_name_accepts_slashes() {
+         assert!(is_valid_branch_name("fix/issue-123").unwrap());
 diff --git a/src/git/repo.rs b/src/git/repo.rs
-index 77801064..0e0ba01d 100644
+index 4aa2d30..1471657 100644
 --- a/src/git/repo.rs
 +++ b/src/git/repo.rs
-@@ -137,6 +137,16 @@ pub fn get_git_common_dir() -> Result<PathBuf> {
+@@ -201,6 +201,19 @@ pub fn get_git_common_dir() -> Result<PathBuf> {
      get_git_common_dir_in(None)
  }
  
-+/// Path to workmux's metadata file alongside `.git/config`.
++/// Name of workmux's metadata file in the common git directory.
 +///
 +/// workmux stores `branch.<n>.workmux-base` and `workmux.worktree.<n>.<k>` in
 +/// `$GIT_COMMON_DIR/workmux-config` rather than `.git/config` so sandboxes
 +/// that deny writes to `.git/config` (Claude Code's built-in sandbox among
 +/// them) don't block `workmux add`.
++pub const WORKMUX_CONFIG_FILE: &str = "workmux-config";
++
++/// Path to workmux's metadata file alongside `.git/config`.
 +pub fn get_workmux_config_path_in(workdir: Option<&Path>) -> Result<PathBuf> {
-+    Ok(get_git_common_dir_in(workdir)?.join("workmux-config"))
++    Ok(get_git_common_dir_in(workdir)?.join(WORKMUX_CONFIG_FILE))
 +}
 +
  /// Get the common git directory for a repository at a specific path.
  pub fn get_git_common_dir_in(workdir: Option<&Path>) -> Result<PathBuf> {
      let cmd = Cmd::new("git").args(&["rev-parse", "--git-common-dir"]);
+diff --git a/src/git/status.rs b/src/git/status.rs
+index 465ca9e..5e1c4a9 100644
+--- a/src/git/status.rs
++++ b/src/git/status.rs
+@@ -307,11 +307,18 @@ fn observe_status(bytes: &[u8]) -> Result<Observation> {
+     Ok(observation)
+ }
+ 
++/// Read a key from workmux's metadata file.
++fn workmux_config(root: &Path, common_dir: &Path, key: &str) -> Result<std::process::Output> {
++    let file = common_dir.join(super::repo::WORKMUX_CONFIG_FILE);
++    let file = file.to_string_lossy();
++    super::status_cache::output(root, &["config", "--file", &file, "--get", key])
++}
++
+ /// Bookmark recorded for a jj workspace, whose worktree is always detached.
+-fn workspace_bookmark(root: &Path) -> Option<String> {
++fn workspace_bookmark(root: &Path, common_dir: &Path) -> Option<String> {
+     let handle = root.file_name()?.to_str()?;
+     let key = format!("workmux.worktree.{handle}.{}", crate::jj::BOOKMARK_META_KEY);
+-    let output = super::status_cache::output(root, &["config", "--local", "--get", &key]).ok()?;
++    let output = workmux_config(root, common_dir, &key).ok()?;
+     let bookmark = String::from_utf8(output.stdout).ok()?.trim().to_string();
+     (output.status.success() && !bookmark.is_empty() && root.join(".git").is_file())
+         .then_some(bookmark)
+@@ -337,10 +344,15 @@ fn predict_conflict(path: &Path, base: &str, head: &str) -> Result<bool> {
+     }
+ }
+ 
+-fn discover_base(path: &Path, branch: &str, main: Option<&str>) -> (String, bool) {
++fn discover_base(
++    path: &Path,
++    common_dir: &Path,
++    branch: &str,
++    main: Option<&str>,
++) -> (String, bool) {
+     let key = format!("branch.{branch}.workmux-base");
+-    let local = super::status_cache::output(path, &["config", "--local", &key]);
+-    let definitive = match local {
++    let stored = workmux_config(path, common_dir, &key);
++    let definitive = match stored {
+         Ok(output) if output.status.success() => {
+             if let Ok(value) = String::from_utf8(output.stdout) {
+                 let value = value.trim();
+@@ -457,6 +469,7 @@ fn collect_status(
+         }
+     };
+     let root = identity.worktree.clone();
++    let common_dir = identity.common_dir.clone();
+     let observation = capture(
+         &root,
+         &[
+@@ -487,7 +500,10 @@ fn collect_status(
+         cached_at: now,
+         ..Default::default()
+     };
+-    let Some(branch) = observation.branch.or_else(|| workspace_bookmark(&root)) else {
++    let Some(branch) = observation
++        .branch
++        .or_else(|| workspace_bookmark(&root, &common_dir))
++    else {
+         return status;
+     };
+     status.branch = Some(branch.clone());
+@@ -516,7 +532,7 @@ fn collect_status(
+     }
+     let (base_branch, definitive) = match cached_base {
+         Some(base) => (base, true),
+-        None => discover_base(&root, &branch, main_branch),
++        None => discover_base(&root, &common_dir, &branch, main_branch),
+     };
+     status.base_branch = base_branch.clone();
+     if branch != base_branch {
+@@ -752,9 +768,9 @@ mod tests {
+         );
+         git(path, &["branch", "-f", "main", "HEAD"]);
+         assert_eq!(oracle(path, &mut cache).lines_added, 0);
+-        git(path, &["config", "branch.topic.workmux-base", "topic"]);
++        crate::git::set_branch_base_in("topic", "topic", Some(path)).unwrap();
+         assert_eq!(oracle(path, &mut cache).base_branch, "topic");
+-        git(path, &["config", "--unset", "branch.topic.workmux-base"]);
++        std::fs::remove_file(path.join(".git/workmux-config")).unwrap();
+         assert_eq!(
+             get_git_status_cached(path, Some("topic"), &mut cache).base_branch,
+             "topic"
+@@ -762,6 +778,64 @@ mod tests {
+         assert_eq!(oracle(path, &mut cache).base_branch, "main");
+     }
+ 
++    #[test]
++    fn recreated_branch_ignores_the_base_of_the_deleted_branch() {
++        let repo = repo();
++        let path = repo.path();
++        let mut cache = GitStatusCache::default();
++        git(path, &["branch", "other"]);
++        git(path, &["checkout", "-qb", "feature"]);
++        crate::git::set_branch_base_in("feature", "other", Some(path)).unwrap();
++        assert_eq!(oracle(path, &mut cache).base_branch, "other");
++        git(path, &["checkout", "-q", "topic"]);
++        crate::git::delete_branch_in("feature", true, &path.join(".git")).unwrap();
++        git(path, &["checkout", "-qb", "feature"]);
++        let status = oracle(path, &mut cache);
++        assert_eq!(
++            (status.base_branch.as_str(), status.lines_added),
++            ("main", 1)
++        );
++    }
++
++    #[test]
++    fn linked_worktrees_compare_against_the_stored_base() {
++        let repo = repo();
++        let path = repo.path();
++        let linked = tempfile::tempdir().unwrap();
++        let feature = linked.path().join("feature");
++        let workspace = linked.path().join("workspace");
++        for args in [
++            &["-b", "feature", feature.to_str().unwrap(), "topic"][..],
++            &["--detach", workspace.to_str().unwrap(), "topic"],
++        ] {
++            git(path, &[&["worktree", "add", "-q"], args].concat());
++        }
++        crate::git::set_worktree_meta_in(
++            "workspace",
++            crate::jj::BOOKMARK_META_KEY,
++            "feature",
++            Some(&workspace),
++        )
++        .unwrap();
++        for root in [&feature, &workspace] {
++            let mut cache = GitStatusCache::default();
++            crate::git::set_branch_base_in("feature", "main", Some(root)).unwrap();
++            let status = oracle(root, &mut cache);
++            assert_eq!(status.branch.as_deref(), Some("feature"));
++            assert_eq!(
++                (status.base_branch.as_str(), status.lines_added),
++                ("main", 1)
++            );
++            // The cached comparison follows a change of the stored base.
++            crate::git::set_branch_base_in("feature", "topic", Some(root)).unwrap();
++            let status = oracle(root, &mut cache);
++            assert_eq!(
++                (status.base_branch.as_str(), status.lines_added),
++                ("topic", 0)
++            );
++        }
++    }
++
+     #[test]
+     fn config_includes_worktree_config_and_nested_attributes_invalidate() {
+         let repo = repo();
+@@ -936,7 +1010,7 @@ mod tests {
+         );
+         std::fs::remove_file(path.join(".git/shallow")).unwrap();
+         assert_eq!(oracle(path, &mut cache).lines_added, 1);
+-        git(path, &["config", "branch.topic.workmux-base", "missing"]);
++        crate::git::set_branch_base_in("topic", "missing", Some(path)).unwrap();
+         oracle(path, &mut cache);
+         assert!(cache.entries.is_empty());
+         git(path, &["branch", "missing", "main"]);
+diff --git a/src/git/status_cache.rs b/src/git/status_cache.rs
+index 21c4547..c7c3c60 100644
+--- a/src/git/status_cache.rs
++++ b/src/git/status_cache.rs
+@@ -132,7 +132,12 @@ impl Dependencies {
+         if let Some(attribute) = &global_attribute {
+             read_file(attribute, &mut files)?;
+         }
+-        for name in ["packed-refs", "shallow", "info/grafts"] {
++        for name in [
++            "packed-refs",
++            "shallow",
++            "info/grafts",
++            super::repo::WORKMUX_CONFIG_FILE,
++        ] {
+             read_file(&identity.common_dir.join(name), &mut files)?;
+         }
+         // Includes replacement refs and default-branch discovery inputs. Reftable
 diff --git a/src/git/worktree.rs b/src/git/worktree.rs
-index f5f67278..2a9bc42c 100644
+index 87ba641..fddddc9 100644
 --- a/src/git/worktree.rs
 +++ b/src/git/worktree.rs
-@@ -110,8 +110,10 @@ pub fn migrate_worktree_meta(old_handle: &str, new_handle: &str) -> Result<()> {
+@@ -124,8 +124,10 @@ pub fn migrate_worktree_meta(old_handle: &str, new_handle: &str) -> Result<()> {
      }
      let old_section = format!("workmux.worktree.{}", old_handle);
      let regex_pattern = format!(r"^{}\.", regex::escape(&old_section));
@@ -61,7 +379,7 @@ index f5f67278..2a9bc42c 100644
          .run_and_capture_stdout()
          .unwrap_or_default();
  
-@@ -126,14 +128,14 @@ pub fn migrate_worktree_meta(old_handle: &str, new_handle: &str) -> Result<()> {
+@@ -140,14 +142,14 @@ pub fn migrate_worktree_meta(old_handle: &str, new_handle: &str) -> Result<()> {
          };
          let new_key = format!("workmux.worktree.{}.{}", new_handle, suffix);
          Cmd::new("git")
@@ -78,7 +396,7 @@ index f5f67278..2a9bc42c 100644
          .run();
  
      Ok(())
-@@ -319,7 +321,9 @@ pub fn set_worktree_meta_in(
+@@ -419,7 +421,9 @@ pub fn set_worktree_meta_in(
      workdir: Option<&Path>,
  ) -> Result<()> {
      let config_key = format!("workmux.worktree.{}.{}", handle, key);
@@ -89,7 +407,7 @@ index f5f67278..2a9bc42c 100644
      let cmd = match workdir {
          Some(path) => cmd.workdir(path),
          None => cmd,
-@@ -339,7 +343,9 @@ pub fn get_worktree_meta(handle: &str, key: &str) -> Option<String> {
+@@ -439,7 +443,9 @@ pub fn get_worktree_meta(handle: &str, key: &str) -> Option<String> {
  /// Retrieve per-worktree metadata from git config in a specific workdir.
  pub fn get_worktree_meta_in(handle: &str, key: &str, workdir: Option<&Path>) -> Option<String> {
      let config_key = format!("workmux.worktree.{}.{}", handle, key);
@@ -100,7 +418,7 @@ index f5f67278..2a9bc42c 100644
      let cmd = match workdir {
          Some(path) => cmd.workdir(path),
          None => cmd,
-@@ -417,7 +423,11 @@ pub fn get_all_worktree_meta_key_in(
+@@ -545,7 +551,11 @@ pub fn get_all_worktree_meta_key_in(
      key_name: &str,
  ) -> std::collections::HashMap<String, String> {
      let pattern = format!(r"^workmux\.worktree\..*\.{}$", regex::escape(key_name));
@@ -113,7 +431,7 @@ index f5f67278..2a9bc42c 100644
      let cmd = match workdir {
          Some(path) => cmd.workdir(path),
          None => cmd,
-@@ -445,9 +455,14 @@ pub fn get_all_worktree_meta_key_in(
+@@ -573,9 +583,14 @@ pub fn get_all_worktree_meta_key_in(
  pub fn get_all_worktree_modes_in(
      workdir: Option<&Path>,
  ) -> std::collections::HashMap<String, MuxMode> {
@@ -129,12 +447,12 @@ index f5f67278..2a9bc42c 100644
          "--get-regexp",
          r"^workmux\.worktree\..*\.mode$",
      ]);
-@@ -484,11 +499,16 @@ pub fn get_all_worktree_modes_in(
+@@ -612,11 +627,16 @@ pub fn get_all_worktree_modes_in(
  pub fn remove_worktree_meta_at(handle: &str, git_common_dir: &Path) -> Result<()> {
      let section = format!("workmux.worktree.{handle}");
      let key_pattern = format!(r"^{}\.", regex::escape(&section));
 +    let cfg_s = git_common_dir
-+        .join("workmux-config")
++        .join(super::repo::WORKMUX_CONFIG_FILE)
 +        .to_string_lossy()
 +        .into_owned();
      let mut probe = super::unattended_git(Some(git_common_dir))?;
@@ -147,7 +465,7 @@ index f5f67278..2a9bc42c 100644
              "--name-only",
              "--get-regexp",
              &key_pattern,
-@@ -507,7 +527,7 @@ pub fn remove_worktree_meta_at(handle: &str, git_common_dir: &Path) -> Result<()
+@@ -635,7 +655,7 @@ pub fn remove_worktree_meta_at(handle: &str, git_common_dir: &Path) -> Result<()
  
      let mut remove = super::unattended_git(Some(git_common_dir))?;
      let remove_output = remove
@@ -156,3 +474,203 @@ index f5f67278..2a9bc42c 100644
          .output()
          .context("Failed to remove Workmux metadata")?;
      if !remove_output.status.success() {
+diff --git a/src/remote/homecoming.rs b/src/remote/homecoming.rs
+index 31e7dcc..efbd025 100644
+--- a/src/remote/homecoming.rs
++++ b/src/remote/homecoming.rs
+@@ -830,9 +830,13 @@ fn discard_copy(
+     } else if created_branch
+         && !crate::git::worktree_exists_in(&record.branch, Some(&context.execution_dir))?
+     {
+-        let _ = crate::git::unattended_git(Some(&record.project_root))?
++        let deleted = crate::git::unattended_git(Some(&record.project_root))?
+             .args(["branch", "-D", &record.branch])
+-            .output();
++            .output()
++            .is_ok_and(|output| output.status.success());
++        if deleted {
++            crate::git::remove_branch_base_at(&record.branch, &context.git_common_dir);
++        }
+     }
+     forget_fetched(record);
+     record.homecoming = None;
+@@ -850,3 +854,54 @@ pub(super) fn forget_fetched(record: &WorkspaceRecord) {
+ fn short(sha: &str) -> &str {
+     &sha[..sha.len().min(12)]
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::test_support;
++
++    #[test]
++    fn discarding_a_missing_copy_removes_the_stored_base() {
++        const TEST_NAME: &str =
++            "remote::homecoming::tests::discarding_a_missing_copy_removes_the_stored_base";
++        if !test_support::is_isolated_child(TEST_NAME) {
++            let temp = tempfile::tempdir().unwrap();
++            let repo = temp.path().join("repo");
++            std::fs::create_dir(&repo).unwrap();
++            test_support::init_repo(&repo);
++            test_support::run_isolated_test(TEST_NAME, &repo, &[("XDG_STATE_HOME", temp.path())]);
++            return;
++        }
++        println!("{}", test_support::ISOLATED_TEST_CANARY);
++
++        let repo = std::env::current_dir().unwrap();
++        let context = WorkflowContext::new_in(
++            &repo,
++            crate::config::Config::default(),
++            crate::multiplexer::create_backend(crate::multiplexer::BackendType::Tmux),
++            None,
++        )
++        .unwrap();
++        let mut record = WorkspaceRecord::new(
++            "w0123456789ab".into(),
++            "remote",
++            "project".into(),
++            repo.clone(),
++            "feature",
++            "feature",
++            "0".repeat(40),
++            None,
++            "wm-feature".into(),
++            repo.join("missing"),
++        );
++        test_support::run_git(&repo, &["branch", "feature"]);
++        crate::git::set_branch_base_in("feature", "other", Some(&repo)).unwrap();
++
++        // A discard that keeps the branch also keeps its base.
++        discard_copy(&context, &mut record, false, false).unwrap();
++        assert!(crate::git::get_branch_base_in("feature", Some(&repo)).is_ok());
++        discard_copy(&context, &mut record, true, false).unwrap();
++        assert!(!crate::git::branch_exists_in("feature", Some(&repo)).unwrap());
++        assert!(crate::git::get_branch_base_in("feature", Some(&repo)).is_err());
++    }
++}
+diff --git a/src/remote/node/remove.rs b/src/remote/node/remove.rs
+index d387735..04f7aff 100644
+--- a/src/remote/node/remove.rs
++++ b/src/remote/node/remove.rs
+@@ -77,6 +77,7 @@ pub fn remove(root: &NodeRoot, request: RemoveRequest) -> Result<RemoveResponse>
+         {
+             git(repo, &["branch", "-D", &workspace.identity.branch])
+                 .context("Failed to delete the branch")?;
++            crate::git::remove_branch_base_at(&workspace.identity.branch, &repo.join(".git"));
+         }
+         for name in workspace_refs(&request.ws_id) {
+             let _ = git(repo, &["update-ref", "-d", &name]);
+@@ -87,3 +88,43 @@ pub fn remove(root: &NodeRoot, request: RemoveRequest) -> Result<RemoveResponse>
+         already_removed: false,
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::config::RemoteIsolation;
++    use crate::remote::node::Workspace;
++    use crate::remote::protocol::WorkspaceIdentity;
++    use crate::test_support;
++
++    #[test]
++    fn removing_a_workspace_removes_the_stored_base_of_its_branch() {
++        let temp = tempfile::tempdir().unwrap();
++        let root = NodeRoot::at(temp.path().into()).unwrap();
++        let identity = WorkspaceIdentity {
++            ws_id: "w0123456789ab".into(),
++            project_id: "project".into(),
++            handle: "feature".into(),
++            branch: "feature".into(),
++            base_sha: String::new(),
++        };
++        let workspace = Workspace::new(&root, identity, RemoteIsolation::None);
++        let repo = &workspace.repo_path;
++        std::fs::create_dir_all(repo).unwrap();
++        test_support::init_repo(repo);
++        let worktree = workspace.worktree_path.to_str().unwrap();
++        test_support::run_git(repo, &["worktree", "add", "-q", "-b", "feature", worktree]);
++        crate::git::set_branch_base_in("feature", "other", Some(repo)).unwrap();
++        root.save(&workspace).unwrap();
++
++        let request = RemoveRequest {
++            ws_id: workspace.identity.ws_id.clone(),
++            keep_branch: false,
++            run_hooks: false,
++            expect: None,
++        };
++        remove(&root, request).unwrap();
++        assert!(!crate::git::branch_exists_in("feature", Some(repo)).unwrap());
++        assert!(crate::git::get_branch_base_in("feature", Some(repo)).is_err());
++    }
++}
+diff --git a/src/workflow/cleanup.rs b/src/workflow/cleanup.rs
+index 9366b6b..06cefd6 100644
+--- a/src/workflow/cleanup.rs
++++ b/src/workflow/cleanup.rs
+@@ -474,6 +474,7 @@ fn perform_destructive_cleanup(
+                 ])
+                 .run()
+                 .context("Bookmark changed during cleanup; quarantine retained")?;
++            git::remove_branch_base_at(branch_name, git_common_dir);
+         }
+         crate::jj::forget_workspace(main, handle)?;
+     } else if !keep_branch {
+diff --git a/src/workflow/remove.rs b/src/workflow/remove.rs
+index 7535366..ffc6b74 100644
+--- a/src/workflow/remove.rs
++++ b/src/workflow/remove.rs
+@@ -209,6 +209,7 @@ impl MarkedWorktree {
+                 &format!("branch.{}", self.branch),
+             ])
+             .run();
++        git::remove_branch_base_at(&self.branch, dir);
+         Ok(())
+     }
+ }
+@@ -423,6 +424,44 @@ mod tests {
+     use crate::multiplexer::{BackendType, create_backend};
+     use crate::test_support;
+ 
++    #[test]
++    fn deleting_a_marked_branch_removes_its_stored_base() {
++        let repo = tempfile::tempdir().unwrap();
++        let linked = tempfile::tempdir().unwrap();
++        let path = linked.path().join("feature");
++        let path_arg = path.to_str().unwrap();
++        test_support::init_repo(repo.path());
++        test_support::run_git(
++            repo.path(),
++            &["worktree", "add", "-q", "-b", "feature", path_arg],
++        );
++        let workdir = Some(repo.path());
++        let common_dir = git::get_git_common_dir_in(workdir).unwrap();
++        let target = MarkedWorktree {
++            identity: cleanup::capture_worktree_identity(&path, &common_dir)
++                .unwrap()
++                .unwrap(),
++            path: path.clone(),
++            handle: "feature".into(),
++            branch: "feature".into(),
++            unmerged: false,
++            head: Cmd::new("git")
++                .workdir(&path)
++                .args(&["rev-parse", "HEAD"])
++                .run_and_capture_stdout()
++                .unwrap(),
++            main: "main".into(),
++        };
++        git::set_branch_base_in("feature", "other", workdir).unwrap();
++        git::set_branch_base_in("kept", "other", workdir).unwrap();
++        test_support::run_git(repo.path(), &["worktree", "remove", path_arg]);
++
++        target.delete_branch().unwrap();
++        assert!(!git::branch_exists_in("feature", workdir).unwrap());
++        assert!(git::get_branch_base_in("feature", workdir).is_err());
++        assert_eq!(git::get_branch_base_in("kept", workdir).unwrap(), "other");
++    }
++
+     #[test]
+     fn remove_uses_context_repository_not_process_cwd() {
+         const TEST_NAME: &str =
