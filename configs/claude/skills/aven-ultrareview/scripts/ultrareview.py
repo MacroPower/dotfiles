@@ -2682,6 +2682,12 @@ def cmd_defer(a):
                     f"the review proposed {proposal_text(d)}, and the user has not"
                     f" decided. {d['reason']}"
                 )
+            elif ask["state"] == "accepted":
+                body = (
+                    f'the review reported "{d["title"]}", and the user accepted the'
+                    " issue for a task of its own. The run ended the question before"
+                    f" anyone filed that task.\n\n{d['description']}"
+                )
             else:
                 body = (
                     f'the review reported "{d["title"]}", and the user has not'
@@ -2867,7 +2873,9 @@ def main():
     )
     s.set_defaults(fn=cmd_answer)
 
-    s = sub.add_parser("defer", help="end asks without an answer")
+    s = sub.add_parser(
+        "defer", help="end open asks, and accepted issue asks whose task nobody filed"
+    )
     s.add_argument("ids", nargs="*", metavar="ID", help="the default is every ask")
     s.set_defaults(fn=cmd_defer)
 

@@ -2332,6 +2332,29 @@ class AskTest(Case):
         self.assertIn("Docs name a removed flag", notes[1])
         self.assertEqual(self.states()["APP-0001"], "noted")
 
+    def test_defer_notes_whether_the_user_accepted_an_issue(self):
+        self.started("APP-0001")
+        other = {**ISSUE, "title": "Help text omits a flag"}
+        self.result("APP-0001", "approved", issues=[ISSUE, other])
+        self.cmd("answer", "A1", "Create and review")
+        self.cmd("defer")
+        accepted, undecided = self.aven("APP-0001")["notes"][-2:]
+        self.assertIn(
+            f'the review reported "{ISSUE["title"]}", and the user accepted the issue'
+            " for a task of its own. The run ended the question before anyone filed"
+            " that task.",
+            accepted,
+        )
+        self.assertNotIn("has not decided", accepted)
+        self.assertIn(
+            'the review reported "Help text omits a flag", and the user has not decided'
+            " whether to file it.",
+            undecided,
+        )
+        for note in (accepted, undecided):
+            self.assertTrue(note.startswith("Review decision:"), note)
+            self.assertIn("## Observed", note)
+
     def test_defer_takes_one_ask(self):
         self.waiting(issues=[ISSUE])
         self.cmd("defer", "a2")

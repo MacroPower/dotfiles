@@ -41,8 +41,11 @@ When the user dismisses the dialog or asks to stop the questions, run
 writes each one into its task as a note, so a later run or a later reader
 finds it. A task that waited only for those questions ends its review.
 It also gets a note for each answer that no launch applied, such as a
-fix from the review of another task. `defer <id>...` ends only the named
-questions.
+fix from the review of another task.
+
+`defer` also ends each issue that the user accepted and whose task you
+did not file yet. The note of such an issue says that the user accepted
+it. `defer <id>...` ends only the named asks.
 
 The script asks four kinds of question:
 
