@@ -174,14 +174,22 @@ func runServe(ctx context.Context, args []string) error {
 	)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "list",
-		Description: "List Kubernetes contexts from the host kubeconfig.",
+		Name: "list",
+		Description: "List the Kubernetes contexts that select can activate, one per line. " +
+			"The list holds the contexts of the host kubeconfig and the contexts of local clusters, " +
+			"which carry the mark (local). The mark (current) names the active context. " +
+			"The mark (local, shadows external) names a local context that hides a host context of the same name.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.list)
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "select",
-		Description: "Select a Kubernetes context; writes a scoped kubeconfig.",
+		Name: "select",
+		Description: "Select the Kubernetes context that kubectl uses in this session. " +
+			"Call it before the first kubectl command and again to switch contexts. " +
+			"For a context of the host kubeconfig, it creates a temporary ServiceAccount, " +
+			"writes a kubeconfig that holds only that account, and removes the account of the previous selection. " +
+			"The result names the role binding, which limits what kubectl can do. " +
+			"A context that list marks as (local) uses its own cluster-admin credentials instead.",
 	}, h.selectCtx)
 
 	err = srv.Run(ctx, &mcp.StdioTransport{})
