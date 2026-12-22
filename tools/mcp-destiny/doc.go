@@ -808,6 +808,19 @@
 // without featured activities from a week whose featured activities do
 // not drop a weapon with an incomplete pattern.
 //
+// # Attunements
+//
+// The list_attunements tool lists the item that the account is attuned to
+// for each activity type of the Attunement screen of the game. Bungie
+// models the screen as vendors, one for each activity type, and marks the
+// attuned item among the sales of each one. Each attunement holds for the
+// whole account, but Bungie lists the vendors only for a character. The
+// tool therefore reads them through the most recently played character.
+//
+// Bungie lets only an app with the AdvancedWriteActions scope buy from a
+// vendor. The sign-in of Agg's Destiny Vault Manager lacks that scope, so
+// the server cannot change an attunement.
+//
 // # Time to Kill and Damage
 //
 // The get_item tool ends a weapon with its time to kill a Guardian and

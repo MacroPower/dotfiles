@@ -120,7 +120,7 @@ func TestServerListsTools(t *testing.T) {
 		toolRemoveAutotagRule, toolRunAutotagRules,
 		toolMoveStack, toolStageJunk, toolSetLock, toolSetPerk, toolSetAutotagEnabled, toolListActivityHistory,
 		toolListLoadouts, toolEquipLoadout, toolSaveLoadout, toolClearLoadout, toolGetStats, toolListVendors,
-		toolListActivities,
+		toolListAttunements, toolListActivities,
 	}, names)
 
 	destructive := true
@@ -151,6 +151,11 @@ func TestServerListsTools(t *testing.T) {
 				"of the Eververse stock, so the list leaves them out")
 			assert.Contains(t, tool.Description, "the Eververse sub-vendors among them")
 			assert.NotContains(t, tool.Description, "Destiny Item Manager")
+
+		case toolListAttunements:
+			assert.Equal(t, &mcp.ToolAnnotations{ReadOnlyHint: true}, tool.Annotations)
+			assert.Contains(t, tool.Description, "Each attunement holds for the whole account.")
+			assert.Contains(t, tool.Description, "The tool cannot change an attunement")
 
 		case toolPreviewAutotagRule:
 			assert.Equal(t, &mcp.ToolAnnotations{ReadOnlyHint: true}, tool.Annotations)
@@ -4778,6 +4783,102 @@ func TestListVendorsRefetches(t *testing.T) {
 
 	assert.Len(t, f.bungie.Calls(http.MethodGet, bungietest.PathHunterVendors), 2)
 	assert.Len(t, f.bungie.Calls(http.MethodGet, bungietest.PathProfile), 1)
+}
+
+func TestListAttunements(t *testing.T) {
+	t.Parallel()
+
+	// Iron Banner comes before World in the response and after it on the
+	// Attunement screen. Solo Ops has no attunement. Its Cry Mutiny sale
+	// sets a flag other than Owned, and Banshee-44 sells an owned item
+	// outside the screen.
+	const attuned = `{"ErrorCode": 1, "Response": {
+		"vendors": {"data": {
+			"2472648659": {"vendorHash": 2472648659, "enabled": true, "nextRefreshDate": "9999-12-31T23:59:59.999Z"},
+			"3611756231": {"vendorHash": 3611756231, "enabled": true, "nextRefreshDate": "9999-12-31T23:59:59.999Z"},
+			"4035770216": {"vendorHash": 4035770216, "enabled": false, "nextRefreshDate": "9999-12-31T23:59:59.999Z"},
+			"672118013": {"vendorHash": 672118013, "enabled": true, "nextRefreshDate": "2026-11-13T17:00:00Z"}
+		}},
+		"sales": {"data": {
+			"2472648659": {"saleItems": {
+				"0": {"vendorItemIndex": 0, "itemHash": 9000, "quantity": 1, "saleStatus": 0, "augments": 0},
+				"1": {"vendorItemIndex": 1, "itemHash": 9003, "quantity": 1, "saleStatus": 8,
+					"failureIndexes": [0], "augments": 128}
+			}},
+			"3611756231": {"saleItems": {
+				"0": {"vendorItemIndex": 0, "itemHash": 9000, "quantity": 1, "saleStatus": 0, "augments": 0},
+				"1": {"vendorItemIndex": 1, "itemHash": 9001, "quantity": 1, "saleStatus": 8,
+					"failureIndexes": [0], "augments": 128}
+			}},
+			"4035770216": {"saleItems": {
+				"0": {"vendorItemIndex": 0, "itemHash": 9000, "quantity": 1, "saleStatus": 0, "augments": 0},
+				"1": {"vendorItemIndex": 1, "itemHash": 9002, "quantity": 1, "saleStatus": 0, "augments": 8}
+			}},
+			"672118013": {"saleItems": {
+				"0": {"vendorItemIndex": 0, "itemHash": 100, "quantity": 1, "saleStatus": 0, "augments": 128}
+			}}
+		}}
+	}}`
+
+	const header = "The attunements of the account, read through the vendors of Hunter. " +
+		"Pass a vendor hash to list_vendors to list the items of an activity type.\n\n" +
+		"activity | attuned | vendor hash | flags\n"
+
+	tests := map[string]struct {
+		data    map[string]string
+		want    string
+		isError bool
+	}{
+		"attunements": {
+			data: map[string]string{bungietest.PathHunterVendors: attuned},
+			want: header +
+				"World | Death Adder | 3611756231 | \n" +
+				"Solo Ops | none | 4035770216 | disabled\n" +
+				"Iron Banner | Multimach CCX | 2472648659 | ",
+		},
+		"no vendor of the screen": {
+			want: "Bungie lists no vendor of the Attunement screen for Hunter.",
+		},
+		"Bungie refuses": {
+			data: map[string]string{
+				bungietest.PathHunterVendors: `{"ErrorCode": 1627, "ErrorStatus": "DestinyVendorNotFound", "Message": "Not found."}`,
+			},
+			want:    "fetching the vendors: bungie: DestinyVendorNotFound: Not found.",
+			isError: true,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakes(t)
+			maps.Copy(f.bungie.Data, tc.data)
+
+			maps.Copy(f.defs.Vendors, map[uint32]definitions.VendorDef{
+				2472648659: {Name: "Iron Banner Attunement", FailureStrings: []string{"Attunement already active"}},
+				3611756231: {Name: "World Attunement", FailureStrings: []string{"Attunement already active"}},
+				4035770216: {Name: "Solo Ops Attunement", FailureStrings: []string{"Attunement already active"}},
+			})
+			maps.Copy(f.defs.VendorItems, map[uint32]string{
+				9000: "Deactivate Attunement",
+				9001: "Death Adder",
+				9002: "Cry Mutiny",
+				9003: "Multimach CCX",
+			})
+
+			got, isError := call(t, f.h.handleListAttunements, EmptyInput{})
+			assert.Equal(t, tc.isError, isError)
+			assert.Equal(t, tc.want, got)
+
+			calls := f.bungie.Calls(http.MethodGet, bungietest.PathHunterVendors)
+			if assert.Len(t, calls, 1) {
+				assert.Regexp(t, `^components=400,401,402&_=\d+$`, calls[0].Query)
+			}
+
+			assert.Empty(t, f.bungie.Calls(http.MethodGet, bungietest.PathTitanVendors))
+		})
+	}
 }
 
 func TestListActivities(t *testing.T) {

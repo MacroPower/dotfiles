@@ -22,6 +22,10 @@ const (
 	saleDisplayOnly = 8192
 )
 
+// augmentOwned is the Owned bit of the Bungie DestinyVendorItemState
+// flags that a sale carries in its augments.
+const augmentOwned = 128
+
 // uncategorized heads the group of the sales that no category of a vendor
 // lists.
 const uncategorized = "Uncategorized"
@@ -73,7 +77,9 @@ type SaleGroup struct {
 // Sale is one item that a vendor sells. Available is true when the
 // character can buy the item. Reasons holds the failure strings of the
 // vendor definition that explain why the character cannot buy an
-// unavailable item.
+// unavailable item. Owned is true when Bungie sets the Owned flag of the
+// sale. The vendors of the Attunement screen set it on the item that the
+// account is attuned to.
 type Sale struct {
 	Name      string
 	Costs     []Cost
@@ -81,6 +87,7 @@ type Sale struct {
 	Quantity  int
 	ItemHash  uint32
 	Available bool
+	Owned     bool
 }
 
 // Cost is the quantity of one currency that a sale costs.
@@ -238,6 +245,7 @@ func newSale(defs *definitions.Defs, vendor definitions.VendorDef, raw bungie.Ve
 		ItemHash:  raw.ItemHash,
 		Quantity:  raw.Quantity,
 		Available: raw.SaleStatus == saleSuccess,
+		Owned:     raw.Augments&augmentOwned != 0,
 	}
 
 	for _, cost := range raw.Costs {

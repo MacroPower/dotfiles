@@ -53,6 +53,27 @@
 // Uncategorized group, ordered by vendor item index. A category without a
 // kept sale gives no group.
 //
+// # Attunements
+//
+// The Attunement screen of the game raises the drop chance of one item
+// that the player picks for each activity type, such as Solo Ops or Iron
+// Banner. The player picks the item from the loot pool of the activity
+// type. Each attunement holds for the whole
+// account. Bungie models the screen as vendors. The screen is one vendor,
+// and each of its entries opens the vendor of one activity type. That
+// vendor sells one dummy item for each item of the loot pool and one to
+// deactivate the attunement.
+//
+// Bungie marks the item that the account is attuned to with the Owned flag
+// of its sale. The sale also carries a failure string that says that the
+// attunement is already active. The Deactivate Attunement sale looks the
+// same whether or not the account has an attunement. [Attunements] reads
+// the vendors of the screen from the vendors of a character and reports
+// the attuned items of each one. Bungie lets only an app with the
+// AdvancedWriteActions scope buy from a vendor. The sign-in of Agg's
+// Destiny Vault Manager lacks that scope, so a caller cannot change an
+// attunement.
+//
 // # Selection
 //
 // A caller reads the vendors of a character, ordered by name and then by

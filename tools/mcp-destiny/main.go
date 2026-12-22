@@ -658,6 +658,20 @@ func newServer(h *handler) *mcp.Server {
 	}, h.handleListVendors)
 
 	mcp.AddTool(srv, &mcp.Tool{
+		Name: toolListAttunements,
+		Description: "List the attunements of the account, as the Attunement screen of the game shows them. " +
+			"An attunement raises the drop chance of one item from the loot pool of one activity type, " +
+			"such as Solo Ops, Fireteam Ops, or Iron Banner. Each attunement holds for the whole account. " +
+			"Each row gives the activity type, the attuned item or 'none', the hash of the vendor " +
+			"of the activity type, and a disabled flag when Bungie reports the vendor as not accessible. " +
+			"Pass the vendor hash to list_vendors to list the items of the activity type. " +
+			"The server reads the attunements through the vendors of the most recently played character. " +
+			"The tool cannot change an attunement, because the Bungie API lets only apps " +
+			"with an elevated permission buy from a vendor. The user changes an attunement in the game.",
+		Annotations: readOnly,
+	}, h.handleListAttunements)
+
+	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolListActivities,
 		Description: "List the activities that one character can play, such as raids, dungeons, and Crucible playlists, " +
 			"with the rewards that each one still offers this week. The game drops a reward from the list after " +

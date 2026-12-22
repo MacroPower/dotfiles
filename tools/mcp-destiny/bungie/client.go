@@ -475,13 +475,15 @@ type VendorCost struct {
 // VendorSale is the subset of a Bungie DestinyVendorSaleItemComponent that
 // the server reads. SaleStatus holds the Bungie VendorItemStatus flags,
 // which are zero when the character can buy the item. FailureIndexes
-// index the failure strings of the vendor definition.
+// index the failure strings of the vendor definition. Augments holds the
+// Bungie DestinyVendorItemState flags of the sale, such as Owned.
 type VendorSale struct {
 	FailureIndexes  []int        `json:"failureIndexes"`
 	Costs           []VendorCost `json:"costs"`
 	VendorItemIndex int          `json:"vendorItemIndex"`
 	Quantity        int          `json:"quantity"`
 	SaleStatus      int          `json:"saleStatus"`
+	Augments        int          `json:"augments"`
 	ItemHash        uint32       `json:"itemHash"`
 }
 

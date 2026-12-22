@@ -1990,9 +1990,13 @@ func refreshLabel(t time.Time, zone *time.Location) string {
 	}
 }
 
+// flagDisabled marks a vendor or an activity that Bungie reports as not
+// accessible.
+const flagDisabled = "disabled"
+
 func vendorFlags(v vendors.Vendor) []string {
 	if v.Disabled {
-		return []string{"disabled"}
+		return []string{flagDisabled}
 	}
 
 	return nil
@@ -2035,6 +2039,51 @@ func statusLabel(sale vendors.Sale) string {
 	}
 
 	return "unavailable: " + strings.Join(sale.Reasons, "; ")
+}
+
+// renderAttunements renders the vendors of the Attunement screen as a
+// table with one row per activity type. Owner names the character whose
+// vendors the server read, such as "Hunter". The attuned cell reads "none"
+// for an activity type without an attunement.
+func renderAttunements(listed []vendors.Attunement, owner string) string {
+	if len(listed) == 0 {
+		return "Bungie lists no vendor of the Attunement screen for " + owner + "."
+	}
+
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "The attunements of the account, read through the vendors of %s. "+
+		"Pass a vendor hash to list_vendors to list the items of an activity type.\n\n", owner)
+	b.WriteString("activity | attuned | vendor hash | flags\n")
+
+	for _, a := range listed {
+		attuned := "none"
+
+		if len(a.Attuned) > 0 {
+			names := make([]string, 0, len(a.Attuned))
+			for _, sale := range a.Attuned {
+				names = append(names, sale.Name)
+			}
+
+			attuned = strings.Join(names, ", ")
+		}
+
+		var flags string
+
+		if a.Disabled {
+			flags = flagDisabled
+		}
+
+		b.WriteString(strings.Join([]string{
+			a.Activity,
+			attuned,
+			strconv.FormatUint(uint64(a.Hash), 10),
+			flags,
+		}, " | "))
+		b.WriteString("\n")
+	}
+
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // renderActivities renders one page of the activities of a character as a

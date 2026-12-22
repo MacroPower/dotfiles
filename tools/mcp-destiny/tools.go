@@ -66,6 +66,7 @@ const (
 	toolRunAutotagRules     = "run_autotag_rules"
 	toolListActivityHistory = "list_activity_history"
 	toolListVendors         = "list_vendors"
+	toolListAttunements     = "list_attunements"
 	toolListActivities      = "list_activities"
 	toolGetStats            = "get_stats"
 )
@@ -912,6 +913,50 @@ func (h *handler) handleListVendors(
 	}
 
 	return textResult(renderVendor(v, owner, h.zone)), nil, nil
+}
+
+// handleListAttunements lists the attunements of the account. Each
+// attunement holds for the whole account, but Bungie lists the vendors of
+// the Attunement screen only for a character. The handler therefore reads
+// them through the most recently played character.
+func (h *handler) handleListAttunements(
+	ctx context.Context,
+	_ *mcp.CallToolRequest,
+	_ EmptyInput,
+) (*mcp.CallToolResult, any, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	s, err := h.loadSnapshot(ctx, false)
+	if err != nil {
+		return h.toolError(ctx, toolListAttunements, err)
+	}
+
+	c, err := s.ResolveCharacter("")
+	if err != nil {
+		return h.toolError(ctx, toolListAttunements, err)
+	}
+
+	membership, err := h.membership(ctx)
+	if err != nil {
+		return h.toolError(ctx, toolListAttunements, err)
+	}
+
+	defs, err := h.loadDefs(ctx)
+	if err != nil {
+		return h.toolError(ctx, toolListAttunements, err)
+	}
+
+	resp, err := bungieValue(ctx, h, func(creds bungie.Credentials) (*bungie.VendorsResponse, error) {
+		return h.bungie.Vendors(ctx, creds, membership, c.ID)
+	})
+	if err != nil {
+		return h.toolError(ctx, toolListAttunements, fmt.Errorf("fetching the vendors: %w", err))
+	}
+
+	listed := vendors.Attunements(vendors.Read(resp, defs))
+
+	return textResult(renderAttunements(listed, s.OwnerLabel(c.ID))), nil, nil
 }
 
 func (h *handler) handleListActivities(
