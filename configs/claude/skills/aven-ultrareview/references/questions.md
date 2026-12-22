@@ -1,0 +1,137 @@
+# Questions
+
+Ask the user only when an `ACTION` line says `ask` or says to run `asks`,
+or when the user asks for the open questions.
+
+After `asks` prints a batch, the user is answering until no question is
+open. At every other time, the script says `ask` only when a question is
+open, no Workflow runs, and no task can start. So the run reviews every
+task that it can before it stops for the user.
+
+While the user is answering, the run keeps offering the open questions,
+even when Workflows run. An `ACTION` line that starts tasks also says to
+run `asks` again. Start and launch those tasks, then run `asks` in the
+same turn.
+
+1. Run `ultrareview.py asks`. It prints the ids of every open ask and an
+   `asks` list. Each entry holds the kind of one ask, its task, its
+   evidence, and its options.
+2. Settle each ask that your session answers, as the Settling section
+   says.
+3. Compare the other asks, and group them as the Merging section says.
+4. Write one question per group, as the Writing questions section says,
+   and call `AskUserQuestion` with at most 4 of them.
+5. For each question, run `ultrareview.py answer <id>... '<answer>'` with
+   the id of each ask that the question covered. Pass the label of the
+   option that the user chose, or the text that the user typed in its
+   place. `answer` drops the `(Recommended)` mark from a label. When a
+   Workflow ends during the dialog, run `result` for it after the last
+   `answer`.
+6. Take the action of the last `answer` in the same turn, because a
+   notification does not follow an answer. When the dialog left an ask
+   open, that action sends you to `ultrareview.py status`. While asks are
+   open, the action of `status` sends you to `next` when a task can
+   start, and then back to `asks`. When no task can start, it sends you
+   straight to `asks`. After the last ask, it gives the next step of the
+   run.
+
+When the user dismisses the dialog or asks to stop, run
+`ultrareview.py defer`. It ends every open question without an answer and
+writes each one into its task as a note, so a later run or a later reader
+finds it. A task that waited only for those questions ends its review.
+It also gets a note for each answer that no launch applied, such as a
+fix from the review of another task. `defer <id>...` ends only the named
+questions.
+
+The script asks four kinds of question:
+
+| Kind | Options | Effect of the answer |
+| --- | --- | --- |
+| A question of the agents | The options that the agents wrote | The next launch of the task writes the decision into the task. |
+| Close | `Close`, `Keep open` | `Close` sets the task to `done` or `canceled`. `Keep open` sends the task through the review again as a valid task. |
+| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. |
+| New issue | `Create and review`, `Skip` | `issues.md` gives your steps after `Create and review`. |
+
+`answer` records each decision in a note on the task, and the agents of a
+later launch treat that note as settled. When an `ACTION` line says that
+the user answered in their own words, the script changed nothing beyond
+what the line names. Read the answer, and do what it asks.
+
+## Settling
+
+Your session often holds the answer to a question of the agents. Answer
+such a question yourself, and ask the user only the rest:
+
+```sh
+ultrareview.py answer <id>... '<answer>' --orchestrator '<reason>'
+```
+
+Settle a question only when the session already answers it:
+
+- The user decided the point in this session, such as in a message or
+  in the answer to another ask.
+- The session checked the fact, such as in the code, a command output,
+  or the docs of a tool.
+
+Ask the user when the answer takes a judgment of your own, even when you
+have a pick. Put that pick first as the recommended option. The script
+refuses `--orchestrator` for Close, Triage, and New issue asks, because
+those decisions belong to the user.
+
+The note on the task opens with `Orchestrator answer:` and gives your
+reason, so no agent credits the user with the answer. In your next
+message to the user, list each ask that you settled with its id, its
+task, your answer, and your reason. `status` also lists them. The user
+can overturn one at any later point. Pass the user's answer with
+`ultrareview.py answer <id> '<answer>'`. The task then records the
+decision of the user, and a settled task returns to pending for
+another launch.
+
+## Merging
+
+The reviews of several tasks can ask the same question, report the same
+issue, or ask questions whose answers conflict. Never ask the user the
+same thing twice, and never ask two questions whose answers can
+contradict each other:
+
+- Asks that ask the same thing get one question. Pass the answer to
+  `answer` with the id of each of them.
+- Asks whose answers conflict, such as two designs of one shared
+  component, get one question that names each task and the conflict.
+  Write options that settle every ask of the group together.
+- One `answer` takes asks of one kind. When a group holds asks of two
+  kinds, run `answer` once per kind, with the label or the text that
+  fits each kind.
+- For issue asks that report one issue, `Create and review` accepts each
+  of them, and you file one task for all of them, as `issues.md` says.
+
+Pass `--asked '<question>'` to `answer` when the question that the user
+saw covered several asks or asked something else than its ask. Each
+covered task then records that question with the answer, so the note
+states what the user decided.
+
+## Writing questions
+
+The data of an ask is your input, not the text of the dialog. Write each
+question so that the user can decide from the dialog alone, because the
+dialog can hide your earlier output:
+
+- Name the task by its ref and its title, and give the evidence of the
+  ask. Add what your session knows about the point, such as an earlier
+  answer of the user, a fact that you checked, or a related task.
+- When the evidence, the code, or your session supports one option,
+  put that option first, add ` (Recommended)` after its label, and say
+  why in its description. Recommend nothing when you have no ground for
+  a pick.
+- For a Close, Triage, or New issue ask, keep the labels of its options,
+  because `answer` acts on those labels. You may reword their
+  descriptions. You may add an option of your own, such as a close of
+  another kind. `answer` passes such an option to you as the user's own
+  words.
+- For a question of the agents, you may reword the question and its
+  options, and you may add an option. `answer` records the text that you
+  pass as the decision of the user. When the chosen label does not state
+  the decision on its own, pass the label with its description, such as
+  `'Retry: retry three times, then fail'`.
+- Keep each header to 12 characters or fewer, and give each question 2
+  to 4 options.

@@ -43,7 +43,8 @@ asks command prints a batch, the user is answering until no ask is open,
 and each action leads back to the asks command.
 
 Each command that changes the run ends with an ACTION line, which names
-what the caller does next.
+what the caller does next. The line of a step that takes a longer
+procedure names the file of the references directory that holds it.
 """
 
 import argparse
@@ -124,6 +125,15 @@ KEEP = "Keep"
 # The ISSUE schema of review-task.js lists the same types, so update both
 # together.
 TYPES = ("feat", "fix", "docs", "refactor", "perf", "test", "build", "ci", "chore")
+
+
+def reference(name):
+    """The path of a file in the references directory of the skill.
+
+    The path keeps the links of the skill directory, so it lies beside
+    the SKILL.md that the caller loaded.
+    """
+    return Path(__file__).absolute().parent.parent / "references" / name
 
 
 def die(msg):
@@ -1088,7 +1098,8 @@ def action(st):
         return (
             f"File the task of each accepted issue ask ({ids}), and record it with"
             " `ultrareview.py add <new-ref> --issue <id>`. `ultrareview.py status`"
-            " prints the title, the type, and the description file of each."
+            " prints the title, the type, and the description file of each, and"
+            f" {reference('issues.md')} gives the steps."
         )
     return "The run has ended. Write the report."
 
@@ -1295,6 +1306,15 @@ def print_status(run, st):
             )
     if ended(st):
         print("ended: every task is settled, every ask is settled, and the queue is empty")
+    elif other and in_state(st, "inflight"):
+        # The Workflows of another session ended with it, so the caller
+        # relaunches each inflight task before it takes the action of the
+        # run. That action waits for a notification that never comes.
+        print(
+            "ACTION Another session started the inflight tasks. When that session"
+            f" has ended, relaunch each of them as {reference('resume.md')} says."
+            f" Then: {action(st)}"
+        )
     else:
         print_action(st)
 
@@ -1751,7 +1771,8 @@ def cmd_asks(a):
             )
         )
         print(
-            "ACTION Settle each question of the agents that your session already"
+            f"ACTION Follow {reference('questions.md')}. Settle each question of the"
+            " agents that your session already"
             " answers, with `ultrareview.py answer <id>... '<answer>' --orchestrator"
             " '<reason>'`. Compare the other asks. Asks that ask the same thing, or whose"
             " answers conflict, get one question that names each of their tasks"
@@ -2006,6 +2027,7 @@ def file_action(st, accepted):
         f" {st['config']['project']}, with {label} and {text}. Search for a"
         f" duplicate first. Link the new task with {links}, and record it with"
         f" `ultrareview.py add <new-ref> --issue {ids}`."
+        f" {reference('issues.md')} gives the steps."
     )
 
 

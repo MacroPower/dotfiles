@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Tests for ultrareview.py and review-task.js.
 
-The tests also check SKILL.md against the scripts. SKILL.md tells the
-orchestrator to take the action that each command prints, and it names
-each command of ultrareview.py.
+The tests also check SKILL.md and its reference files against the
+scripts. SKILL.md tells the orchestrator to take the action that each
+command prints, and it names each command of ultrareview.py.
 
 Run with: python3 test_ultrareview.py. The review-task.js tests run the
 script under Node, and they skip when node is not on PATH.
@@ -25,6 +25,11 @@ from pathlib import Path
 SCRIPT = Path(__file__).with_name("ultrareview.py")
 WORKFLOW = Path(__file__).with_name("review-task.js")
 SKILL = Path(__file__).parent.with_name("SKILL.md")
+REFERENCES = SKILL.with_name("references")
+# Claude Code keeps the first 5,000 tokens of a skill through a
+# compaction. A token of this prose takes more than 3.2 bytes, so a
+# SKILL.md of at most this many bytes survives whole.
+SKILL_BYTES = 16_000
 NODE = shutil.which("node")
 # The tests run ultrareview.py as a command, and Python must not leave a
 # compiled module beside the script.
@@ -748,6 +753,21 @@ class LaunchTest(Case):
         self.objects(self.cmd("args", "APP-0001"))
         self.assertFalse((wt / "left").exists())
         self.assertTrue((wt / "g").exists())
+
+    def test_status_in_another_session_says_to_relaunch_the_inflight_tasks(self):
+        # The Workflows of the first session ended with it, so its inflight
+        # tasks never wake the second session.
+        self.task("APP-0001")
+        self.env[SESSION] = "first"
+        self.init()
+        self.launch()
+        self.assertNotIn("Another session", self.cmd("status"))
+        self.env[SESSION] = "second"
+        action = self.cmd("status").rpartition("\nACTION ")[2]
+        self.assertIn("Another session started the inflight tasks.", action)
+        self.assertIn(str(REFERENCES / "resume.md"), action)
+        self.cmd("args", "APP-0001")
+        self.assertNotIn("Another session", self.cmd("status"))
 
     def test_args_refuses_a_settled_task(self):
         self.started("APP-0001")
@@ -2628,8 +2648,24 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("Conventional Commits subject", issue["properties"]["title"]["description"])
 
 
+def reference(name):
+    """The text of one file of the references directory."""
+    return (REFERENCES / name).read_text()
+
+
 class SkillTest(unittest.TestCase):
-    """SKILL.md and the two scripts agree."""
+    """SKILL.md, its reference files, and the two scripts agree."""
+
+    def test_the_skill_survives_a_compaction(self):
+        self.assertLessEqual(len(SKILL.read_bytes()), SKILL_BYTES)
+
+    def test_the_skill_and_the_script_name_the_reference_files(self):
+        files = {path.name for path in REFERENCES.iterdir()}
+        listed = set(re.findall(r"^\| `([a-z-]+\.md)` \|", SKILL.read_text(), re.M))
+        self.assertEqual(listed, files)
+        named = set(re.findall(r"reference\('([^']+)'\)", SCRIPT.read_text()))
+        self.assertTrue(named)
+        self.assertLessEqual(named, files)
 
     def commands(self):
         p = subprocess.run(
@@ -2649,7 +2685,8 @@ class SkillTest(unittest.TestCase):
     def test_each_command_that_an_action_names_exists(self):
         named = set(re.findall(r"ultrareview\.py ([a-z]+)", SCRIPT.read_text()))
         named |= set(re.findall(r"ultrareview\.py ([a-z]+)", WORKFLOW.read_text()))
-        named |= set(re.findall(r"ultrareview\.py ([a-z]+)", SKILL.read_text()))
+        for path in (SKILL, *REFERENCES.iterdir()):
+            named |= set(re.findall(r"ultrareview\.py ([a-z]+)", path.read_text()))
         self.assertLessEqual(named, set(self.commands()))
 
     def test_both_scripts_open_a_decision_note_the_same_way(self):
@@ -2671,33 +2708,31 @@ class SkillTest(unittest.TestCase):
         ).group(1)
         self.assertEqual((python, js, skill), ("2", "2", "2"))
 
-    def test_tools_section_tells_a_headless_run_to_allow_workflow(self):
+    def test_resume_file_tells_a_headless_run_to_allow_workflow(self):
         # Workflow asks the user to review each script before it runs it.
         # Nobody answers that review in a headless session, so each launch
         # fails there unless the command line allows Workflow. The flag
         # takes each later word as a tool name, so the example puts the
         # prompt before the flag.
-        _, tools = SKILL.read_text().split("\n## Tools\n")
-        tools = tools.split("\n## ", 1)[0]
+        resume = reference("resume.md")
         self.assertIn(
-            "`Review dynamic workflow before running`", " ".join(tools.split())
+            "`Review dynamic workflow before running`", " ".join(resume.split())
         )
         self.assertRegex(
-            tools, r'claude -p "/aven-ultrareview[^"]*" --allowedTools Workflow\n'
+            resume, r'claude -p "/aven-ultrareview[^"]*" --allowedTools Workflow\n'
         )
 
-    def test_tools_section_tells_how_to_go_on_after_a_refused_launch(self):
+    def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
         # A refused launch leaves its task inflight with no Workflow. The
         # resumed session keeps its id, so the session line of status does
-        # not send the orchestrator to the Interrupted run entry. So the
-        # Tools section gives the resume command, with the prompt before the
+        # not send the orchestrator to the steps for an interrupted run. So
+        # resume.md gives the resume command, with the prompt before the
         # flag, and says how to launch each task whose launch failed.
-        _, tools = SKILL.read_text().split("\n## Tools\n")
-        tools = tools.split("\n## ", 1)[0]
+        resume = reference("resume.md")
         self.assertRegex(
-            tools, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
+            resume, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
         )
-        prose = " ".join(tools.split())
+        prose = " ".join(resume.split())
         self.assertIn("`session` line of `ultrareview.py status`", prose)
         self.assertIn("launch each object whose launch failed again", prose)
         self.assertIn("run `ultrareview.py args <ref>` for the task", prose)
@@ -2707,8 +2742,7 @@ class SkillTest(unittest.TestCase):
         # titles and do not carry a type label. rules.md must exempt them, or
         # every review reports their titles and the reviser retitles and
         # relabels them.
-        _, setup = SKILL.read_text().split("\n## Setup\n")
-        setup = " ".join(setup.split("\n## ", 1)[0].split())
+        setup = " ".join(reference("setup.md").split())
         self.assertIn(
             "a task with a Conventional Commits title and no type label"
             " keeps its old form",
@@ -2723,7 +2757,7 @@ class SkillTest(unittest.TestCase):
     def test_the_skill_tells_the_orchestrator_to_take_each_action(self):
         skill = SKILL.read_text()
         self.assertIn("`ACTION`", skill)
-        self.assertIn("AskUserQuestion", skill)
+        self.assertIn("AskUserQuestion", reference("questions.md"))
         self.assertIn("disable-model-invocation: true", skill)
 
 
