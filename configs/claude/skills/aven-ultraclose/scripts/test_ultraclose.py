@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Tests for ultraclose.py and close-task.js.
 
-The tests also check SKILL.md against the scripts. SKILL.md tells the
-orchestrator to take the action that a landing and a Workflow result
-give, and it holds each section that such an action names. It also has
-the orchestrator run next after each set command that can let a task
-start.
+The tests also check SKILL.md and its reference files against the
+scripts. SKILL.md tells the orchestrator to take the action that a
+command and a Workflow result give, and the references directory holds
+each file that such an action names. SKILL.md also has the orchestrator
+run next after each set command that can let a task start.
 
 Run with: python3 test_ultraclose.py, which runs the tests in 4
 processes at the same time. The commands python3 test_ultraclose.py
@@ -40,6 +40,11 @@ from unittest import mock
 SCRIPT = Path(__file__).with_name("ultraclose.py")
 WORKFLOW = Path(__file__).with_name("close-task.js")
 SKILL = Path(__file__).parent.with_name("SKILL.md")
+REFERENCES = SKILL.with_name("references")
+# Claude Code keeps the first 5,000 tokens of a skill through a
+# compaction. A token of this prose takes more than 3.2 bytes, so a
+# SKILL.md of at most this many bytes survives whole.
+SKILL_BYTES = 16_000
 NODE = shutil.which("node")
 # The tests load ultraclose.py as a module, and Python must not leave the
 # compiled module beside the script.
@@ -549,8 +554,13 @@ def earlier_skill(tmp, changed=SKILL.name):
     skill = Path(tempfile.mkdtemp(dir=tmp, prefix="skill-"))
     scripts = skill / "scripts"
     scripts.mkdir()
+    (skill / REFERENCES.name).mkdir()
     files = {
         SKILL.name: (SKILL, skill / SKILL.name, "\nAn earlier rule.\n"),
+        **{
+            file.name: (file, skill / REFERENCES.name / file.name, "\nAn earlier step.\n")
+            for file in REFERENCES.iterdir()
+        },
         WORKFLOW.name: (WORKFLOW, scripts / WORKFLOW.name, "\n// An earlier line.\n"),
         SCRIPT.name: (SCRIPT, scripts / SCRIPT.name, "\n# An earlier line.\n"),
     }
@@ -715,6 +725,11 @@ def version_of(tmp, script=SCRIPT):
 
 
 REF = "APP-7KQ9"
+# What the merged command prints when it lands the task REF.
+LANDED = (
+    f"{REF} landed\nACTION Run ultraclose.py next, because the merge frees the"
+    " files of the task and each task that comes after it.\n"
+)
 # The files that the orchestrator writes into a run directory. A new run
 # must start without the files of an earlier run.
 RUN_FILES = ("rules.md", "notes.md")
@@ -1383,7 +1398,8 @@ class OriginTest(unittest.TestCase):
         # SCRIPT, or None for a copy with the same files
         copies = {"the same files": None, "the same files in another place": None}
         copies |= {
-            f"another {file.name}": file.name for file in (SKILL, WORKFLOW, SCRIPT)
+            f"another {file.name}": file.name
+            for file in (SKILL, *sorted(REFERENCES.iterdir()), WORKFLOW, SCRIPT)
         }
         with tempfile.TemporaryDirectory() as tmp:
             versions = {
@@ -1631,7 +1647,7 @@ class ContinueTest(unittest.TestCase):
                 STALE,
                 False,
             )
-            for file in (SKILL, WORKFLOW, SCRIPT)
+            for file in (SKILL, REFERENCES / "setup.md", WORKFLOW, SCRIPT)
         }
         for name, case in cases.items():
             changed, task_state, earlier, later, why, changes = case
@@ -2261,6 +2277,62 @@ class MissingRunTest(unittest.TestCase):
                 assert_fresh(self, second)
                 status = ultraclose("status", cwd=repo, env=env)
                 self.assertEqual(status.splitlines()[0], f"run={second}")
+
+
+class RunActionTest(unittest.TestCase):
+    """The status and next commands print the next step of the run."""
+
+    def test_status_gives_the_action_of_the_state(self):
+        # name: (the state of the one task or None, the session of the run,
+        # the session of the status command, what the action holds, what it
+        # leaves out)
+        setup = str(REFERENCES / "setup.md")
+        report = str(REFERENCES / "report.md")
+        resume = str(REFERENCES / "resume.md")
+        cases = {
+            "a run without a task": (None, "first", "first", "Finish the setup", report),
+            "a pending task": ("pending", "first", "first", "Run ultraclose.py next", setup),
+            "an inflight task": ("inflight", "first", "first", "End the turn", "next"),
+            "an approved task": (
+                "approved",
+                "first",
+                "first",
+                "ultraclose.py land <ref> --next",
+                "Run ultraclose.py next",
+            ),
+            "the run of another session": ("inflight", "first", "second", resume, "End"),
+            "a run that has ended": ("landed", "first", "first", report, resume),
+        }
+        for name, (state, earlier, later, held, left_out) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env, _ = first_run(tmp, state, earlier)
+                status = ultraclose("status", cwd=repo, env=in_session(env, later))
+                action = status.splitlines()[-1]
+                self.assertTrue(action.startswith("ACTION "), action)
+                self.assertIn(held, action)
+                self.assertNotIn(left_out, action)
+
+    def test_next_keeps_its_list_apart_from_its_action(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = first_run(tmp, "pending", "first")
+            empty_commit(repo, env, "init")
+            env = in_session(env, "first")
+            started = finished("next", cwd=repo, env=env)
+            self.assertEqual(len(json.loads(started.stdout)), 1)
+            self.assertIn("ACTION Launch one Workflow per object", started.stderr)
+            idle = finished("next", cwd=repo, env=env)
+            self.assertEqual(json.loads(idle.stdout), [])
+            self.assertIn("ACTION No task started. Triage each task", idle.stderr)
+            self.assertIn("End the turn", idle.stderr)
+
+    def test_a_pending_task_behind_a_noted_task_is_stuck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = first_run(tmp, "pending", "first")
+            env = in_session(env, "first")
+            triage(tmp, repo, env, {"ref": "APP-7KQ0"}, {"ref": REF, "after": ["APP-7KQ0"]})
+            ultraclose(*set_args("APP-7KQ0", "noted"), cwd=repo, env=env)
+            action = ultraclose("status", cwd=repo, env=env).splitlines()[-1]
+            self.assertIn("Note each task of a stuck line", action)
 
 
 class StatusTest(unittest.TestCase):
@@ -3476,7 +3548,7 @@ class SharedGlobTest(unittest.TestCase):
                 self.assertEqual(json.loads(p.stdout), state_of(run)["config"])
 
     def test_help_states_rule(self):
-        for args in (["--help"], ["init", "--help"], ["config", "--help"]):
+        for args in (["init", "--help"], ["config", "--help"]):
             with self.subTest(" ".join(args)), tempfile.TemporaryDirectory() as tmp:
                 text = ultraclose(*args, cwd=tmp, env=clean_env())
                 # The help wraps its lines at the width of the terminal.
@@ -9211,8 +9283,8 @@ class PullRequestTest(LandCase):
                 rest,
                 [
                     f"ACTION {kept_directory(wt)}{RUN_NEXT} Then push the"
-                    f" branch {HEAD} and open its pull request, as the Pull"
-                    " requests section of SKILL.md says.",
+                    f" branch {HEAD} and open its pull request, as"
+                    f" {REFERENCES / 'pull-requests.md'} says.",
                     self.RESULT,
                 ],
             )
@@ -9252,7 +9324,12 @@ class PullRequestTest(LandCase):
             self.assertIn(f"unknown task {self.OTHER}", message)
             self.assert_proposed(self.land(repo, env))
             out = ultraclose("opened", REF, URL, cwd=repo, env=env)
-            self.assertEqual(out, f"{REF} proposed {URL}\n")
+            self.assertEqual(
+                out,
+                f"{REF} proposed {URL}\nACTION Tell the user that {URL} waits for its"
+                " merge. After it merges, take the merge steps of"
+                f" {REFERENCES / 'pull-requests.md'}.\n",
+            )
             self.assertEqual(self.task(tmp)["pr"], URL)
             lines = ultraclose("status", cwd=repo, env=env).splitlines()
             self.assertIn(f"proposed {REF} waits for the merge of {URL} | t", lines)
@@ -9275,7 +9352,7 @@ class PullRequestTest(LandCase):
                     self.commit(repo, env, f"b{n}.txt")
                 self.merge(repo, env, how)
                 out = ultraclose("merged", REF, cwd=repo, env=env)
-                self.assertEqual(out, f"{REF} landed\n")
+                self.assertEqual(out, LANDED)
                 self.assertEqual(self.task(tmp)["state"], "landed")
                 self.assertEqual(branches(work_clone(repo), env), ["main"])
                 self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
@@ -9294,7 +9371,7 @@ class PullRequestTest(LandCase):
                 git("rev-parse", HEAD, cwd=work_clone(repo), env=env),
             )
             out = ultraclose("merged", REF, cwd=repo, env=env)
-            self.assertEqual(out, f"{REF} landed\n")
+            self.assertEqual(out, LANDED)
             self.assertEqual(self.task(tmp)["state"], "landed")
             self.assertEqual(branches(work_clone(repo), env), ["main"])
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
@@ -9309,7 +9386,7 @@ class PullRequestTest(LandCase):
                 self.merge(repo, env, how)
                 self.commit(repo, env, self.FILE, "later\n")
                 out = ultraclose("merged", REF, cwd=repo, env=env)
-                self.assertEqual(out, f"{REF} landed\n")
+                self.assertEqual(out, LANDED)
                 self.assertEqual(self.task(tmp)["state"], "landed")
                 self.assertEqual(branches(work_clone(repo), env), ["main"])
 
@@ -10881,7 +10958,7 @@ class OtherRepoTest(LandCase):
                 out = ultraclose("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
                 self.assertIn(f"main holds the change of the branch {HEAD} of {REF} in {repo}.", out)
                 self.assertIn(f"Otherwise run ultraclose.py merged {REF}, which lands the task", out)
-                self.assertEqual(ultraclose("merged", REF, cwd=repo, env=env), f"{REF} landed\n")
+                self.assertEqual(ultraclose("merged", REF, cwd=repo, env=env), LANDED)
                 self.assertEqual(self.task(tmp)["state"], "landed")
                 self.assertNotIn(HEAD, branches(work_clone(repo), env))
 
@@ -11117,7 +11194,14 @@ class OtherRepoTest(LandCase):
             other_head = "fix/add-the-other-file"
             other_url = "https://github.com/example/x/pull/3"
             out = ultraclose("opened", REF, other_url, "--repo", OTHER_REPO, cwd=repo, env=env)
-            self.assertEqual(out, f"{REF} proposed in {OTHER_REPO} {other_url}\n")
+            # The branch of the repository of the run still waits for its push.
+            self.assertEqual(
+                out,
+                f"{REF} proposed in {OTHER_REPO} {other_url}\nACTION Push the next"
+                f" branch of {REF} and open its pull request, as"
+                f" {REFERENCES / 'repositories.md'} says. ultraclose.py status names"
+                " the branch.\n",
+            )
             lines = ultraclose("status", cwd=repo, env=env).splitlines()
             self.assertIn(f"proposed {REF} in {OTHER_REPO} waits for the merge of {other_url} | t", lines)
             # The pull request of the repository of the run waits for the
@@ -11140,7 +11224,7 @@ class OtherRepoTest(LandCase):
             message = refused("merged", REF, "--repo", OTHER_REPO, cwd=repo, env=env)
             self.assertIn("merged already", message)
             out = ultraclose("merged", REF, cwd=repo, env=env)
-            self.assertEqual(out, f"{REF} landed\n")
+            self.assertEqual(out, LANDED)
             self.assertEqual(self.task(tmp)["state"], "landed")
             self.assertIn(f"{REF} --status done", aven_edits(env))
 
@@ -11545,8 +11629,8 @@ class LandActionTest(LandCase):
             repo, env = self.start_task(tmp, "--target", "pr")
             _, lines = self.land(repo, env)
             push = (
-                f" Then push the branch {HEAD} and open its pull request, as the"
-                " Pull requests section of SKILL.md says."
+                f" Then push the branch {HEAD} and open its pull request, as"
+                f" {REFERENCES / 'pull-requests.md'} says."
             )
             self.assertEqual(self.action(lines), run_next + push)
             # The relaunch of the proposed task lands with the pull
@@ -12201,8 +12285,8 @@ class LandActionTest(LandCase):
                     " case, repair the environment and land again, and do not"
                     " sync the task. When that line is only part of the output of"
                     " a failed test, such as a test that reports a killed process,"
-                    " find the cause in the failing output, and act on it as the"
-                    f" Landing section of SKILL.md says for {result}.",
+                    " find the cause in the failing output, and act on it as"
+                    f" {REFERENCES / 'landing.md'} says for {result}.",
                 )
                 # The second failure of the task with the same cause.
                 self.assertEqual(
@@ -12227,7 +12311,7 @@ class LandActionTest(LandCase):
             action = (
                 "The check failed, which does not show that the task must change."
                 f" Find the cause in the failing output and in {log}. Act on that"
-                " cause as the Landing section of SKILL.md says for CHECKFAIL."
+                f" cause as {REFERENCES / 'landing.md'} says for CHECKFAIL."
             )
             lines = self.failed(repo, env, "CHECKFAIL")
             self.assertEqual(self.action(lines), action)
@@ -12280,7 +12364,7 @@ class LandActionTest(LandCase):
             action = (
                 "The landing stopped the check, which does not show that the task"
                 f" must change. Find the cause in the last lines of {log}. Act on"
-                " that cause as the Landing section of SKILL.md says for"
+                f" that cause as {REFERENCES / 'landing.md'} says for"
                 " CHECKTIMEOUT, before you start another landing."
             )
             self.assertEqual(self.action(lines), action)
@@ -12646,16 +12730,9 @@ def skill_section(name):
     return section.split("\n## ", 1)[0]
 
 
-def named_sections(source):
-    """Each section of SKILL.md that the source of a script names.
-
-    The scripts name a section as "the NAME section of SKILL.md". A
-    string of a script can break its text between two lines, so the
-    function first joins the parts of each string.
-    """
-    joined = re.sub(r"[\"'`]\s*\n\s*f?[\"'`]", "", source)
-    flat = " ".join(joined.split())
-    return set(re.findall(r"the ([A-Z][a-z]+(?: [a-z]+)*) section of SKILL\.md", flat))
+def reference(name):
+    """The text of one file of the references directory."""
+    return (REFERENCES / name).read_text()
 
 
 def flat_source(path):
@@ -12666,7 +12743,7 @@ def flat_source(path):
     it drops the backslash before each backtick of a template string.
     """
     text = path.read_text()
-    if path != SKILL:
+    if path.suffix != ".md":
         text = text.replace("\\`", "`")
         text = re.sub(r"[\"'`]\s*\n\s*f?[\"'`]", "", text)
         text = re.sub(r"\n\s*(?://|#)", "\n", text)
@@ -12735,6 +12812,21 @@ def loop_step_one():
 class SkillTest(unittest.TestCase):
     """What SKILL.md tells the orchestrator about ultraclose.py."""
 
+    def test_skill_survives_a_compaction(self):
+        self.assertLessEqual(len(SKILL.read_bytes()), SKILL_BYTES)
+
+    def test_help_fits_the_context_of_a_caller(self):
+        # SKILL.md sends the orchestrator to the help for the commands and
+        # their flags. So the help must not print the docstring.
+        with tempfile.TemporaryDirectory() as tmp:
+            text = ultraclose("--help", cwd=tmp, env=clean_env())
+        self.assertLessEqual(len(text), 2_000)
+        for command in re.findall(r"^    ([a-z]+)  ", text, re.MULTILINE):
+            with self.subTest(command):
+                self.assertRegex(
+                    SKILL.read_text(), rf"`(?:ultraclose\.py )?{command}\b"
+                )
+
     def test_skill_sends_orchestrator_to_action_of_each_result(self):
         # The scripts print the action of each result, and SKILL.md holds
         # no table of those actions. So SKILL.md must name the output
@@ -12746,30 +12838,28 @@ class SkillTest(unittest.TestCase):
             "take the action that the `action` field of the result gives.", loop
         )
 
-    def test_skill_holds_each_section_that_scripts_name(self):
-        for script in (SCRIPT, WORKFLOW):
-            with self.subTest(script.name):
-                for name in named_sections(script.read_text()):
-                    # The function fails for a heading that SKILL.md lacks.
-                    self.assertTrue(skill_section(name), name)
-        self.assertEqual(
-            named_sections(SCRIPT.read_text()), {"Landing", "Pull requests"}
-        )
+    def test_skill_and_script_name_the_reference_files(self):
+        files = {path.name for path in REFERENCES.iterdir()}
+        listed = set(re.findall(r"^\| `([a-z-]+\.md)` \|", SKILL.read_text(), re.M))
+        self.assertEqual(listed, files)
+        named = set(re.findall(r"reference\('([^']+)'\)", SCRIPT.read_text()))
+        self.assertLessEqual({"landing.md", "pull-requests.md"}, named)
+        self.assertLessEqual(named, files)
 
-    def test_landing_section_covers_each_result_whose_action_names_it(self):
-        # The action of a result names the Landing section when only the
-        # failing output shows the cause. The section then gives the
-        # action for each cause of that result.
+    def test_landing_file_covers_each_result_whose_action_names_it(self):
+        # The action of a result names landing.md when only the failing
+        # output shows the cause. The file then gives the action for each
+        # cause of that result.
         script = load_script()
         sent = [
             code
             for code, action in script.ACTIONS.items()
-            if "the Landing section of SKILL.md" in action(landing_facts(code))
+            if str(REFERENCES / "landing.md") in action(landing_facts(code))
         ]
         self.assertEqual(
             sorted(sent), ["CHECKFAIL", "CHECKTIMEOUT", "COMMITFAIL", "COMMITTIMEOUT"]
         )
-        landing = skill_section("Landing")
+        landing = reference("landing.md")
         for code in sent:
             with self.subTest(code):
                 self.assertIn(f"`{code}`", landing)
@@ -12791,7 +12881,7 @@ class SkillTest(unittest.TestCase):
         if not others:
             self.skipTest("no other skill sits beside this skill")
         skill = r"\b[Ss]kills?\b"
-        for source in (SKILL, WORKFLOW, SCRIPT):
+        for source in (SKILL, *sorted(REFERENCES.iterdir()), WORKFLOW, SCRIPT):
             flat = flat_source(source)
             for name in others:
                 with self.subTest(source.name, skill=name):
@@ -12815,53 +12905,35 @@ class SkillTest(unittest.TestCase):
         named = set(re.findall(r"`set <ref> ([a-z]+)`", loop_step_one()))
         self.assertEqual(freeing - named, set())
 
-    def test_tools_section_tells_a_headless_run_to_allow_workflow(self):
+    def test_resume_file_tells_a_headless_run_to_allow_workflow(self):
         # Workflow asks the user to review each script before it runs it.
         # Nobody answers that review in a headless session, so each launch
         # fails there unless the command line allows Workflow. The flag
         # takes each later word as a tool name, so the example puts the
         # prompt before the flag.
-        tools = skill_section("Tools")
+        resume = reference("resume.md")
         self.assertIn(
-            "`Review dynamic workflow before running`", " ".join(tools.split())
+            "`Review dynamic workflow before running`", " ".join(resume.split())
         )
         self.assertRegex(
-            tools, r'claude -p "/aven-ultraclose[^"]*" --allowedTools Workflow\n'
+            resume, r'claude -p "/aven-ultraclose[^"]*" --allowedTools Workflow\n'
         )
 
-    def test_tools_section_tells_how_to_go_on_after_a_refused_launch(self):
+    def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
         # A refused launch leaves its task inflight with no Workflow. The
         # resumed session keeps its id, so the session line of status does
-        # not send the orchestrator to the Interrupted run entry. So the
-        # Tools section gives the resume command, with the prompt before the
+        # not send the orchestrator to the steps for an interrupted run. So
+        # resume.md gives the resume command, with the prompt before the
         # flag, and says how to launch each task whose launch failed.
-        tools = skill_section("Tools")
+        resume = reference("resume.md")
         self.assertRegex(
-            tools, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
+            resume, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
         )
-        prose = " ".join(tools.split())
+        prose = " ".join(resume.split())
         self.assertIn("`session` line of `ultraclose.py status`", prose)
         self.assertIn("launch each object whose launch failed again", prose)
         self.assertIn("run `ultraclose.py args <ref>` for the task", prose)
         self.assertIn("start `ultraclose.py watch` again", prose)
-
-    def test_filters_section_names_each_filter_flag(self):
-        # The orchestrator maps the arguments of the skill to the filter
-        # flags of init and config, so the Filters section names each one.
-        flag = re.compile(r"--(?:skip-|min-|any-)?(?:status|priority|label)\b")
-        with tempfile.TemporaryDirectory() as tmp:
-            flags = {
-                found
-                for command in ("init", "config")
-                for found in flag.findall(
-                    ultraclose(command, "--help", cwd=tmp, env=clean_env())
-                )
-            }
-        self.assertIn("--any-label", flags)
-        section = skill_section("Filters")
-        for name in sorted(flags):
-            with self.subTest(name):
-                self.assertIn(f"`{name}", section)
 
 
 # The Workflow tool runs the body of close-task.js inside an async

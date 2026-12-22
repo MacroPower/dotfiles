@@ -13,7 +13,8 @@ mounts the same repository.
 
 The state of a run records the version of the skill that created the
 run, and the session of the run. The version is a hash of SKILL.md, of
-close-task.js, and of this script. The session of a run is the Claude
+each file of the references directory, of close-task.js, and of this
+script. The session of a run is the Claude
 Code session of the init command that created it, and then the session
 of each later command that changes it. Claude Code names the session of
 a command in the CLAUDE_CODE_SESSION_ID variable. The status command
@@ -635,8 +636,15 @@ the cause of the result where the run shows it:
   held a change of its own before the landing merged the base branch.
 
 The action of a failed check, of a failed commit, and of a stopped step
-names the Landing section of SKILL.md when only the failing output shows
-the cause.
+names the landing.md file of the references directory when only the
+failing output shows the cause.
+
+The status, triage, next, and opened commands also print an ACTION line,
+and so does a merged command that lands the task. The line gives the next
+step for the state of the run, and it names the file of the references
+directory that holds a longer procedure. The next command prints the line
+to its standard error, because its standard output holds only the JSON
+list.
 
 The land command sets GOLANGCI_LINT_CACHE for the check and for the
 commit, so that neither step reads the golangci-lint cache that every
@@ -1421,16 +1429,27 @@ def run_dir(repo):
     return current(repo)[0]
 
 
+def reference(name):
+    """The path of a file in the references directory of the skill.
+
+    The path keeps the links of the skill directory, so it lies beside
+    the SKILL.md that the caller loaded.
+    """
+    return Path(__file__).absolute().parent.parent / "references" / name
+
+
 def skill_version():
     """The version of the skill that holds this script.
 
-    The version is a hash of SKILL.md, of close-task.js, and of this
-    script. A run records the version that created it, so a later command
+    The version is a hash of SKILL.md, of each file of the references
+    directory, of close-task.js, and of this script. A run records the version that created it, so a later command
     can tell that the skill has changed.
     """
     here = Path(__file__).absolute()
     digest = hashlib.sha256()
-    for file in (here.parent.parent / "SKILL.md", here.with_name(WORKFLOW), here):
+    skill = here.parent.parent
+    references = sorted(skill.glob("references/*.md"))
+    for file in (skill / "SKILL.md", *references, here.with_name(WORKFLOW), here):
         # A copy of the scripts that has no SKILL.md still has a version.
         text = file.read_bytes() if file.is_file() else b""
         digest.update(hashlib.sha256(text).digest())
@@ -3225,6 +3244,8 @@ def cmd_triage(a):
         unused = unmatched(st)
     print(f"added={added} updated={updated}")
     warn_unmatched(unused)
+    if added or updated:
+        print("ACTION Run ultraclose.py next, which starts one task per free slot.")
 
 
 def take_limit(filters):
@@ -3779,6 +3800,7 @@ def fill_slots(run):
     A landing with --next commits on the base branch of the main checkout
     before it calls this function. So the function syncs each work clone
     again, and each task starts from the base branch with that commit.
+    Return the count of the started tasks.
     """
     SYNCED.clear()
     with state(run) as st:
@@ -3797,12 +3819,28 @@ def fill_slots(run):
             unstore(run, ref)
             launched.append(workflow_args(st, run, ref))
     print(json.dumps(launched, indent=1))
+    return len(launched)
 
 
 def cmd_next(a):
     repo = main_checkout()
     run = run_dir(repo)
-    fill_slots(run)
+    # The standard output of the command holds only the JSON list, so it
+    # prints the action to the standard error.
+    if fill_slots(run):
+        print(
+            "ACTION Launch one Workflow per object, with its script field as"
+            " scriptPath and the object as args. Then end the turn.",
+            file=sys.stderr,
+        )
+        return
+    st = json.loads((run / "state.json").read_text())
+    print(
+        "ACTION No task started. Triage each task that ultraclose.py untriaged"
+        f" --project <key> lists, as {reference('setup.md')} says, and run next again"
+        f" when the triage adds one. When it lists none: {run_action(st)}",
+        file=sys.stderr,
+    )
 
 
 def cmd_args(a):
@@ -3836,6 +3874,84 @@ def cmd_args(a):
             unstore(run, a.ref)
         print(json.dumps(workflow_args(st, run, a.ref, resume), indent=1))
         print(f"{a.ref}: {was} to inflight", file=sys.stderr)
+
+
+def waits_for_push(st):
+    """Whether a proposed task of the run waits for the push of a branch.
+
+    A landing can leave out the branch of the repository of the run,
+    which then holds no change and does not wait for a push.
+    """
+    cfg = st["config"]
+    return any(
+        p["proposed"] and not p["record"].get("emptied") and not p["record"].get("pushed")
+        for ref, t in st["tasks"].items()
+        if t["state"] == "proposed"
+        for p in task_repos(cfg, t, ref)
+    )
+
+
+def run_action(st):
+    """What the caller does next, from the state of the run.
+
+    The script cannot see whether a Workflow or a landing of a task
+    runs. So the text names each task that waits for one, and the caller
+    knows which of them it started.
+    """
+    tasks = st["tasks"]
+    if new_run_reason(st):
+        begin = f"start a new run as {reference('setup.md')} says"
+        if tasks and ended(tasks):
+            return (
+                "The run has ended. When you have not reported it yet, write the"
+                f" report as {reference('report.md')} says. To work on the queue"
+                f" again, {begin}."
+            )
+        return f"{begin[0].upper()}{begin[1:]}."
+    if not tasks:
+        return (
+            f"Finish the setup of this run as {reference('setup.md')} says, with the"
+            " config command in place of init."
+        )
+    if foreign(st):
+        return (
+            "Another session ran this run. Continue it as"
+            f" {reference('resume.md')} says."
+        )
+    steps = []
+    if waits_for_push(st):
+        steps.append(
+            "Push the branch of each proposed line that waits for a push, and open"
+            f" its pull request, as {reference('pull-requests.md')} says."
+        )
+    states = {t["state"] for t in tasks.values()}
+    if "approved" in states:
+        steps.append(
+            "Land each approved task that no landing takes yet, with"
+            " ultraclose.py land <ref> --next in a background Bash call."
+        )
+    if pick(st):
+        steps.append(
+            "Run ultraclose.py next, because a pending task can start."
+        )
+    elif states & {"inflight", "approved"}:
+        steps.append(
+            "End the turn, because each Workflow and each landing wakes you when"
+            " it ends."
+        )
+    elif "proposed" in states:
+        steps.append(
+            "Give the user the proposed lines of ultraclose.py status, and end the"
+            " turn. When a pull request merges, take the merge steps of"
+            f" {reference('pull-requests.md')}."
+        )
+    else:
+        steps.append(
+            "No pending task can start. Note each task of a stuck line of"
+            " ultraclose.py status with ultraclose.py set <ref> noted --note"
+            " '<reason>'."
+        )
+    return " ".join(steps)
 
 
 def stuck(st, ref):
@@ -4170,6 +4286,7 @@ def cmd_status(a):
         print(f"landing {entry['ref']} {entry['result']}: {times_text(entry['times'])}")
     for text, _ in disks(cfg):
         print(f"disk {text}")
+    print(f"ACTION {run_action(st)}")
 
 
 def cmd_watch(a):
@@ -4370,8 +4487,8 @@ def environment_failure(log):
 #
 # The functions decide what the script can tell from the run, such as a
 # second failure of one task. They leave a cause that only the failing
-# output shows to the caller, and name the section of SKILL.md that lists
-# those causes.
+# output shows to the caller, and name the reference file that lists those
+# causes.
 
 
 def sync_command(c):
@@ -4512,12 +4629,12 @@ def passed_action(c):
     if c["url"]:
         return (
             f"{text} The task records the pull request {c['url']}. Read its"
-            " state before you push, and act on that state as the Pull requests"
-            " section of SKILL.md says."
+            " state before you push, and act on that state as"
+            f" {reference('pull-requests.md')} says."
         )
     return (
         f"{text} Then push the branch {c['head']} and open its pull request, as"
-        " the Pull requests section of SKILL.md says."
+        f" {reference('pull-requests.md')} says."
     )
 
 
@@ -4556,8 +4673,8 @@ def others_steps(c):
     )
     return (
         "Then push the branch of each REPO line from the clone that its path"
-        " names, and open its pull request against its base branch, as the"
-        f" Pull requests section of SKILL.md says.{own}{dropped_steps(c)}{read}"
+        " names, and open its pull request against its base branch, as"
+        f" {reference('repositories.md')} says.{own}{dropped_steps(c)}{read}"
     )
 
 
@@ -4601,7 +4718,7 @@ def failed_step_action(c):
         text = (
             f"The {step} failed, which does not show that the task must change."
             f" Find the cause in the failing output and in {log}. Act on that"
-            f" cause as the Landing section of SKILL.md says for {c['code']}."
+            f" cause as {reference('landing.md')} says for {c['code']}."
         )
         if c["n"] > 1:
             text += f" The task has ended in {c['code']} {c['n']} times."
@@ -4618,7 +4735,7 @@ def failed_step_action(c):
             " the environment and land again, and do not sync the task. When"
             " that line is only part of the output of a failed test, such as a"
             " test that reports a killed process, find the cause in the failing"
-            " output, and act on it as the Landing section of SKILL.md says for"
+            f" output, and act on it as {reference('landing.md')} says for"
             f" {c['code']}."
         )
     return (
@@ -4646,7 +4763,7 @@ def stopped_step_action(c):
     text += (
         f"The landing stopped the {step}, which does not show that the task"
         f" must change. Find the cause in the last lines of {log}. Act on that"
-        f" cause as the Landing section of SKILL.md says for {c['code']},"
+        f" cause as {reference('landing.md')} says for {c['code']},"
         " before you start another landing."
     )
     if c["n"] > 1:
@@ -6081,8 +6198,20 @@ def cmd_opened(a):
         t = proposed(st, a.ref, "opened")
         held = proposal(st["config"], t, a.ref, a.repo, "opened")["record"]
         held["pr"], held["pushed"] = a.url, True
+        unpushed = waits_for_push({**st, "tasks": {a.ref: t}})
     where = f" in {a.repo}" if a.repo else ""
     print(f"{a.ref} proposed{where} {a.url}")
+    if unpushed:
+        print(
+            f"ACTION Push the next branch of {a.ref} and open its pull request, as"
+            f" {reference('repositories.md')} says. ultraclose.py status names the"
+            " branch."
+        )
+    else:
+        print(
+            f"ACTION Tell the user that {a.url} waits for its merge. After it merges,"
+            f" take the merge steps of {reference('pull-requests.md')}."
+        )
 
 
 def pin_hint(ref, t, cfg):
@@ -6267,6 +6396,10 @@ def cmd_merged(a):
                 f"The task proposed no pull request in {repo}."
                 f" {pin_hint(a.ref, t, cfg)} The sync starts the landed task again"
             )
+        print(
+            "ACTION Run ultraclose.py next, because the merge frees the files of the"
+            " task and each task that comes after it."
+        )
         return
     if others:
         print(f"{a.ref} waits for the merge of its pull requests in {' '.join(others)}")
@@ -6464,6 +6597,12 @@ def add_filter_flags(s, changes):
             )
 
 
+LIMIT_HELP = "how many tasks run at the same time"
+ROUNDS_HELP = "the review rounds of each task before its final cycle"
+CHECK_HELP = (
+    "the full check of the project, which each landing runs in the worktree of"
+    " the task"
+)
 MODEL_HELP = (
     "the agents of ROLE in close-task.js run on MODEL. ROLE is one of"
     f" {', '.join(ROLES)}, or {DEFAULT_ROLE} for each role that has no model"
@@ -6542,12 +6681,19 @@ def add_repo_flags(s, changes):
 
 
 def main():
+    # The docstring of this script documents its behavior for a reader of
+    # the source. The help must fit the context of a caller, so it holds
+    # only the commands, and the help of each command holds its flags.
     p = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        description="Scheduler and landing queue for the aven-ultraclose skill."
+        " Run every command from inside the repository.",
+        epilog="Run a command with --help for its flags.",
     )
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
-    s = sub.add_parser("init")
+    s = sub.add_parser(
+        "init", help="start a run, which takes the unfinished tasks of the earlier run"
+    )
     s.add_argument(
         "--run",
         required=True,
@@ -6558,8 +6704,8 @@ def main():
     s.add_argument(
         "--target", type=target, default=TARGET, metavar="TARGET", help=TARGET_HELP
     )
-    s.add_argument("--limit", type=int, default=5)
-    s.add_argument("--rounds", type=int, default=2)
+    s.add_argument("--limit", type=int, default=5, metavar="N", help=LIMIT_HELP)
+    s.add_argument("--rounds", type=int, default=2, metavar="N", help=ROUNDS_HELP)
     s.add_argument(
         "--model",
         action="append",
@@ -6568,7 +6714,7 @@ def main():
         metavar="ROLE=MODEL",
         help=MODEL_HELP,
     )
-    s.add_argument("--check", default="")
+    s.add_argument("--check", default="", metavar="CMD", help=CHECK_HELP)
     s.add_argument(
         "--health",
         default="",
@@ -6619,9 +6765,15 @@ def main():
     s.set_defaults(fn=cmd_init)
 
     # A flag that the command line omits leaves its config value as it is.
-    s = sub.add_parser("config")
-    s.add_argument("--limit", type=int)
-    s.add_argument("--rounds", type=int)
+    s = sub.add_parser(
+        "config",
+        help="change the config of the run, and print it",
+        description="Change the config of the run, and print it. Each flag that the"
+        " command line omits keeps its value. A change applies to the commands"
+        " that start after it.",
+    )
+    s.add_argument("--limit", type=int, metavar="N", help=LIMIT_HELP)
+    s.add_argument("--rounds", type=int, metavar="N", help=ROUNDS_HELP)
     s.add_argument(
         "--model",
         action="append",
@@ -6630,7 +6782,11 @@ def main():
         metavar="ROLE=MODEL",
         help=f"{MODEL_HELP}. An empty MODEL removes the model of ROLE",
     )
-    s.add_argument("--check", help="an empty command removes the check")
+    s.add_argument(
+        "--check",
+        metavar="CMD",
+        help=f"{CHECK_HELP}. An empty command removes the check",
+    )
     s.add_argument(
         "--health",
         metavar="CMD",
@@ -6686,14 +6842,26 @@ def main():
     add_repo_flags(s, changes=True)
     s.set_defaults(fn=cmd_config)
 
-    s = sub.add_parser("triage")
-    s.add_argument("file")
+    s = sub.add_parser(
+        "triage",
+        help="add or update tasks from a JSON list",
+        description="Add or update tasks from a JSON list. Each row holds the ref,"
+        " the title, the priority, and the files of a task, with paths relative to"
+        " the repository. The after list names the tasks that must land first, and"
+        " the command adds each open dependency that aven records. A task with last"
+        " set to true runs alone after the other tasks. The repos field maps the"
+        " name of each other repository to the files that the task edits there. The"
+        " command refuses the whole list when the queue filters keep one of its"
+        " tasks, or an open aven blocker of a task, from the run.",
+    )
+    s.add_argument("file", help="the path of the JSON list")
     s.set_defaults(fn=cmd_triage)
 
     # The untriaged command takes the arguments that the parser does not
     # know, because each one belongs to aven list.
     s = sub.add_parser(
         "untriaged",
+        help="print the open aven tasks that the run does not hold",
         usage="%(prog)s [-h] [FILTER]...",
         description="Print the open aven tasks that the run does not hold and"
         " that the queue filters of the run let in. The run config holds the"
@@ -6710,19 +6878,53 @@ def main():
     )
     s.set_defaults(fn=cmd_untriaged)
 
-    sub.add_parser("next").set_defaults(fn=cmd_next)
+    sub.add_parser(
+        "next", help="start one task per free slot, and print each Workflow input"
+    ).set_defaults(fn=cmd_next)
 
-    s = sub.add_parser("args")
+    s = sub.add_parser(
+        "args",
+        help="relaunch a task, and print its Workflow input",
+        description="Relaunch a task in any state, and print its Workflow input. The"
+        " task resumes at its next review round on the work in its worktree. A task"
+        " without a commit starts again at the implementer.",
+    )
     s.add_argument("ref")
-    s.add_argument("--round", type=int)
-    s.add_argument("--final", action="store_true")
-    s.add_argument("--sync")
+    s.add_argument(
+        "--round",
+        type=int,
+        metavar="N",
+        help="resume at review round N. The default is the round after the last one"
+        " that history.md records",
+    )
+    s.add_argument(
+        "--final",
+        action="store_true",
+        help="give the task one more review round and its final cycle",
+    )
+    s.add_argument(
+        "--sync",
+        metavar="REASON",
+        help="first start an agent that merges the base branch and adapts the change"
+        " to REASON, such as the failing output of a landing. Its agents read the"
+        " text, so do not name a review cap there",
+    )
     s.set_defaults(fn=cmd_args)
 
-    s = sub.add_parser("set")
+    s = sub.add_parser(
+        "set",
+        help="set the state of a task, and its aven task with it",
+        description="Set the state of a task. The state noted sets the aven task to"
+        " todo and keeps the branch. The state closed sets the aven task to done and"
+        " deletes the branch with a clean worktree. The state landed sets the aven"
+        " task to done and deletes the branch when the base branch holds its"
+        " change. Each of the three removes the clean worktree of the task.",
+    )
     s.add_argument("ref")
     s.add_argument("state", choices=STATES)
-    s.add_argument("--flag")
+    s.add_argument(
+        "--flag", metavar="TEXT", help="a remark that the status command prints"
+    )
     s.add_argument(
         "--note",
         metavar="TEXT",
@@ -6736,6 +6938,7 @@ def main():
 
     s = sub.add_parser(
         "leftover",
+        help="move the work that an earlier run left for a task out of the way",
         description="Move the branch and the worktree that an earlier run left"
         " for a task out of the way, so that the run starts the task on a new"
         " branch. The command commits the uncommitted changes of the worktree"
@@ -6763,7 +6966,13 @@ def main():
     )
     s.set_defaults(fn=cmd_leftover)
 
-    s = sub.add_parser("land")
+    s = sub.add_parser(
+        "land",
+        help="land a task on the target of the run, one landing at a time",
+        description="Land an inflight or an approved task on the target of the run."
+        " Landings wait for one lock, so start the command in the background. The"
+        " output ends with the TIMES, SLOW, REPO, ACTION, and RESULT lines.",
+    )
     s.add_argument("ref")
     s.add_argument(
         "--next",
@@ -6775,6 +6984,7 @@ def main():
 
     s = sub.add_parser(
         "opened",
+        help="record the push and the pull request of a proposed task",
         description="Record the pull request of a proposed task after the"
         " push of its branch. The status command then prints that the task"
         " waits for the merge of the pull request. Run the command after each"
@@ -6794,6 +7004,7 @@ def main():
 
     s = sub.add_parser(
         "merged",
+        help="record that the pull request of a task merged",
         description="Record that a pull request of a proposed task merged."
         " The command deletes the branch of the pull request. When every pull"
         " request of the task merged, it sets the aven task to done and sets"
@@ -6818,9 +7029,13 @@ def main():
     )
     s.set_defaults(fn=cmd_merged)
 
-    sub.add_parser("status").set_defaults(fn=cmd_status)
+    sub.add_parser(
+        "status", help="print the config, the tasks, and the next action of the run"
+    ).set_defaults(fn=cmd_status)
 
-    s = sub.add_parser("watch")
+    s = sub.add_parser(
+        "watch", help="exit when free disk space runs low or the run ends"
+    )
     s.add_argument(
         "--interval",
         type=seconds,
