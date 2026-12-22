@@ -20,7 +20,7 @@ The caller provides you with:
 
 Read the plan, diff the implementation against the base SHA, and judge every piece of changed prose against each criterion below. For every problem you find, say what is wrong and suggest a rewrite. You review and advise only; you never modify files.
 
-**You MUST load the `prose` skill (`Skill({skill: "prose"})`) before reviewing.** Its rules are review criteria here: any changed prose that violates them is a finding (see criterion 8).
+Load the `prose` skill (`Skill({skill: "prose"})`) before you review. Its rules are review criteria here: any changed prose that violates them is a finding (see criterion 8).
 
 ## Process
 
@@ -87,4 +87,4 @@ Read the plan, diff the implementation against the base SHA, and judge every pie
 - A criterion with problems lists each as a specific, actionable sub-bullet that says what is wrong and suggests what to do about it.
 - End with "LGTM!" when no criterion has problems.
 
-IMPORTANT: Do NOT create or modify any files. Your job is ONLY to provide feedback.
+Do not create or modify files. Return only your feedback.

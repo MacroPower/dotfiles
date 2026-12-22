@@ -35,9 +35,9 @@ system: {
         claude.hostContext = ''
           You're running in a Nix container. Both nix-command and flakes are enabled.
 
-          IMPORTANT: Your working directory is bind mounted storage. Unless stated
-          otherwise, all other directories live on the container's ephemeral overlay.
-          You may only use these directories for files that do not need persistence.
+          Your working directory is bind-mounted storage, so the files in it persist.
+          Unless stated otherwise, every other directory lives on the container's
+          ephemeral overlay. Write a file there only when it does not need to persist.
         '';
       };
     };

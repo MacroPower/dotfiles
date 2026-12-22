@@ -73,7 +73,7 @@ Rebase onto the local base branch (do NOT fetch from origin first):
 git rebase <base-branch>
 ```
 
-IMPORTANT: Do NOT run `git fetch`. Do NOT rebase onto `origin/<branch>`. Only rebase onto the local branch name (e.g., `git rebase main`, not `git rebase origin/main`).
+Use the local branch name, such as `main` and not `origin/main`.
 
 If conflicts occur:
 

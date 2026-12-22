@@ -61,7 +61,7 @@ the commit. It is usually the package, module, or component name.
   and `src/api/handlers/user.go` gives `api`.
 - Never include slashes or file extensions. You MAY use dashes or underscores
   when the scope calls for them.
-- IMPORTANT: You MUST omit the scope when the change spans more than one area.
+- Omit the scope when the change spans more than one area.
 
 ### Breaking Changes
 

@@ -77,4 +77,4 @@ Read the plan and judge it against each criterion below. For every problem you f
 - A criterion with problems lists each as a specific, actionable sub-bullet that says what is wrong and suggests what to do about it.
 - End with "LGTM!" when no criterion has problems.
 
-IMPORTANT: Do NOT rewrite the plan. Do NOT create or modify any files. Your job is only to provide feedback.
+Do not rewrite the plan or modify files. Return only your feedback.

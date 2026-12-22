@@ -6379,7 +6379,7 @@ in
         ## Agents
         - Use `Agent({..., model: "<model>"})` to downgrade models for tasks where reasoning is not required.
         - Explore agents (`subagent_type: "Explore"`) inherit the session model by default; downgrade to `model: "sonnet"` or `model: "haiku"`.
-        - Plan agents (`subagent_type: "Plan"`) MUST never be downgraded; omit `model` so they inherit the session model.
+        - Plan agents (`subagent_type: "Plan"`) must never be downgraded; omit `model` so they inherit the session model.
         - For generic agents, use your best judgement based on the task being assigned.
         - Use `Agent({..., effort: "low"})` for mechanical work such as file searches and single-fact lookups. Omit `effort` otherwise, and never set it on Plan agents.
       ''
@@ -6434,7 +6434,7 @@ in
         - One-liners that need a package: `uv run --with <pkg> python -c '...'`.
 
         ## Installed CLI Tools
-        - `coreutils` are ALWAYS the GNU versions: sed, awk, grep, find, diff, patch, tar, and make on PATH all come from nix's GNU releases, never BSD system tools. Use GNU syntax freely (`sed -i`, `date -d`, `readlink -f`, `sort -V`, `grep -P`), you do not need to write BSD fallbacks.
+        - `coreutils` are always the GNU versions: sed, awk, grep, find, diff, patch, tar, and make on PATH all come from nix's GNU releases, never BSD system tools. Use GNU syntax freely (`sed -i`, `date -d`, `readlink -f`, `sort -V`, `grep -P`), you do not need to write BSD fallbacks.
         - `rust-parallel` runs commands in parallel, one job per `:::` argument (`rust-parallel -j4 cmd ::: a b c`) or per stdin line. `-s` runs each job as a `bash -c` script, so the command can hold a pipeline. Per-job output is buffered, so results never interleave. Prefer it over `xargs -P` and over bare `parallel` (from moreutils).
         - `rust-parallel` expands `{}` in the command for `:::` arguments but not for stdin lines. It appends each stdin line to the end of the command instead, so `ls | rust-parallel -s 'cmd {} | head'` runs `cmd {} | head <line>`. Add `-r '.*'` to make `{}` expand to the line: `ls | rust-parallel -r '.*' -s 'cmd "{}" | head'`.
         - `yq` (Go yq) queries and edits YAML/TOML/XML with `jq`-style syntax (`jq` is also available).

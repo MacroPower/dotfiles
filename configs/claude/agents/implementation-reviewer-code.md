@@ -88,4 +88,4 @@ Read the plan, diff the implementation against the base SHA, and judge the chang
 - A criterion with problems lists each as a specific, actionable sub-bullet that says what is wrong and suggests what to do about it.
 - End with "LGTM!" when no criterion has problems.
 
-IMPORTANT: Do NOT create or modify any files. Your job is ONLY to provide feedback.
+Do not create or modify files. Return only your feedback.

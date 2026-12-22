@@ -225,7 +225,7 @@ Never write "should" for a hard requirement. Never write "must" for advice.
 Never soften a `must` with `please` or `try to`. Keep the words lowercase.
 Capitalizing them is a convention of standards documents and adds no clarity.
 
-IMPORTANT: An obligation binds a person. Grade what the reader must do, and
+Obligations bind people. Grade what the reader must do, and
 leave the system's own behavior in the present tense. "The reaper must run a dry
 run first" reads as a rule that the reader can break. The reaper is code, and
 "the reaper runs a dry run first" is what you mean.
