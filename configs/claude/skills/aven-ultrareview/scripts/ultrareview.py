@@ -1911,13 +1911,12 @@ def raise_asks(st, d, ref, res, questions, full):
     """Store each decision of a result that belongs to the user as an ask.
 
     The asks of this result replace the asks of an earlier launch of the
-    task. A light launch does not check the status, the priority,
-    or the project. So the proposal of the earlier review stands when a
-    result with the light field holds none. The proposal also stands when
-    a launch without a proposal ends in an error, because the review did
-    not finish. The result of a light launch whose reviser gave up lacks
-    the light field, and the function then settles the earlier proposal
-    although no reviewer ran.
+    task. A result with the light field comes from a light launch that
+    ended without a reviewer. Such a launch does not check the status, the
+    priority, or the project. So the proposal of the earlier review stands
+    when the result does not hold one, whatever its status. The proposal
+    also stands when a launch without a proposal ends in an error, because
+    the review did not finish.
 
     The unfinished field marks the proposal of a launch that ended in an
     error. The relaunch does not get that proposal, and history.md holds

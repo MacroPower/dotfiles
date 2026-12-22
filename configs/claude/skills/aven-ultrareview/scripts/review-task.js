@@ -603,13 +603,11 @@ if (ANSWERS.length || ORCHESTRATED.length || ROUTED.length) {
   if (!applied) return failed('the reviser that applies the answers and the fixes', 'reviser')
   revised(applied)
   out.applied = true
-  // This result has no light field, also in a light launch. So
-  // `ultrareview.py result` settles the open proposal of the earlier
-  // review, although no reviewer ran.
-  if (applied.gave_up) return done('unconverged', { notes: applied.notes })
-  // `ultrareview.py result` reads the light field, so that the note on
-  // the task does not claim another review and the open proposal of the
+  // The light field marks the result of a light launch that ended without
+  // a reviewer. `ultrareview.py result` reads the field, so that the note
+  // on the task does not claim another review and the open proposal of the
   // earlier review stands.
+  if (applied.gave_up) return done('unconverged', { notes: applied.notes, ...(LIGHT ? { light: true } : {}) })
   if (LIGHT && !applied.needs_review) return settled({ light: true })
 }
 

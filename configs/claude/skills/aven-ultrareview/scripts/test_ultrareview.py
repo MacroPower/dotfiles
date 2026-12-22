@@ -2559,6 +2559,18 @@ class LaunchRoundsTest(Case):
         (old,) = self.asks("settled")
         self.assertEqual((old["id"], old["outcome"]), ("A1", "a later launch replaced the ask"))
 
+    def test_a_light_launch_that_gives_up_keeps_the_open_proposal(self):
+        self.started("APP-0001", "APP-0002")
+        proposal = {"status": "", "priority": "high", "project": "", "reason": "r"}
+        self.result("APP-0001", "approved", proposal=proposal)
+        self.result("APP-0002", "approved", fixes=[self.FIX])
+        self.launch()
+        out = self.result("APP-0001", "unconverged", light=True, proposal=None)
+        (ask,) = self.asks()
+        self.assertEqual((ask["id"], ask["kind"]), ("A1", "proposal"))
+        self.assertIn("ultrareview.py asks", out)
+        self.assertEqual(self.states()["APP-0001"], "noted")
+
     def test_an_error_after_the_fixes_brings_the_reviewer_back(self):
         self.started("APP-0001", "APP-0002")
         self.result("APP-0001", "approved")
@@ -3481,6 +3493,16 @@ class WorkflowTest(unittest.TestCase):
             resume=self.LIGHT,
         )
         self.assertEqual(result["status"], "needs-user")
+
+    def test_a_launch_whose_reviser_gives_up_is_light_only_after_an_approval(self):
+        answers = {"answers": revised(0, responses=[], needs_review=False, gave_up=True)}
+        result, calls = self.run_workflow(answers, resume=self.LIGHT)
+        self.assertEqual(result["status"], "unconverged")
+        self.assertTrue(result["light"])
+        self.assertEqual(list(calls), ["answers"])
+        result, _ = self.run_workflow(answers, resume={**self.LIGHT, "light": False})
+        self.assertEqual(result["status"], "unconverged")
+        self.assertNotIn("light", result)
 
     def test_a_light_launch_whose_fix_changes_the_work_gets_a_reviewer(self):
         result, _ = self.run_workflow(
