@@ -271,11 +271,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797895189,
-        "narHash": "sha256-2V/4Rjnoj03zHPd8u4Y1iREXmCli9cF/SktcbP6Ge4I=",
+        "lastModified": 1797947730,
+        "narHash": "sha256-k43TF/UcOVGea9bDjoanhevvhwjc2xe+JACCdN8cMys=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "85679df5b9599b65f9585b2cd0a763839bc3b5e5",
+        "rev": "2bceff1495c3d01fd16f646361c7916b4c1a577c",
         "type": "github"
       },
       "original": {
@@ -303,11 +303,11 @@
     "homebrew-cask": {
       "flake": false,
       "locked": {
-        "lastModified": 1797897088,
-        "narHash": "sha256-Lj/F5JvLsQPvx1STm51hWh7YBwRnm2ntfTHwYdh/1LQ=",
+        "lastModified": 1797950126,
+        "narHash": "sha256-LVoUgydKxSK2JBA0zF8vcSJXOJQ5rj5kIE7G01N9pcc=",
         "owner": "homebrew",
         "repo": "homebrew-cask",
-        "rev": "c4be128691035fa6e20d87111a9573559ee04757",
+        "rev": "b9f5fc2db7f25790be6ea2c7cbb36e3594d803b9",
         "type": "github"
       },
       "original": {
@@ -319,11 +319,11 @@
     "homebrew-core": {
       "flake": false,
       "locked": {
-        "lastModified": 1797897617,
-        "narHash": "sha256-xakltLXQnPrVDZkuvSJmDw7FBHmGHqIP9mOZ65XiFD4=",
+        "lastModified": 1797950647,
+        "narHash": "sha256-TXC2vNNBUHRHdlRTuaOYj/tjWFQU5Mx7UDkF0x/qRhQ=",
         "owner": "homebrew",
         "repo": "homebrew-core",
-        "rev": "1731e2ef3d65cf7f96c5e40e512ace1e38ca5ecd",
+        "rev": "69f12af3da990c5fbc9457bc8a3b07d63072d980",
         "type": "github"
       },
       "original": {
@@ -377,11 +377,11 @@
         "systems": "systems_2"
       },
       "locked": {
-        "lastModified": 1797897981,
-        "narHash": "sha256-MgXjhpAPEd2qqNq1lVhF2KWfNkzmtDrv9IPYipqp+vI=",
+        "lastModified": 1797914558,
+        "narHash": "sha256-GfnyDbRNTTvoq4JnLSy+d3jRMTDyklHALmmctLYRoto=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "ee7c7f0574419a86f8d33e77eaf345f9de48e8f3",
+        "rev": "e74d995463b46319bf3099c232e768a1316e562c",
         "type": "github"
       },
       "original": {
@@ -615,11 +615,11 @@
     "rycee-nur": {
       "flake": false,
       "locked": {
-        "lastModified": 1797825775,
-        "narHash": "sha256-jyWxfKEy76DB6YelLoBD+hHZllVOgApF6eOqzj9HMVQ=",
+        "lastModified": 1797912191,
+        "narHash": "sha256-fQ305eq+I0weFl89NoV/tWJy0DKZQMnoheQbXyGnSr4=",
         "owner": "rycee",
         "repo": "nur-expressions",
-        "rev": "4399af791cdd56a245a302d60b1f5b01ebba9876",
+        "rev": "7e3dc5542c76a778703fe7b71a7cd0016be40eaa",
         "type": "gitlab"
       },
       "original": {
