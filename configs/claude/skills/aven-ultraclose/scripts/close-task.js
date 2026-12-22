@@ -544,6 +544,10 @@ const ACTIONS = {
   unconverged: NOTE,
 }
 const RELAUNCH = `ultraclose.py args ${T.ref}`
+// A launch with --final ends with its first round. Its relaunch takes the
+// flag too, because a plain relaunch gives the task each round up to the
+// cap of the run.
+const FINAL = RESUME && RESUME.round === RESUME.lastRound ? ' --final' : ''
 
 // What the orchestrator checks first when an agent of a role returned
 // nothing. Workflow starts no agent on a model that it cannot run, so
@@ -553,10 +557,19 @@ const modelCheck = role => MODELS[role]
   ? `The run names the model ${MODELS[role]} for the ${role} role. Check that Workflow can run that model, and correct a wrong model with the --model flag of \`ultraclose.py config\`. `
   : ''
 
+// The start of the action of each result that ends a launch because an
+// agent and its retry returned nothing. Such a result also holds the
+// command that relaunches the task in its relaunch field. This script does
+// not learn why an agent returned nothing. The output file of the Workflow
+// holds the error of each agent, so `ultraclose.py stopped` finds a usage
+// limit there. A launch that a usage limit stopped does not count as the
+// one relaunch of the task, and a relaunch before the reset fails too.
+const LIMIT_CHECK = `First run \`ultraclose.py stopped ${T.ref} <output-file>\` with the path that the <output-file> tag of the notification names. When its ACTION line names a usage limit, take only that action. Otherwise take the action that follows. `
+
 // The action of an error result. The agent of the role returned nothing,
 // and so did its retry. The relaunch argument holds the command that
 // relaunches the task at that agent.
-const errorAction = (role, relaunch) => `${modelCheck(role)}${MODELS[role] ? 'Then relaunch' : 'Relaunch'} the task one time: run \`${relaunch}\`, and launch the object that it prints from the path in its script field. If that relaunch ends in error as well, note the task with \`${NOTE_COMMAND}\`.`
+const errorAction = (role, relaunch) => `${LIMIT_CHECK}${modelCheck(role)}${MODELS[role] ? 'Then relaunch' : 'Relaunch'} the task one time: run \`${relaunch}\`, and launch the object that it prints from the path in its script field. If that relaunch ends in error as well, note the task with \`${NOTE_COMMAND}\`.`
 
 // The action of an unconverged result whose narrowing agent returned
 // nothing, at the cap or before it. A relaunch with --final reviews the
@@ -565,9 +578,9 @@ const errorAction = (role, relaunch) => `${modelCheck(role)}${MODELS[role] ? 'Th
 // orchestrator corrects a wrong model. A relaunched task runs in a new
 // Workflow, so the orchestrator notes the task only when it does not
 // relaunch it.
-const narrowAction = MODELS.narrow
+const narrowAction = LIMIT_CHECK + (MODELS.narrow
   ? `${modelCheck('narrow')}When the model was wrong, relaunch the task after you correct it: run \`${RELAUNCH} --final\`, and do not note the task. ${noteAfter('When the model is right, do not relaunch the task, and note it instead')}`
-  : NOTE
+  : NOTE)
 
 const done = (status, extra) => {
   const result = { ...out, status, ...extra }
@@ -575,10 +588,18 @@ const done = (status, extra) => {
   return { ...result, action: result.action || ACTIONS[status] + bounded }
 }
 
+// Quote a text as one word of a shell command.
+const quoted = text => `'${text.replace(/'/g, `'\\''`)}'`
+
+// End a launch whose agent and its retry returned nothing.
+const failed = (role, notes, relaunch, extra) => done('error', { notes, relaunch, action: errorAction(role, relaunch), ...extra })
+
 let extra = ''
 if (RESUME && RESUME.sync) {
   const sync = await attempt(syncPrompt(RESUME.sync, out), { role: 'sync', label: `sync ${T.ref}`, phase: 'Sync', schema: SYNC_SCHEMA })
-  if (!sync) return done('error', { notes: 'the sync agent returned nothing', action: errorAction('sync', `${RELAUNCH} --sync '<the reason that started the sync agent>'`) })
+  // The relaunch can wait days for the reset of a usage limit, so its
+  // command holds the reason itself.
+  if (!sync) return failed('sync', 'the sync agent returned nothing', `${RELAUNCH}${FINAL} --sync ${quoted(RESUME.sync)}`)
   out.summary = sync.summary
   out.notes = sync.notes
   out.defects = sync.defects
@@ -590,7 +611,7 @@ Review the whole diff against ${base} again. Give the merge the most attention: 
 `
 } else if (!RESUME) {
   const impl = await attempt(implPrompt, { role: 'implementer', label: `impl ${T.ref}`, phase: 'Implement', schema: IMPL_SCHEMA })
-  if (!impl) return done('error', { notes: 'the implementer returned nothing', action: errorAction('implementer', RELAUNCH) })
+  if (!impl) return failed('implementer', 'the implementer returned nothing', RELAUNCH)
   out.summary = impl.summary
   out.notes = impl.notes
   out.defects = impl.defects
@@ -612,7 +633,7 @@ for (let round = FIRST; ; round++) {
   if (!rev) {
     const history = round > 1 ? historyNote(rebutted, true) : ''
     rev = await attempt(reviewPrompt(round, out.summary, extra + history), { role: 'reviewer', label: `review ${T.ref} r${round}`, phase: 'Review', schema: REVIEW_SCHEMA })
-    if (!rev) return done('error', { notes: `the reviewer of round ${round} returned nothing`, action: errorAction('reviewer', RELAUNCH) })
+    if (!rev) return failed('reviewer', `the reviewer of round ${round} returned nothing`, `${RELAUNCH}${FINAL}`)
   }
   if (rev.verdict === 'reject') return done('rejected', { notes: rev.reject_reason, findings: rev.findings })
   if (rev.findings.length === 0) return done('approved')
@@ -623,7 +644,7 @@ for (let round = FIRST; ; round++) {
   const capped = round >= LAST
   const bounded = capped || settles(rev.findings)
   const fix = await attempt(fixPrompt(round, rev.findings, bounded, out), { role: 'fixer', label: `fix ${T.ref} r${round}`, phase: bounded ? 'Final' : 'Fix', schema: FIX_SCHEMA })
-  if (!fix) return done('error', { notes: `the fixer of round ${round} returned nothing`, findings: rev.findings, action: errorAction('fixer', RELAUNCH) })
+  if (!fix) return failed('fixer', `the fixer of round ${round} returned nothing`, `${RELAUNCH}${FINAL}`, { findings: rev.findings })
   out.summary = fix.summary
   out.notes = fix.notes
   out.defects = out.defects.filter((_, i) => !fix.withdrawn_defects.includes(i + 1)).concat(fix.defects)
@@ -644,7 +665,7 @@ for (let round = FIRST; ; round++) {
   out.rounds = round + 1
   out.boundedReview = true
   const fin = await attempt(reviewPrompt(round + 1, out.summary, boundedNote(rev.findings) + historyNote(rebutted, false)), { role: 'reviewer', label: capped ? `review ${T.ref} final` : `review ${T.ref} r${round} bounded`, phase: 'Final', schema: REVIEW_SCHEMA })
-  if (!fin && capped) return done('unconverged', { notes: 'the final reviewer returned nothing, so the findings of the last round stand unverified', findings: rev.findings })
+  if (!fin && capped) return done('unconverged', { notes: 'the final reviewer returned nothing, so the findings of the last round stand unverified', findings: rev.findings, relaunch: `${RELAUNCH}${FINAL}`, action: LIMIT_CHECK + NOTE })
   if (fin && fin.verdict !== 'reject' && fin.findings.length === 0) return done('approved')
   const landable = fin && fin.verdict !== 'reject' && fin.improves_base && (capped ? !fin.findings.some(f => f.regression) : settles(fin.findings))
   if (!landable && capped) return done('unconverged', { notes: fin.reject_reason, findings: fin.findings })
@@ -656,7 +677,7 @@ for (let round = FIRST; ; round++) {
     continue
   }
   const narrow = await attempt(narrowPrompt(fin.findings, out), { role: 'narrow', label: `narrow ${T.ref}`, phase: 'Final', schema: NARROW_SCHEMA })
-  if (!narrow) return done('unconverged', { notes: 'the change is a strict improvement, but the narrowing agent returned nothing', findings: fin.findings, action: narrowAction })
+  if (!narrow) return done('unconverged', { notes: 'the change is a strict improvement, but the narrowing agent returned nothing', findings: fin.findings, relaunch: `${RELAUNCH} --final`, action: narrowAction })
   out.summary = narrow.summary
   out.notes = narrow.notes
   out.defects = out.defects.concat(narrow.defects)

@@ -87,6 +87,20 @@ its action field, with the command of this script that the caller runs.
 The task of a Workflow input holds the pull request that the task
 records in its pr field, so that the action names that pull request.
 
+close-task.js cannot see why an agent returned nothing, such as an agent
+that a usage limit stopped. The action of such a result first sends the
+caller to the stopped command, with the output file of the Workflow. The
+command reads the errors of the agents in that file. When a usage limit
+ended the launch, the command records the limit in the usageLimit field
+of the state. It also records the command that relaunches the task. The
+launch does not count as the one relaunch of the task, so the task
+remains inflight. Until next --usage-reset removes the record, next and
+the landings do not start a task, and args refuses each relaunch. The
+status command prints the limit, and the ACTION lines say how to check
+that it has reset. After the reset, those lines give the relaunch
+command of each task that the limit stopped.
+Init moves a recorded limit to the new run with the unfinished tasks.
+
 The directory of a task holds its task file, its commit message, its
 review history, its copy of close-task.js, and the summary and the notes
 of its change. The agents of close-task.js write the summary to
@@ -208,9 +222,11 @@ names a kept worktree.
                          change the config of the run, then print it
   triage FILE            add or update tasks from a JSON list
   untriaged [FILTER]...  print the open aven tasks that the run does not hold
-  next                   start one task per free slot, print each Workflow input
+  next [--usage-reset]   start one task per free slot, print each Workflow input
   args REF [--round N] [--final] [--sync REASON]
                          print the Workflow input that relaunches REF
+  stopped REF FILE       find a usage limit in the output file of a Workflow
+                         of REF whose agent returned nothing
   set REF STATE [--flag TEXT] [--note TEXT]
                          set the state of REF, and its aven task with it
   leftover REF [--pr [NAME=]STATE]...
@@ -639,12 +655,12 @@ The action of a failed check, of a failed commit, and of a stopped step
 names the landing.md file of the references directory when only the
 failing output shows the cause.
 
-The status, triage, next, and opened commands also print an ACTION line,
-and so does a merged command that lands the task. The line gives the next
-step for the state of the run, and it names the file of the references
-directory that holds a longer procedure. The next command prints the line
-to its standard error, because its standard output holds only the JSON
-list.
+The status, triage, next, stopped, and opened commands also print an
+ACTION line, and so does a merged command that lands the task. The line
+gives the next step for the state of the run, and it names the file of
+the references directory that holds a longer procedure. The next command
+prints the line to its standard error, because its standard output holds
+only the JSON list.
 
 The land command sets GOLANGCI_LINT_CACHE for the check and for the
 commit, so that neither step reads the golangci-lint cache that every
@@ -781,6 +797,13 @@ LOCKING = ("inflight", "approved", "proposed")
 # the change that its agents wrote, and an approved task waits for its
 # landing. No task in another state has a change that waits for a landing.
 LANDABLE = ("inflight", "approved")
+# The texts with which Claude Code ends an agent at a usage limit, such
+# as "You've hit your weekly limit". The expired login "Login reached its
+# time limit" is not a usage limit.
+USAGE_LIMIT = re.compile(
+    r"\bhit your\b.*\blimit\b|\bout of (usage credits|extra usage)\b|\busage limit reached\b",
+    re.I,
+)
 PRIORITY = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
 # The aven statuses of an open task.
 AVEN_OPEN = ("inbox", "backlog", "todo", "active")
@@ -2482,9 +2505,11 @@ def take_over(repo, old, run, new, rejected, fresh):
 
     The new state names the earlier run first under replaces, and then
     each run that the state of the earlier run names there. The batch of
-    the new run continues from each of those runs. Then the function
-    records the new run for the repository, as record_run() does, and it
-    saves the state of the earlier run last.
+    the new run continues from each of those runs. The new state also
+    takes the usage limit that the earlier run records, because the limit
+    stops the launches of every run. Then the function records the new
+    run for the repository, as record_run() does, and it saves the state
+    of the earlier run last.
 
     The function holds the landing lock of the earlier run, and it ends
     the command when a landing of that run holds the lock. A landing
@@ -2524,6 +2549,8 @@ def take_over(repo, old, run, new, rejected, fresh):
                     after = task["after"] + fresh.get(ref, [])
                     task["after"] = list(dict.fromkeys(after))
                 new["replaces"] = [str(old), *st.get("replaces", [])]
+                if limit := st.get("usageLimit"):
+                    new["usageLimit"] = limit
                 (run / "state.json").write_text(json.dumps(new))
                 # An error here ends the block before edited() saves the
                 # state of the earlier run, so that state keeps each task.
@@ -3792,6 +3819,9 @@ def start(st, run, ref):
     # attempt. A landing of this attempt that reads it reports the task
     # as landed, although the base branch lacks the new commits.
     t.pop("commit", None)
+    # The command that relaunches a task after a usage limit belongs to
+    # the launch that the limit stopped.
+    t.pop("relaunch", None)
 
 
 def fill_slots(run):
@@ -3800,7 +3830,10 @@ def fill_slots(run):
     A landing with --next commits on the base branch of the main checkout
     before it calls this function. So the function syncs each work clone
     again, and each task starts from the base branch with that commit.
-    Return the count of the started tasks.
+    While the run records a usage limit, the function does not start a
+    task. It then prints the action for the limit to the standard error,
+    because the caller of a landing otherwise reads the empty list as a
+    run without a task that can start. Return the count of the started tasks.
     """
     SYNCED.clear()
     with state(run) as st:
@@ -3812,29 +3845,46 @@ def fill_slots(run):
         pending = sorted(r for r, t in st["tasks"].items() if t["state"] == "pending")
         refuse_leftovers(st, run, pending, "next")
         launched = []
-        for ref in pick(st):
+        limited = st.get("usageLimit")
+        for ref in [] if limited else pick(st):
             install_workflow(st, run, ref)
             start(st, run, ref)
             # A launch without a resume field starts at the implementer.
             unstore(run, ref)
             launched.append(workflow_args(st, run, ref))
-    print(json.dumps(launched, indent=1))
+    # Both outputs can write to one file, and the action follows the list.
+    print(json.dumps(launched, indent=1), flush=True)
+    if limited:
+        print(f"ACTION {usage_action(limited)}", file=sys.stderr)
     return len(launched)
 
 
 def cmd_next(a):
     repo = main_checkout()
     run = run_dir(repo)
+    # The record of the limit ends before a task starts. So a run of the
+    # command that refuses leftover work does not need the flag again.
+    if a.usage_reset:
+        with state(run) as st:
+            st.pop("usageLimit", None)
     # The standard output of the command holds only the JSON list, so it
     # prints the action to the standard error.
-    if fill_slots(run):
+    started = fill_slots(run)
+    st = json.loads((run / "state.json").read_text())
+    if st.get("usageLimit"):
+        # fill_slots() printed the action for the limit.
+        return
+    again = relaunch_step(st)
+    if started:
         print(
             "ACTION Launch one Workflow per object, with its script field as"
-            " scriptPath and the object as args. Then end the turn.",
+            f" scriptPath and the object as args. {again}Then end the turn.",
             file=sys.stderr,
         )
         return
-    st = json.loads((run / "state.json").read_text())
+    if again:
+        print(f"ACTION {again}Then run ultraclose.py next again.", file=sys.stderr)
+        return
     print(
         "ACTION No task started. Triage each task that ultraclose.py untriaged"
         f" --project <key> lists, as {reference('setup.md')} says, and run next again"
@@ -3848,6 +3898,12 @@ def cmd_args(a):
     run = run_dir(repo)
     with state(run) as st:
         t = st["tasks"].get(a.ref) or die(f"unknown task {a.ref}")
+        if limit := st.get("usageLimit"):
+            die(
+                f"{a.ref} cannot start before a usage limit resets, so the command"
+                f" changed nothing. {usage_action(limit)} Then run args {a.ref}"
+                " again"
+            )
         refuse_leftovers(st, run, [a.ref], f"args {a.ref} again")
         install_workflow(st, run, a.ref)
         history = run / "tasks" / a.ref / "history.md"
@@ -3874,6 +3930,100 @@ def cmd_args(a):
             unstore(run, a.ref)
         print(json.dumps(workflow_args(st, run, a.ref, resume), indent=1))
         print(f"{a.ref}: {was} to inflight", file=sys.stderr)
+
+
+def usage_limit(wrapper):
+    """The usage limit that stopped a Workflow, or None.
+
+    The wrapper is the value of the output file of the Workflow. It lists
+    the agents in the order of their start, each with its model and its
+    error. close-task.js ends after the failed retry of an agent. So the
+    last agent of the list failed only when its failure ended the launch.
+    """
+    agents = [
+        p
+        for p in wrapper.get("workflowProgress") or []
+        if isinstance(p, dict) and p.get("type") == "workflow_agent"
+    ]
+    last = agents[-1] if agents else {}
+    text = " ".join(str(last.get("error") or "").split())
+    if last.get("state") != "error" or not USAGE_LIMIT.search(text):
+        return None
+    return {"text": text[:200], "model": str(last.get("model") or "")}
+
+
+def usage_action(limit):
+    """What the caller does while a usage limit stops the launches of the run."""
+    model = f" on the model {limit['model']}" if limit["model"] else ""
+    return (
+        "Do not launch a Workflow, because a usage limit stopped an agent with the"
+        f" error `{limit['text']}`. Tell the user. After the limit resets, start one"
+        f" agent{model} that uses no tool and replies `ok`. When it replies, run"
+        " `ultraclose.py next --usage-reset`, and take its action. When the limit"
+        " stops the agent as well, wait and check again."
+        f" {reference('resume.md')} gives the steps."
+    )
+
+
+def limited_tasks(st):
+    """The refs of the inflight tasks whose launch a usage limit stopped."""
+    return sorted(
+        r
+        for r, t in st["tasks"].items()
+        if t["state"] == "inflight" and t.get("relaunch")
+    )
+
+
+def relaunch_step(st):
+    """The step that relaunches each task of limited_tasks(), or an empty text."""
+    commands = [f"`{st['tasks'][r]['relaunch']}`" for r in limited_tasks(st)]
+    if not commands:
+        return ""
+    return (
+        "Relaunch each task that the usage limit stopped, and launch the object that"
+        f" each of these commands prints: {', '.join(commands)}. "
+    )
+
+
+def cmd_stopped(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    path = Path(a.output_file)
+    if not path.is_file():
+        die(
+            f"{path} does not exist. Pass the path that the <output-file> tag of the"
+            " Workflow notification names"
+        )
+    try:
+        wrapper = json.loads(path.read_text())
+    except ValueError as e:
+        die(f"{path} does not hold JSON: {e}")
+    res = wrapper.get("result") if isinstance(wrapper, dict) else None
+    if not isinstance(res, dict) or res.get("ref") != a.ref:
+        die(f"{path} does not hold the result of a Workflow of {a.ref}")
+    # Only a result that ends a launch because an agent returned nothing
+    # holds the command of a relaunch.
+    limit = usage_limit(wrapper) if res.get("relaunch") else None
+    if not limit:
+        print(
+            f"ACTION No usage limit stopped the Workflow of {a.ref}. Take the rest of"
+            " the action of its result."
+        )
+        return
+    with state(run) as st:
+        t = st["tasks"].get(a.ref) or die(f"unknown task {a.ref}")
+        if t["state"] != "inflight":
+            die(
+                f"{a.ref} is {t['state']}, and the stopped command takes only an"
+                " inflight task. The command changed nothing"
+            )
+        st["usageLimit"] = limit
+        t["relaunch"] = res["relaunch"]
+    print(
+        f"{a.ref} remains inflight, and this launch does not count as the one"
+        " relaunch of the task"
+    )
+    print(f"ACTION {usage_action(limit)}")
 
 
 def waits_for_push(st):
@@ -3930,6 +4080,12 @@ def run_action(st):
             "Land each approved task that no landing takes yet, with"
             " ultraclose.py land <ref> --next in a background Bash call."
         )
+    limit = st.get("usageLimit")
+    if limit and ("inflight" in states or pick(st)):
+        steps.append(usage_action(limit))
+        return " ".join(steps)
+    if again := relaunch_step(st).strip():
+        steps.append(again)
     if pick(st):
         steps.append(
             "Run ultraclose.py next, because a pending task can start."
@@ -4212,6 +4368,8 @@ def cmd_status(a):
     print(f"run={run}")
     print(f"skill: {skill}")
     print(f"session: {ran}")
+    if limit := st.get("usageLimit"):
+        print(f"usage limit: {limit['text']} model={limit['model'] or 'unknown'}")
     print(f"setup: {setup_text(st)}")
     for text in earlier_texts(st):
         print(f"earlier run: {text}")
@@ -4240,7 +4398,8 @@ def cmd_status(a):
     for ref, t in sorted(tasks.items()):
         if t["state"] == "inflight":
             hours = (now - t["startedAt"]) / 3600
-            print(f"inflight {ref} {hours:.1f}h | {t['title']}")
+            why = " stopped by a usage limit" if ref in limited_tasks(st) else ""
+            print(f"inflight {ref} {hours:.1f}h{why} | {t['title']}")
         elif t["state"] == "approved":
             print(f"approved {ref} waits for landing | {t['title']}")
         elif t["state"] == "proposed":
@@ -6878,9 +7037,16 @@ def main():
     )
     s.set_defaults(fn=cmd_untriaged)
 
-    sub.add_parser(
+    s = sub.add_parser(
         "next", help="start one task per free slot, and print each Workflow input"
-    ).set_defaults(fn=cmd_next)
+    )
+    s.add_argument(
+        "--usage-reset",
+        action="store_true",
+        help="start tasks again after a usage limit stopped a launch. Pass it only"
+        " after an agent on the model of the limit replied",
+    )
+    s.set_defaults(fn=cmd_next)
 
     s = sub.add_parser(
         "args",
@@ -6910,6 +7076,23 @@ def main():
         " text, so do not name a review cap there",
     )
     s.set_defaults(fn=cmd_args)
+
+    s = sub.add_parser(
+        "stopped",
+        help="find the usage limit that stopped a Workflow",
+        description="Find a usage limit in the output file of a Workflow whose agent"
+        " returned nothing. When a usage limit stopped the agent, the command"
+        " records the limit, and the launch does not count as the one relaunch of"
+        " the task. No task starts until next gets --usage-reset.",
+    )
+    s.add_argument("ref")
+    s.add_argument(
+        "output_file",
+        metavar="output-file",
+        help="the output file that the <output-file> tag of the Workflow"
+        " notification names",
+    )
+    s.set_defaults(fn=cmd_stopped)
 
     s = sub.add_parser(
         "set",

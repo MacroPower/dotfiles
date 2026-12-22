@@ -6,12 +6,17 @@ After a usage limit, a model switch, or a new session, the Workflows and
 the background commands of the earlier session do not run any more. Bring the run
 back in this order:
 
-1. Run `ultraclose.py status`.
+1. Run `ultraclose.py status`. When it prints a `usage limit` line, take
+   steps 3 to 5 first, because they do not start an agent. Then take the
+   steps of the Usage limits section, which lead back to step 2.
 2. Relaunch each inflight task with `ultraclose.py args <ref>`, and launch
    the object that it prints. The agents find the unfinished work in the
    worktree. A landing that ran `next` during the interruption set each
    task of its list to inflight. When you still hold that list, launch its
-   objects and do not relaunch their tasks.
+   objects and do not relaunch their tasks. Do the same with the list that
+   `next --usage-reset` printed. When the `ACTION` line of `status` or of
+   `next --usage-reset` gives the command that relaunches a task, run that
+   command instead, because it can carry `--final` or `--sync`.
 3. Land each approved task again. When the earlier session still runs a
    landing, wait for its result first.
 4. For each `proposed` line that waits for a push, take the steps of
@@ -48,6 +53,46 @@ with `ultraclose.py config`:
   remove each exception that the run made for one of them. When the `skill`
   line of `status` names another version, compare the file with the Rules
   section of `setup.md`.
+
+## Usage limits
+
+Claude Code ends an agent that reaches a usage limit with an error such as
+`You've hit your weekly limit`. The result of its Workflow does not name
+the limit, but the output file of the Workflow does. When an agent returned
+nothing, the action of the result starts with this command:
+
+```sh
+ultraclose.py stopped <ref> <output-file>
+```
+
+When a usage limit stopped the agent, the command records the limit. The
+task remains inflight, and it keeps its one relaunch. `status` prints the
+limit in the `usage limit` line. `next` and the landings do not start a
+task, and `args` refuses each relaunch.
+
+Take these steps:
+
+1. Do not launch a Workflow. Take the action of each other result, because
+   a landing does not start an agent. Leave each relaunch that such an action
+   names until step 4, and record its full command in `notes.md`.
+2. Tell the user the text of the limit, which often names the time of the
+   reset. To continue without the user, start one background command that
+   sleeps until a few minutes after that time. Then end the turn.
+3. After the reset, start one agent with the prompt `Do not use a tool.
+   Reply with the word ok.` Run it on the model that the `usage limit` line
+   names, such as with the `model` value `fable` for `claude-fable-5-2`. A
+   limit can cover one model only, so an agent on another model does not
+   check it.
+4. When the agent replies, run `ultraclose.py next --usage-reset`, and take
+   its action, which names the command that relaunches each task that the
+   limit stopped. Then run each relaunch that you recorded in step 1. In a
+   new session, then continue with step 2 of the Interrupted run section for
+   the other inflight tasks.
+5. When the limit stops the agent as well, go back to step 2.
+
+When the user moves the run to another model instead, set the model with
+`ultraclose.py config --model`. Then take steps 3 and 4 with an agent on
+that model.
 
 ## Refused launches
 

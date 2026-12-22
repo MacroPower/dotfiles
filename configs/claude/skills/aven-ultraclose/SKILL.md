@@ -42,7 +42,8 @@ inside the repository.
 
 Both tools print what you do next, so act on their output:
 
-- `status`, `triage`, `next`, `opened`, and `land` print an `ACTION` line.
+- `status`, `triage`, `next`, `stopped`, `opened`, and `land` print an
+  `ACTION` line.
 - Each Workflow result carries an `action` field.
 - Each command that refuses its task names the command that removes the
   cause.
@@ -54,7 +55,7 @@ compaction, read it again before you continue its procedure:
 | File | Read it |
 | --- | --- |
 | `setup.md` | Before you start a run, change its config, or triage a task |
-| `resume.md` | When you continue a run in a new session, or when Workflow refuses a launch |
+| `resume.md` | When you continue a run in a new session, when a usage limit stops a launch, or when Workflow refuses one |
 | `landing.md` | When a landing fails, is slow, or leaves a failed command |
 | `pull-requests.md` | When a landing ends with `PR`, and when a pull request merges, closes, or has a conflict |
 | `repositories.md` | When a task changes another repository |
@@ -108,7 +109,14 @@ the run. Repeat until the run ends:
 
 When `next` or a landing prints an empty list, triage the tasks that
 `ultraclose.py untriaged --project <key>` lists, as `setup.md` says. Then
-run `next` again when the triage added a task.
+run `next` again when the triage added a task. When the `ACTION` line after
+the list names a usage limit, take that action instead.
+
+When a usage limit stops an agent, its Workflow returns `error` or
+`unconverged`, and the action of the result starts with
+`ultraclose.py stopped`. When that command finds the limit, the launch does
+not count as the one relaunch of the task. No task starts again until you
+check that the limit has reset, as `resume.md` says.
 
 These commands act on one task outside the loop:
 

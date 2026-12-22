@@ -5510,6 +5510,214 @@ class ArgsTest(unittest.TestCase):
                 self.assertEqual(relaunch, launch)
 
 
+# The error of an agent that a usage limit stopped, as Claude Code 2.1
+# writes it.
+LIMIT = "You've hit your weekly limit \u00b7 resets Nov 26, 8am (America/New_York)"
+# The error of an agent that no usage limit stopped.
+BROKEN = "API Error: Connection error."
+
+
+def progress(*errors, model=FABLE):
+    """The workflowProgress list of the output file of a Workflow.
+
+    One agent finished, and then one agent per error ran. An error of None
+    stands for an agent that finished.
+    """
+    rows = [{"type": "workflow_phase", "index": 1, "title": "Implement"}]
+    for n, error in enumerate((None, *errors), 1):
+        row = {
+            "type": "workflow_agent",
+            "index": n,
+            "label": f"agent {n}",
+            "model": model,
+            "state": "error" if error else "done",
+        }
+        rows.append({**row, "error": error} if error else row)
+    return rows
+
+
+def output_file(tmp, *errors, **fields):
+    """Write the output file of a Workflow of REF, and return its path.
+
+    The last agents of the Workflow failed with the errors. The fields
+    replace the fields of a result whose implementer returned nothing.
+    """
+    result = {
+        "ref": REF,
+        "status": "error",
+        "relaunch": f"ultraclose.py args {REF}",
+        **fields,
+    }
+    path = Path(tmp, "workflow.output")
+    path.write_text(json.dumps({"result": result, "workflowProgress": progress(*errors)}))
+    return str(path)
+
+
+class UsageLimitTest(unittest.TestCase):
+    """A usage limit stops the launches of the run until its reset."""
+
+    # The start of each action that holds the launches back.
+    WAIT = "Do not launch a Workflow, because a usage limit stopped an agent"
+    RESET = "`ultraclose.py next --usage-reset`"
+    STEP = "Relaunch each task that the usage limit stopped"
+
+    def action(self, repo, env):
+        """The text of the ACTION line of status."""
+        return ultraclose("status", cwd=repo, env=env).rpartition("\nACTION ")[2]
+
+    def test_only_a_usage_limit_that_ends_the_launch_counts(self):
+        texts = {
+            LIMIT: True,
+            f"{LIMIT} \u00b7 out of usage credits": True,
+            "You've hit your limit": True,
+            "You're out of usage credits. Run /usage-credits to keep using Fable": True,
+            "Usage limit reached": True,
+            "Login reached its time limit \u00b7 Please run /login": False,
+            "Context limit reached": False,
+            BROKEN: False,
+        }
+        usage_limit = load_script().usage_limit
+        for text, found in texts.items():
+            with self.subTest(text):
+                limit = usage_limit({"workflowProgress": progress("x", text)})
+                self.assertEqual(limit, {"text": text, "model": FABLE} if found else None)
+        # The retry of the agent finished, so the limit did not end the
+        # launch.
+        self.assertIsNone(usage_limit({"workflowProgress": progress(LIMIT, None)}))
+        self.assertIsNone(usage_limit({}))
+
+    def test_a_usage_limit_stops_the_launches_until_its_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = running_task(tmp)
+            triage(tmp, repo, env, {"ref": "APP-0001"})
+            relaunch = f"ultraclose.py args {REF} --final"
+            out = ultraclose(
+                "stopped",
+                REF,
+                output_file(tmp, LIMIT, LIMIT, relaunch=relaunch),
+                cwd=repo,
+                env=env,
+            )
+            self.assertIn("does not count as the one relaunch of the task", out)
+            action = out.rpartition("\nACTION ")[2].strip()
+            for part in (self.WAIT, LIMIT, f"on the model {FABLE}", self.RESET):
+                self.assertIn(part, action)
+            self.assertIn(str(REFERENCES / "resume.md"), action)
+            # The pending task does not start, and the stopped task does
+            # not relaunch.
+            idle = finished("next", cwd=repo, env=env)
+            self.assertEqual(json.loads(idle.stdout), [])
+            self.assertEqual(idle.stderr.strip(), f"ACTION {action}")
+            before = state_of(Path(tmp, "run"))
+            self.assertIn(self.WAIT, refused("args", REF, cwd=repo, env=env))
+            self.assertEqual(state_of(Path(tmp, "run")), before)
+            self.assertEqual(
+                status_values(repo, env, "usage limit"), [f"{LIMIT} model={FABLE}"]
+            )
+            status = ultraclose("status", cwd=repo, env=env)
+            self.assertRegex(status, rf"(?m)^inflight {REF} \S+ stopped by a usage limit \|")
+            self.assertEqual(self.action(repo, env).strip(), action)
+            # The reset starts the pending task, and it names the relaunch
+            # of the stopped task until that relaunch.
+            reset = finished("next", "--usage-reset", cwd=repo, env=env)
+            [launch] = json.loads(reset.stdout)
+            self.assertEqual(launch["task"]["ref"], "APP-0001")
+            self.assertIn("Launch one Workflow per object", reset.stderr)
+            for text in (reset.stderr, self.action(repo, env)):
+                self.assertIn(self.STEP, text)
+                self.assertIn(f"`{relaunch}`", text)
+            self.assertEqual(status_values(repo, env, "usage limit"), [])
+            ultraclose("args", REF, "--final", cwd=repo, env=env)
+            status = ultraclose("status", cwd=repo, env=env)
+            self.assertNotIn("stopped by a usage limit", status)
+            self.assertNotIn(self.STEP, status)
+
+    def test_the_reset_names_the_relaunch_when_no_task_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = running_task(tmp)
+            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=env)
+            reset = finished("next", "--usage-reset", cwd=repo, env=env)
+            self.assertEqual(json.loads(reset.stdout), [])
+            self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
+            self.assertNotIn("untriaged", reset.stderr)
+
+    def test_an_approved_task_lands_during_a_usage_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = running_task(tmp)
+            triage(tmp, repo, env, {"ref": "APP-0001"})
+            ultraclose("set", "APP-0001", "approved", cwd=repo, env=env)
+            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=env)
+            action = self.action(repo, env)
+            self.assertTrue(action.startswith("Land each approved task"), action)
+            self.assertIn(self.WAIT, action)
+
+    def test_a_noted_task_needs_no_relaunch_after_the_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = running_task(tmp)
+            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=env)
+            ultraclose(*set_args(REF, "noted"), cwd=repo, env=env)
+            reset = finished("next", "--usage-reset", cwd=repo, env=env)
+            self.assertNotIn(self.STEP, reset.stderr)
+
+    def test_another_end_of_a_launch_changes_nothing(self):
+        # name: (the errors of the last agents, the fields of the result)
+        cases = {
+            "another error": ((BROKEN, BROKEN), {}),
+            "a result that no agent failure ended": (
+                (LIMIT,),
+                {"status": "rejected", "relaunch": None},
+            ),
+        }
+        for name, (errors, fields) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env, _ = running_task(tmp)
+                before = state_of(Path(tmp, "run"))
+                file = output_file(tmp, *errors, **fields)
+                out = ultraclose("stopped", REF, file, cwd=repo, env=env)
+                self.assertEqual(
+                    out,
+                    f"ACTION No usage limit stopped the Workflow of {REF}. Take the"
+                    " rest of the action of its result.\n",
+                )
+                self.assertEqual(state_of(Path(tmp, "run")), before)
+
+    def test_stopped_refuses_a_file_or_a_task_that_does_not_fit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = running_task(tmp)
+
+            def refusal(file):
+                return refused("stopped", REF, file, cwd=repo, env=env)
+
+            before = state_of(Path(tmp, "run"))
+            self.assertIn("does not exist", refusal(str(Path(tmp, "missing"))))
+            other = output_file(tmp, LIMIT, ref="APP-0001")
+            self.assertIn("does not hold the result", refusal(other))
+            empty = Path(tmp, "empty.output")
+            empty.write_text("")
+            self.assertIn("does not hold JSON", refusal(str(empty)))
+            self.assertEqual(state_of(Path(tmp, "run")), before)
+            ultraclose("set", REF, "approved", cwd=repo, env=env)
+            before = state_of(Path(tmp, "run"))
+            self.assertIn(f"{REF} is approved", refusal(output_file(tmp, LIMIT)))
+            self.assertEqual(state_of(Path(tmp, "run")), before)
+
+    def test_a_new_run_takes_the_usage_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = launchable_repo(tmp)
+            earlier, script = in_session(env, "first"), earlier_skill(tmp)
+            first = str(Path(tmp, "first"))
+            ultraclose("init", "--run", first, cwd=repo, env=earlier, script=script)
+            triage(tmp, repo, earlier, {"ref": REF})
+            ultraclose("next", cwd=repo, env=earlier)
+            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=earlier)
+            later = in_session(env, "second")
+            second = str(Path(tmp, "second"))
+            ultraclose("init", "--run", second, cwd=repo, env=later)
+            self.assertIn(self.WAIT, self.action(repo, later))
+            reset = finished("next", "--usage-reset", cwd=repo, env=later)
+            self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
+
+
 class StoredTextTest(unittest.TestCase):
     """A launch at the implementer starts with no stored summary or notes.
 
@@ -6785,6 +6993,30 @@ class LandTest(LandCase):
             self.assertFalse(shared.exists())
             # git removed the cache of the check together with the worktree.
             self.assertFalse(Path(seen["check"]).exists())
+
+    def test_landing_starts_no_task_during_a_usage_limit(self):
+        # The list and the action write to one file, as the output of a
+        # background Bash call does. The action keeps the caller from
+        # reading the empty list as a queue without a task that can start.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp, "--limit", "2")
+            stopped = "APP-0003"
+            triage(tmp, repo, env, {"ref": stopped})
+            self.assertEqual(self.next_refs(repo, env), [stopped])
+            self.add_other(tmp, repo, env)
+            file = output_file(
+                tmp, LIMIT, ref=stopped, relaunch=f"ultraclose.py args {stopped}"
+            )
+            ultraclose("stopped", stopped, file, cwd=repo, env=env)
+            status, lines = self.land(repo, env, "--next", stderr=subprocess.STDOUT)
+            self.assertEqual(status, 0, lines)
+            listed, action = self.after_result(lines)
+            self.assertEqual(listed, "[]")
+            self.assertTrue(action.startswith(f"ACTION {UsageLimitTest.WAIT}"), action)
+            self.assertEqual(
+                self.task_states(tmp),
+                {REF: "landed", stopped: "inflight", self.OTHER: "pending"},
+            )
 
     def test_next_starts_tasks_after_landing(self):
         # The second task cannot start while the first task runs.
@@ -12919,6 +13151,16 @@ class SkillTest(unittest.TestCase):
             resume, r'claude -p "/aven-ultraclose[^"]*" --allowedTools Workflow\n'
         )
 
+    def test_resume_file_tells_how_to_check_a_usage_limit(self):
+        resume = " ".join(reference("resume.md").split())
+        self.assertIn("## Usage limits", resume)
+        self.assertIn("ultraclose.py stopped <ref> <output-file>", resume)
+        self.assertIn("run `ultraclose.py next --usage-reset`", resume)
+        # The reset names only the tasks that the limit stopped.
+        self.assertIn("record its full command in `notes.md`", resume)
+        self.assertIn("run each relaunch that you recorded in step 1", resume)
+        self.assertIn("the model that the `usage limit` line names", resume)
+
     def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
         # A refused launch leaves its task inflight with no Workflow. The
         # resumed session keeps its id, so the session line of status does
@@ -13663,7 +13905,15 @@ class WorkflowActionTest(WorkflowCase):
         " keeps the branch. Describe the findings in the note, and do not count"
         " the review rounds there. Do not force the task through."
     )
-    # The start of the action of an error result, with the command of the
+    # The start of the action of each result that ends a launch because an
+    # agent returned nothing.
+    CHECK = (
+        f"First run `ultraclose.py stopped {REF} <output-file>` with the path that"
+        " the <output-file> tag of the notification names. When its ACTION line"
+        " names a usage limit, take only that action. Otherwise take the action"
+        " that follows. "
+    )
+    # The rest of the action of an error result, with the command of the
     # relaunch, and the end of that action.
     RELAUNCH = "elaunch the task one time: run `{}`, and launch the object"
     SECOND = (
@@ -13735,13 +13985,19 @@ class WorkflowActionTest(WorkflowCase):
                     "models": {"reviewer": OPUS},
                 },
                 "unconverged",
-                self.NOTE,
+                self.CHECK + self.NOTE,
             ),
         }
         for name, (kwargs, status, action) in cases.items():
             with self.subTest(name):
                 result, _ = self.run_workflow(**kwargs)
                 self.assertEqual((result["status"], result["action"]), (status, action))
+                # Only a result whose agent returned nothing names the
+                # relaunch that follows a usage limit.
+                self.assertEqual(
+                    result.get("relaunch"),
+                    f"ultraclose.py args {REF}" if self.CHECK in action else None,
+                )
 
     def test_action_names_pull_request_of_task(self):
         # The relaunch of a proposed task works on the branch of its pull
@@ -13772,7 +14028,7 @@ class WorkflowActionTest(WorkflowCase):
 
     def test_action_of_agent_that_returned_nothing(self):
         plain = f"ultraclose.py args {REF}"
-        sync = f"{plain} --sync '<the reason that started the sync agent>'"
+        sync = f"{plain} --sync '{SYNC['sync']}'"
         first_fix = {"impl": IMPLEMENTED, "review r1": CHANGES}
         # name: (run_workflow arguments, the role of the agent that
         # returned nothing, the command of the relaunch)
@@ -13816,7 +14072,8 @@ class WorkflowActionTest(WorkflowCase):
                     else:
                         action = "R" + end
                     self.assertEqual(
-                        (result["status"], result["action"]), ("error", action)
+                        (result["status"], result["action"], result["relaunch"]),
+                        ("error", self.CHECK + action, relaunch),
                     )
 
     def test_action_of_narrowing_agent_that_returned_nothing(self):
@@ -13851,7 +14108,94 @@ class WorkflowActionTest(WorkflowCase):
             with self.subTest(name):
                 result, _ = self.run_workflow(agents, rounds=1, models=models)
                 self.assertEqual(
-                    (result["status"], result["action"]), ("unconverged", action)
+                    (result["status"], result["action"], result["relaunch"]),
+                    (
+                        "unconverged",
+                        self.CHECK + action,
+                        f"ultraclose.py args {REF} --final",
+                    ),
+                )
+
+    def test_stopped_command_takes_the_result_of_the_script(self):
+        # The stopped command reads the result from the output file, as
+        # the script returned it.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            result, _ = self.run_workflow({"impl": None, "impl retry": None}, args=launch)
+            file = output_file(tmp, LIMIT, LIMIT, **result)
+            ultraclose("stopped", REF, file, cwd=repo, env=env)
+            reset = finished("next", "--usage-reset", cwd=repo, env=env)
+            self.assertIn(f"`{result['relaunch']}`", reset.stderr)
+
+    def test_relaunch_of_stopped_sync_agent_keeps_the_reason(self):
+        # The relaunch can wait days for the reset, so the action holds the
+        # reason that started the sync agent, quoted for a shell.
+        reason = "main's merge conflicts in app.py:\nsay \"hi\" $HOME 'twice'"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, _ = running_task(tmp)
+            launch = json.loads(
+                ultraclose("args", REF, "--sync", reason, cwd=repo, env=env)
+            )
+            result, _ = self.run_workflow({"sync": None, "sync retry": None}, args=launch)
+            file = output_file(tmp, LIMIT, LIMIT, **result)
+            ultraclose("stopped", REF, file, cwd=repo, env=env)
+            reset = finished("next", "--usage-reset", cwd=repo, env=env)
+            command = result["relaunch"]
+            self.assertIn(f"`{command}`", reset.stderr)
+            self.assertEqual(
+                shlex.split(command), ["ultraclose.py", "args", REF, "--sync", reason]
+            )
+            relaunch = ultraclose(*shlex.split(command)[1:], cwd=repo, env=env)
+            self.assertEqual(json.loads(relaunch)["task"]["resume"]["sync"], reason)
+
+    def test_relaunch_of_stopped_final_launch_keeps_the_flag(self):
+        # A plain relaunch gives the task each round up to the five of the
+        # run.
+        nothing = {"review r3": None, "review r3 retry": None}
+        cycle = {"review r3": CHANGES, "fix r3": fixed(3)}
+        # name: (the flags of the launch, the agents, whether the fixer
+        # recorded its round, the flags of the relaunch)
+        cases = {
+            "reviewer": (["--final"], nothing, False, ["--final"]),
+            "fixer": (
+                ["--final"],
+                {"review r3": CHANGES, "fix r3": None, "fix r3 retry": None},
+                False,
+                ["--final"],
+            ),
+            "final reviewer": (
+                ["--final"],
+                {**cycle, "review final": None, "review final retry": None},
+                True,
+                ["--final"],
+            ),
+            "sync agent": (
+                ["--final", "--sync", "the merge conflicts"],
+                {"sync": None, "sync retry": None},
+                False,
+                ["--final", "--sync", "the merge conflicts"],
+            ),
+            "reviewer of a plain launch": ([], nothing, False, []),
+        }
+        for name, (flags, agents, recorded, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env, first = running_task(tmp, flags=("--rounds", "5"))
+                history = Path(first["task"]["dir"], "history.md")
+                history.write_text("## Round 1\n\n## Round 2\n")
+                launch = json.loads(ultraclose("args", REF, *flags, cwd=repo, env=env))
+                result, _ = self.run_workflow(agents, args=launch)
+                if recorded:
+                    history.write_text(history.read_text() + "\n## Round 3\n")
+                command = shlex.split(result["relaunch"])
+                self.assertEqual(command, ["ultraclose.py", "args", REF, *expected])
+                file = output_file(tmp, LIMIT, LIMIT, **result)
+                ultraclose("stopped", REF, file, cwd=repo, env=env)
+                finished("next", "--usage-reset", cwd=repo, env=env)
+                relaunch = json.loads(ultraclose(*command[1:], cwd=repo, env=env))
+                resume = relaunch["task"]["resume"]
+                self.assertEqual(resume["round"], 4 if recorded else 3)
+                self.assertEqual(
+                    resume["lastRound"], resume["round"] if expected else 5
                 )
 
 
