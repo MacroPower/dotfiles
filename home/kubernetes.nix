@@ -8,6 +8,25 @@
 let
   inherit (lib) mkOption types;
   cfg = config.dotfiles.kubernetes;
+
+  # The wrapper of nixpkgs puts the version in its name and sets neither
+  # pname nor version. Set both, so that the inventory lists the version
+  # and `task nix:pkg-diff` reports the bumps of helm.
+  helmWrapped =
+    (pkgs.wrapHelm pkgs.kubernetes-helm {
+      plugins =
+        with pkgs.kubernetes-helmPlugins;
+        [
+          helm-diff
+          helm-unittest
+        ]
+        ++ [ pkgs.helm-schema ]
+        ++ cfg.extraHelmPlugins;
+    }).overrideAttrs
+      {
+        pname = "helm";
+        inherit (pkgs.kubernetes-helm) version;
+      };
 in
 {
   options.dotfiles.kubernetes = {
@@ -38,16 +57,7 @@ in
           kubectl
           kubeconform
           kustomize
-          (pkgs.wrapHelm pkgs.kubernetes-helm {
-            plugins =
-              with pkgs.kubernetes-helmPlugins;
-              [
-                helm-diff
-                helm-unittest
-              ]
-              ++ [ pkgs.helm-schema ]
-              ++ cfg.extraHelmPlugins;
-          })
+          helmWrapped
           kubectx
           cilium-cli
           hubble

@@ -27,6 +27,7 @@ def nix_eval(attr: str) -> str:
 WRAPPED = {
     "comma": "comma",
     "copilot-api-proxy": "copilot-api-proxy",
+    "helm": "kubernetes-helm",
     "nix-index": "nix-index-unwrapped",
     "tflint": "tflint",
     "tfswitch": "tfswitch",
