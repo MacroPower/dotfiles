@@ -154,8 +154,12 @@ func serve(userAgent string, ignoreRobots, ignoreLLMs bool, proxyURL, rulesFile,
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "fetch",
-		Description: "Fetch a URL, converting HTML to Markdown by default. " +
-			"Pass `pattern` (RE2 regex) to grep large pages to matching lines.",
+		Description: "Fetch a URL and return its content, with HTML converted to Markdown by default. " +
+			"Returns at most 5000 characters by default, and the end of a cut result gives the start_index of the next part. " +
+			"On a large page, pass `pattern` (RE2 regex) to return only the matching lines. " +
+			"Pass render_js=true when the result says that the page requires JavaScript. " +
+			"The server refuses a URL that its rules or the robots.txt of the site deny. " +
+			"The error of a rule gives the reason and often the tool to use instead.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, h.Handle)
 
