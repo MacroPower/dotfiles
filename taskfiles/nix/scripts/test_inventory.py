@@ -22,12 +22,26 @@ def nix_eval(attr: str) -> str:
     return proc.stdout
 
 
+# Name of each inventory entry of a wrapped package, and the attribute of
+# the package that the wrapper wraps.
+WRAPPED = {
+    "comma": "comma",
+    "copilot-api-proxy": "copilot-api-proxy",
+    "nix-index": "nix-index-unwrapped",
+    "tflint": "tflint",
+    "tfswitch": "tfswitch",
+    "workmux": "workmux-bin",
+}
+
+
 class InventoryTest(unittest.TestCase):
-    def test_lists_workmux_with_its_version(self) -> None:
+    def test_lists_wrapped_packages_with_their_versions(self) -> None:
         packages = json.loads(nix_eval("inventory"))[HOST]["nixPackages"]
-        versions = [p["version"] for p in packages if p["name"] == "workmux"]
-        want = nix_eval(f"nixosConfigurations.{HOST}.pkgs.workmux-bin.version")
-        self.assertEqual(versions, [want])
+        for name, attr in WRAPPED.items():
+            with self.subTest(name):
+                versions = [p["version"] for p in packages if p["name"] == name]
+                want = nix_eval(f"nixosConfigurations.{HOST}.pkgs.{attr}.version")
+                self.assertEqual(versions, [want])
 
 
 if __name__ == "__main__":

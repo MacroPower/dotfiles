@@ -45,6 +45,8 @@ let
   # mid-session.
   tfswitchWrapped = pkgs.symlinkJoin {
     name = "tfswitch-wrapped";
+    pname = "tfswitch";
+    inherit (pkgs.tfswitch) version meta;
     paths = [ pkgs.tfswitch ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
@@ -62,6 +64,8 @@ let
   # system temp dir.
   tflintWrapped = pkgs.symlinkJoin {
     name = "tflint-wrapped";
+    pname = "tflint";
+    inherit (pkgs.tflint) version meta;
     paths = [ pkgs.tflint ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
@@ -80,6 +84,8 @@ let
   # the parent directory itself on first write.
   copilotApiProxyWrapped = pkgs.symlinkJoin {
     name = "copilot-api-proxy-wrapped";
+    pname = "copilot-api-proxy";
+    inherit (pkgs.copilot-api-proxy) version meta;
     paths = [ pkgs.copilot-api-proxy ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
@@ -372,6 +378,14 @@ in
       theme = builtins.readFile ../configs/gitui/theme.ron;
     };
   };
+
+  # The comma and nix-index wrappers of nix-index-database do not set a
+  # version, a homepage, or a description. The inventory reads the packages
+  # that they wrap instead, so `task nix:pkg-diff` reports their bumps.
+  dotfiles.extraInventoryPackages = [
+    pkgs.comma
+    pkgs.nix-index-unwrapped
+  ];
 
   # The Dagger CLI removes engine containers of other versions, and their
   # caches, each time it connects to its own engine. Keep them so that

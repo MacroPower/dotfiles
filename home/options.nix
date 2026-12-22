@@ -70,7 +70,8 @@ in
         Additional packages to surface in the README inventory only. Use for
         derivations referenced transitively by Nix store path (e.g. MCP stdio
         servers invoked from program config) that should still be documented
-        as installed tools. These are not added to home.packages.
+        as installed tools, or for the package inside a wrapper that sets no
+        metadata of its own. These are not added to home.packages.
       '';
     };
 
