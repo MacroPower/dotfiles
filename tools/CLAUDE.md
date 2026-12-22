@@ -121,7 +121,7 @@ wc -l < "$dir/count"
 
 Some tests start git with an environment of their own. For example, `gitBackend` in `mcp-git/clone_test.go` returns a `cgi.Handler` that starts `git http-backend` with its own `Env`. A variable that the run sets does not reach those git processes, so the `printf` writes the path of the count file into the script.
 
-The count was about 2,700 at the commit that added this section. It was about 2,300 at the commit that made `runRemote` read every path of a repository with one git command.
+At the commit that made `runRemote` read every path of a repository with one git command, the count was about 2,300.
 
 ## mcp-destiny Game Data
 

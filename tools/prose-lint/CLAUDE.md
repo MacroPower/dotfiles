@@ -28,13 +28,14 @@ reference.`). The term must be one of these:
   `ProseInOrderTo`.
 
 Never coin a term that sounds technical but appears in no grammar or
-style guide. Past rules carried `Certificate`, `Puff`, `Delta tense`,
-`Pivot`, `ArticleRun`, `StockWord`, and `Bare this`. Each one made the
-reader learn a new word before acting on the finding. When no standard
-term fits, write the plain compound, even when it runs long.
+style guide, such as `Certificate`, `Puff`, `Delta tense`, `Pivot`,
+`ArticleRun`, `StockWord`, or `Bare this`. The reader must learn such a
+word before acting on the finding. When no standard term fits, write the
+plain compound, even when it runs long.
 
-The term must fit every word the rule flags. `ProseDemonstrative` also
-flagged `which`, a relative pronoun, so it became `ProseBroadReference`.
+The term must fit every word the rule flags. A rule that flags `this` and
+the relative pronoun `which` takes the name `ProseBroadReference`, because
+`ProseDemonstrative` does not cover `which`.
 
 Each label must be unique. Only the tiers of one rule share a name and
 a label (the Recommended and Optional `ProseHedge`).

@@ -12,12 +12,6 @@ rules cover voice, specificity, punctuation, concision, tense, word choice,
 durability, naming, and headers. This skill adds what a document needs beyond
 the sentence rules.
 
-The Reader, Load, and Ambiguity rules adapt the writing rules of ASD-STE100
-Simplified Technical English, not its dictionary. STE conflicts with these rules
-in two places, and these rules win. STE turns verbs into nouns ("do a test of").
-It writes "can" where these rules write "may" or "might", and "must" where they
-write "should".
-
 ## 1. Mode
 
 Each document uses one mode. Two questions pick it before the first line. Does

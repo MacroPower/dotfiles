@@ -339,9 +339,8 @@ three fixes:
 - Drop the dependency, usually by taking a binary runtime in place of a
   source build.
 
-A dotnet runtime appearing here after a swift bump is the canonical case. The
-installed tools were photo-cli and marksman, and the fix was in how they chose
-their runtime, not in dotnet.
+When the miss is a language runtime, such as dotnet, look for the fix in how the
+installed tool chooses its runtime, not in the runtime.
 
 The same output carries `overlay_drift`. The flake's `overlayTargets` output
 names the nixpkgs attributes that this repo's overlays modify in place.
@@ -355,9 +354,9 @@ reports. Treat every entry as a finding. Open the overlay in
 - The overlay's patch no longer applies: rebase it.
 - The change is unrelated to the overlay: keep it and say so.
 
-The fabric overlay is the canonical case. nixpkgs adopted the invoke 3 patch
-that the overlay pulled from upstream, so the overlay's replacement src made
-that patch fail to apply. The version diff showed nothing. While there, check
+An overlay that carries an upstream patch is the usual case. When nixpkgs adopts
+that patch, the replacement src of the overlay makes the patch fail to apply, and
+the version diff shows nothing. While there, check
 the overlays whose comments state a removal condition ("drop when nixpkgs
 ships X") against the new nixpkgs, whether or not they drifted.
 
