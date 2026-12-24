@@ -524,7 +524,7 @@ func passesSDKChecks(r *http.Request) bool {
 	}
 
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
+	if err != nil || mediaType != jsonMediaType {
 		return false
 	}
 
@@ -536,7 +536,7 @@ func passesSDKChecks(r *http.Request) bool {
 		for token := range strings.SplitSeq(value, ",") {
 			base, _, _ := strings.Cut(token, ";")
 			switch strings.ToLower(strings.TrimSpace(base)) {
-			case "application/json", "application/*":
+			case jsonMediaType, "application/*":
 				jsonOK = true
 			case "text/event-stream", "text/*":
 				streamOK = true

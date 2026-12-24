@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +21,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -31,6 +35,9 @@ const (
 
 	// methodCallTool is the MCP method that calls a tool.
 	methodCallTool = "tools/call"
+
+	// jsonMediaType is the media type of a body that holds one JSON value.
+	jsonMediaType = "application/json"
 )
 
 var (
@@ -237,7 +244,9 @@ func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSe
 	client.AddSendingMiddleware(authFailureMiddleware)
 
 	httpClient := *u.httpClient
-	httpClient.Transport = &authFailureTransport{base: u.httpClient.Transport}
+	httpClient.Transport = &authFailureTransport{
+		base: &jsonBodyTransport{base: u.httpClient.Transport},
+	}
 
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:     u.url,
@@ -295,6 +304,113 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	return t.base.RoundTrip(req) //nolint:wrapcheck // A RoundTripper returns the error of its base as is.
+}
+
+// jsonBodyTransport wraps an [http.RoundTripper] and gives each
+// application/json response a [*jsonBody].
+type jsonBodyTransport struct {
+	base http.RoundTripper
+}
+
+// RoundTrip implements [http.RoundTripper].
+func (t *jsonBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // A RoundTripper returns the error of its base as is.
+	}
+
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType != jsonMediaType {
+		return resp, nil //nolint:nilerr // The SDK handles a response without a valid media type.
+	}
+
+	resp.Body = &jsonBody{base: resp.Body, req: req}
+
+	return resp, nil
+}
+
+// jsonBody is the body of an application/json response to req. When the
+// upstream body of a response to a call ends early, jsonBody holds a JSON-RPC
+// error response to that call instead.
+//
+// The SDK's transport closes the upstream session when it cannot read the
+// body of a JSON response. The request carries the context of the call, so a
+// cancel of the call ends that read. Without this type, the cancel then
+// breaks every later call of the session. An error response fails only the
+// call.
+//
+// The first Read reads the whole upstream body. The round trip does not read
+// it, because the SDK closes some bodies unread, such as the body of the
+// response to a notification. An upstream can hold such a body open.
+type jsonBody struct {
+	base io.ReadCloser
+	req  *http.Request
+	// data holds the bytes that Read returns. It is nil before the first
+	// Read.
+	data io.Reader
+}
+
+// Read implements [io.Reader].
+func (b *jsonBody) Read(p []byte) (int, error) {
+	if b.data == nil {
+		data, err := io.ReadAll(b.base)
+		if err != nil {
+			data, err = callErrorResponse(b.req, fmt.Errorf("reading the JSON response: %w", err))
+		}
+
+		if err != nil {
+			return 0, err
+		}
+
+		b.data = bytes.NewReader(data)
+	}
+
+	return b.data.Read(p) //nolint:wrapcheck // A reader returns io.EOF as is.
+}
+
+// Close implements [io.Closer].
+func (b *jsonBody) Close() error {
+	return b.base.Close() //nolint:wrapcheck // The body returns the error of its base as is.
+}
+
+// callErrorResponse returns a JSON-RPC response that fails the call in the
+// body of req with cause. When req does not hold a call, it returns cause.
+func callErrorResponse(req *http.Request, cause error) ([]byte, error) {
+	if req.GetBody == nil {
+		return nil, cause
+	}
+
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, errors.Join(cause, err)
+	}
+
+	data, err := io.ReadAll(body)
+
+	err = errors.Join(err, body.Close())
+	if err != nil {
+		return nil, errors.Join(cause, err)
+	}
+
+	msg, err := jsonrpc.DecodeMessage(data)
+	if err != nil {
+		return nil, errors.Join(cause, err)
+	}
+
+	call, ok := msg.(*jsonrpc.Request)
+	if !ok || !call.IsCall() {
+		return nil, cause
+	}
+
+	data, err = jsonrpc.EncodeMessage(&jsonrpc.Response{
+		ID:    call.ID,
+		Error: &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: cause.Error()},
+	})
+	if err != nil {
+		return nil, errors.Join(cause, err)
+	}
+
+	return data, nil
 }
 
 // newProxyServer builds an [*mcp.Server] whose handlers forward incoming MCP
