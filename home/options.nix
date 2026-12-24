@@ -227,7 +227,39 @@ in
         service of the Mac on the same port needs the port here, so the
         forward does not take the port of that service.
         home/virtualization.nix writes the list into the Lima defaults
-        of the Mac.
+        of the Mac. Lima reads these defaults only when a VM starts, so
+        a new port takes effect at the next start of the VM.
+      '';
+    };
+
+    lima.ignoredGuestPortRanges = mkOption {
+      type = types.listOf (
+        types.submodule {
+          options = {
+            from = mkOption {
+              type = types.port;
+              description = "First port of the range.";
+            };
+            to = mkOption {
+              type = types.port;
+              description = "Last port of the range, inclusive.";
+            };
+          };
+        }
+      );
+      default = [ ];
+      example = [
+        {
+          from = 7800;
+          to = 7899;
+        }
+      ];
+      description = ''
+        Ranges of guest ports that Lima does not forward to the macOS
+        host, for the reason that dotfiles.lima.ignoredGuestPorts
+        gives. A range also covers a port that a guest starts to use
+        after the VM started. Lima then ignores that port without a
+        restart of the VM.
       '';
     };
 

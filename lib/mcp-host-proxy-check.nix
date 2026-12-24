@@ -17,7 +17,10 @@
 # - A launchd agent of each Mac watches the directory of the sops-nix
 #   secrets and restarts the agent of the server.
 # - The Lima defaults of each Mac keep Lima from forwarding each port
-#   that a host proxy socket of the guest listens on.
+#   that a host proxy socket of the guest listens on. The rule covers a
+#   range of ports, because Lima reads its rules only when the VM
+#   starts. A rule for one port does not cover the port of a server that
+#   a `task switch` adds while the VM runs.
 # - Each Mac that runs a gmail proxy installs its sign-in command, and
 #   the guest does not install it.
 #
@@ -40,8 +43,14 @@ let
   # home/virtualization.nix writes the Lima defaults as JSON.
   ignoresGuestPort =
     macHome: port:
-    lib.any (rule: toString rule.guestPort == port && (rule.ignore or false))
-      (builtins.fromJSON macHome.home.file.".lima/_config/default.yaml".text).portForwards;
+    lib.any (
+      rule:
+      (rule.ignore or false)
+      && rule ? guestPortRange
+      && lib.elem port (
+        map toString (lib.range (lib.head rule.guestPortRange) (lib.last rule.guestPortRange))
+      )
+    ) (builtins.fromJSON macHome.home.file.".lima/_config/default.yaml".text).portForwards;
 
   installsGmailLogin = home: lib.any (p: (p.name or "") == "gmail-mcp-login") home.home.packages;
 
@@ -117,9 +126,8 @@ let
       let
         port = lib.last (lib.splitString ":" listen);
       in
-      lib.optional (
-        !(ignoresGuestPort macHome port)
-      ) "${macName}: the Lima defaults forward guest port ${port} of a host proxy socket to the Mac"
+      lib.optional (!(ignoresGuestPort macHome port))
+        "${macName}: no ignore rule for a port range in the Lima defaults covers guest port ${port} of a host proxy socket"
     ) guestListens
     ++ lib.optional (
       macHome.launchd.agents ? mcp-host-proxy-gmail && !(installsGmailLogin macHome)

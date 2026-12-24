@@ -1573,7 +1573,20 @@ let
   # The assertions of hostProxyModule report a server without a valid
   # port, so the helpers read a missing port as null.
   hostProxyPort = server: server.hostProxy.port or null;
-  validHostProxyPort = port: lib.isInt port && port > 0 && port < 65536;
+
+  # The ports that a hostProxy.port can take. Each Mac keeps Lima from
+  # forwarding the whole range. Otherwise a guest connection to
+  # host.lima.internal on such a port comes back to the guest's own
+  # socket and loops. Lima reads its port rules only when the VM starts.
+  # So a rule for each server does not cover a server that a
+  # `task switch` adds while the VM runs, but the rule for the range
+  # does. A new range takes effect at the next start of the VM.
+  hostProxyPortRange = {
+    from = 7800;
+    to = 7899;
+  };
+  validHostProxyPort =
+    port: lib.isInt port && port >= hostProxyPortRange.from && port <= hostProxyPortRange.to;
 
   # Every server with a hostProxy entry, in each tool bundle that this
   # host enables or leaves off. Both Macs run one terrarium image, and
@@ -1593,14 +1606,6 @@ let
   hostAgentServers =
     if hostProxyRole == "host" && cfg.lima.enable then everyHostProxiedServer else hostProxiedServers;
   hostProxyPorts = lib.mapAttrsToList (_: hostProxyPort) hostAgentServers;
-
-  # Each Mac keeps Lima from forwarding the port of every server of
-  # everyHostProxiedServer. Otherwise a guest connection to
-  # host.lima.internal on such a port comes back to the guest's own
-  # socket and loops.
-  limaIgnoredHostProxyPorts = lib.filter validHostProxyPort (
-    lib.mapAttrsToList (_: hostProxyPort) everyHostProxiedServer
-  );
 
   # Turns each server with a hostProxy entry into the server that
   # hostProxyRole names, and drops the hostProxy key, which Claude Code
@@ -1686,7 +1691,9 @@ let
           assertion = lib.all validHostProxyPort hostProxyPorts;
           message = ''
             dotfiles.claude: each MCP server with a hostProxy entry must
-            set hostProxy.port to a TCP port. These servers do not:
+            set hostProxy.port to a TCP port from ${toString hostProxyPortRange.from} to ${toString hostProxyPortRange.to}.
+            The Mac keeps Lima from forwarding the ports of that range.
+            These servers do not set such a port:
             ${lib.concatStringsSep ", " (
               lib.attrNames (
                 lib.filterAttrs (_: server: !validHostProxyPort (hostProxyPort server)) hostAgentServers
@@ -1719,7 +1726,7 @@ let
       # the same port of the Mac. A forward of a guest proxy port that
       # starts before the agent of that port holds the port of the
       # agent. The guest's proxy then loops into itself.
-      dotfiles.lima.ignoredGuestPorts = limaIgnoredHostProxyPorts;
+      dotfiles.lima.ignoredGuestPortRanges = [ hostProxyPortRange ];
 
       launchd.agents = lib.mkIf (hostProxyRole == "host") (
         lib.mapAttrs' (
@@ -3592,8 +3599,9 @@ in
                 MCP server definitions merged into programs.mcp.servers.
 
                 A stdio server whose command is an mcp-http-proxy wrapper
-                can set `hostProxy.port` to a TCP port of its own. On a
-                macOS host, a launchd agent then runs the command with
+                can set `hostProxy.port` to a TCP port of its own from
+                ${toString hostProxyPortRange.from} to ${toString hostProxyPortRange.to}, inclusive. On a macOS host, a
+                launchd agent then runs the command with
                 `--listen 127.0.0.1:<port>`, and the sessions of the Mac
                 and of the terrarium VM reach it as an `http` server.
                 The secrets that the wrapper reads then remain on the Mac.

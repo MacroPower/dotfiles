@@ -30,8 +30,11 @@ in
   # CoreAudio playback and ignores microphone.
   #
   # The ignore rules keep Lima from forwarding the guest ports of
-  # dotfiles.lima.ignoredGuestPorts back to the host, such as the port of
-  # aven's sync proxy (home/aven.nix).
+  # dotfiles.lima.ignoredGuestPorts and
+  # dotfiles.lima.ignoredGuestPortRanges back to the host. The first
+  # option holds ports such as the one of aven's sync proxy
+  # (home/aven.nix), and the second holds the range of the MCP host
+  # proxies (home/claude.nix).
   #
   # The last rule forwards the port of the hardened Dagger engine to the
   # Unix socket dotfiles.lima.daggerEngineSocket, which sandboxed
@@ -66,6 +69,13 @@ in
         guestPort = port;
         ignore = true;
       }) (lib.unique config.dotfiles.lima.ignoredGuestPorts)
+      ++ map (range: {
+        guestPortRange = [
+          range.from
+          range.to
+        ];
+        ignore = true;
+      }) (lib.unique config.dotfiles.lima.ignoredGuestPortRanges)
       ++ [
         {
           guestPort = daggerEnginePort;
