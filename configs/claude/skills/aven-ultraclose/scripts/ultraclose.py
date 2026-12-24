@@ -22,6 +22,15 @@ prints the version and the session. It says when the command comes from
 another version of the skill, and when the command runs in another
 session.
 
+A home-manager switch can replace the skill during a run. A session then
+still holds the earlier text of SKILL.md in its context. So the state
+also records the version of the text that each session loaded, which is a
+hash of SKILL.md and of each file of the references directory. After a
+command of the session finds another version installed, each ACTION line
+tells the session to read SKILL.md again before it takes the action. The
+status command also records that version, but it does not record its
+session as the session of the run.
+
 The script decides whether a session continues the run that the
 repository names, and the setup line of the status command prints the
 decision. A session continues each run that has an unfinished task, with
@@ -1506,31 +1515,53 @@ def run_dir(repo):
     return current(repo)[0]
 
 
-def reference(name):
-    """The path of a file in the references directory of the skill.
+def skill_dir():
+    """The directory of the skill, which holds the SKILL.md that the caller loaded.
 
-    The path keeps the links of the skill directory, so it lies beside
-    the SKILL.md that the caller loaded.
+    The path keeps the links of the skill directory.
     """
-    return Path(__file__).absolute().parent.parent / "references" / name
+    return Path(__file__).absolute().parent.parent
+
+
+def reference(name):
+    """The path of a file in the references directory of the skill."""
+    return skill_dir() / "references" / name
+
+
+def text_files():
+    """SKILL.md and each file of the references directory."""
+    skill = skill_dir()
+    return [skill / "SKILL.md", *sorted(skill.glob("references/*.md"))]
+
+
+def files_version(files):
+    """A hash of the names and the contents of some files of the skill."""
+    digest = hashlib.sha256()
+    for file in files:
+        # A copy of the scripts that has no SKILL.md still has a version.
+        text = file.read_bytes() if file.is_file() else b""
+        digest.update(file.name.encode() + hashlib.sha256(text).digest())
+    return digest.hexdigest()[:12]
+
+
+def text_version():
+    """The version of the text that the skill gives the caller.
+
+    The version leaves out the scripts, because the caller does not hold
+    their text in its context.
+    """
+    return files_version(text_files())
 
 
 def skill_version():
     """The version of the skill that holds this script.
 
-    The version is a hash of SKILL.md, of each file of the references
-    directory, of close-task.js, and of this script. A run records the version that created it, so a later command
+    The version covers the files of text_files(), close-task.js, and this
+    script. A run records the version that created it, so a later command
     can tell that the skill has changed.
     """
     here = Path(__file__).absolute()
-    digest = hashlib.sha256()
-    skill = here.parent.parent
-    references = sorted(skill.glob("references/*.md"))
-    for file in (skill / "SKILL.md", *references, here.with_name(WORKFLOW), here):
-        # A copy of the scripts that has no SKILL.md still has a version.
-        text = file.read_bytes() if file.is_file() else b""
-        digest.update(hashlib.sha256(text).digest())
-    return digest.hexdigest()[:12]
+    return files_version([*text_files(), here.with_name(WORKFLOW), here])
 
 
 def session():
@@ -1716,11 +1747,34 @@ def save(run, st):
     tmp.replace(run / "state.json")
 
 
+def record_loaded(loaded):
+    """Record in loaded the version of the skill text that this session loaded.
+
+    The session loaded the text immediately before its first command, so
+    that command records the installed version. When a later command finds
+    another version, it replaces the record with an empty text, which
+    does not equal any version. The session then follows the text that
+    reread() names in place of the one that it loaded. So reread() returns
+    its instruction from then on, even after a switch installs the loaded
+    version again.
+    """
+    if mine := session():
+        version = text_version()
+        if loaded.setdefault(mine, version) != version:
+            loaded[mine] = ""
+
+
 @contextmanager
 def edited(run):
-    """Load state.json under a lock and save it when the block ends."""
+    """Load state.json under a lock and save it when the block ends.
+
+    The state then also holds what record_loaded() records for the
+    session of this command.
+    """
     with locked(run / "state.lock"):
         st = json.loads((run / "state.json").read_text())
+        # A run can continue from a state file that has no loaded key.
+        record_loaded(st.setdefault("loaded", {}))
         yield st
         save(run, st)
 
@@ -1744,6 +1798,58 @@ def state(run):
         if mine := session():
             st["session"] = mine
         yield st
+
+
+def reread(run):
+    """The instruction to read SKILL.md again, or an empty text.
+
+    The text is empty until a command of the session finds another version
+    of the skill text than the one that the session loaded. It is also
+    empty outside a session.
+
+    Claude Code does not read a skill again while a session runs, and a
+    compaction puts the text that the session loaded back into the
+    context. So every line of the session repeats the instruction, and it
+    names the installed version. The caller can then tell whether its
+    context still holds that version.
+
+    A home-manager switch can happen while a landing runs its check. So
+    the function compares the versions when the command prints its line,
+    and it records a change that it finds. Its caller must not hold the
+    lock that edited() takes.
+    """
+    mine = session()
+    if not mine:
+        return ""
+    version, st = text_version(), {}
+    # The action must reach the caller even when the command cannot write
+    # the state file, such as on a full disk.
+    with suppress(OSError):
+        st = json.loads((run / "state.json").read_text())
+        if st.get("loaded", {}).get(mine) not in (version, ""):
+            with edited(run) as st:
+                pass
+    if st.get("loaded", {}).get(mine, version) == version:
+        return ""
+    return (
+        "The installed aven-ultraclose skill changed after this session loaded it."
+        f" Unless your context still holds the whole text of version {version} of"
+        f" {skill_dir() / 'SKILL.md'}, read that file now. A summary that says you"
+        " read it does not count. Follow that file in place of the text that the"
+        " session loaded, which a compaction puts back into your context. Also"
+        " read each file of the references directory again before you follow it."
+        " Then: "
+    )
+
+
+def print_action(run, text, file=None):
+    """Print an ACTION line to a file, which defaults to the standard output.
+
+    Every ACTION line comes from this function. After the skill changes,
+    each line starts with the text of reread(), because the action can
+    name a command or a step that the caller does not know.
+    """
+    print(f"ACTION {reread(run)}{text}", file=file)
 
 
 def worktree(cfg, ref):
@@ -2980,11 +3086,17 @@ def cmd_init(a):
     # The new run takes its config from the flags of this command. It
     # does not take the config, the rules.md, or the notes.md of an
     # earlier run.
+    # A session can run commands on the earlier run first, such as status.
+    # So the new run keeps the versions of the skill text that the earlier
+    # run recorded.
+    loaded = dict((old_st or {}).get("loaded", {}))
+    record_loaded(loaded)
     new = {
         "config": cfg,
         "tasks": {},
         "skill": skill_version(),
         "session": session(),
+        "loaded": loaded,
         "left": left,
     }
     # Init creates the run directory after each step that can fail, and a
@@ -3357,7 +3469,7 @@ def cmd_triage(a):
     print(f"added={added} updated={updated}")
     warn_unmatched(unused)
     if added or updated:
-        print("ACTION Run ultraclose.py next, which starts one task per free slot.")
+        print_action(run, "Run ultraclose.py next, which starts one task per free slot.")
 
 
 def take_limit(filters):
@@ -3940,7 +4052,7 @@ def fill_slots(run):
     # Both outputs can write to one file, and the action follows the list.
     print(json.dumps(launched, indent=1), flush=True)
     if stop:
-        print(f"ACTION {stop}", file=sys.stderr)
+        print_action(run, stop, file=sys.stderr)
     return len(launched)
 
 
@@ -3964,17 +4076,19 @@ def cmd_next(a):
         return
     again = relaunch_step(st)
     if started:
-        print(
-            "ACTION Launch one Workflow per object, with its script field as"
+        print_action(
+            run,
+            "Launch one Workflow per object, with its script field as"
             f" scriptPath and the object as args. {again}Then end the turn.",
             file=sys.stderr,
         )
         return
     if again:
-        print(f"ACTION {again}Then run ultraclose.py next again.", file=sys.stderr)
+        print_action(run, f"{again}Then run ultraclose.py next again.", file=sys.stderr)
         return
-    print(
-        "ACTION No task started. Triage each task that ultraclose.py untriaged"
+    print_action(
+        run,
+        "No task started. Triage each task that ultraclose.py untriaged"
         f" --project <key> lists, as {reference('setup.md')} says, and run next again"
         f" when the triage adds one. When it lists none: {run_action(st)}",
         file=sys.stderr,
@@ -4112,9 +4226,10 @@ def cmd_stopped(a):
     # holds the command of a relaunch.
     stop = stop_of(wrapper) if res.get("relaunch") else None
     if not stop:
-        print(
-            "ACTION Neither a usage limit nor an expired login stopped the Workflow of"
-            f" {a.ref}. Take the rest of the action of its result."
+        print_action(
+            run,
+            "Neither a usage limit nor an expired login stopped the Workflow of"
+            f" {a.ref}. Take the rest of the action of its result.",
         )
         return
     with state(run) as st:
@@ -4132,7 +4247,7 @@ def cmd_stopped(a):
         f"{a.ref} remains inflight, and this launch does not count as the one"
         " relaunch of the task"
     )
-    print(f"ACTION {action}")
+    print_action(run, action)
 
 
 def open_epic(repo, project, ref):
@@ -4623,7 +4738,9 @@ def times_text(times, typical=()):
 
 def cmd_status(a):
     repo = main_checkout()
-    # The command changes no state, so it records no session.
+    # The command does not record its session as the session of the run. A
+    # session starts with this command, and print_action() records the
+    # version of the skill text that the session loaded.
     run, st = current(repo)
     cfg, tasks = st["config"], st["tasks"]
     now = time.time()
@@ -4711,7 +4828,7 @@ def cmd_status(a):
         print(f"landing {entry['ref']} {entry['result']}: {times_text(entry['times'])}")
     for text, _ in disks(cfg):
         print(f"disk {text}")
-    print(f"ACTION {run_action(st)}")
+    print_action(run, run_action(st))
 
 
 def cmd_watch(a):
@@ -5708,7 +5825,7 @@ def cmd_land(a):
                 f" {c['wt']} of the clone {c['git']}, on the branch"
                 f" {c['branch']}. {text}"
             )
-        print(f"ACTION {text}")
+        print_action(run, text)
 
     def fail(code, detail="", reason=None, **more):
         """End a failed landing with its ACTION line and its RESULT line.
@@ -6604,15 +6721,17 @@ def cmd_opened(a):
     where = f" in {a.repo}" if a.repo else ""
     print(f"{a.ref} proposed{where} {a.url}")
     if unpushed:
-        print(
-            f"ACTION Push the next branch of {a.ref} and open its pull request, as"
+        print_action(
+            run,
+            f"Push the next branch of {a.ref} and open its pull request, as"
             f" {reference('repositories.md')} says. ultraclose.py status names the"
-            " branch."
+            " branch.",
         )
     else:
-        print(
-            f"ACTION Tell the user that {a.url} waits for its merge. After it merges,"
-            f" take the merge steps of {reference('pull-requests.md')}."
+        print_action(
+            run,
+            f"Tell the user that {a.url} waits for its merge. After it merges,"
+            f" take the merge steps of {reference('pull-requests.md')}.",
         )
 
 
@@ -6798,9 +6917,10 @@ def cmd_merged(a):
                 f"The task proposed no pull request in {repo}."
                 f" {pin_hint(a.ref, t, cfg)} The sync starts the landed task again"
             )
-        print(
-            "ACTION Run ultraclose.py next, because the merge frees the files of the"
-            " task and each task that comes after it."
+        print_action(
+            run,
+            "Run ultraclose.py next, because the merge frees the files of the"
+            " task and each task that comes after it.",
         )
         return
     if others:

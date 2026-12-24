@@ -1296,12 +1296,14 @@ class InitTest(unittest.TestCase):
         for name, (task_state, earlier, later, flags) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env, first = first_run(tmp, task_state, earlier)
-                before = state_of(first)
                 second = Path(tmp, "second").resolve()
                 env = in_session(env, later)
                 if not flags:
                     [setup] = status_values(repo, env, "setup")
                     self.assertTrue(setup.startswith(NEW_RUN), setup)
+                # The status command records the version of the skill text
+                # that its session loaded.
+                before = state_of(first)
                 out = ultraclose(
                     "init", "--run", str(second), *flags, cwd=repo, env=env
                 )
@@ -1341,9 +1343,9 @@ class InitTest(unittest.TestCase):
                 self.assertIn(f"the run at {first} {text}", message)
                 self.assertIn("--force", message)
                 self.assertFalse(second.exists())
+                self.assertEqual(state_of(first), before)
                 status = ultraclose("status", cwd=repo, env=env)
                 self.assertEqual(status.splitlines()[0], f"run={first}")
-                self.assertEqual(state_of(first), before)
 
     def test_takes_next_free_directory(self):
         # Each init names the directory of the first run. Each step holds
@@ -1681,7 +1683,6 @@ class ContinueTest(unittest.TestCase):
                 script = earlier_skill(tmp, changed)
                 repo, env, first = first_run(tmp, task_state, earlier, script)
                 env = in_session(env, later)
-                before = state_of(first)
                 unfinished = task_state in UNFINISHED
                 # The status command prints the decision.
                 line = NEW_RUN + why if why else CONTINUE
@@ -1690,6 +1691,9 @@ class ContinueTest(unittest.TestCase):
                 if not why and not task_state:
                     line += ", which holds no task yet"
                 self.assertEqual(status_values(repo, env, "setup"), [line])
+                # The status command records the version of the skill text
+                # that its session loaded, whatever the decision.
+                before = state_of(first)
                 # Each command that changes the run follows the decision.
                 command = ["config", "--limit", "3"]
                 if changes:
@@ -1697,7 +1701,7 @@ class ContinueTest(unittest.TestCase):
                     self.assertEqual(state_of(first)["config"]["limit"], 3)
                     # The command records its session, which can change
                     # the decision. So init reads the state that status
-                    # read.
+                    # left.
                     (first / "state.json").write_text(json.dumps(before))
                 else:
                     message = refused(*command, cwd=repo, env=env)
@@ -1873,8 +1877,11 @@ class TakeOverTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp:
             repo, env, first, _ = self.earlier_run(tmp)
-            before = state_of(first)
             env = in_session(env, "second")
+            # The status command records the version of the skill text that
+            # its session loaded, and assert_unchanged() runs the command.
+            ultraclose("status", cwd=repo, env=env)
+            before = state_of(first)
             git("switch", "-q", "-c", "release/v1", cwd=repo, env=env)
             second = Path(tmp, "second").resolve()
             init = ("init", "--run", str(second))
@@ -10542,6 +10549,223 @@ class PullRequestTest(LandCase):
             message = refused("next", cwd=repo, env=env)
             self.assertIn(OWN_WORK, message)
             self.assertNotIn("pull request", message)
+
+
+class SkillChangeTest(LandCase):
+    """A home-manager switch replaces the skill while a session runs."""
+
+    NOTICE = "ACTION The installed aven-ultraclose skill changed"
+
+    def switch(self, script, name=SKILL.name):
+        """Install another version of one file of the skill of a script."""
+        with open(script.parent.parent / name, "a") as f:
+            f.write("\nAnother version.\n")
+
+    def printed(self, *args, cwd, env, script):
+        """What a command that must pass prints to both of its outputs."""
+        p = finished(*args, cwd=cwd, env=env, script=script)
+        return p.stdout + p.stderr
+
+    def version(self, out, script):
+        """The version of SKILL.md that the one ACTION line of a command names."""
+        self.assertEqual(out.count("ACTION "), 1, out)
+        # After a compaction, the summary can say that the session read the
+        # version although the context does not hold its text. So the
+        # condition is about the text.
+        found = re.search(
+            rf"^{self.NOTICE} .* Unless your context still holds the whole text of"
+            r" version (\w+) of (\S+), read that file now\. A summary that says you"
+            r" read it does not count\. .* Then: \S",
+            out,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(found, out)
+        self.assertEqual(found[2], str(script.parent.parent / SKILL.name))
+        return found[1]
+
+    def test_each_command_names_the_change_before_its_action(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp, "--target", "pr")
+            script = earlier_skill(tmp, None)
+            cmd = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+            self.assertNotIn(self.NOTICE, self.printed("status", **cmd))
+            self.switch(script)
+            rows = Path(tmp, "rows.json")
+            rows.write_text(json.dumps([{"ref": OTHER, "title": "t", "files": []}]))
+            limit = output_file(tmp, LIMIT)
+            broken = Path(tmp, "broken")
+            broken.mkdir()
+            # Each command, with the start of its action. A compaction can
+            # drop the text that the session read after the first line, so
+            # each later line repeats the instruction.
+            steps = [
+                (["status"], "End the turn"),
+                (["stopped", REF, output_file(broken, BROKEN)], "Neither a usage limit"),
+                (["triage", str(rows)], "Run ultraclose.py next, which"),
+                (["next"], "Launch one Workflow per object"),
+                (["next"], "No task started."),
+                (["stopped", REF, limit], "Do not launch a Workflow"),
+                (["next"], "Do not launch a Workflow"),
+                (["next", "--usage-reset"], "Relaunch each task"),
+                (["land", REF], "Run ultraclose.py next, which"),
+                (["opened", REF, URL], "Tell the user that"),
+            ]
+            versions = set()
+            for args, action in steps:
+                with self.subTest(args):
+                    out = self.printed(*args, **cmd)
+                    versions.add(self.version(out, script))
+                    self.assertIn(f" Then: {action}", out)
+            tip = fetched(repo, env, HEAD)
+            git("merge", "-q", "--ff-only", tip, cwd=repo, env=env)
+            out = self.printed("merged", REF, **cmd)
+            versions.add(self.version(out, script))
+            self.assertIn(" Then: Run ultraclose.py next, because", out)
+            self.assertEqual(len(versions), 1)
+
+    def test_a_landing_names_a_switch_during_its_check(self):
+        # The landing reads the state of the run before the switch, so its
+        # ACTION line is the first output that can name the change.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            skill = script.parent.parent / SKILL.name
+            first = skill.read_text()
+            check = f"echo Another version. >> {shlex.quote(str(skill))}"
+            repo, env = self.start_task(tmp, "--check", check)
+            cmd = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+            self.assertNotIn(self.NOTICE, self.printed("status", **cmd))
+            out = self.printed("land", REF, **cmd)
+            self.version(out, script)
+            self.assertTrue(out.splitlines()[-1].startswith(f"RESULT {REF} OK "), out)
+            # The session follows the later text, so a switch back also
+            # sends it to the file.
+            skill.write_text(first)
+            self.version(self.printed("status", **cmd), script)
+
+    def test_the_line_reaches_the_caller_when_the_state_is_unwritable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            repo, env, run = first_run(tmp, "pending", "first", script)
+            cmd = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+            self.switch(script)
+            with unwritable_dir(run):
+                self.version(self.printed("status", **cmd), script)
+                # The state does not hold a record for the second session,
+                # so the command does not know of a change.
+                cmd["env"] = in_session(env, "second")
+                self.assertNotIn(self.NOTICE, self.printed("status", **cmd))
+
+    def test_only_a_change_of_the_text_counts(self):
+        # name: (the file that the switch changes, whether the line names
+        # the change)
+        cases = {
+            "SKILL.md": (SKILL.name, True),
+            "a reference file": (f"{REFERENCES.name}/landing.md", True),
+            "the Workflow script": (f"scripts/{WORKFLOW.name}", False),
+        }
+        for name, (file, named) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                script = earlier_skill(tmp, None)
+                repo, env, _ = first_run(tmp, "pending", "first", script)
+                cmd = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+                self.switch(script, file)
+                out = self.printed("status", **cmd)
+                if named:
+                    self.version(out, script)
+                else:
+                    self.assertNotIn(self.NOTICE, out)
+
+    def test_a_second_change_names_another_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            repo, env, run = first_run(tmp, "pending", "first", script)
+            cmd = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+            loaded = state_of(run)["loaded"]["first"]
+            versions = [loaded]
+            for _ in range(2):
+                self.switch(script)
+                versions.append(self.version(self.printed("status", **cmd), script))
+            self.assertEqual(len(set(versions)), 3)
+
+    def test_each_session_has_its_own_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            repo, env, run = first_run(tmp, "pending", "first", script)
+            first = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+            second = {**first, "env": in_session(env, "second")}
+            self.switch(script)
+            # The second session loaded the installed version. The status
+            # command records that version and does not claim the run, so a
+            # switch between it and the next command still shows.
+            self.assertNotIn(self.NOTICE, self.printed("status", **second))
+            self.assertEqual(state_of(run)["session"], "first")
+            self.switch(script)
+            self.version(self.printed("status", **second), script)
+            self.version(self.printed("status", **first), script)
+
+    def test_init_records_the_version_of_its_session(self):
+        # The repository names no earlier run, so init is the first command
+        # that can record the version.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            repo, env = new_repo(tmp)
+            cmd = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+            self.printed("init", "--run", str(Path(tmp, "run")), **cmd)
+            self.switch(script)
+            self.version(self.printed("status", **cmd), script)
+
+    def test_a_new_run_keeps_the_versions_of_the_earlier_run(self):
+        # name: (the state of the task of the earlier run, the flags of
+        # init)
+        cases = {
+            "a run that has ended": ("landed", []),
+            "a run that init replaces with --force": ("pending", ["--force"]),
+        }
+        for name, (task_state, flags) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                script = earlier_skill(tmp, None)
+                repo, env, _ = first_run(tmp, task_state, "first", script)
+                cmd = {"cwd": repo, "env": in_session(env, "second"), "script": script}
+                self.assertNotIn(self.NOTICE, self.printed("status", **cmd))
+                self.switch(script)
+                run = Path(tmp, "second")
+                self.printed("init", "--run", str(run), *flags, **cmd)
+                self.assertEqual(set(state_of(run)["loaded"]), {"first", "second"})
+                self.version(self.printed("status", **cmd), script)
+
+    def test_a_run_that_takes_tasks_keeps_the_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            repo, env, _ = first_run(tmp, "pending", "first", earlier_skill(tmp))
+            cmd = {"cwd": repo, "env": in_session(env, "second"), "script": script}
+            self.assertNotIn(self.NOTICE, self.printed("status", **cmd))
+            self.switch(script)
+            run = Path(tmp, "second")
+            self.printed("init", "--run", str(run), **cmd)
+            self.assertIn(REF, state_of(run)["tasks"])
+            self.version(self.printed("status", **cmd), script)
+
+    def test_a_command_outside_a_session_does_not_name_a_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            repo, env, run = first_run(tmp, "pending", None, script)
+            self.switch(script)
+            out = self.printed("status", cwd=repo, env=env, script=script)
+            self.assertNotIn(self.NOTICE, out)
+            self.assertEqual(state_of(run)["loaded"], {})
+
+    def test_state_without_loaded_key(self):
+        # A run can continue from a state file that has no loaded key.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = earlier_skill(tmp, None)
+            repo, env, run = first_run(tmp, "pending", "first", script)
+            cmd = {"cwd": repo, "env": in_session(env, "first"), "script": script}
+            st = state_of(run)
+            del st["loaded"]
+            (run / "state.json").write_text(json.dumps(st))
+            self.assertNotIn(self.NOTICE, self.printed("status", **cmd))
+            self.switch(script)
+            self.version(self.printed("status", **cmd), script)
 
 
 # The variable that names the repos directory of the host, and the name of

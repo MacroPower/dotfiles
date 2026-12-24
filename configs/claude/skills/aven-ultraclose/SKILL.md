@@ -49,6 +49,10 @@ Both tools print what you do next, so act on their output:
 - Each command that refuses its task names the command that removes the
   cause.
 
+A home-manager switch can replace this skill during a run. Each `ACTION`
+line then tells you to read `SKILL.md` again before you take its action,
+and the text of that file replaces this text.
+
 `${CLAUDE_SKILL_DIR}/references` holds one procedure per file. Read a file
 when its case arises, or when an `ACTION` line names it. After a
 compaction, read it again before you continue its procedure:
