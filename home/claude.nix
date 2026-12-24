@@ -3265,11 +3265,19 @@ in
         a literal path, and a glob that spans more than one directory
         level. The guard also reads a script that a call passes to a
         shell with `-c`. Claude Code forces a permission prompt on
-        those patterns in every permission mode. The call waits on the
-        prompt until a person answers it or someone stops the session.
-        Until then the prompt holds the agent that made the call. The
-        deny reaches the agent first and carries the rewrite. See
-        tools/hook-router/rmguard for the matching rules.
+        those patterns in every permission mode, and the prompt holds
+        the agent that made the call. The deny of the guard reaches the
+        agent first and carries the rewrite.
+
+        In `acceptEdits` mode, which is the default mode of a host
+        without `dangerouslySkipPermissions`, and in plan mode, the call
+        waits until a person answers the prompt or someone stops the
+        session. In `bypassPermissions` mode, which that option makes
+        the default, Claude Code denies the call after two minutes
+        without an answer. The prompt of a subagent that runs in the
+        background has no such limit. This module turns auto mode off.
+
+        See tools/hook-router/rmguard for the matching rules.
       '';
     };
 

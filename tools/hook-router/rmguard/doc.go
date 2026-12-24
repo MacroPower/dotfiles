@@ -4,11 +4,33 @@
 //
 // Claude Code has built-in checks for removal targets it cannot prove
 // safe before the command runs. Each one forces a permission prompt
-// that no permission mode or allow rule skips. The call waits on the
-// prompt until a person answers it or someone stops the session. Until
-// then the prompt holds the agent that made the call. A PreToolUse deny
-// arrives ahead of that prompt, so the agent rewrites the command in
-// the same turn.
+// that no allow rule skips, not even in bypassPermissions mode. The
+// prompt holds the agent that made the call. A PreToolUse deny arrives
+// ahead of that prompt, so the agent rewrites the command in the same
+// turn.
+//
+// # Prompt Timeout
+//
+// The permission mode sets how long the prompt holds the agent:
+//
+//   - In the default and acceptEdits modes, and in plan mode while auto
+//     mode is off, the prompt has no time limit. The call waits until a
+//     person answers the prompt or someone stops the session.
+//   - In bypassPermissions mode, Claude Code 2.1.281 and later wait two
+//     minutes for an answer in the terminal. Then they deny the call
+//     and tell the agent how to rewrite it. A key press while the
+//     prompt is open stops the countdown. After three of these prompts
+//     run out in a session, Claude Code denies such calls at once,
+//     until the user sends a new message. The prompt of a subagent that
+//     runs in the background has no countdown, so the call waits as in
+//     the default mode.
+//   - In auto mode, the classifier of Claude Code 2.1.340 and later can
+//     approve or block these calls without a prompt. When it does not
+//     decide, the prompt has the same countdown, and Claude Code denies
+//     the call of a background subagent at once.
+//
+// CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT=1 in the environment that
+// starts Claude Code turns the countdown off.
 //
 // # Variable Paths
 //
