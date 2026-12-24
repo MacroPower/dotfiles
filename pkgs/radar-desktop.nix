@@ -6,7 +6,7 @@
 }:
 
 let
-  version = "1.7.4";
+  version = "1.24.1";
 in
 stdenvNoCC.mkDerivation {
   pname = "radar-desktop";
@@ -14,7 +14,7 @@ stdenvNoCC.mkDerivation {
 
   src = fetchurl {
     url = "https://github.com/skyhook-io/radar/releases/download/v${version}/radar-desktop_v${version}_darwin_universal.zip";
-    hash = "sha256-Qf/Exw9xcCrOJrtBuF6M/0LIbrcdHeO1m16+0xvRAc0=";
+    hash = "sha256-N7FhTuTxS86mZf/4JpMnLZcGVlxjp0O+9SM9smp0Yu8=";
   };
 
   sourceRoot = ".";

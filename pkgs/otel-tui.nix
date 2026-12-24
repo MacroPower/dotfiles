@@ -5,24 +5,24 @@
 }:
 
 let
-  version = "0.7.3";
+  version = "0.7.6";
 
   srcs = {
     "aarch64-darwin" = {
       url = "https://github.com/ymtdzzz/otel-tui/releases/download/v${version}/otel-tui_Darwin_arm64.tar.gz";
-      hash = "sha256-ntX8cLJtLKkBzlYLv4lu2xaFFEWrDrKnUWEt2dtUVZU=";
+      hash = "sha256-jaeAWobHBYlcEqU9hhIvK22g6k7hQQ45FvV4rS5zrfc=";
     };
     "x86_64-darwin" = {
       url = "https://github.com/ymtdzzz/otel-tui/releases/download/v${version}/otel-tui_Darwin_x86_64.tar.gz";
-      hash = "sha256-kKZ30SOo/R3KeT0JL+Cn55icn/o1cA39+6gKwdQqy7A=";
+      hash = "sha256-TQYBVPmgNyi5Ym0CkrZC72aDBOnH1Klnx3v5XQ3aOPY=";
     };
     "aarch64-linux" = {
       url = "https://github.com/ymtdzzz/otel-tui/releases/download/v${version}/otel-tui_Linux_arm64.tar.gz";
-      hash = "sha256-yKc4zhpL2MtDb8TL6pm6lDOBI9dEHTol+EFKWYL3ve0=";
+      hash = "sha256-u5zF7936kboGydx7OfB6Z8pvvitKti6X7YviynIaw+M=";
     };
     "x86_64-linux" = {
       url = "https://github.com/ymtdzzz/otel-tui/releases/download/v${version}/otel-tui_Linux_x86_64.tar.gz";
-      hash = "sha256-CKXwt4psjh4sr1vshpbZWwBUFVq63OOgUAX0vM6h2eQ=";
+      hash = "sha256-H/+6IATMB55T7TDPf0UQPbC0mPRndiM4d7As6F0vXw0=";
     };
   };
 

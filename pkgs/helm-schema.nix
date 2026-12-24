@@ -5,24 +5,24 @@
 }:
 
 let
-  version = "0.23.0";
+  version = "0.25.0";
 
   srcs = {
     "aarch64-darwin" = {
       url = "https://github.com/dadav/helm-schema/releases/download/${version}/helm-schema_${version}_Darwin_arm64.tar.gz";
-      hash = "sha256-OybdtZJ0vCvjW7TVhnHKF4s6I+hS+9g/4H2w0m6eZa8=";
+      hash = "sha256-YxPvnWgxhPMUujM3mNB8XZfTy5Lw77q5jeBGtOaE308=";
     };
     "x86_64-darwin" = {
       url = "https://github.com/dadav/helm-schema/releases/download/${version}/helm-schema_${version}_Darwin_x86_64.tar.gz";
-      hash = "sha256-MP357lUnlvCEtfWwwRb/v5Hrk4Ife7hU2jM1ZjTlWQw=";
+      hash = "sha256-X6nsIJxoUPpaZaytCYtsmFsapUbRJXrOAim35n4p4VA=";
     };
     "aarch64-linux" = {
       url = "https://github.com/dadav/helm-schema/releases/download/${version}/helm-schema_${version}_Linux_arm64.tar.gz";
-      hash = "sha256-WlOEiQQ0GtYKA7yhqYhSwXmkPqvXkgKnnIXCOK8Trjo=";
+      hash = "sha256-G+jnORPGsSA4fhRfTGY4Yn7FcGu5Lw07IW+Q+j1ncQI=";
     };
     "x86_64-linux" = {
       url = "https://github.com/dadav/helm-schema/releases/download/${version}/helm-schema_${version}_Linux_x86_64.tar.gz";
-      hash = "sha256-3dhHso+gp1cPvlIFo+1ofQvk1xfGN3daliT72c0Ky64=";
+      hash = "sha256-96YOUtBJ48W+WeKU/kf5k4cPaR2pjnoKW9TwkKWXJKs=";
     };
   };
 

@@ -6,9 +6,9 @@
 
 buildDotnetGlobalTool {
   pname = "photo-cli";
-  version = "0.4.0";
+  version = "0.4.1";
 
-  nugetHash = "sha256-WnblYclz249HlMlIZihEK0GWHWHqynmuwcWr20zzluY=";
+  nugetHash = "sha256-eCNlCnHSqpRie80C1ZychCWL9DgXGps3jnHz7uXhyXM=";
 
   # 0.4.0 targets net10.0; the default dotnet-sdk_8 cannot read the tool layout
   # and aborts with "DotnetToolSettings.xml not found".
