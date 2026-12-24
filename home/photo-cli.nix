@@ -251,13 +251,30 @@ let
     };
   };
 
+  # The day-range flag of copy and archive. photo-cli reads the range
+  # only from the command line. Its `ToolOptionsRaw` also binds an
+  # `ExpectedDayRange` variable, but no verb reads that value.
+  expectedDayRangeFlag = {
+    expectedDayRange = mkFlag {
+      long = "expected-day-range";
+      short = "w";
+      type = lib.types.ints.s16;
+      description = ''
+        Default value for `--expected-day-range` (`-w`), the largest
+        number of days between the first and the last taken date of all
+        photos in one run. When the photos span more days, photo-cli
+        stops with exit code 35 before it copies a photo. .NET
+        `short?`, so between -32768 and 32767, inclusive.
+      '';
+    };
+  };
+
   # Excluded by design:
   # - Run-specific paths/IDs: --input, --output, --album-name,
   #   --update-album. They vary per invocation so a "default" is
   #   meaningless.
-  # - Flags duplicated by `ToolOptionsRaw`: --expected-day-range
-  #   (mirrored as `settings.ExpectedDayRange`) and the API-key flags
-  #   (`geocoder.*` + sops). One binding path per knob.
+  # - The API-key flags, whose values come from `geocoder.*` and sops.
+  #   One binding path per knob.
   verbSpecs = {
     copy = {
       namingStyle = mkFlag {
@@ -323,6 +340,7 @@ let
         type = missingReverseGeocodeEnum;
       };
     }
+    // expectedDayRangeFlag
     // sharedGeocodeFlags;
 
     archive = {
@@ -370,6 +388,7 @@ let
         type = missingReverseGeocodeEnum;
       };
     }
+    // expectedDayRangeFlag
     // sharedGeocodeFlags;
 
     info = {
@@ -562,7 +581,7 @@ in
     settings = lib.mkOption {
       default = { };
       description = ''
-        Non-secret photo-cli settings. Each option corresponds 1:1 to a
+        Non-secret photo-cli settings. Each option corresponds to a
         property on photo-cli's `ToolOptionsRaw` (see
         https://photocli.com/docs/settings) and is bound via env vars by
         the wrapper using `--set-default`, so a shell-supplied env var
@@ -576,6 +595,11 @@ in
         `pkgs/photo-cli.nix` deletes the file, so that the settings here
         apply. photo-cli does not read the file from the current
         directory.
+
+        The `ExpectedDayRange` property does not have an option here,
+        because photo-cli ignores it. Set
+        `dotfiles.photo-cli.commandDefaults.<verb>.expectedDayRange` for
+        the `copy` and `archive` verbs instead.
 
         API keys for reverse geocoders are NOT configured here; enable
         them under `dotfiles.photo-cli.geocoder.*` and provide values via
@@ -712,14 +736,6 @@ in
             constructor default and still recognizes photos.
           '';
 
-          ExpectedDayRange = settingOpt lib.types.ints.s16 ''
-            Expected maximum span in days for a single grouped folder
-            of photos. The copy/archive verbs warn (or stop, depending
-            on the verb's `--no-taken-date` action) when a group
-            covers more than this many days. .NET `short?`, so
-            -32768..32767. Constructor default: null (no expectation).
-          '';
-
           CompanionExtensions = settingOpt (lib.types.listOf lib.types.str) ''
             File extensions (lowercase, without leading dot) that are
             organized alongside photos -- e.g. video files captured
@@ -793,10 +809,6 @@ in
           - Run-specific paths/IDs (`--input`, `--output`,
             `--album-name`, `--update-album`). These vary per run, so
             "default" makes no sense -- pass them on each invocation.
-          - Flags duplicated by `ToolOptionsRaw` env vars. Set those
-            via `dotfiles.photo-cli.settings` (e.g.
-            `settings.ExpectedDayRange`) so each knob has one binding
-            path.
           - API-key flags. Provide values via
             `dotfiles.photo-cli.geocoder.*` and sops.
 
