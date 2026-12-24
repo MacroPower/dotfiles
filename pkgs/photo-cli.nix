@@ -26,7 +26,7 @@ buildDotnetGlobalTool {
   meta = {
     description = "Photo organizer: extract EXIF dates/locations, copy into organized folders";
     homepage = "https://github.com/photo-cli/photo-cli";
-    license = lib.licenses.mit;
+    license = lib.licenses.asl20;
     mainProgram = "photo-cli";
   };
 }
