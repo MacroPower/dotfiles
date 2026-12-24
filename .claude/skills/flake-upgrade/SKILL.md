@@ -504,13 +504,10 @@ The two skills leave out some pages on purpose:
 ### Next step
 
 - When the bump moved an input or a package, run all of Step 8.
-- When the bump moved nothing and this step changed a skill, run `task check` in
+- When the bump moved nothing and this step changed a file, run `task check` in
   place of Step 8, then continue at Step 9.
 - When neither the bump nor this step changed a file, report that everything is
   current. Name each package and each comfyui pin that remains behind, and stop.
-
-Known limit: these cases do not cover a bump that moved nothing and a sync that
-changed only `configs/claude/vendored-skills.json`.
 
 ## Step 8: Verify
 
@@ -611,9 +608,9 @@ Summarize the upgrade for the user:
   the task that you filed. For an opportunity that an existing task covers,
   give the ref of that task and say whether you added a note to it. For an item
   that you left out, say what its report cited and what you found.
-- **Each vendored skill that you changed**: the range that you ported from
-  upstream, what you left out, and each upstream change that contradicts a
-  local edit. This includes playwright-cli when Step 2 updated its files. Name
+- **Each vendored skill whose files or entry you changed**: the upstream range
+  that you synced, what you left out, and each upstream change that contradicts
+  a local edit. This includes playwright-cli when Step 2 updated its files. Name
   each skill that you did not sync, and say why.
 - **The build plan**: each new cache miss and each overlay drift entry, with
   the decision taken on it.
