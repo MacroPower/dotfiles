@@ -7,18 +7,18 @@
   makeWrapper,
 }:
 
-rustPlatform.buildRustPackage {
+rustPlatform.buildRustPackage (finalAttrs: {
   pname = "clauth";
-  version = "0.16.0";
+  version = "0.19.0";
 
   src = fetchFromGitHub {
     owner = "uwuclxdy";
     repo = "clauth";
-    rev = "v0.16.0";
-    hash = "sha256-823ImaVDcXsaQ13EitckW4vxiUWDwNDLB9InT/gn4f0=";
+    rev = "v${finalAttrs.version}";
+    hash = "sha256-u2zGX6s02f2uH0b8NtyhZlwZiMGiQdapS3m2EJYXjDA=";
   };
 
-  cargoHash = "sha256-A9B6eA2Ws2PPBo/6jIAHfFkpAKwNGGACTYQzktnZDcY=";
+  cargoHash = "sha256-5lH5OAVe3aDdhmekws5mMwHcE8M+BhfuNdqTr93T2fc=";
 
   nativeBuildInputs = [
     installShellFiles
@@ -47,4 +47,4 @@ rustPlatform.buildRustPackage {
     license = lib.licenses.mit;
     mainProgram = "clauth";
   };
-}
+})
