@@ -1,6 +1,6 @@
-// Integration tests for the [Dev] module. Individual tests are annotated
-// with +check so `dagger check -m toolchains/dev/tests` runs them all
-// concurrently.
+// Integration tests for the [Dev] module.
+// `dagger call -m toolchains/dev/tests all` runs each test that carries
+// +check concurrently.
 //
 // Security invariant: no test in this module should use
 // InsecureRootCapabilities or ExperimentalPrivilegedNesting.
@@ -12,10 +12,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -180,10 +178,6 @@ func (m *Tests) All(ctx context.Context) error {
 	eg.Go(func() error { return m.TestSandboxPathNormalization(ctx) })
 	eg.Go(func() error { return m.TestSandboxWildcardDnsmasq(ctx) })
 	eg.Go(func() error { return m.TestAtuinDaemon(ctx) })
-	eg.Go(func() error { return m.TestCheckLintTestModule(ctx) })
-	eg.Go(func() error { return m.TestFormatTestModule(ctx) })
-	eg.Go(func() error { return m.TestFormatExitStatus(ctx) })
-	eg.Go(func() error { return m.TestFormatTypeError(ctx) })
 
 	err := eg.Wait()
 	if err != nil {
@@ -2288,7 +2282,7 @@ echo "=== All REFUSED DNS assertions passed ==="
 // Not annotated with +check because it requires InsecureRootCapabilities.
 // Run manually:
 //
-//	dagger call -m toolchains/dev/tests test-sandbox-path-normalization-e-2-e
+//	dagger call -m toolchains/dev/tests test-sandbox-path-normalization-e2e
 func (m *Tests) TestSandboxPathNormalizationE2E(ctx context.Context) error {
 	ctr := dag.Dev().SandboxBase(dagger.DevSandboxBaseOpts{
 		SandboxConfig: configFile(`egress:
@@ -2447,7 +2441,7 @@ func (m *Tests) TestPublish(ctx context.Context) error {
 // Not annotated with +check because it builds the full shell image
 // (snapshot + strip). Run manually:
 //
-//	dagger call -m toolchains/dev/tests test-shell-sshready
+//	dagger call -m toolchains/dev/tests test-shell-ssh-ready
 func (m *Tests) TestShellSSHReady(ctx context.Context) error {
 	ctr := dag.Dev().BuildShell()
 
@@ -2558,7 +2552,7 @@ func (m *Tests) TestShellSSHReady(ctx context.Context) error {
 // Not annotated with +check because it builds the full shell image
 // (snapshot + strip). Run manually:
 //
-//	dagger call -m toolchains/dev/tests test-shell-sshlogin
+//	dagger call -m toolchains/dev/tests test-shell-ssh-login
 func (m *Tests) TestShellSSHLogin(ctx context.Context) error {
 	// Client keypair generated inside the dev container; the public half
 	// is injected via SSH_AUTHORIZED_KEYS so no network fetch happens.
@@ -2683,270 +2677,6 @@ func (m *Tests) TestShellMcpSync(ctx context.Context) error {
 		Sync(ctx)
 	if err != nil {
 		return fmt.Errorf("container-init MCP sync: %w", err)
-	}
-
-	return nil
-}
-
-const (
-	// lintProbePath is the path of the Go file that [lintProbeToolchain]
-	// adds to the test module, from the root of the toolchain.
-	lintProbePath = "tests/lint_probe.go"
-
-	// lintProbeSource is the content of the file at [lintProbePath]. It
-	// lacks the space that gofmt puts after a comma, so golangci-lint
-	// reports the file and golangci-lint --fix rewrites it.
-	lintProbeSource = "package main\n\nvar _ = []int{1,2}\n"
-
-	// lintProbeFixed is the content of the file at [lintProbePath] after
-	// golangci-lint --fix rewrites [lintProbeSource].
-	lintProbeFixed = "package main\n\nvar _ = []int{1, 2}\n"
-
-	// unfixableProbeSource is the content of a file at [lintProbePath]
-	// that golangci-lint --fix cannot fix in full. It holds the fault
-	// of [lintProbeSource] and a function that no code calls.
-	// golangci-lint reports that function and does not remove it. So
-	// golangci-lint --fix exits with status 1 on the file, unless a
-	// flag sets another status for a run that leaves an issue.
-	unfixableProbeSource = "package main\n\nvar _ = []int{1,2}\n\nfunc lintProbeUnused() {}\n"
-
-	// unfixableProbeFixed is the content of the file at [lintProbePath]
-	// after golangci-lint --fix rewrites [unfixableProbeSource].
-	unfixableProbeFixed = "package main\n\nvar _ = []int{1, 2}\n\nfunc lintProbeUnused() {}\n"
-
-	// typeErrorProbeName is the name that [typeErrorProbeSource] calls.
-	// No code declares it.
-	typeErrorProbeName = "lintProbeUndefined"
-
-	// typeErrorProbeSource is the content of a file at [lintProbePath]
-	// that does not compile. It holds the fault of [lintProbeSource] and
-	// a function whose body calls [typeErrorProbeName]. golangci-lint
-	// reports the call as a typecheck issue and fixes nothing in the
-	// module. The engine still generates the bindings of the module,
-	// because it does not check the body of a function for them.
-	typeErrorProbeSource = "package main\n\nvar _ = []int{1,2}\n\n" +
-		"func lintProbeTypeError() { " + typeErrorProbeName + "() }\n"
-
-	// rejectedLintConfig is a .golangci.yaml file that golangci-lint
-	// rejects, because the file enables a linter that golangci-lint
-	// does not have. golangci-lint then exits with status 3 and reads
-	// no Go file.
-	rejectedLintConfig = "version: \"2\"\nlinters:\n  enable:\n    - nosuchlinter\n"
-)
-
-// lintProbeToolchain returns the source directory of the dev toolchain
-// with one more Go file in its test module. The file holds source at
-// [lintProbePath].
-func lintProbeToolchain(source string) *dagger.Directory {
-	return dag.Dev().Toolchain().WithNewFile(lintProbePath, source)
-}
-
-// changesetPaths holds the paths that a changeset adds, modifies, and
-// removes.
-type changesetPaths struct {
-	added    []string
-	modified []string
-	removed  []string
-}
-
-// readChangesetPaths returns the paths that changes adds, modifies, and
-// removes.
-func readChangesetPaths(ctx context.Context, changes *dagger.Changeset) (changesetPaths, error) {
-	added, err := changes.AddedPaths(ctx)
-	if err != nil {
-		return changesetPaths{}, fmt.Errorf("listing the added paths: %w", err)
-	}
-
-	modified, err := changes.ModifiedPaths(ctx)
-	if err != nil {
-		return changesetPaths{}, fmt.Errorf("listing the modified paths: %w", err)
-	}
-
-	removed, err := changes.RemovedPaths(ctx)
-	if err != nil {
-		return changesetPaths{}, fmt.Errorf("listing the removed paths: %w", err)
-	}
-
-	return changesetPaths{added: added, modified: modified, removed: removed}, nil
-}
-
-// equal reports whether p and other hold the same paths in the same
-// order.
-func (p changesetPaths) equal(other changesetPaths) bool {
-	return slices.Equal(p.added, other.added) &&
-		slices.Equal(p.modified, other.modified) &&
-		slices.Equal(p.removed, other.removed)
-}
-
-// TestCheckLintTestModule verifies that [Dev.CheckLint] lints the test
-// module of the toolchain. The check passes on the source of the
-// toolchain. It fails after the test adds a file with a finding to the
-// test module. The test requires the error of that check to name the
-// lint of the test module and no other lint.
-//
-// +check
-func (m *Tests) TestCheckLintTestModule(ctx context.Context) error {
-	err := dag.Dev().CheckLint(ctx)
-	if err != nil {
-		return fmt.Errorf("linting the toolchain: %w", err)
-	}
-
-	err = dag.Dev().CheckLint(ctx, dagger.DevCheckLintOpts{Toolchain: lintProbeToolchain(lintProbeSource)})
-	if err == nil {
-		return fmt.Errorf("CheckLint passed with a finding in %s", lintProbePath)
-	}
-
-	// CheckLint names the module of each failed lint by its path from
-	// the root of the repository.
-	want := "linting toolchains/dev/tests:"
-	if !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "linting toolchains/dev:") {
-		return fmt.Errorf("expected only the lint of the test module to fail, got: %w", err)
-	}
-
-	return nil
-}
-
-// checkProbeFix returns nil when [Dev.Format] fixes only the probe file
-// of a toolchain. The toolchain is the source of the dev toolchain with
-// source at [lintProbePath]. checkProbeFix returns an error unless the
-// changeset of Format modifies only that file and names it by its path
-// from the root of the repository. It also returns an error unless the
-// fixed file holds want.
-func checkProbeFix(ctx context.Context, source, want string) error {
-	changes := dag.Dev().Format(dagger.DevFormatOpts{Toolchain: lintProbeToolchain(source)})
-
-	got, err := readChangesetPaths(ctx, changes)
-	if err != nil {
-		return fmt.Errorf("formatting the toolchain with %s: %w", lintProbePath, err)
-	}
-
-	probe := "toolchains/dev/" + lintProbePath
-
-	wantPaths := changesetPaths{modified: []string{probe}}
-	if !got.equal(wantPaths) {
-		return fmt.Errorf("expected changes %+v, got %+v", wantPaths, got)
-	}
-
-	content, err := changes.After().File(probe).Contents(ctx)
-	if err != nil {
-		return fmt.Errorf("reading the fixed %s: %w", probe, err)
-	}
-
-	if content != want {
-		return fmt.Errorf("fixed %s: expected %q, got %q", probe, want, content)
-	}
-
-	return nil
-}
-
-// TestFormatTestModule verifies that [Dev.Format] fixes a file of the
-// test module and that its changeset holds only the fixed file. The
-// changeset of the source of the toolchain is empty, so it holds none
-// of the generated bindings that Format lints with. Then the test adds
-// a file with a finding to the test module. The changeset of that
-// source modifies only the file, names it by its path from the root of
-// the repository, and holds its fixed content.
-//
-// +check
-func (m *Tests) TestFormatTestModule(ctx context.Context) error {
-	clean, err := readChangesetPaths(ctx, dag.Dev().Format())
-	if err != nil {
-		return fmt.Errorf("formatting the toolchain: %w", err)
-	}
-
-	if !clean.equal(changesetPaths{}) {
-		return fmt.Errorf("expected no changes to the toolchain, got %+v", clean)
-	}
-
-	return checkProbeFix(ctx, lintProbeSource, lintProbeFixed)
-}
-
-// TestFormatExitStatus verifies that [Dev.Format] passes a run of
-// golangci-lint that leaves an issue and fails when golangci-lint
-// cannot run. First the test adds a file to the test module that holds
-// a fault that golangci-lint fixes and an issue that it cannot fix.
-// Format returns the fix of that file. Then the test passes Format a
-// .golangci.yaml file that golangci-lint rejects. golangci-lint fixes
-// nothing with that file, and the changeset of Format fails with the
-// exit status of golangci-lint. The test fails when Format returns an
-// empty changeset for that run.
-//
-// +check
-func (m *Tests) TestFormatExitStatus(ctx context.Context) error {
-	err := checkProbeFix(ctx, unfixableProbeSource, unfixableProbeFixed)
-	if err != nil {
-		return fmt.Errorf("formatting a file with an issue that golangci-lint cannot fix: %w", err)
-	}
-
-	rejected := dag.Dev(dagger.DevOpts{
-		Source: dag.Directory().WithNewFile(".golangci.yaml", rejectedLintConfig),
-	})
-
-	_, err = readChangesetPaths(ctx, rejected.Format())
-	if err == nil {
-		return errors.New("expected Format to fail on a .golangci.yaml file that golangci-lint rejects")
-	}
-
-	// Dagger returns a dagger.ExecError for a step whose command exits
-	// with a status that the step does not accept. The step of Format
-	// exits with the status of golangci-lint, which is 3 on
-	// rejectedLintConfig.
-	want := 3
-
-	var execErr *dagger.ExecError
-
-	if !errors.As(err, &execErr) || execErr.ExitCode != want {
-		return fmt.Errorf("expected exit status %d of golangci-lint, got: %w", want, err)
-	}
-
-	return nil
-}
-
-// TestFormatTypeError verifies that [Dev.Format] fails on a module that
-// does not compile. The test adds a file to the test module that holds
-// a fault that golangci-lint fixes and a call of a name that no code
-// declares. golangci-lint reports the call as a typecheck issue and
-// fixes nothing in the module. The step of Format that formats the
-// test module then exits with status 1 and names toolchains/dev/tests
-// on stderr, and its stdout carries the typecheck issue. The test
-// fails when Format returns an empty changeset for that run.
-//
-// +check
-func (m *Tests) TestFormatTypeError(ctx context.Context) error {
-	changes := dag.Dev().Format(dagger.DevFormatOpts{Toolchain: lintProbeToolchain(typeErrorProbeSource)})
-
-	_, err := readChangesetPaths(ctx, changes)
-	if err == nil {
-		return fmt.Errorf("expected Format to fail on the type error of %s", lintProbePath)
-	}
-
-	var execErr *dagger.ExecError
-
-	if !errors.As(err, &execErr) {
-		return fmt.Errorf("expected the error of a failed step, got: %w", err)
-	}
-
-	// The step exits with status 1, the default status of golangci-lint
-	// for a run that leaves an issue.
-	wantStatus := 1
-	if execErr.ExitCode != wantStatus {
-		return fmt.Errorf("expected exit status %d, got %d: %w", wantStatus, execErr.ExitCode, err)
-	}
-
-	// The stderr of the step names the module of lintProbePath by its
-	// path from the root of the repository.
-	wantStderr := "toolchains/dev/tests does not compile"
-	if !strings.Contains(execErr.Stderr, wantStderr) {
-		return fmt.Errorf("expected stderr to hold %q, got %q", wantStderr, execErr.Stderr)
-	}
-
-	// The stdout of the step holds the text report of golangci-lint.
-	// That report puts the name of the linter in parentheses after the
-	// text of each issue.
-	wantStdout := "(typecheck)"
-	if !strings.Contains(execErr.Stdout, wantStdout) || !strings.Contains(execErr.Stdout, typeErrorProbeName) {
-		return fmt.Errorf("expected a %s issue that names %s, got stdout %q",
-			wantStdout, typeErrorProbeName, execErr.Stdout)
 	}
 
 	return nil

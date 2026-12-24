@@ -179,6 +179,9 @@ linters:
       disabled-checks:
         - unnamedResult
         - singleCaseSwitch
+        # %#q switches to double quotes for a string that holds a
+        # backquote, such as the shell commands that hook-router prints.
+        - sprintfQuotedString
       settings:
         hugeParam:
           sizeThreshold: 1024

@@ -7,8 +7,8 @@ reaches the network. HOME names a temporary directory, so no test reads
 or writes ~/.lima.
 
 Run with: python3 test_image.py. The tests skip when task is not on
-PATH. CheckLimaTaskfile of the nix toolchain runs them with task on
-PATH in each run of `dagger check`, which the commit hook runs.
+PATH. `task py:test` runs them with the task of Devbox, and the commit
+hook runs that target.
 """
 
 import os

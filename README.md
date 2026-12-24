@@ -644,14 +644,14 @@ docker rm -fv dagger-engine-<version>
 
 ### Sandboxed Dagger
 
-Sandboxed commands of Claude Code on the Mac run Dagger on a hardened engine in the VM. The sandbox does not open the Docker socket, because access to that socket equals root access on the Mac. So the Dagger CLI of a sandboxed command cannot start an engine of its own, and without this engine the `dagger check` of the commit hook fails.
+Sandboxed commands of Claude Code on the Mac run Dagger on a hardened engine in the VM. The sandbox does not open the Docker socket, because access to that socket equals root access on the Mac. So the Dagger CLI of a sandboxed command cannot start an engine of its own, and without this engine the tasks that need Dagger fail, such as `task check:ci`. The commit hook does not need Dagger.
 
 The parts of the setup sit in these files:
 
 - `hosts/nixos/dagger-sandbox-engine.nix` runs the engine as the user service `dagger-sandbox-engine` on the rootless Docker of the VM. The engine listens on port 18412 and refuses each exec that requests `insecureRootCapabilities`. It mounts no Docker socket and no writable host path.
 - `home/virtualization.nix` forwards that port to the Unix socket `~/.local/state/dagger-sandbox/engine.sock` on the Mac. Lima binds the socket with mode 0600, so only your user can connect, and it does not forward the port to TCP on the Mac.
 - `home/claude.nix` sets `DAGGER_ENGINE` to that socket for every command of Claude Code on a Mac with `dotfiles.claude.lima.enable`, and lets sandboxed commands connect to the socket. Your own terminals keep the default engine.
-- `task check`, `task check:staged`, and `task check:changed` run `scripts/dagger-engine-ready.sh` before Dagger. The script prints a hint and fails when no engine accepts connections on the socket of `DAGGER_ENGINE`, such as while the VM is stopped.
+- `task dagger:generate` and `task check:ci` run `scripts/dagger-engine-ready.sh` before Dagger. The script prints a hint and fails when no engine accepts connections on the socket of `DAGGER_ENGINE`, such as while the VM is stopped.
 
 The engine starts only on the workmux VM. Each Lima instance that forwards the port takes the socket when it starts and removes it when it stops. So a second VM that forwards the port breaks the socket of the workmux VM. The standalone `terrarium` instance of `task lima:create` runs the same NixOS configuration. So `lima-instance-name.service` writes the Lima instance name to `/run/lima-instance`, and the engine service starts only when that name begins with `wm-`. `lima/terrarium.yaml` also keeps the standalone instance from forwarding the port.
 

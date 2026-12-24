@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema-taskrc.json
+
+# `task check` starts a linter and a test run for each Go module, and
+# each of them uses several cores by itself.
+concurrency: 4

@@ -1,0 +1,104 @@
+version: "3"
+
+vars:
+  # The Go modules under tools/, which hold tests.
+  TOOL_MODULES: >-
+    tools/cookie tools/copilot-api-proxy tools/hook-router tools/mcp-destiny
+    tools/mcp-fetch tools/mcp-git tools/mcp-http-proxy tools/mcp-kubectx
+    tools/mcp-opentofu
+  # The Dagger modules. Their tests are Dagger functions, which
+  # `task toolchains:integration` runs.
+  DAGGER_MODULES: >-
+    ci toolchains/dev toolchains/dev/tests toolchains/nix toolchains/nix/tests
+  GO_MODULES: "{{.TOOL_MODULES}} {{.DAGGER_MODULES}}"
+
+env:
+  # The commit hook runs the tasks in a copy of the staged tree, which has
+  # another path in each run. Go keys its caches on that path unless this
+  # flag is set, so each hook would compile and test every module again.
+  GOFLAGS: -trimpath
+
+# No task here declares `sources`. Task records the checksum of the
+# sources before the commands run, so a run that is killed counts as a
+# pass in the next run. The caches of go and golangci-lint hold only
+# finished work, and they skip the packages that did not change.
+tasks:
+  # The tasks run only the modules that the variables list. This check
+  # fails them when the repository holds another Go module.
+  _check-modules:
+    internal: true
+    run: once
+    preconditions:
+      - sh: |
+          for file in ci/go.mod tools/*/go.mod toolchains/*/go.mod toolchains/*/tests/go.mod; do
+            case " {{.GO_MODULES}} " in
+              *" ${file%/go.mod} "*) ;;
+              *) echo "$file" >&2; exit 1 ;;
+            esac
+          done
+        msg: "TOOL_MODULES and DAGGER_MODULES in taskfiles/go/Taskfile.yaml must list each Go module of the repository."
+
+  _lint:
+    internal: true
+    label: "go:lint ({{.MODULE}})"
+    cmd: cd {{.MODULE}} && golangci-lint run
+
+  _format:
+    internal: true
+    label: "go:format ({{.MODULE}})"
+    cmd: cd {{.MODULE}} && golangci-lint run --fix
+
+  _tidy:
+    internal: true
+    label: "go:tidy ({{.MODULE}})"
+    cmd: cd {{.MODULE}} && go mod tidy
+
+  _tidy:check:
+    internal: true
+    label: "go:tidy:check ({{.MODULE}})"
+    cmd: cd {{.MODULE}} && go mod tidy -diff
+
+  _test:
+    internal: true
+    label: "go:test ({{.MODULE}})"
+    cmd: cd {{.MODULE}} && go test ./...
+
+  lint:
+    desc: Lint each Go module with golangci-lint
+    deps:
+      - _check-modules
+      - for: { var: GO_MODULES }
+        task: _lint
+        vars: { MODULE: "{{.ITEM}}" }
+
+  format:
+    desc: Apply the fixes of golangci-lint to each Go module
+    deps: [_check-modules]
+    cmds:
+      - for: { var: GO_MODULES }
+        task: _format
+        vars: { MODULE: "{{.ITEM}}" }
+
+  tidy:
+    desc: Tidy go.mod and go.sum of each Go module
+    deps: [_check-modules]
+    cmds:
+      - for: { var: GO_MODULES }
+        task: _tidy
+        vars: { MODULE: "{{.ITEM}}" }
+
+  tidy:check:
+    desc: Check that go.mod and go.sum of each Go module are tidy
+    deps:
+      - _check-modules
+      - for: { var: GO_MODULES }
+        task: _tidy:check
+        vars: { MODULE: "{{.ITEM}}" }
+
+  test:
+    desc: Run the tests of each Go module under tools/
+    deps:
+      - _check-modules
+      - for: { var: TOOL_MODULES }
+        task: _test
+        vars: { MODULE: "{{.ITEM}}" }

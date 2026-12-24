@@ -31,6 +31,6 @@ Start the workmux VM that serves the engine, such as with
 \`limactl start <name>\` for the wm-<hash> instance that \`limactl list\`
 shows. A command that runs outside the sandbox can use the default
 engine instead, with an empty DAGGER_ENGINE, such as
-\`DAGGER_ENGINE= task check\`.
+\`DAGGER_ENGINE= task check:ci\`.
 EOF
 exit 1

@@ -73,7 +73,7 @@ class DaggerEngineReadyTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn(f"no Dagger engine accepts connections on {self.socket}", proc.stderr)
         self.assertIn("limactl start", proc.stderr)
-        self.assertIn("DAGGER_ENGINE= task check", proc.stderr)
+        self.assertIn("DAGGER_ENGINE= task check:ci", proc.stderr)
 
     def test_skips_probe_without_engine(self) -> None:
         for engine in (None, ""):

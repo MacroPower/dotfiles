@@ -308,8 +308,10 @@ without building, which is exactly where removed or renamed options blow up.
 Fix evaluation errors and rerun until clean. Watch stderr for deprecation
 warnings too, because fixing them now is the point of this skill.
 
-If any `.nix` files were edited, run `task format`. The full `task check`
-(Dagger e2e) is slow, so leave it to the user unless they asked for it.
+If any `.nix` files were edited, run `task format`. Then run `task check`,
+which also lints and tests the repository. The integration tests of the
+Dagger toolchains (`task toolchains:integration`) are slow, so leave them to
+the user unless they asked for them.
 
 Evaluation passing means that the config is valid, not that the switch is
 cheap. Read the build plan that Step 4 started, or run it now:

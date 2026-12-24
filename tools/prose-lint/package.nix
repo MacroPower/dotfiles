@@ -106,8 +106,8 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
     # Runs clippy on every target of the crate and fails on each warning.
     # The package itself does not run clippy, so a new lint of a later
-    # clippy does not break the build of a host. CheckClippy of the nix
-    # toolchain builds this test in the commit hook.
+    # clippy does not break the build of a host. `task nix:lint`
+    # builds this test in the commit hook.
     tests.clippy = finalAttrs.finalPackage.overrideAttrs (old: {
       pname = "${old.pname}-clippy";
       nativeBuildInputs = old.nativeBuildInputs ++ [ clippy ];

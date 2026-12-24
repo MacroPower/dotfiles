@@ -439,7 +439,7 @@ func TestLockCache(t *testing.T) {
 	}()
 
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // The receive alone fails the test.
 		require.Fail(t, "a second holder took the lock while the first held it")
 	case <-time.After(100 * time.Millisecond):
 	}

@@ -1,14 +1,9 @@
-// Nix configuration validation toolchain
+// Nix functions that need a container
 //
-// Validates the nix-darwin, NixOS, and home-manager configurations of
-// the flake through evaluation, static analysis, and formatting checks.
-// It also verifies that the pkg:update task runs each update script in
-// pkgs/, and that pkgs/ holds each package file that a script updates.
-// It runs the tests of the image and pull tasks of the lima Taskfile.
-// It runs clippy on the Rust crates under tools/ and golangci-lint on
-// the Go modules under tools/.
-// The checks run in Linux containers and do not build a darwin
-// derivation.
+// Builds and activates the home-manager configurations of the flake,
+// and reports the packages and the known vulnerabilities of the
+// home-manager closure. The checks of the flake do not need a
+// container, so they are targets of taskfiles/nix/Taskfile.yaml.
 
 package main
 
@@ -27,8 +22,7 @@ import (
 	"dagger/nix/internal/dagger"
 )
 
-// Nix validates the nix-darwin, NixOS, and home-manager configurations
-// of the flake.
+// Nix activates and scans the home-manager configurations of the flake.
 type Nix struct {
 	// Project source containing flake.nix
 	Source *dagger.Directory
@@ -36,17 +30,11 @@ type Nix struct {
 
 // New creates a [Nix] module with the project source directory.
 //
-// The source holds the Dagger modules under toolchains/, so that
-// [Nix.Lint], [Nix.Format], and [Nix.Editorconfig] check their files.
-// [Nix.CheckLint] reads the Go modules of this toolchain from the same
-// directory, and [Nix.CheckLintTools] reads the Go modules under
-// tools/. The ignore list of source leaves out the files that Dagger
-// generates in the modules under toolchains/, which the .gitignore file
-// of each module lists. It also leaves out the harper clone in
-// tools/prose-lint and the target directory of each Rust crate under
-// tools/. Git ignores both directories. Without the ignore list, the
-// engine uploads them with the source, and Lint checks the Rust files
-// of harper.
+// The ignore list of source leaves out the files that Dagger generates
+// under toolchains/ and the directories that Git ignores, such as the
+// harper clone in tools/prose-lint. The configurations of the flake do
+// not read them. So the engine does not upload them, and a change to
+// them does not repeat a build.
 func New(
 	// Project source directory
 	// +defaultPath="/"
@@ -111,32 +99,6 @@ func (m *Nix) base() *dagger.Container {
 		WithEnvVariable("NIX_CONFIG", "experimental-features = nix-command flakes\nmax-jobs = auto\n").
 		WithDirectory("/src", m.Source).
 		WithWorkdir("/src")
-}
-
-// FlakeCheck validates the schema and the outputs of the flake with
-// `nix flake check --no-build`. The command evaluates each output that
-// the flake defines per system, such as checks, only for the system of
-// the Dagger engine.
-//
-// The check skips the nixosConfigurations output of the flake, because
-// [Nix.Build] evaluates each NixOS configuration.
-// +check
-func (m *Nix) FlakeCheck(ctx context.Context) error {
-	wrapper := `{
-  inputs.src.url = "path:/src";
-  outputs = { src, ... }: builtins.removeAttrs src.outputs [ "nixosConfigurations" "inventory" ];
-}`
-
-	_, err := m.base().
-		WithNewFile("/tmp/check/flake.nix", wrapper).
-		WithWorkdir("/tmp/check").
-		WithExec([]string{"nix", "flake", "check", "--no-build", "--no-write-lock-file"}).
-		Sync(ctx)
-	if err != nil {
-		return fmt.Errorf("checking the flake: %w", err)
-	}
-
-	return nil
 }
 
 // configNames returns the name of each configuration that the flake
@@ -250,12 +212,9 @@ func (m *Nix) validateHome(ctx context.Context, name string) error {
 // BuildHome builds and validates home-manager activation packages
 // that match the current engine platform.
 //
-// A full build of each activation package is too slow for every run
-// of the checks, so `dagger check` does not run this function.
-// `task nix:build:home` runs it with `dagger call nix build-home`.
-// In each run of the checks, [Nix.Build] evaluates each home-manager
-// configuration of the flake, whatever its system is. It does not
-// build an activation package.
+// `task nix:build:home` runs the function. A full build of each
+// activation package is too slow for every run of the checks, so
+// `task nix:flake-check` only evaluates the packages.
 func (m *Nix) BuildHome(ctx context.Context) error {
 	base := m.base()
 	sys, err := nixSystem(ctx, base)
@@ -285,108 +244,6 @@ func (m *Nix) BuildHome(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// Build evaluates the system derivation of each darwin configuration
-// and of each NixOS configuration of the flake. It also evaluates the
-// derivation of the activation package of each home-manager
-// configuration. It evaluates the configurations for every system,
-// whatever the system of the Dagger engine is, and it does not build a
-// derivation.
-// +check
-func (m *Nix) Build(ctx context.Context) error {
-	// Each entry names a flake output that holds host configurations.
-	// drvPath is the attribute path, from a configuration of that output,
-	// of the store path of the derivation that builds the configuration.
-	// That derivation builds the system of a darwin or a NixOS
-	// configuration, and it builds the activation package of a
-	// home-manager configuration.
-	outputs := []struct{ name, drvPath string }{
-		{name: "darwinConfigurations", drvPath: "system.drvPath"},
-		{name: "nixosConfigurations", drvPath: "config.system.build.toplevel.drvPath"},
-		{name: "homeConfigurations", drvPath: "activationPackage.drvPath"},
-	}
-
-	var refs []string
-
-	for _, output := range outputs {
-		names, err := m.configNames(ctx, output.name)
-		if err != nil {
-			return err
-		}
-
-		for _, name := range names {
-			refs = append(refs, fmt.Sprintf(".#%s.%q.%s", output.name, name, output.drvPath))
-		}
-	}
-
-	eg, ctx := errgroup.WithContext(ctx)
-	for _, ref := range refs {
-		eg.Go(func() error {
-			_, err := m.base().
-				WithExec([]string{"nix", nixEval, ref}).
-				Sync(ctx)
-			if err != nil {
-				return fmt.Errorf("%s: %w", ref, err)
-			}
-
-			return nil
-		})
-	}
-
-	err := eg.Wait()
-	if err != nil {
-		return fmt.Errorf("evaluating host configurations: %w", err)
-	}
-
-	return nil
-}
-
-// Lint checks formatting and lint rules via treefmt.
-//
-// treefmt runs nixfmt, deadnix, statix, shfmt, prettier, gofmt, and
-// rustfmt.
-// +check
-func (m *Nix) Lint(ctx context.Context) error {
-	_, err := m.base().
-		WithExec([]string{"nix", "fmt", "--", "--fail-on-change"}).
-		Sync(ctx)
-	if err != nil {
-		return fmt.Errorf("running treefmt: %w", err)
-	}
-
-	return nil
-}
-
-// Editorconfig validates files against .editorconfig rules.
-// +check
-func (m *Nix) Editorconfig(ctx context.Context) error {
-	// nix run rather than nix profile install: the profile lives on the
-	// persistent /nix/var/nix cache volume, and reinstalling after a
-	// nixpkgs-unstable bump conflicts with the previously installed copy.
-	_, err := m.base().
-		WithExec([]string{"nix", nixRun, "nixpkgs#editorconfig-checker", "--", "-no-color"}).
-		Sync(ctx)
-	if err != nil {
-		return fmt.Errorf("running editorconfig-checker: %w", err)
-	}
-
-	return nil
-}
-
-// Format applies all auto-fixes via treefmt.
-//
-// treefmt runs nixfmt, deadnix, statix, shfmt, prettier, gofmt, and
-// rustfmt. The treefmt config in flake.nix keeps gofmt off the Go files of the
-// dev toolchain, because the format function of that toolchain formats
-// them. `dagger generate` fails when two generators change one file.
-// +generate
-func (m *Nix) Format() *dagger.Changeset {
-	fixed := m.base().
-		WithExec([]string{"nix", "fmt"}).
-		Directory("/src")
-
-	return dag.Directory().WithDirectory(".", fixed).Changes(m.Source)
 }
 
 // Sbom generates a CycloneDX SBOM for the home-manager closure.
@@ -888,27 +745,4 @@ func patchSarifLocations(
 	}
 
 	return string(out), nil
-}
-
-// All runs all checks concurrently.
-func (m *Nix) All(ctx context.Context) error {
-	eg, ctx := errgroup.WithContext(ctx)
-
-	eg.Go(func() error { return m.FlakeCheck(ctx) })
-	eg.Go(func() error { return m.Build(ctx) })
-	eg.Go(func() error { return m.BuildHome(ctx) })
-	eg.Go(func() error { return m.Lint(ctx) })
-	eg.Go(func() error { return m.Editorconfig(ctx) })
-	eg.Go(func() error { return m.CheckLint(ctx) })
-	eg.Go(func() error { return m.CheckLintTools(ctx) })
-	eg.Go(func() error { return m.CheckClippy(ctx) })
-	eg.Go(func() error { return m.CheckPkgUpdate(ctx) })
-	eg.Go(func() error { return m.CheckLimaTaskfile(ctx) })
-
-	err := eg.Wait()
-	if err != nil {
-		return fmt.Errorf("running all checks: %w", err)
-	}
-
-	return nil
 }

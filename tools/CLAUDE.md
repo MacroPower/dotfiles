@@ -34,7 +34,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with to
 
 ### Go Linting
 
-`CheckLintTools` of the `nix` toolchain runs `golangci-lint run` with the root `.golangci.yaml` in each Go module that `toolGoModules` in `toolchains/nix/lint.go` lists. A lint finding in a Go tool therefore fails the commit hook. The check also fails when a directory under `tools/` holds a `go.mod` file and the list leaves that directory out. So add the directory of each new Go tool to `toolGoModules`. Run `golangci-lint run` in the directory of the tool before you commit a change to it.
+`task go:lint` runs `golangci-lint run` with the root `.golangci.yaml` in each Go module that `taskfiles/go/Taskfile.yaml` lists, and `task go:test` runs the tests of each Go module under `tools/`. The commit hook runs both tasks, so a lint finding or a failing test in a Go tool stops the commit. Both tasks also fail when a directory under `tools/` holds a `go.mod` file and `TOOL_MODULES` in that Taskfile leaves the directory out. So add the directory of each new Go tool to `TOOL_MODULES`.
 
 ### Rust Conventions
 
@@ -58,7 +58,7 @@ cargo test
 The repository checks each command in Nix as well:
 
 - treefmt runs rustfmt with edition 2024, so `nix fmt` formats each Rust file. The commit hook rejects a Rust file that rustfmt changes.
-- The `passthru.tests.clippy` derivation in the `package.nix` of each crate runs clippy and fails on each warning. `CheckClippy` of the `nix` toolchain builds that derivation for each package of `rustPackages` in `toolchains/nix/clippy.go`, so a clippy warning fails the commit hook. When you add a crate, give its `package.nix` that derivation, expose the package in `packages` of `flake.nix`, and add its attribute name to `rustPackages`.
+- The `passthru.tests.clippy` derivation in the `package.nix` of each crate runs clippy and fails on each warning. `task nix:lint` builds that derivation, so a clippy warning fails the commit hook. When you add a crate, give its `package.nix` that derivation, expose the package in `packages` of `flake.nix`, and add the derivation to the command of `lint` in `taskfiles/nix/Taskfile.yaml`.
 - The check phase of the Nix build of each crate runs `cargo test`.
 
 Git and treefmt ignore the `target/` directory of each crate.

@@ -16,6 +16,9 @@ import (
 )
 
 const (
+	// nixTypeName is the name of the main object of the root module.
+	nixTypeName = "Nix"
+
 	// neverCachePragma is the line of a doc comment that sets the cache
 	// policy of a function to never. Dagger then runs the function in
 	// each call and does not store its result.
@@ -575,4 +578,24 @@ func scanTime(ctx context.Context, nix *dagger.Nix) (string, error) {
 	}
 
 	return doc.Descriptor.Timestamp, nil
+}
+
+// receiverName returns the name of the receiver type of the method fn,
+// without the pointer. It returns "" when fn is not a method.
+func receiverName(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) != 1 {
+		return ""
+	}
+
+	typ := fn.Recv.List[0].Type
+	if star, ok := typ.(*ast.StarExpr); ok {
+		typ = star.X
+	}
+
+	ident, ok := typ.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+
+	return ident.Name
 }

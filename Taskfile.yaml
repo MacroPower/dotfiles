@@ -16,6 +16,15 @@ vars:
       fi
 
 includes:
+  go:
+    taskfile: ./taskfiles/go
+    dir: .
+  py:
+    taskfile: ./taskfiles/py
+    dir: .
+  dagger:
+    taskfile: ./taskfiles/dagger
+    dir: .
   nix:
     taskfile: ./taskfiles/nix
     dir: .
@@ -179,50 +188,45 @@ tasks:
     cmds:
       - brew upgrade
 
-  # scripts/dagger-engine-ready.sh prints a hint when DAGGER_ENGINE names
-  # the socket of the workmux VM and the VM does not serve it.
+  # The checks call their tools from the PATH of Devbox and from Nix, so
+  # they do not need a Dagger engine. In CI, the ci Dagger module runs the same
+  # tasks in the Devbox environment.
   check:
-    desc: Run all Dagger checks
-    cmds:
-      - scripts/dagger-engine-ready.sh
-      - dagger check
+    desc: Run the local checks
+    deps: [lint, test, nix:flake-check]
 
-  # dagger resolves the toolchains' source directory from the root of a
-  # git repository, so the copy becomes one before the checks run.
+  check:ci:
+    desc: Run the checks that need Dagger
+    cmds:
+      - task: dagger:generate:check
+
+  check:all:
+    desc: Run every check, local and through Dagger
+    deps: [check, check:ci]
+
+  # The commit hook runs this task. The link gives the copy the records
+  # of the slow tests that passed, so the hook does not repeat a test that
+  # passed on the same files.
   check:staged:
-    desc: Run all Dagger checks on the staged tree
+    desc: Run the local checks on the staged tree
     cmds:
-      - scripts/dagger-engine-ready.sh
-      - scripts/staged-tree.sh sh -c 'git init -q . && dagger check'
+      - mkdir -p .task
+      - scripts/staged-tree.sh sh -c 'ln -s "$1" .task && task check' sh "{{.ROOT_DIR}}/.task"
 
-  # dagger compares HEAD with the working tree and runs only the checks
-  # that differ between the two. The constructor of each toolchain takes
-  # the whole tree as its source. So an edit outside the ignore lists of
-  # `toolchains/nix` and `toolchains/dev`, such as to README.md or to a
-  # module under `home/`, selects every check of that toolchain. The task
-  # saves time mainly when nothing differs or when the edits touch only
-  # files that an ignore list leaves out. `task check:changed -- -l`
-  # lists the selected checks and the reason for each. The commit hook
-  # runs check:staged, because the copy of the staged tree has no commit
-  # to compare with.
-  check:changed:
-    desc: Run the Dagger checks that uncommitted changes affect
-    cmds:
-      - scripts/dagger-engine-ready.sh
-      - dagger check --uncommitted {{.CLI_ARGS}}
-
-  # treefmt leaves the Go files of the dev toolchain to the format
-  # function of that toolchain, so the task runs both format functions.
   format:
-    desc: Apply all auto-fixes (formatting and lint via treefmt, and golangci-lint --fix on the dev toolchain)
+    desc: Apply all auto-fixes (treefmt, and golangci-lint --fix on each Go module)
     cmds:
+      - task: go:format
       - task: nix:format
-      - dagger generate dev:format -y
 
   lint:
-    desc: Check formatting and lint (nixfmt, deadnix, statix, shfmt, prettier, gofmt, rustfmt via treefmt)
-    cmds:
-      - task: nix:lint
+    desc: Run every linter
+    deps:
+      [nix:lint, nix:editorconfig, nix:pkg:update:check, go:lint, go:tidy:check]
+
+  test:
+    desc: Run the Go and the Python tests
+    deps: [go:test, py:test]
 
   publish:
     desc: Build and publish dev container to GHCR

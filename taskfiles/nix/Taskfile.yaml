@@ -1,34 +1,42 @@
 version: "3"
 
+vars:
+  NIX_SYSTEM:
+    sh: "echo $(uname -m | sed 's/arm64/aarch64/')-$(uname -s | tr '[:upper:]' '[:lower:]')"
+
+# Nix skips the work of the checks that it finished before, so no task
+# here declares `sources`.
 tasks:
+  # The treefmt check formats a copy of the source, so it does not change
+  # the working tree as `nix fmt -- --fail-on-change` does.
   lint:
-    desc: Check formatting and lint (nixfmt, deadnix, statix, shfmt, prettier, gofmt, rustfmt via treefmt)
+    desc: Check formatting and lint (nixfmt, deadnix, statix, shfmt, prettier, gofmt, rustfmt via treefmt, and clippy)
     cmds:
-      - dagger check nix:lint
+      - nix build --no-link --no-update-lock-file .#checks.{{.NIX_SYSTEM}}.treefmt .#prose-lint.tests.clippy
+
+  editorconfig:
+    desc: Check the files against .editorconfig
+    cmds:
+      - editorconfig-checker -no-color -exclude '^(\.devbox|\.task|\.worktrees|\.claude/worktrees)/'
 
   format:
     desc: Apply all auto-fixes (formatting and lint via treefmt)
     cmds:
-      - dagger generate nix:format -y
+      - nix fmt
 
-  build:
-    desc: Evaluate every darwin, NixOS, and home-manager configuration
+  # The checks output of the flake holds each darwin, NixOS, and
+  # home-manager configuration, so --all-systems evaluates every host in
+  # one run.
+  flake-check:
+    desc: Validate the flake and evaluate every darwin, NixOS, and home-manager configuration
     cmds:
-      - dagger check nix:build
+      - nix flake check --no-build --all-systems --no-update-lock-file
 
-  # BuildHome of the nix toolchain is too slow for every run of
-  # `dagger check`, so it does not carry the +check pragma and is not a
-  # check. A `dagger check` pattern selects only checks, so the task
-  # calls the function by name.
+  # The activation needs a container, so this task runs in Dagger.
   build:home:
     desc: Build and activate each home-manager configuration for the platform of the Dagger engine
     cmds:
       - dagger call nix build-home
-
-  flake-check:
-    desc: Validate flake schema
-    cmds:
-      - dagger check nix:flake-check
 
   lock-diff:
     desc: Show changed direct flake inputs as JSON (defaults to HEAD vs working tree)
@@ -61,17 +69,16 @@ tasks:
     cmds:
       - dagger call nix vulnscan
 
+  pkg:update:check:
+    desc: Check that pkg:update runs each update script and that pkgs/ holds each package file
+    cmds:
+      - python3 {{.TASKFILE_DIR}}/scripts/check-pkg-update.py
+
   # The task spells out one command for each update script, which is a
-  # file that matches pkgs/*-update.sh. In the commit hook,
-  # CheckPkgUpdate of the nix toolchain fails when a script has no
-  # command here, or when a command names a script that does not exist.
-  # It also fails when pkgs/<name>-update.sh exists and a package file
-  # of that script does not. The package files of the script are
-  # pkgs/<name>.nix and each pkgs/<file>.nix that the script names as
-  # `$DIRNAME/<file>.nix`. Name each package file in a script that way,
-  # because the check does not find a path of another form. Write each
-  # command as `bash pkgs/<name>-update.sh`, because the check fails on
-  # an entry of another form.
+  # file that matches pkgs/*-update.sh. `task lint` runs pkg:update:check,
+  # which compares these commands with the scripts. Write each command as
+  # `bash pkgs/<name>-update.sh`, because the check fails on an entry of
+  # another form.
   pkg:update:
     desc: Update custom package derivations in pkgs/
     cmds:

@@ -1,0 +1,81 @@
+version: "3"
+
+vars:
+  SKILLS_DIR: configs/claude/skills
+  # The test files that each run executes.
+  TESTS: >-
+    configs/claude/skills/test_commit_context.py
+    scripts/test_claude_command_scope.py
+    scripts/test_dagger_engine_ready.py
+    scripts/test_staged_tree.py
+    taskfiles/lima/test_image.py
+    taskfiles/nix/scripts/test_check_pkg_update.py
+    taskfiles/nix/scripts/test_flake_pkg_diff.py
+    taskfiles/nix/scripts/test_inventory.py
+    taskfiles/nix/scripts/test_update_inventory.py
+    taskfiles/prose/test_compare.py
+  # The test files that take about two minutes each. A run executes one
+  # of them only when the skills that it covers changed since its last
+  # pass.
+  SLOW_TESTS: >-
+    configs/claude/skills/aven-ultraclose/scripts/test_ultraclose.py
+    configs/claude/skills/aven-ultrareview/scripts/test_ultrareview.py
+
+tasks:
+  # The test task runs only the files that the variables list. This check
+  # fails it when the repository holds another Python test file.
+  _check-tests:
+    internal: true
+    preconditions:
+      - sh: |
+          find configs scripts taskfiles -name 'test_*.py' | while read -r file; do
+            case " {{.TESTS}} {{.SLOW_TESTS}} " in
+              *" $file "*) ;;
+              *) echo "$file" >&2; exit 1 ;;
+            esac
+          done
+        msg: "TESTS or SLOW_TESTS in taskfiles/py/Taskfile.yaml must list each test_*.py file of the repository."
+
+  _test:
+    internal: true
+    label: "py:test ({{.FILE}})"
+    cmd: python3 {{.FILE}}
+
+  # Task records the checksum of the sources before the commands run, so
+  # a run that is killed leaves a checksum behind. The last command
+  # records the checksum of a pass, and the status check reads that
+  # record. The task is therefore up to date only after a pass.
+  _test:slow:
+    internal: true
+    label: "py:test ({{.FILE}})"
+    vars:
+      PASSED: ".task/passed/{{base .FILE}}"
+    sources:
+      - "{{.SKILLS_DIR}}/aven-ultraclose/**/*"
+      - "{{.SKILLS_DIR}}/aven-ultrareview/**/*"
+      - "{{.SKILLS_DIR}}/track-issue/**/*"
+      - exclude: "**/__pycache__/**"
+      - devbox.lock
+    # The tests skip the cases of the workflow scripts without node, and a
+    # run that skips them must not count as a pass.
+    preconditions:
+      - sh: command -v node
+        msg: "node is not on PATH. Run the task through devbox."
+    status:
+      - test "$(cat {{.PASSED}} 2>/dev/null)" = "{{.CHECKSUM}}"
+    cmds:
+      - python3 {{.FILE}}
+      - mkdir -p .task/passed && echo "{{.CHECKSUM}}" >{{.PASSED}}
+
+  test:
+    desc: Run each Python test file (skips a slow file that passed on the same sources)
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    deps:
+      - _check-tests
+      - for: { var: TESTS }
+        task: _test
+        vars: { FILE: "{{.ITEM}}" }
+      - for: { var: SLOW_TESTS }
+        task: _test:slow
+        vars: { FILE: "{{.ITEM}}" }

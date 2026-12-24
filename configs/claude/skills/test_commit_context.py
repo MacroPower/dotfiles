@@ -11,7 +11,7 @@ commit-push-pr. They check that a Bash(prefix:*) rule of its
 allowed-tools list starts that command. They do not cover the
 permission check that Claude Code runs on each command.
 
-Run with: python3 test_commit_context.py. No dagger check runs them.
+Run with: python3 test_commit_context.py. `task py:test` runs them.
 """
 
 import os

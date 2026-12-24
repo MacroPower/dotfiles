@@ -1,0 +1,9 @@
+name = "ci"
+engineVersion = "v1.0.0"
+
+[runtime]
+source = "go"
+
+[[dependencies]]
+name = "devbox"
+source = "github.com/MacroPower/x/toolchains/devbox@main"

@@ -10,7 +10,7 @@ pre-commit:
         - "*.nix"
         - flake.lock
         - taskfiles/nix/scripts/*
-      run: task nix:inventory -- --staged && git add README.md
+      run: devbox run -- task nix:inventory -- --staged && git add README.md
     - name: check
       use_stdin: true
-      run: task check:staged
+      run: devbox run -- task check:staged

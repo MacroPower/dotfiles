@@ -1,8 +1,8 @@
 version: "3"
 
 vars:
-  # The test module of each toolchain. Each module defines all-full,
-  # which runs every test of the module.
+  # The test module of each toolchain. In each module, all runs the
+  # tests that carry +check, and all-full runs every test.
   INTEGRATION_MODULES: toolchains/dev/tests toolchains/nix/tests
 
 tasks:
@@ -21,12 +21,14 @@ tasks:
           done
         msg: "INTEGRATION_MODULES in taskfiles/toolchains/Taskfile.yaml must list each module that matches toolchains/*/tests."
 
+  # `dagger check -m` also runs the checks of the modules that dagger.toml
+  # installs, so the task calls the aggregate of the test module.
   integration:
     desc: Run lightweight integration tests (+check)
     deps: [_check-modules]
     cmds:
       - for: { var: INTEGRATION_MODULES }
-        cmd: dagger check -m {{.ITEM}}
+        cmd: dagger call -m {{.ITEM}} all
 
   integration:full:
     desc: Run all integration tests (including heavy network/MITM tests)

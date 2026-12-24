@@ -7,11 +7,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"path"
 	"strings"
-	"sync"
 
 	"dagger/dev/internal/dagger"
 )
@@ -26,17 +23,6 @@ const (
 	// homeConfigFmt is the format string for home-manager configuration names.
 	// The placeholder is filled with the Nix system string (e.g. "aarch64-linux").
 	homeConfigFmt = "dev@%s"
-
-	// golangciLintVersion is the golangci-lint image tag used by [Dev.CheckLint].
-	golangciLintVersion = "v2.13" // renovate: datasource=github-releases depName=golangci/golangci-lint
-
-	// toolchainSubpath is the path of this toolchain from the root of
-	// the repository.
-	toolchainSubpath = "toolchains/dev"
-
-	// lintDir is the directory of the lint container that holds the
-	// source of the toolchain.
-	lintDir = "/src"
 
 	// username is the non-root user created inside the dev container.
 	username = "dev"
@@ -61,13 +47,6 @@ const (
 	mkdirCmd = "mkdir"
 )
 
-// goModules holds the path of each Go module of the toolchain from the
-// root of the toolchain. Each Go module is also a Dagger module.
-// golangci-lint does not lint a Go module that is nested in the module
-// of its working directory. [Dev.CheckLint] and [Dev.Format] therefore
-// run it in each module of this list.
-var goModules = []string{".", "tests"}
-
 // Dev provides reusable development container functions powered by
 // nix home-manager. Create instances with [New].
 type Dev struct {
@@ -85,187 +64,6 @@ func New(
 ) *Dev {
 	return &Dev{Source: source}
 }
-
-// Toolchain returns the source directory of this toolchain, which holds
-// the Go modules that [Dev.CheckLint] and [Dev.Format] lint.
-func (m *Dev) Toolchain() *dagger.Directory {
-	return dag.CurrentModule().Source()
-}
-
-// lintSource returns src, a source directory of the toolchain, with the
-// generated bindings of each Go module. The code of a module imports
-// its bindings, so golangci-lint cannot check the types of the module
-// without them. Git ignores the bindings, and the engine generates only
-// the bindings of the module that it loads. A source directory
-// therefore does not hold the bindings of the test module.
-func lintSource(src *dagger.Directory) *dagger.Directory {
-	withBindings := src
-
-	for _, mod := range goModules {
-		bindings := src.
-			AsModuleSource(dagger.DirectoryAsModuleSourceOpts{SourceRootPath: mod}).
-			GeneratedContextDirectory()
-		withBindings = withBindings.WithDirectory("/", bindings)
-	}
-
-	return withBindings
-}
-
-// lintBase returns a golangci-lint container whose working directory,
-// [lintDir], holds src and the linter configuration of the repository.
-// golangci-lint reads that configuration in each Go module of src,
-// because it searches the parents of its working directory. The
-// container mounts the caches of Go and of golangci-lint.
-func (m *Dev) lintBase(src *dagger.Directory) *dagger.Container {
-	return dag.Container().
-		From("golangci/golangci-lint:"+golangciLintVersion).
-		WithMountedCache("/go/pkg/mod", dag.CacheVolume(devCacheNamespace+":modules")).
-		WithEnvVariable("GOMODCACHE", "/go/pkg/mod").
-		WithMountedCache("/go/build-cache", dag.CacheVolume(devCacheNamespace+":build")).
-		WithEnvVariable("GOCACHE", "/go/build-cache").
-		WithMountedDirectory(lintDir, src).
-		WithFile(lintDir+"/.golangci.yaml", m.Source.File(".golangci.yaml")).
-		WithWorkdir(lintDir).
-		WithMountedCache("/root/.cache/golangci-lint",
-			dag.CacheVolume(devCacheNamespace+":golangci-lint-"+golangciLintVersion))
-}
-
-// CheckLint verifies that golangci-lint passes on each Go module of the
-// toolchain, which includes the test module. It lints the modules at
-// the same time and returns after every lint ends, so one run reports
-// the findings of each module.
-//
-// +check
-func (m *Dev) CheckLint(
-	ctx context.Context,
-	// Source directory of the toolchain to lint. The default is the
-	// directory that [Dev.Toolchain] returns.
-	// +optional
-	toolchain *dagger.Directory,
-) error {
-	if toolchain == nil {
-		toolchain = m.Toolchain()
-	}
-
-	base := m.lintBase(lintSource(toolchain))
-
-	// No run of golangci-lint depends on another, so the runs start at
-	// the same time. errs keeps the order of goModules, whichever run
-	// ends first.
-	errs := make([]error, len(goModules))
-
-	var wg sync.WaitGroup
-
-	for i, mod := range goModules {
-		wg.Go(func() {
-			_, err := base.
-				WithWorkdir(path.Join(lintDir, mod)).
-				WithExec([]string{"golangci-lint", "run"}).
-				Sync(ctx)
-			if err != nil {
-				errs[i] = fmt.Errorf("linting %s: %w", path.Join(toolchainSubpath, mod), err)
-			}
-		})
-	}
-
-	wg.Wait()
-
-	return errors.Join(errs...)
-}
-
-// Format runs golangci-lint --fix on each Go module of the toolchain,
-// which includes the test module. It returns the changeset of the
-// source files that golangci-lint fixed. Each path of the changeset
-// starts at the root of the repository, so that dagger generate writes
-// each fix to its file (see dagger/dagger#11160).
-//
-// Format fails when a run of golangci-lint fails, such as on a
-// .golangci.yaml file that golangci-lint rejects. Format also fails
-// when a module does not compile, because golangci-lint then reports a
-// typecheck issue and fixes no file of that module. Another issue that
-// golangci-lint cannot fix does not fail the run. The changeset then
-// holds the other fixes of the run, and [Dev.CheckLint] reports the
-// issue.
-//
-// +generate
-func (m *Dev) Format(
-	// Source directory of the toolchain to fix. The default is the
-	// directory that [Dev.Toolchain] returns.
-	// +optional
-	toolchain *dagger.Directory,
-) *dagger.Changeset {
-	if toolchain == nil {
-		toolchain = m.Toolchain()
-	}
-
-	src := lintSource(toolchain)
-	ctr := m.lintBase(src)
-
-	// formatScript fails when golangci-lint cannot run in a module. It
-	// also fails when golangci-lint fixes no file of a module that does
-	// not compile. A failed script fails the step, so each read of the
-	// changeset returns the error of the step, not an empty changeset.
-	//
-	// The linter configuration turns off the newexpr pass of modernize,
-	// because that pass panics under --fix.
-	for _, mod := range goModules {
-		ctr = ctr.
-			WithWorkdir(path.Join(lintDir, mod)).
-			WithExec([]string{"sh", "-c", formatScript, "sh", path.Join(toolchainSubpath, mod)})
-	}
-
-	// lintBase copies .golangci.yaml into lintDir. Without this step,
-	// the changeset adds the file to the toolchain.
-	fixed := ctr.Directory(lintDir).WithoutFile(".golangci.yaml")
-
-	// Both directories hold the generated bindings, so the changeset
-	// holds only the files that golangci-lint fixed. Both directories
-	// sit at toolchainSubpath, so each path of the changeset starts at
-	// the root of the repository.
-	original := dag.Directory().WithDirectory(toolchainSubpath, src)
-	updated := dag.Directory().WithDirectory(toolchainSubpath, fixed)
-
-	return updated.Changes(original)
-}
-
-// formatScript runs golangci-lint --fix on the Go module of its working
-// directory. Its first argument is the path of that module from the
-// root of the repository, which the script prints in its error.
-//
-// By default, golangci-lint exits with status 1 when it finds an issue
-// that it cannot fix. --issues-exit-code=0 makes it exit with status 0
-// after such a run. So the container keeps the fixes of that run and
-// fixes the next module.
-//
-// With the flag, golangci-lint still exits with status 3 and fixes
-// nothing when it cannot run, such as on a .golangci.yaml file that it
-// rejects. It exits with status 7 after a run in which a linter logged
-// an error, whether or not an issue remains. The script exits with each
-// of those statuses, because set -e ends it at the failed command.
-//
-// When a package of the module does not compile, golangci-lint reports
-// the errors of the compiler as typecheck issues and drops every other
-// issue of the run. It therefore fixes no file of the module, and with
-// the flag it exits with status 0. The script finds that run in the
-// JSON report, where golangci-lint writes the linter of each issue to
-// the FromLinter field. The report escapes each quote inside a string,
-// so the pattern of the script matches only that field. The script
-// then exits with status 1, the default status of golangci-lint for a
-// run that leaves an issue.
-//
-// The script writes the JSON report outside [lintDir], so the changeset
-// of [Dev.Format] does not hold it. The text report remains on stdout,
-// so the error of the step carries each typecheck issue.
-const formatScript = `set -eu
-report=$(mktemp)
-golangci-lint run --fix --issues-exit-code=0 \
-    --output.text.path=stdout --output.json.path="$report"
-if grep -Fq '"FromLinter":"typecheck"' "$report"; then
-    echo "$1 does not compile, so golangci-lint fixed none of its files." \
-        "Fix each typecheck issue, then format again." >&2
-    exit 1
-fi
-`
 
 // nixSystem maps a Dagger container platform to a Nix system string.
 func nixSystem(ctx context.Context, ctr *dagger.Container) (string, error) {

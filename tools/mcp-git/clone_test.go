@@ -3627,7 +3627,7 @@ func startAuthProxy(t *testing.T, backend http.Handler) *authProxy {
 			copied <- copyErr
 		}()
 
-		<-copied
+		<-copied //nolint:errcheck // The error reports only that close.
 	}))
 	t.Cleanup(proxy.Close)
 

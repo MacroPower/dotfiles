@@ -1,0 +1,65 @@
+version: "3"
+
+vars:
+  NIX_REPO: https://github.com/dagger/nix
+
+tasks:
+  generate:
+    desc: Regenerate the committed Dagger bindings
+    cmds:
+      - scripts/dagger-engine-ready.sh
+      - dagger generate -y
+
+  # Dagger loads each module from its committed bindings, so a module with
+  # stale bindings runs outdated code.
+  generate:check:
+    desc: Check that the committed Dagger bindings are up to date
+    cmds:
+      - scripts/dagger-engine-ready.sh
+      - dagger check WorkspaceSDK.generate.stale
+
+  update:
+    desc: Update every Dagger version pin and regenerate the modules
+    summary: |
+      Sets the Dagger version of each dagger-module.toml, of each
+      dagger-for-github step in the workflows, and of devbox.json. Then
+      refreshes the pins of dagger.lock, which include the x toolchains,
+      and regenerates the bindings of each module.
+
+      The Dagger CLI of the hosts comes from the dagger input of flake.nix.
+      Update it with `task update:input -- dagger`.
+
+      Args:
+        VERSION: Dagger version tag (required), such as v1.0.0
+    requires:
+      vars: [VERSION]
+    preconditions:
+      - sh: echo '{{.VERSION}}' | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        msg: "VERSION must be a full tag, such as v1.0.0."
+    vars:
+      MANIFESTS:
+        sh: git ls-files '*dagger-module.toml'
+      WORKFLOWS:
+        sh: git ls-files '.github/workflows/*.yaml'
+    cmds:
+      # The repository of the flake has no tags. The message of the commit
+      # that publishes a version ends with that version.
+      - |
+        clone=$(mktemp -d)
+        trap 'rm -rf "${clone:?}"' EXIT
+        git clone --quiet --filter=tree:0 --no-checkout --single-branch {{.NIX_REPO}} "$clone"
+        sha=$(git -C "$clone" log --grep='-> {{.VERSION}}$' --format=%H -n 1)
+        if [ -z "$sha" ]; then
+          echo "no commit of {{.NIX_REPO}} publishes {{.VERSION}}" >&2
+          exit 1
+        fi
+        sed -i "s|github:dagger/nix/[0-9a-f]*#|github:dagger/nix/${sha}#|g" devbox.json
+      - for: { var: MANIFESTS, split: "\n" }
+        cmd: sed -i 's|^engineVersion = "v[^"]*"|engineVersion = "{{.VERSION}}"|' {{.ITEM}}
+      # In the workflows, only dagger-for-github takes a quoted version
+      # that starts with v.
+      - for: { var: WORKFLOWS, split: "\n" }
+        cmd: 'sed -i ''s|version: "v[0-9][^"]*"|version: "{{.VERSION}}"|'' {{.ITEM}}'
+      - devbox install
+      - devbox run -- dagger lock update --no-generate
+      - devbox run -- dagger generate -y

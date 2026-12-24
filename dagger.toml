@@ -1,0 +1,32 @@
+[modules.ci]
+source = "ci"
+
+[modules.dev]
+source = "toolchains/dev"
+
+[modules.nix]
+source = "toolchains/nix"
+
+[modules.dagger-go-sdk]
+source = "github.com/dagger/go-sdk"
+
+[sdks.go]
+module = "dagger-go-sdk"
+
+[sdks.go.scopes.ci]
+clients = ["github.com/MacroPower/x/toolchains/devbox@main"]
+is-module = true
+
+[sdks.go.scopes."toolchains/dev"]
+is-module = true
+
+[sdks.go.scopes."toolchains/dev/tests"]
+clients = ["./toolchains/dev"]
+is-module = true
+
+[sdks.go.scopes."toolchains/nix"]
+is-module = true
+
+[sdks.go.scopes."toolchains/nix/tests"]
+clients = ["./toolchains/nix"]
+is-module = true
