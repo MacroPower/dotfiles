@@ -108,6 +108,10 @@ let
   # waits for a person, such as to confirm the plan, the call blocks until
   # that person acts. The fourth patch makes every tool that returns run
   # logs stop there and return the logs so far with the state of the run.
+  # A run or a task that is queued behind a run that waits for a person
+  # also blocks the call. The patch stops there too, and the result gives
+  # the ID and the state of the blocking run. Proposed runs start while
+  # another run holds the stack lock, so the tools keep following them.
   # Upstream reports each state of a run one time, so the logs omit the
   # plan of a replan. The patch reports a state each time that the run
   # enters it, so the logs hold the plan that waits for the person. It
