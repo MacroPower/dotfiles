@@ -16,6 +16,7 @@ description: >-
 | `task` CLI (commands, flags, exit codes) | [cli.md](references/cli.md) |
 | Templating (`{{.VAR}}`, special vars, functions) | [templating.md](references/templating.md) |
 | Config files (`.taskrc.yml`) and `TASK_*` env vars | [config.md](references/config.md) |
+| Remote Taskfiles (HTTP and Git sources, trust, checksums, caching) | [remote-taskfiles.md](references/remote-taskfiles.md) |
 | Experimental features and how to enable them | [experiments.md](references/experiments.md) |
 | Usage guide (includes, env, dotenv, variables, sources/generates, watch, run modes, platforms, preconditions, internal tasks, parallelism, etc.) | [guide.md](references/guide.md) |
 
@@ -55,15 +56,17 @@ Always start new Taskfiles with `version: '3'`. Versions 1 and 2 are obsolete; d
 Keys you'll reach for most often. Full detail in [schema.md](references/schema.md).
 
 - `version`: schema version. Always `'3'`, or a more specific `'3.x'` to declare a minimum Task version.
-- `vars`: named variables, used via `{{.NAME}}`. Can be literals, dynamic (`sh:` output), or references to other vars.
+- `vars`: named variables, used via `{{.NAME}}`. Can be literals, dynamic (`sh:` output), or references to other vars. `secret: true` on a variable masks its value in the command logs.
 - `env`: environment variables exported to commands. Applies at root (all tasks) or task level.
 - `dotenv`: list of `.env` files to load. Task-level `env:` overrides dotenv values.
-- `includes`: import other Taskfiles under a namespace (`task docs:serve`). Supports `flatten:`, `internal:`, `optional:`, per-include `vars:`, and `excludes:`.
+- `includes`: import other Taskfiles under a namespace (`task docs:serve`). Supports `flatten:`, `internal:`, `optional:`, per-include `vars:`, and `excludes:`. The path can also be an HTTP(S) or Git URL.
 - `tasks`: map of task name to task definition.
 - `desc` / `summary`: short and long descriptions. `desc` shows in `task --list`.
 - `cmds`: list of commands to run. Can be inline strings, `{ cmd: ... }` objects, or `{ task: other, vars: {...} }` cross-task calls.
 - `deps`: tasks to run (in parallel) before `cmds`.
 - `sources` / `generates`: file globs used with `method: checksum` or `method: timestamp` to skip up-to-date tasks.
+- `use_gitignore`: at the root or on a task, leaves the files that `.gitignore` matches out of `sources` and `generates`.
+- `timeout`: on an entry of `cmds` or `deps`, stops the command after a Go duration such as `5m`. The task then fails, and `EXIT_CODE` is `124`.
 - `method`: up-to-date check. `checksum` (default), `timestamp`, or `none`.
 - `status`: list of shell commands. Non-zero exit forces the task to run.
 - `preconditions`: list of `{ sh: ..., msg: ... }`. Failing preconditions abort with a readable message.
@@ -98,6 +101,7 @@ task --global     / -g     # run $HOME/Taskfile.yml
 task --status              # exit non-zero if any named task is stale
 task --summary             # show a task's full summary
 task --list --json         # machine-readable task listing
+task --temp-dir <path>     # directory for checksums and other temporary files
 task -- <args>             # pass arguments to the task as `.CLI_ARGS`
 ```
 
@@ -127,6 +131,7 @@ Special variables you'll reach for most:
 - `{{.USER_WORKING_DIR}}`: the directory the user invoked `task` from. Useful in global or monorepo Taskfiles.
 - `{{.CHECKSUM}}` / `{{.TIMESTAMP}}`: available inside `status:` / `sources:` checks.
 - `{{.CLI_ARGS}}` / `{{.CLI_ARGS_LIST}}`: args passed after `--` on the command line.
+- `{{joinPath ...}}`, `{{joinEnv ...}}`, `{{joinUrl ...}}`, `{{absPath ...}}`: build a file path, a `PATH`-style list, a URL, or an absolute path.
 - `{{env "VAR"}}`: read an OS env var at template time, bypassing Task's internal env.
 
 ## Common Patterns
@@ -147,7 +152,8 @@ Every feature below is documented in [guide.md](references/guide.md) with full s
 - **`flatten: true`.** Hoists included tasks into the root namespace. Collisions error out.
 - **`internal: true`.** Marks every task in the include as internal (hidden from `--list`, not directly callable).
 - **`optional: true`.** Task skips the include without an error when the file is missing.
-- **`excludes: [foo, bar]`.** Drops specific tasks from the include. Works with `flatten` too.
+- **`excludes: [foo, 'debug:*']`.** Drops specific tasks from the include, or a whole namespace with `:*`. Works with `flatten` too.
+- **Remote sources.** An include, or `task -t`, takes an HTTP(S) or Git URL. Task asks before it runs a source that it has not seen, or one whose checksum changed. Pin a source with `checksum:`.
 - **`aliases:`.** Give a namespace a shorter alias, for example `generate` + `gen`.
 - **OS-specific includes.** `build: ./Taskfile_{{OS}}.yml` selects a file per platform via templating.
 - **Per-include `dir`.** Forces included tasks to run in a specific directory regardless of caller cwd.
@@ -166,6 +172,7 @@ Every feature below is documented in [guide.md](references/guide.md) with full s
 - **Dynamic vars.** `vars: { STAMP: { sh: date +%s } }` captures shell output once.
 - **Referencing other vars.** `vars: { FULL: '{{.PREFIX}}-{{.NAME}}' }`. Later vars can read earlier ones.
 - **Map vars from JSON/YAML.** Use `fromJson`/`fromYaml` templates to parse config into a map variable, then index with `{{.MAP.key}}`.
+- **Secret vars.** `vars: { TOKEN: { sh: "pass show token", secret: true } }` prints `*****` for the value in the command logs. The output of the command itself is not masked, and neither is a variable that is built from the secret unless it also sets `secret: true`.
 - **`env:` at task or root level.** Exports to child processes. `env` supports `sh:` dynamic values too.
 - **`dotenv:` loading.** List of `.env`-style files. Earlier entries win over later ones. Task-level `env:` still overrides dotenv. Dotenv does not compose through `includes`.
 

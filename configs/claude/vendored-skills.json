@@ -29,8 +29,8 @@
   },
   "taskfile": {
     "repo": "https://github.com/go-task/task",
-    "path": "website/src/docs",
-    "revision": "d61d92dfdf270ed49f36cebd90654f9f7df493d4",
+    "path": "website/src/latest/docs",
+    "revision": "ff3372fc50a47348610d722616f1a073aace0513",
     "package": "go-task"
   },
   "wm-coordinator": {

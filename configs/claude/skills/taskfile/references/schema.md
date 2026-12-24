@@ -208,6 +208,17 @@ set: [errexit, nounset, pipefail]
 shopt: [globstar]
 ```
 
+#### `use_gitignore`
+
+* **Type**: `bool`
+* **Default**: `false`
+* **Description**: Exclude files matched by `.gitignore` rules when resolving
+  `sources` and `generates` globs for all tasks. Can be overridden per task.
+
+```yaml
+use_gitignore: true
+```
+
 ### Include
 
 Configuration for including external Taskfiles.
@@ -274,6 +285,12 @@ includes:
   internal:
     taskfile: ./internal.yml
     internal: true
+[...]
+tasks:
+  example:
+    desc: using an internal task
+    cmds:
+      - task: internal:default
 ```
 
 #### `aliases`
@@ -291,13 +308,14 @@ includes:
 #### `excludes`
 
 * **Type**: `[]string`
-* **Description**: Tasks to exclude from inclusion
+* **Description**: Task names or namespace patterns ending in `:*` to exclude
+  from inclusion
 
 ```yaml
 includes:
   shared:
     taskfile: ./shared.yml
-    excludes: [internal-setup, debug-only]
+    excludes: [internal-setup, 'debug:*', 'experimental:*']
 ```
 
 #### `vars`
@@ -378,6 +396,33 @@ vars:
         type: redis
         ttl: 3600
 ```
+
+#### Secret Variables (`secret`)
+
+Mark variables as secret to mask their values in command logs.
+
+```yaml
+vars:
+  API_KEY:
+    value: 'sk-1234567890abcdef'
+    secret: true  # This variable will be masked in logs
+
+  DB_PASSWORD:
+    sh: vault read -field=password secret/db
+    secret: true  # Works with dynamic variables too
+```
+
+When a variable is marked as `secret: true`, Task will replace its value with
+`*****` in command logs. The actual command execution still receives the real
+value.
+
+::: info
+
+For complete documentation on secret variables, including security
+considerations and best practices, see the
+[Secret variables](/docs/guide#secret-variables) section in the Guide.
+
+:::
 
 #### Variable Ordering
 
@@ -591,6 +636,24 @@ tasks:
       - go build -o app ./cmd
 ```
 
+##### `use_gitignore`
+
+* **Type**: `bool`
+* **Default**: `false`
+* **Description**: Exclude files matched by `.gitignore` rules when resolving
+  this task's `sources` and `generates` globs. Overrides the root-level
+  `use_gitignore` setting.
+
+```yaml
+tasks:
+  build:
+    use_gitignore: true
+    sources:
+      - '**/*.go'
+    cmds:
+      - go build ./...
+```
+
 ##### `status`
 
 * **Type**: `[]string`
@@ -704,6 +767,25 @@ tasks:
       - ./deploy.sh
 ```
 
+##### [`vars`](#variable)
+
+* **Type**: `map[string]Variable`
+* **Description**: Task level variables available to individual task
+
+```yaml
+tasks:
+  default:
+    vars:
+      # Simple values
+      APP_NAME: myapp
+      VERSION: 1.0.0
+      DEBUG: true
+      PORT: 8080
+      FEATURES: [auth, logging]
+    cmds:
+      # ...
+```
+
 See [Prompting for missing variables interactively](/docs/guide#prompting-for-missing-variables-interactively)
 for information on enabling interactive prompts for missing required variables.
 
@@ -765,6 +847,7 @@ tasks:
         platforms: [linux, darwin]
         set: [errexit]
         shopt: [globstar]
+        timeout: 5m
 ```
 
 #### Task References
@@ -881,6 +964,58 @@ tasks:
         if: '[ "{{.ITEM}}" != "b" ]'
 ```
 
+#### Command Timeouts
+
+Use `timeout` to limit how long a command may run. The value uses Go duration
+syntax (e.g. `30s`, `5m`, `1h30m`) and must be greater than zero.
+
+```yaml
+tasks:
+  deploy:
+    cmds:
+      - cmd: npm run build
+        timeout: 5m
+      - cmd: ./deploy.sh
+        timeout: 30m
+```
+
+When a command exceeds its timeout, it is terminated and the task fails with an
+error, preventing commands from hanging indefinitely in a pipeline. The timeout
+bounds the whole step, so an [`if`](#command) condition that hangs is cut short
+too, and [`ignore_error`](#command) covers a timeout like any other failure. A
+timed-out command reports [`EXIT_CODE`](/docs/reference/templating#exit_code)
+`124`, following the convention of `timeout(1)`.
+
+A dependency takes the same key:
+
+```yaml
+tasks:
+  build:
+    deps:
+      - task: fetch-assets
+        timeout: 2m
+```
+
+The key goes next to the command whatever form it takes, including a `defer`:
+
+```yaml
+tasks:
+  deploy:
+    cmds:
+      - defer:
+          task: cleanup
+        timeout: 30s
+      - defer: ./cleanup.sh
+        timeout: 30s
+```
+
+A timed-out deferred command is logged and ignored, like other deferred errors.
+
+Calling a task that is already running under [`run: once`](#task) or
+[`run: when_changed`](#task) joins that execution instead of starting a second
+one. A `timeout` on such a call bounds how long you wait for it, not the shared
+execution itself, which only the caller that started it can bound.
+
 ### Shell Options
 
 #### Set Options
@@ -987,3 +1122,11 @@ version: '3.17'
 Now when someone tries to run the Taskfile with an older version of Task, they
 will receive an error prompting them to upgrade their version of Task to
 `v3.17.0` or greater.
+
+:::info
+
+Note that this functionality was introduced in
+[v3.34.0](https://github.com/go-task/task/releases/tag/v3.34.0), so older
+versions are not able to give you this warning.
+
+:::
