@@ -99,6 +99,29 @@ class CheckPkgUpdateTest(unittest.TestCase):
                     "pkgs/foo-update.sh updates pkgs/extra.nix, which the repository does not hold"
                 )
 
+    def test_reports_a_pinned_version_without_a_script(self) -> None:
+        self.write("pkgs/bar.nix", '{\n  pname = "bar";\n  version = "1.0.0";\n}\n')
+        self.assert_faults("pkgs/bar.nix pins a version, but no update script updates it")
+
+    def test_passes_when_a_script_updates_each_pinned_version(self) -> None:
+        self.write("pkgs/foo.nix", 'let\n  version = "1.0.0";\nin\n{ }\n')
+        self.write("pkgs/extra.nix", '{\n  version = "1.0.0";\n}\n')
+        self.write("pkgs/foo-update.sh", 'EXTRA="$DIRNAME/extra.nix"\n')
+        proc = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_ignores_a_file_that_pins_no_version(self) -> None:
+        for line in (
+            "inherit version;",
+            "version = src.version;",
+            'version = "${src.version}-patched";',
+            'pythonVersion = "3.11";',
+        ):
+            with self.subTest(line=line):
+                self.write("pkgs/bar.nix", f"{{\n  {line}\n}}\n")
+                proc = self.run_script()
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_ignores_other_paths_of_a_script(self) -> None:
         self.write("pkgs/foo-update.sh", "cat $DIRNAME/../flake.nix $DIRNAME/foo.nix.bak $DIRNAME/x.json\n")
         proc = self.run_script()

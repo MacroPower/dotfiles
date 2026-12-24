@@ -76,7 +76,7 @@ tasks:
       - dagger call nix vulnscan
 
   pkg:update:check:
-    desc: Check that pkg:update runs each update script and that pkgs/ holds each package file
+    desc: Check that pkg:update runs each update script and that a script updates each pinned package
     cmds:
       - python3 {{.TASKFILE_DIR}}/scripts/check-pkg-update.py
 
@@ -99,3 +99,5 @@ tasks:
       - bash pkgs/helm-schema-update.sh
       - bash pkgs/claude-powerline-update.sh
       - bash pkgs/playwright-cli-update.sh
+      - bash pkgs/marksman-bin-update.sh
+      - bash pkgs/mcp-kagi-update.sh

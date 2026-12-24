@@ -14,8 +14,12 @@ in each of these cases:
 - The repository does not hold a package file of an update script. The
   package files of pkgs/<name>-update.sh are pkgs/<name>.nix and each
   pkgs/<file>.nix that the script names as `$DIRNAME/<file>.nix`.
+- A file that matches pkgs/*.nix pins a version, and it is not a package
+  file of an update script. A file pins a version when a line of it is of
+  the form `version = "<text>";`.
 
-The check does not see a package file that a script names in another way.
+The check does not see a package file that a script names in another way,
+or a version that a file pins in another form, such as a commit.
 One run reports every fault. The script reads the Taskfile with yq, which
 devbox.json provides.
 """
@@ -34,6 +38,11 @@ COMMAND_RE = re.compile(r"bash (pkgs/[^/\s]+-update\.sh)")
 # A path that a script builds from DIRNAME, which holds its own directory.
 # Braces can surround the name, and a double quote can precede the slash.
 PACKAGE_FILE_RE = re.compile(r"\$(?:DIRNAME|\{DIRNAME\})\"?/([\w.+-]+\.nix)(?![\w.+-])")
+
+# A line that sets the version of a package to a literal. A version that
+# holds an antiquotation comes from another value, so the line does not
+# pin it.
+PINNED_VERSION_RE = re.compile(r"^\s*version = \"(?:(?!\$\{)[^\"])+\";", re.MULTILINE)
 
 
 def check_task(cmds: object, scripts: set[str]) -> list[str]:
@@ -61,18 +70,35 @@ def check_task(cmds: object, scripts: set[str]) -> list[str]:
     return faults
 
 
+def package_files(root: Path, script: str) -> set[str]:
+    """Return the package files of script."""
+    text = (root / script).read_text()
+    files = {script.removesuffix("-update.sh") + ".nix"}
+    return files | {f"pkgs/{name}" for name in PACKAGE_FILE_RE.findall(text)}
+
+
 def check_package_files(root: Path, scripts: set[str]) -> list[str]:
-    """Return each package file of scripts that root does not hold."""
+    """Return each package file that root lacks or that no script updates."""
     faults = []
+    updated = set()
     for script in sorted(scripts):
-        text = (root / script).read_text()
-        files = {script.removesuffix("-update.sh") + ".nix"}
-        files |= {f"pkgs/{name}" for name in PACKAGE_FILE_RE.findall(text)}
+        files = package_files(root, script)
+        updated |= files
         faults += [
             f"{script} updates {file}, which the repository does not hold"
             for file in sorted(files)
             if not (root / file).is_file()
         ]
+
+    pinned = {
+        str(p.relative_to(root))
+        for p in root.glob("pkgs/*.nix")
+        if PINNED_VERSION_RE.search(p.read_text())
+    }
+    faults += [
+        f"{file} pins a version, but no update script updates it"
+        for file in sorted(pinned - updated)
+    ]
     return faults
 
 
