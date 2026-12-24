@@ -1,0 +1,90 @@
+name: validate
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Each entry is a check of the ci Dagger module, which runs the matching
+  # Taskfile target in the Devbox environment. `task check` runs the same
+  # targets without Dagger.
+  check:
+    name: check (${{ matrix.check }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - lint
+          - test
+          - flake-check
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Run ci ${{ matrix.check }}
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: "v1.0.0"
+          call: ci ${{ matrix.check }}
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+          enable-github-summary: "true"
+
+  # Dagger loads each module from its committed bindings, so a module with
+  # stale bindings runs outdated code. `task dagger:generate:check` runs the
+  # same check.
+  generated:
+    name: generated
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check the generated Dagger code
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: "v1.0.0"
+          verb: check
+          args: WorkspaceSDK.generate.stale
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+          enable-github-summary: "true"
+
+  # Each entry has a test module at toolchains/<name>/tests.
+  # `task toolchains:integration` runs the same tests.
+  toolchains:
+    name: toolchains (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain:
+          - dev
+          - nix
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Run the toolchain tests
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: "v1.0.0"
+          verb: call
+          module: toolchains/${{ matrix.toolchain }}/tests
+          args: all
+          cloud-token: ${{ secrets.DAGGER_CLOUD_TOKEN }}
+          enable-github-summary: "true"
