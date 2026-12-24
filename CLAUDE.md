@@ -67,6 +67,14 @@ task switch
   - The `DOTFILES_CLAUDE_UNSANDBOXED` branch of the wrapper of a Mac does not pass the same pin with the sandbox off. The evaluation of the check fails.
   - A run of the wrapper of terrarium with no arguments does not end its command line with a `--settings` that holds the pin.
   - A run of the wrapper of terrarium with a `--settings` of the caller does not end its command line with that flag.
+- **`lib/cf-wrapper-check.nix`**: Function that builds the flake check `cf-wrapper`, which `flake.nix` adds on Linux systems. `home/cloudflare.nix` installs `cf`, the Cloudflare CLI, on the Macs only. Its wrapper reads the write token and the account ID from sops for each command. `task check` does not build the check, so after you change `home/cloudflare.nix`, the Cloudflare secrets of `home/secrets.nix`, or the workmux config, or bump nixpkgs, run `nix build --no-link '.#checks.<system>.cf-wrapper'`. The check fails in each of these cases:
+  - A Mac does not install `cf`, or terrarium installs it. The evaluation of the check fails.
+  - A Linux host declares the sops secret of the write token, so sops-nix writes the token to a file on that host. The evaluation of the check fails.
+  - The `env_passthrough` list of workmux or the workmux wrapper of a Mac names a Cloudflare variable. That list sends each of its variables into the VM. The evaluation of the check fails.
+  - The sandbox of Claude Code on a Mac does not unset a variable that the wrapper reads from sops. The evaluation of the check fails.
+  - A request of `cf` does not carry the token or the account ID.
+  - An API command of `cf` runs code of the current directory, which is the `cf` of its `node_modules` or its `cloudflare.config.ts`.
+  - The wrapper runs `cf` although it cannot read a secret.
 - **`lib/claude-effort-check.nix`**: Function that builds the flake check `claude-effort`, which `flake.nix` adds on Linux systems. In the user settings, Claude Code ignores a top-level `effortLevel` for Opus 5.5, Sonnet 5.5, and later versions. So `home/claude.nix` sets the effort level of each model in `modelSettings`. The check runs the Claude Code of terrarium with these settings and reads the output of `/effort status` and `/autocompact`. `task check` does not build the check, so after you change `modelSettings` or `autoCompactWindow`, or bump Claude Code, run `nix build --no-link '.#checks.<system>.claude-effort'`. The check fails in each of these cases:
   - The model of the `opus` or `sonnet` alias does not start at high effort, such as after a bump that moves the alias to a model without an entry in `modelSettings`.
   - `CLAUDE_CODE_EFFORT_LEVEL` does not override the level of `modelSettings`.

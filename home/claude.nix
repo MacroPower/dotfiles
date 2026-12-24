@@ -2115,6 +2115,10 @@ let
   # ground, breaks on macOS. HASS_TOKEN is missing because sandboxed
   # commands call the Home Assistant API with it.
   #
+  # The cf wrapper of home/cloudflare.nix exports the two Cloudflare
+  # variables only for the cf process. The list still holds them, for a
+  # session that inherits them from the shell of the user.
+  #
   # GITHUB_TOKEN and GITHUB_PERSONAL_ACCESS_TOKEN alias gh_token and
   # have no sops secret of their own. A literal export line in
   # githubWrapper sets GITHUB_PERSONAL_ACCESS_TOKEN, and literal export
@@ -2123,6 +2127,8 @@ let
     "ARGOCD_API_TOKEN"
     "ATUIN_PASSWORD"
     "ATUIN_USERNAME"
+    "CLOUDFLARE_ACCOUNT_ID"
+    "CLOUDFLARE_API_TOKEN"
     "GH_TOKEN"
     "GITHUB_PERSONAL_ACCESS_TOKEN"
     "GITHUB_TOKEN"
@@ -5565,6 +5571,28 @@ in
             "Use `mcp__spacelift__*` tools for Spacelift operations. Do not invoke `spacectl` directly."
           ];
         };
+      };
+
+      # The user runs cf on the Mac, and Claude only writes the command.
+      # The VM does not install cf, and the rule denies the installed cf
+      # on the Mac, so Claude finds commands through nix run. `nixpkgs#`
+      # resolves to the pinned nixpkgs of this flake, so the search finds
+      # the commands of the version that the Macs install. npx fails in
+      # the sandbox of the Mac, which blocks the npm registry and ~/.npm.
+      cloudflare-cli = {
+        commandRules.deny =
+          map
+            (command: {
+              inherit command;
+              reason = "Do not run `cf` directly. Give the user the exact command to run in a terminal on the Mac. To find a command, run `nix run nixpkgs#cf -- cli search \"<description>\"`.";
+            })
+            [
+              "cf"
+              "cloudflare"
+            ];
+        instructions.items = [
+          "To change something in Cloudflare that OpenTofu does not manage, give the user the exact `cf` command to run in a terminal on the Mac. Do not run it yourself, because only the `cf` on the Mac holds the write token. Change each resource that OpenTofu manages in its OpenTofu code instead. Before you write the command, find it with `nix run nixpkgs#cf -- cli search \"<description>\"` and read its flags with `nix run nixpkgs#cf -- <command> --help`. Neither needs a login."
+        ];
       };
 
       kubectx = {

@@ -187,6 +187,20 @@
                     guest = home;
                   };
 
+                  cf-wrapper = import ./lib/cf-wrapper-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib;
+                    macs = lib.mapAttrs (
+                      _: darwin: darwin.config.home-manager.users.${darwin.config.system.primaryUser}
+                    ) self.darwinConfigurations;
+                    linuxHomes =
+                      lib.mapAttrs (
+                        _: nixos: nixos.config.home-manager.users.${nixos.config.dotfiles.system.username}
+                      ) self.nixosConfigurations
+                      // lib.mapAttrs (_: home: home.config) self.homeConfigurations;
+                    guest = home;
+                  };
+
                   claude-effort = import ./lib/claude-effort-check.nix {
                     inherit (host) pkgs;
                     inherit home;

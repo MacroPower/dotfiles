@@ -100,6 +100,7 @@ inputs.nix-darwin.lib.darwinSystem {
         { pkgs, ... }:
         {
           imports = [
+            ../home/cloudflare.nix
             ../home/k9s.nix
             ../home/kube-radar.nix
             # Declares dotfiles.kubernetes.extraKrewPlugins, which this

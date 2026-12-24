@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 lib.mkIf config.dotfiles.sops.enable {
   sops = {
@@ -27,6 +32,12 @@ lib.mkIf config.dotfiles.sops.enable {
       # ATUIN_EMAIL, through `sops exec-env`, so this list leaves it out.
       atuin_username.key = "ATUIN_USERNAME";
       atuin_password.key = "ATUIN_PASSWORD";
+    }
+    # The cf wrapper in cloudflare.nix reads these two. Only the Macs
+    # install cf, so no other host decrypts its write token.
+    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+      cloudflare_account_id.key = "CLOUDFLARE_ACCOUNT_ID";
+      cloudflare_cli_write_token.key = "CLOUDFLARE_CLI_WRITE_TOKEN";
     };
   };
 }
