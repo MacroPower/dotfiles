@@ -110,6 +110,27 @@ func countSessions(srv *mcp.Server) int {
 	return n
 }
 
+// countInitializes returns a counter of the initialize requests that srv
+// receives. The proxy finishes its connect only after srv answers that
+// request, so the counter includes each upstream session that the proxy
+// opened. An InitializedHandler can miss a session, because the SDK server
+// drops the initialized notification when the session closes first.
+func countInitializes(srv *mcp.Server) *atomic.Int32 {
+	var inits atomic.Int32
+
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "initialize" {
+				inits.Add(1)
+			}
+
+			return next(ctx, method, req)
+		}
+	})
+
+	return &inits
+}
+
 // TestListenServesSessions checks that --listen serves several downstream
 // clients over Streamable HTTP, and that each downstream session gets an
 // upstream session of its own. It also checks that the proxy closes the
@@ -662,11 +683,8 @@ func postRaw(ctx context.Context, t *testing.T, url, host string, header http.He
 func TestListenClosesFailedInitialize(t *testing.T) {
 	t.Parallel()
 
-	var inits atomic.Int32
-
-	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, &mcp.ServerOptions{
-		InitializedHandler: func(context.Context, *mcp.InitializedRequest) { inits.Add(1) },
-	})
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
+	inits := countInitializes(upstream)
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
 	t.Cleanup(ts.Close)
 	// An upstream session that the proxy leaks holds its SSE stream open,
@@ -683,8 +701,7 @@ func TestListenClosesFailedInitialize(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":5}}`)
 	drainResponse(t, resp)
 
-	assert.Eventually(t, func() bool { return inits.Load() == 1 },
-		5*time.Second, 10*time.Millisecond, "the proxy should open an upstream session for the request")
+	require.EqualValues(t, 1, inits.Load(), "the proxy should open one upstream session for the request")
 	assert.Eventually(t, func() bool { return countSessions(upstream) == 0 },
 		5*time.Second, 10*time.Millisecond, "the proxy should close the upstream session of a failed initialize")
 }
@@ -695,19 +712,8 @@ func TestListenClosesFailedInitialize(t *testing.T) {
 func TestListenClosesSessionAfterInitialize(t *testing.T) {
 	t.Parallel()
 
-	var inits atomic.Int32
-
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
-	upstream.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if method == "initialize" {
-				inits.Add(1)
-			}
-
-			return next(ctx, method, req)
-		}
-	})
-
+	inits := countInitializes(upstream)
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
 	t.Cleanup(ts.Close)
 
