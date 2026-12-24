@@ -13,6 +13,8 @@
 # - The expectedDayRange that another module sets in
 #   dotfiles.photo-cli.commandDefaults does not stop copy or archive with
 #   exit code 35, or a `-w` on the command line does not override it.
+# - photo-cli rejects a value that the albumType option of archive in
+#   dotfiles.photo-cli.commandDefaults accepts.
 # - Without a path on the command line, archive or list does not use the
 #   ArchivePath and the ArchiveDatabasePath that another module sets in
 #   dotfiles.photo-cli.settings.
@@ -23,29 +25,30 @@
   lib,
 }:
 let
+  # The evaluation of home/photo-cli.nix with the given values of
+  # dotfiles.photo-cli.
+  moduleWith =
+    photoCli:
+    lib.evalModules {
+      modules = [
+        ../home/photo-cli.nix
+        {
+          options = {
+            dotfiles.sops.enable = lib.mkEnableOption "sops";
+            home.packages = lib.mkOption { type = lib.types.listOf lib.types.package; };
+            sops.secrets = lib.mkOption { type = lib.types.raw; };
+          };
+          config = {
+            _module.args = { inherit pkgs; };
+            dotfiles.photo-cli = photoCli;
+          };
+        }
+      ];
+    };
+
   # The wrapper of home/photo-cli.nix with the given values of
   # dotfiles.photo-cli.
-  wrapperWith =
-    photoCli:
-    let
-      module = lib.evalModules {
-        modules = [
-          ../home/photo-cli.nix
-          {
-            options = {
-              dotfiles.sops.enable = lib.mkEnableOption "sops";
-              home.packages = lib.mkOption { type = lib.types.listOf lib.types.package; };
-              sops.secrets = lib.mkOption { type = lib.types.raw; };
-            };
-            config = {
-              _module.args = { inherit pkgs; };
-              dotfiles.photo-cli = photoCli;
-            };
-          }
-        ];
-      };
-    in
-    lib.getExe (lib.head module.config.home.packages);
+  wrapperWith = photoCli: lib.getExe (lib.head (moduleWith photoCli).config.home.packages);
 
   default = wrapperWith { };
   # Every value differs from the default of photo-cli.
@@ -71,6 +74,12 @@ let
       archive.expectedDayRange = 1;
     };
   };
+  # Every value that the albumType option of archive accepts.
+  albumTypes =
+    let
+      inherit ((moduleWith { }).options.dotfiles.photo-cli.commandDefaults) archive;
+    in
+    (archive.type.getSubOptions [ ]).albumType.type.nestedTypes.elemType.functor.payload.values;
   # The paths are relative, because the build directory is not known at
   # evaluation.
   archived = wrapperWith {
@@ -160,6 +169,14 @@ pkgs.runCommand "photo-cli" { } ''
   expect_exit "day range of the module" ${ranged} 35 archive
   expect_exit "day range of the command line" ${ranged} 0 "''${copy[@]}" -w 92
   expect_exit "day range of the command line" ${ranged} 0 archive -w 92
+
+  ${lib.concatMapStringsSep "\n" (
+    albumType:
+    let
+      wrapper = wrapperWith { commandDefaults.archive = { inherit albumType; }; };
+    in
+    ''expect_exit "album type ${albumType}" ${wrapper} 0 archive -a album''
+  ) albumTypes}
 
   # Archives the photos and lists them with the wrapper that sets the
   # archive paths. $2 is the archive folder and $3 is the database that

@@ -97,6 +97,7 @@ task switch
   - A value that another module sets in `dotfiles.photo-cli.settings`, such as the level of a log category with a dot in its name, does not reach photo-cli.
   - A variable that the shell sets does not override the value of the wrapper.
   - The `expectedDayRange` that another module sets in `dotfiles.photo-cli.commandDefaults` does not stop `copy` or `archive` with exit code 35 when the photos span more days. A `-w` on the command line does not override that default.
+  - photo-cli rejects a value that `dotfiles.photo-cli.commandDefaults.archive.albumType` accepts.
   - Without a path on the command line, `archive` or `list` does not use the `ArchivePath` and the `ArchiveDatabasePath` that another module sets in `dotfiles.photo-cli.settings`. The flags for these paths on the command line do not override them.
 - **`lib/sops-format-check.nix`**: Function that builds the flake check `sops-format`, which `flake.nix` adds on every system. The `stores.yaml.indent` setting of `.sops.yaml` makes sops write YAML in the format of prettier, so that the commit hook accepts `secrets/dotfiles.yaml` as sops writes it. The check runs `task secrets:sync` and `task secrets:edit` with a throwaway key and fake secrets. `task nix:lint` builds the check. The check fails when either task fails, writes a wrong value, or writes a file that prettier changes.
 - **`hosts/shared.nix`**: Nix settings shared between nix-darwin and NixOS (experimental features, GC, store optimization, flake registry).

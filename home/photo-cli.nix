@@ -165,8 +165,9 @@ let
     "Continue"
     "PreventProcess"
   ];
+  # The set leaves out `NoAlbumLinking = 0`, the default of photo-cli,
+  # because the validator of photo-cli rejects it on the command line.
   archiveAlbumTypeEnum = lib.types.enum [
-    "NoAlbumLinking"
     "Individual"
     "DateRange"
   ];
@@ -372,6 +373,14 @@ let
         long = "album-type";
         short = "y";
         type = archiveAlbumTypeEnum;
+        description = ''
+          Default value for `--album-type` (`-y`), which selects how
+          photo-cli links the photos to the album that `--album-name` or
+          `--update-album` names. photo-cli stops with exit code 15 when
+          a run has an album type but neither of these flags. When this
+          option is unset, a run without `--album-type` does not link the
+          photos to a named album.
+        '';
       };
       autoReverseGeocodeAlbum = mkFlag {
         long = "auto-reverse-geocode-album";
