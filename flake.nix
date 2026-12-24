@@ -214,6 +214,11 @@
                     inherit home;
                   };
 
+                  workmux-status = import ./lib/workmux-status-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib home;
+                  };
+
                   lix-eval-cache = import ./lib/lix-eval-cache-check.nix {
                     inherit (host) pkgs;
                     inherit lib;

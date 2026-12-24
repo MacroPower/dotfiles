@@ -606,13 +606,13 @@ let
 
   # Runs `workmux set-window-status <status>` for the Claude Code hooks.
   # Each call loads the workmux config, which spawns two or three git
-  # processes, and then spawns about six tmux processes. PostToolUse fires
-  # after every tool call and passes --dedupe, which skips the call when
-  # this pane last sent the same status less than 30 seconds ago. The
-  # status remains "working" through a turn, so the skip changes nothing
-  # the sidebar shows. workmux keeps status_ts while the status is
-  # unchanged, and UserPromptSubmit, which never dedupes, still clears an
-  # interrupted mark at the start of each turn.
+  # processes, and then spawns about six tmux processes. PostToolUse and
+  # PostToolUseFailure fire after tool calls and pass --dedupe, which
+  # skips the call when this pane last sent the same status less than 30
+  # seconds ago. The status remains "working" through a turn, so the
+  # skip changes nothing the sidebar shows. workmux keeps status_ts
+  # while the status is unchanged, and UserPromptSubmit, which never
+  # dedupes, still clears an interrupted mark at the start of each turn.
   workmuxStatus = pkgs.writeShellApplication {
     name = "workmux-status";
     runtimeInputs = [ pkgs.coreutils ];
@@ -6102,7 +6102,12 @@ in
                 # rejections do not fire it, so hook-router's own denies
                 # never reach it.
                 PostToolUseFailure = [
-                  { hooks = [ (status "waiting") ]; }
+                  # The turn continues after a failed call, so the entry
+                  # sets the same status as the one of PostToolUse. It
+                  # also replaces `waiting` when the user approves a call
+                  # that then fails. The flake check workmux-status runs
+                  # the entry.
+                  { hooks = [ (status "working --dedupe") ]; }
                   # The counterpart of the ToolCall entry of PostToolUse
                   # for a call that failed. Matcher-less on purpose.
                   { hooks = [ (recorder "PostToolUseFailure" null) ]; }
