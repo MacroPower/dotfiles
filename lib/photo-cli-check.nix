@@ -1,7 +1,8 @@
 # Builds the flake check `photo-cli`, which runs the photo-cli wrapper of
 # home/photo-cli.nix. `photo-cli settings` prints the value that photo-cli
 # uses for each setting. The check also runs the copy, archive, and list
-# verbs on two photos that span 92 days. It fails in each of these cases:
+# verbs on two photos that span 92 days, and the address verb on one of
+# them. It fails in each of these cases:
 #
 # - The date formats or the supported extensions that home/photo-cli.nix
 #   sets do not reach photo-cli.
@@ -15,6 +16,9 @@
 #   exit code 35, or a `-w` on the command line does not override it.
 # - photo-cli rejects a value that the albumType option of archive in
 #   dotfiles.photo-cli.commandDefaults accepts.
+# - The reverseGeocode option of address in
+#   dotfiles.photo-cli.commandDefaults does not accept the same providers
+#   as `photo-cli address`.
 # - Without a path on the command line, archive or list does not use the
 #   ArchivePath and the ArchiveDatabasePath that another module sets in
 #   dotfiles.photo-cli.settings.
@@ -74,12 +78,14 @@ let
       archive.expectedDayRange = 1;
     };
   };
-  # Every value that the albumType option of archive accepts.
-  albumTypes =
+  # Every value that the enum option `name` of a verb in
+  # dotfiles.photo-cli.commandDefaults accepts.
+  enumValues =
+    verb: name:
     let
-      inherit ((moduleWith { }).options.dotfiles.photo-cli.commandDefaults) archive;
+      verbOption = (moduleWith { }).options.dotfiles.photo-cli.commandDefaults.${verb};
     in
-    (archive.type.getSubOptions [ ]).albumType.type.nestedTypes.elemType.functor.payload.values;
+    (verbOption.type.getSubOptions [ ]).${name}.type.nestedTypes.elemType.functor.payload.values;
   # The paths are relative, because the build directory is not known at
   # evaluation.
   archived = wrapperWith {
@@ -176,7 +182,21 @@ pkgs.runCommand "photo-cli" { } ''
       wrapper = wrapperWith { commandDefaults.archive = { inherit albumType; }; };
     in
     ''expect_exit "album type ${albumType}" ${wrapper} 0 archive -a album''
-  ) albumTypes}
+  ) (enumValues "archive" "albumType")}
+
+  # A run of address with a provider needs an API key or the network. A
+  # run without a provider fails, and its error lists each provider that
+  # photo-cli accepts, such as `GoogleMaps (3)`. photo-cli colors the
+  # error and breaks lines at 80 columns.
+  ${default} address -i photos/2024-01-01.jpg -t AllAvailableProperties > log 2>&1 || true
+  want=$(sed 's/\x1b\[[0-9;]*m//g' log | tr '\n' ' ' | grep -oE '[A-Za-z]+ +\([0-9]+\)' \
+    | cut -d ' ' -f 1 | sort) || true
+  got=$(printf '%s\n' ${lib.escapeShellArgs (enumValues "address" "reverseGeocode")} | sort)
+  if [ "$got" != "$want" ]; then
+    printf 'address providers: the reverseGeocode option accepts\n%s\nwant\n%s\n' "$got" "$want" >&2
+    cat log >&2
+    fail=1
+  fi
 
   # Archives the photos and lists them with the wrapper that sets the
   # archive paths. $2 is the archive folder and $3 is the database that

@@ -142,13 +142,16 @@ let
   ];
   # ReverseGeocodeProvider's byte value 4 is reserved in the C# enum
   # (formerly MapQuest); the literal list below is complete.
-  reverseGeocodeProviderEnum = lib.types.enum [
-    "Disabled"
+  reverseGeocodeProviders = [
     "BigDataCloud"
     "OpenStreetMapFoundation"
     "GoogleMaps"
     "LocationIq"
   ];
+  reverseGeocodeProviderEnum = lib.types.enum ([ "Disabled" ] ++ reverseGeocodeProviders);
+  # The set leaves out `Disabled = 0`, because the validator of the
+  # address verb rejects it.
+  addressReverseGeocodeProviderEnum = lib.types.enum reverseGeocodeProviders;
   missingReverseGeocodeEnum = lib.types.enum [
     "Continue"
     "PreventProcess"
@@ -209,9 +212,9 @@ let
     };
 
   # Reverse-geocode flags shared across copy/archive/info via `//`.
-  # Address spec cherry-picks the non-`reverseGeocode` entries instead
-  # because its `reverseGeocode` is a required positional rather than
-  # a shared optional. API-key flags (`--bigdatacloud-key`,
+  # Address spec cherry-picks the non-`reverseGeocode` entries instead,
+  # because the address verb rejects the `Disabled` provider that the
+  # other verbs accept. API-key flags (`--bigdatacloud-key`,
   # `--googlemaps-key`, `--locationiq-key`) are absent from every spec,
   # because those values come from sops through
   # `dotfiles.photo-cli.geocoder.*`, never from plain-text Nix.
@@ -437,7 +440,13 @@ let
       reverseGeocode = mkFlag {
         long = "reverse-geocode";
         short = "e";
-        type = reverseGeocodeProviderEnum;
+        type = addressReverseGeocodeProviderEnum;
+        description = ''
+          Default value for `--reverse-geocode` (`-e`), the provider that
+          photo-cli queries for the address. When this option is unset,
+          photo-cli stops with exit code 11 in each run without
+          `--reverse-geocode`.
+        '';
       };
       type = mkFlag {
         long = "type";
