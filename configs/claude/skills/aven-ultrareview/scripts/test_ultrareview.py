@@ -102,7 +102,7 @@ def row(ref):
     t = db["tasks"][ref]
     keys = ("title", "project", "status", "priority", "labels", "deleted", "is_epic")
     epic = t.get("epic")
-    parent = {"ref": epic, "open": True} if epic else None
+    parent = {"ref": epic, "open": db["tasks"][epic]["status"] in OPEN} if epic else None
     return {"ref": ref, **{k: t[k] for k in keys}, "epic_parent": parent}
 
 
@@ -111,6 +111,8 @@ cmd = argv[0]
 if cmd == "project":
     for key, prefix in db["projects"].items():
         print(f'{key} prefix={prefix} name="{key}"')
+elif cmd == "label" and argv[1] == "create":
+    db["labels"].append(argv[2])
 elif cmd == "label":
     print("\n".join(db["labels"]))
 elif cmd == "list":
@@ -127,6 +129,8 @@ elif cmd == "list":
         if flag("--priority") and t["priority"] != flag("--priority"):
             continue
         if flag("--label") and flag("--label") not in t["labels"]:
+            continue
+        if "--epics" in argv and not t["is_epic"]:
             continue
         rows.append(row(ref))
     print(json.dumps(rows))
@@ -155,8 +159,39 @@ elif cmd == "note":
     db["tasks"][find(argv[1])]["notes"].append(sys.stdin.read())
 elif cmd == "related":
     a, b = find(argv[2]), find(argv[3])
-    db["tasks"][a]["related"].append(b)
-    db["tasks"][b]["related"].append(a)
+    if b not in db["tasks"][a]["related"]:
+        db["tasks"][a]["related"].append(b)
+        db["tasks"][b]["related"].append(a)
+elif cmd == "epic":
+    child, epic = find(argv[2]), find(argv[3])
+    if db["tasks"][child].get("epic") not in (None, epic):
+        fail("error epic-child-already-linked")
+    if db["tasks"][child]["project"] != db["tasks"][epic]["project"]:
+        fail("error epic-cross-project")
+    db["tasks"][child]["epic"] = epic
+elif cmd == "add":
+    # The stub takes the title only after --, so a test fails when the
+    # script passes a title that aven can read as an option.
+    title = argv[argv.index("--") + 1]
+    for label in flags("--label"):
+        if label not in db["labels"]:
+            fail(f"error unknown-label input={label}")
+    prefix = db["projects"][flag("--project")]
+    ref = f"{prefix}-N{1 + sum('-N' in r for r in db['tasks']):03}"
+    db["tasks"][ref] = {
+        "title": title,
+        "project": flag("--project"),
+        "status": "inbox",
+        "priority": "none",
+        "labels": flags("--label"),
+        "deleted": False,
+        "is_epic": False,
+        "description": sys.stdin.read(),
+        "metadata": {},
+        "notes": [],
+        "related": [],
+    }
+    print(f'created {ref} ref={ref[4:]} project=app status=inbox priority=none title="{title}"')
 elif cmd == "edit":
     ref = find(argv[1])
     t = db["tasks"][ref]
@@ -281,6 +316,12 @@ class Case(unittest.TestCase):
         db = self.db()
         t = db["tasks"].pop(ref)
         db["tasks"][f"OTH-{ref.split('-', 1)[1]}"] = {**t, "project": "other"}
+        self.db_path.write_text(json.dumps(db))
+
+    def forget(self, ref):
+        """Remove a task from the stub, so that aven does not know the ref."""
+        db = self.db()
+        del db["tasks"][ref]
         self.db_path.write_text(json.dumps(db))
 
     def aven(self, ref):
@@ -1705,6 +1746,72 @@ class AskTest(Case):
             [o["label"] for o in issue["options"]], ["Create and review", "Skip"]
         )
 
+    def test_asks_short_prints_one_line_per_ask(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[QUESTION], issues=[
+            ISSUE, {**ISSUE, "title": "A second change", "split": True}
+        ])
+        self.result(
+            "APP-0002",
+            "close",
+            close={"kind": "invalid", "evidence": "No fault."},
+            proposal={"priority": "high", "reason": "r"},
+        )
+        lines, _, action = self.cmd("asks", "--short").rpartition("\nACTION ")
+        self.assertEqual(
+            lines.splitlines(),
+            [
+                'A1 question APP-0001 "title of APP-0001": "Should the client retry?"',
+                'A2 issue APP-0001 "title of APP-0001": "Docs name a removed flag" type=docs',
+                'A3 issue APP-0001 "title of APP-0001": "A second change" type=docs split',
+                'A4 close APP-0002 "title of APP-0002": close as invalid',
+                'A5 proposal APP-0002 "title of APP-0002": priority high',
+            ],
+        )
+        self.assertIn("`ultrareview.py asks <id>...`", action)
+        # The user is answering from here, as after the full form.
+        self.assertEqual(self.state()["batch"], ["A1", "A2", "A3", "A4", "A5"])
+
+    def test_the_action_names_the_short_form_for_many_asks(self):
+        self.started("APP-0001", "APP-0002")
+        out = self.result(
+            "APP-0001",
+            "needs-user",
+            questions=[QUESTION],
+            issues=[{**ISSUE, "title": f"issue {n}"} for n in range(10)],
+        )
+        self.result("APP-0002", "approved")
+        # The last ask of the batch is open, so the line comes from status.
+        many = self.cmd("status").rpartition("\nACTION ")[2]
+        self.assertIn("ask: run `ultrareview.py asks --short`", many)
+        self.assertIn("take the action that it prints", many)
+        self.assertNotIn("AskUserQuestion", many)
+        self.cmd("asks", "--short")
+        # A task that can start makes the action name the asks after it.
+        self.task("APP-0003")
+        many = self.cmd("status").rpartition("\nACTION ")[2]
+        self.assertIn("Then run `ultrareview.py asks --short` again", many)
+        self.cmd("answer", "A11", "Skip")
+        few = self.cmd("status").rpartition("\nACTION ")[2]
+        self.assertIn("Then run `ultrareview.py asks` again", few)
+        self.cmd("next")
+        few = self.cmd("status").rpartition("\nACTION ")[2]
+        self.assertIn("ask: run `ultrareview.py asks`, and pass its questions", few)
+
+    def test_asks_prints_the_named_asks(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "needs-user", questions=[QUESTION], issues=[
+            {**ISSUE, "title": f"issue {n}"} for n in range(3)
+        ])
+        batch, action = self.objects(self.cmd("asks", "A3", "a1", "A3"))
+        self.assertEqual(batch["ids"], ["A3", "A1"])
+        self.assertEqual([x["id"] for x in batch["asks"]], ["A3", "A1"])
+        self.assertIn("AskUserQuestion", action)
+        # The batch still holds every open ask of the run.
+        self.assertEqual(self.state()["batch"], ["A1", "A2", "A3", "A4"])
+        self.cmd("answer", "A2", "Skip")
+        self.assertIn("the ask A2 is settled", self.refused("asks", "A2"))
+
     def test_asks_prints_the_labels_that_answer_acts_on(self):
         self.started("APP-0001", "APP-0002")
         self.result(
@@ -1759,11 +1866,8 @@ class AskTest(Case):
         self.result("APP-0002", "approved", issues=[{**ISSUE, "title": "The docs name a removed flag"}])
         out = self.cmd("answer", "A1", "A2", "Create and review")
         self.assertEqual([x["id"] for x in self.asks("accepted")], ["A1", "A2"])
-        self.assertEqual(out.count("File the issue"), 1)
-        self.assertIn("merges the descriptions in", out)
-        self.assertIn("`aven related add <new-ref> APP-0001`", out)
-        self.assertIn("`aven related add <new-ref> APP-0002`", out)
-        self.assertIn("ultrareview.py add <new-ref> --issue A1 A2", out)
+        self.assertIn("`ultrareview.py file A1 A2`", out)
+        self.assertIn("`ultrareview.py file <id>... --merge`", out)
         self.task("APP-0003")
         self.cmd("add", "APP-0003", "--issue", "A1", "A2")
         self.assertEqual(self.asks("open", "accepted"), [])
@@ -2464,9 +2568,10 @@ class AskTest(Case):
         self.started("APP-0001")
         self.result("APP-0001", "approved", issues=[ISSUE])
         out = self.cmd("answer", "A1", "Create and review")
-        self.assertIn("add <new-ref> --issue A1", out)
-        self.assertIn(f'File the issue "{ISSUE["title"]}" as a new task', out)
-        self.assertIn("with the label docs and the description in", out)
+        self.assertIn(f'a duplicate of "{ISSUE["title"]}"', out)
+        self.assertIn("`ultrareview.py file A1`", out)
+        self.assertNotIn("--merge", out)
+        self.assertNotIn("--type", out)
         self.assertIn("Then: File the task of each accepted issue ask", out)
         self.assertEqual([a["id"] for a in self.asks("accepted")], ["A1"])
         status = self.cmd("status")
@@ -2492,11 +2597,7 @@ class AskTest(Case):
         self.assertIn(f'{json.dumps(ISSUE["title"])} description=', status)
         self.assertNotIn("type=", status)
         out = self.cmd("answer", "A1", "Create and review")
-        self.assertIn(
-            "with the label that names its Conventional Commits type and the"
-            " description in",
-            out,
-        )
+        self.assertIn("did not give a type for A1, so pass --type", out)
         self.assertIn(f'{json.dumps(ISSUE["title"])} description=', self.cmd("status"))
 
     def test_a_split_returns_the_first_task_to_pending(self):
@@ -2519,6 +2620,20 @@ class AskTest(Case):
         (answer,) = self.state()["tasks"]["APP-0002"]["answers"]
         self.assertIn(ISSUE["title"], answer["question"])
         self.assertIn("## Observed", answer["question"])
+
+    def test_an_issue_sent_to_a_task_outside_the_run_reaches_its_reviser(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.cmd("answer", "A1", "Create and review")
+        # The marker of an earlier pass keeps the task out of the queue.
+        self.task("APP-0002", metadata={"review": "1"})
+        self.assertNotIn("APP-0002", self.states())
+        self.cmd("add", "APP-0002", "--issue", "A1")
+        (o,) = self.launch()
+        self.assertEqual(o["task"]["ref"], "APP-0002")
+        (answer,) = o["task"]["resume"]["answers"]
+        self.assertIn(ISSUE["title"], answer["question"])
+        self.assertIn(ISSUE["description"], answer["question"])
 
     def test_a_fix_to_a_task_of_the_run_reaches_its_next_reviser(self):
         self.started("APP-0001", "APP-0002")
@@ -2787,6 +2902,427 @@ class AskTest(Case):
         self.assertEqual(len(notes), 3, notes)
         self.assertIn("The user answered: Keep open", notes[0])
         self.assertEqual(notes[1:], ["x", self.FIX_NOTE])
+
+
+class FileTest(Case):
+    """The file command, which turns accepted issue asks into tasks."""
+
+    MISC = "APP-0100"
+
+    def accepted(self, *reports, epic=True):
+        """A run whose user accepted issues, each given as a ref and its fields."""
+        if epic:
+            self.task(self.MISC, title="Miscellaneous", is_epic=True)
+        refs = list(dict.fromkeys(ref for ref, _ in reports))
+        self.started(*refs)
+        for ref in refs:
+            issues = [{**ISSUE, **fields} for r, fields in reports if r == ref]
+            self.result(ref, "approved", issues=issues)
+        self.cmd("answer", *(a["id"] for a in self.asks()), "Create and review")
+
+    def filed(self):
+        """The tasks that the script created, by ref."""
+        return {r: t for r, t in self.db()["tasks"].items() if "-N" in r}
+
+    def notes(self):
+        return (self.run / "notes.md").read_text()
+
+    def test_file_creates_one_linked_task_per_ask(self):
+        self.accepted(
+            ("APP-0001", {}),
+            ("APP-0002", {"title": "--force deletes a file", "type": "fix"}),
+        )
+        out = self.cmd("file", "A1", "a2")
+        self.assertIn('FILED APP-N001 for A1 type=docs epic=APP-0100 "Docs name', out)
+        self.assertIn("ACTION ", out)
+        first, second = self.filed().values()
+        self.assertEqual(first["title"], ISSUE["title"])
+        self.assertEqual(first["description"].strip(), ISSUE["description"])
+        self.assertEqual(first["labels"], ["docs"])
+        self.assertEqual(first["epic"], self.MISC)
+        self.assertEqual(first["related"], ["APP-0001"])
+        self.assertEqual(second["title"], "--force deletes a file")
+        # file created the label, because aven did not know it.
+        self.assertEqual(second["labels"], ["fix"])
+        self.assertEqual(second["related"], ["APP-0002"])
+        self.assertEqual(self.states()["APP-N001"], "pending")
+        self.assertEqual(self.states()["APP-N002"], "pending")
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+        self.assertEqual([a["created"] for a in self.asks("settled")], ["APP-N001", "APP-N002"])
+        self.assertEqual(
+            self.notes().splitlines(),
+            [
+                "- Filed APP-N001 (docs, epic APP-0100) for A1 from the review of"
+                " APP-0001: Docs name a removed flag",
+                "- Filed APP-N002 (fix, epic APP-0100) for A2 from the review of"
+                " APP-0002: --force deletes a file",
+            ],
+        )
+
+    def test_merge_files_one_task_for_several_reports(self):
+        report = "Summary.\n\n## Observed\ny\n\n```sh\n# a comment\n```\n\n### Detail\nz"
+        self.accepted(
+            ("APP-0001", {}),
+            ("APP-0002", {"title": "A flag of the docs is gone", "description": report}),
+        )
+        self.cmd("file", "A1", "A2", "--merge")
+        (task,) = self.filed().values()
+        self.assertEqual(task["title"], ISSUE["title"])
+        self.assertEqual(task["related"], ["APP-0001", "APP-0002"])
+        body = task["description"]
+        self.assertTrue(body.startswith("## Observed\nx\n\n## Additional reports\n"), body)
+        self.assertIn(
+            "### Report from the review of APP-0002\n\nTitle: A flag of the docs is gone\n",
+            body,
+        )
+        # The headings of the second report lie under its own heading, and
+        # the comment in its code block is not a heading.
+        self.assertIn("\n#### Observed\ny\n", body)
+        self.assertIn("\n# a comment\n", body)
+        self.assertIn("\n##### Detail\nz\n", body)
+        self.assertEqual([a["created"] for a in self.asks("settled")], ["APP-N001"] * 2)
+        self.assertIn("for A1, A2 from the review of APP-0001, APP-0002", self.notes())
+
+    def test_a_second_change_takes_the_epic_of_its_task(self):
+        split = {"split": True}
+        self.task("APP-0200", is_epic=True)
+        self.task("APP-0201", is_epic=True, status="done")
+        self.accepted(
+            ("APP-0001", {**split, "title": "one"}),
+            ("APP-0002", {**split, "title": "two"}),
+            ("APP-0003", {**split, "title": "three"}),
+            ("APP-0004", {"title": "four"}),
+        )
+        self.change("APP-0001", epic="APP-0200")
+        # The user turned the second task into an epic after its review.
+        self.change("APP-0002", is_epic=True)
+        self.change("APP-0003", epic="APP-0201")
+        # Only a second change takes the epic of the reviewed task.
+        self.change("APP-0004", epic="APP-0200")
+        self.cmd("file", "A1", "A2", "A3", "A4")
+        filed = self.filed()
+        self.assertEqual(
+            [t["epic"] for t in filed.values()],
+            ["APP-0200", "APP-0002", self.MISC, self.MISC],
+        )
+        # The epic link already ties the second task to its epic.
+        self.assertEqual(filed["APP-N002"]["related"], [])
+        # The next reviser of the first task removes the moved change.
+        self.assertEqual(self.states()["APP-0001"], "pending")
+        (answer,) = self.state()["tasks"]["APP-0001"]["answers"]
+        self.assertIn("APP-N001", answer["answer"])
+
+    def test_a_merge_takes_the_epic_of_a_later_second_change(self):
+        self.task("APP-0200", is_epic=True)
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b", "split": True}))
+        self.change("APP-0002", epic="APP-0200")
+        self.cmd("file", "A1", "A2", "--merge")
+        self.assertEqual(self.filed()["APP-N001"]["epic"], "APP-0200")
+
+    def test_a_second_change_does_not_take_an_epic_of_another_project(self):
+        split = {"split": True}
+        self.task("OTH-0200", project="other", is_epic=True)
+        self.accepted(
+            ("APP-0001", {**split, "title": "one"}),
+            ("APP-0002", {**split, "title": "two"}),
+            ("APP-0003", {**split, "title": "three"}),
+        )
+        # The first task moved to the other project and joined its epic.
+        self.move("APP-0001")
+        self.change("OTH-0001", epic="OTH-0200")
+        # The epic of the second task moved, and aven kept the link.
+        self.change("APP-0002", epic="OTH-0200")
+        # The third task is an epic that moved.
+        self.change("APP-0003", is_epic=True, project="other")
+        self.cmd("file", "A1", "A2", "A3")
+        self.assertEqual(
+            [t["epic"] for t in self.filed().values()], [self.MISC] * 3
+        )
+        self.assertEqual(self.filed()["APP-N001"]["related"], ["OTH-0001"])
+
+    def test_epic_of_another_project_files_nothing(self):
+        self.accepted(("APP-0001", {}))
+        self.task("OTH-0200", project="other", is_epic=True)
+        self.assertIn(
+            "the epic OTH-0200 belongs to the project other, and this run files"
+            " tasks in the project app",
+            self.refused("file", "A1", "--epic", "OTH-0200"),
+        )
+        self.assertEqual(self.filed(), {})
+
+    def test_epic_names_the_epic_of_each_task(self):
+        self.accepted(("APP-0001", {}), epic=False)
+        self.task("APP-0200", is_epic=True)
+        self.assertIn("APP-0001 is not an open epic", self.refused("file", "A1", "--epic", "APP-0001"))
+        self.cmd("file", "A1", "--epic", "app-0200")
+        self.assertEqual(self.filed()["APP-N001"]["epic"], "APP-0200")
+
+    def test_file_refuses_before_its_first_write(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}), epic=False)
+        self.assertIn("File it with `aven add", self.refused("file", "A1", "A2"))
+        self.task(self.MISC, title="Miscellaneous", is_epic=True, status="done")
+        self.assertIn(f"aven edit {self.MISC} --status inbox", self.refused("file", "A1"))
+        self.change(self.MISC, status="inbox")
+        self.assertIn("names the ask A1 twice", self.refused("file", "A1", "A1"))
+        st = self.state()
+        del st["asks"][1]["data"]["type"]
+        (self.run / "state.json").write_text(json.dumps(st))
+        self.assertIn("did not give a type for A2", self.refused("file", "A1", "A2"))
+        self.assertEqual(self.filed(), {})
+        self.assertEqual(self.notes(), "")
+        # The flag types only the issue without a type of its own.
+        self.cmd("file", "A1", "A2", "--type", "perf")
+        self.assertEqual([t["labels"] for t in self.filed().values()], [["docs"], ["perf"]])
+
+    def test_file_takes_only_accepted_issues(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "needs-user", questions=[QUESTION], issues=[
+            ISSUE, {**ISSUE, "title": "b"}
+        ])
+        self.assertIn("is not an issue ask", self.refused("file", "A1"))
+        self.assertIn("the user has not accepted the ask A2", self.refused("file", "A2"))
+        self.cmd("answer", "A3", "Skip")
+        self.assertIn("settled without a task: Skip", self.refused("file", "A3"))
+
+    def test_a_second_call_continues_after_an_error(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}), ("APP-0003", {"title": "c"}))
+        for failing in ("epic", "related"):
+            with self.subTest(failing=failing):
+                self.fail_file.write_text(failing)
+                self.assertIn("one time", self.refused("file", "A1", "A2", "--merge"))
+                self.assertEqual(list(self.filed()), ["APP-N001"])
+                self.assertEqual(len(self.asks("accepted")), 3)
+        self.assertIn(
+            "Finish it first with file A1 A2 --merge", self.refused("file", "A1", "A3")
+        )
+        # The queue of the run adds the new task before the second call.
+        self.cmd("next")
+        self.assertEqual(self.states()["APP-N001"], "inflight")
+        self.cmd("file", "A1", "A2", "--merge")
+        self.assertEqual(list(self.filed()), ["APP-N001"])
+        self.assertEqual(self.filed()["APP-N001"]["related"], ["APP-0001", "APP-0002"])
+        self.assertEqual(self.states()["APP-N001"], "inflight")
+        # The task carries the issue itself, so its reviser does not get an answer.
+        self.assertEqual(self.state()["tasks"]["APP-N001"]["answers"], [])
+        self.assertEqual(self.notes().count("- Filed"), 1)
+
+    def test_a_failed_creation_leaves_the_issues_accepted(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.fail_file.write_text("add")
+        self.assertIn("the stub fails add one time", self.refused("file", "A1", "A2"))
+        self.assertEqual(self.filed(), {})
+        self.assertEqual([a["id"] for a in self.asks("accepted")], ["A1", "A2"])
+        self.cmd("file", "A1", "A2")
+        self.assertEqual([t["title"] for t in self.filed().values()], [ISSUE["title"], "b"])
+
+    def test_an_unfinished_task_blocks_add_and_defer(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}), ("APP-0003", {"title": "c"}))
+        self.task("APP-0300")
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1", "A2", "--merge")
+        for args in (("add", "APP-0300", "--issue", "A1"), ("defer", "A3", "A2"), ("defer",)):
+            with self.subTest(args=args):
+                err = self.refused(*args)
+                self.assertIn("created APP-N001 for A1, A2 and did not finish it", err)
+                self.assertIn("first with file A1 A2 --merge, or delete it with", err)
+                self.assertIn("`aven delete APP-N001`", err)
+                self.assertEqual(len(self.asks("accepted")), 3)
+                self.assertNotIn("APP-0300", self.states())
+                # The note of the passed review is the only one.
+                self.assertEqual(len(self.db()["tasks"]["APP-0003"]["notes"]), 1)
+        # The other issues do not wait for the unfinished task.
+        self.cmd("defer", "A3")
+        self.cmd("file", "A1", "A2", "--merge")
+        self.assertEqual(self.filed()["APP-N001"]["epic"], self.MISC)
+
+    def test_the_printed_command_finishes_the_task_of_the_stopped_call(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.task("APP-0200", is_epic=True)
+        # An issue whose agent did not give a type takes the type of the call.
+        st = self.state()
+        for ask in st["asks"]:
+            del ask["data"]["type"]
+        (self.run / "state.json").write_text(json.dumps(st))
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1", "A2", "--merge", "--type", "perf", "--epic", "APP-0200")
+        err = self.refused("defer")
+        command = re.search(r"Finish it first with (file .*?), or", err)[1].split()
+        # The command does not fall back to another epic by itself.
+        self.change("APP-0200", status="done")
+        self.assertIn("APP-0200 is not an open epic", self.refused(*command))
+        self.change("APP-0200", status="inbox")
+        out = self.cmd(*command)
+        self.assertIn("FILED APP-N001 for A1 A2 type=perf epic=APP-0200", out)
+        self.assertEqual(self.filed()["APP-N001"]["epic"], "APP-0200")
+        self.assertIn("- Filed APP-N001 (perf, epic APP-0200)", self.notes())
+
+    def test_epic_replaces_the_epic_of_a_stopped_call(self):
+        self.accepted(("APP-0001", {}))
+        self.task("APP-0200", is_epic=True)
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1")
+        self.cmd("file", "A1", "--epic", "APP-0200")
+        self.assertEqual(self.filed()["APP-N001"]["epic"], "APP-0200")
+
+    def test_the_replaced_epic_outlives_a_second_error(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.task("APP-0200", is_epic=True)
+        for ask_id in ("A1", "A2"):
+            self.fail_file.write_text("epic")
+            self.refused("file", ask_id)
+        # The call stops at the first task, and it replaces both epics.
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1", "A2", "--epic", "APP-0200")
+        for ref in ("APP-N001", "APP-N002"):
+            err = self.refused("defer")
+            command = re.search(r"Finish it first with (file .*?), or", err)[1].split()
+            self.assertIn(f"FILED {ref} ", self.cmd(*command))
+            self.assertEqual(self.filed()[ref]["epic"], "APP-0200")
+
+    def test_a_second_change_of_a_task_that_moved_becomes_a_note(self):
+        self.accepted(("APP-0001", {"split": True}))
+        self.move("APP-0001")
+        self.fail_file.write_text("note")
+        self.refused("file", "A1")
+        self.assertEqual(self.notes(), "")
+        self.assertEqual([a["id"] for a in self.asks("accepted")], ["A1"])
+        out = self.cmd("file", "A1")
+        self.assertIn("SPLIT APP-0001 got the split of APP-N001 as a note", out)
+        self.assertEqual(self.states(), {"APP-0001": "reviewed", "APP-N001": "pending"})
+        note = self.aven("OTH-0001")["notes"][-1]
+        self.assertIn("the new task APP-N001. Remove its content from this task", note)
+
+    def test_a_paused_run_names_the_pause_in_each_action(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "approved", issues=[ISSUE])
+        self.task(self.MISC, title="Miscellaneous", is_epic=True)
+        self.cmd("pause")
+        self.assertIn("ACTION The run is paused", self.cmd("asks", "--short"))
+        self.cmd("answer", "A1", "Create and review")
+        self.assertIn("ACTION The run is paused", self.cmd("file", "A1"))
+        self.assertEqual(self.states()["APP-N001"], "pending")
+
+    def test_add_takes_the_issues_of_an_unfinished_task(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.task("APP-0300")
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1")
+        # The caller can finish the task by hand and record it.
+        self.cmd("add", "APP-N001", "--issue", "A1")
+        self.fail_file.write_text("epic")
+        self.refused("file", "A2")
+        # A deleted task does not block its issue.
+        self.change("APP-N002", deleted=True)
+        self.cmd("add", "APP-0300", "--issue", "A2")
+        self.assertEqual([a["created"] for a in self.asks("settled")], ["APP-N001", "APP-0300"])
+
+    def test_add_takes_every_issue_of_an_unfinished_merge(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1", "A2", "--merge")
+        self.assertIn(
+            "Finish it first with file A1 A2 --merge",
+            self.refused("add", "APP-N001", "--issue", "A1"),
+        )
+        self.assertEqual([a["id"] for a in self.asks("accepted")], ["A1", "A2"])
+        self.cmd("add", "APP-N001", "--issue", "A1", "A2")
+        self.assertEqual([a["created"] for a in self.asks("settled")], ["APP-N001"] * 2)
+
+    def test_an_unreadable_description_files_nothing(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        Path(self.asks("accepted")[1]["data"]["file"]).unlink()
+        self.assertIn(
+            "the description of the ask A2 is not readable", self.refused("file", "A1", "A2")
+        )
+        self.assertEqual(self.filed(), {})
+
+    def test_file_replaces_a_deleted_task_of_a_stopped_call(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        for ask_id in ("A1", "A2"):
+            self.fail_file.write_text("epic")
+            self.refused("file", ask_id)
+        self.change("APP-N001", deleted=True)
+        self.change("APP-N002", deleted=True)
+        self.assertIn("FILED APP-N003 for A1", self.cmd("file", "A1"))
+        self.assertEqual(self.filed()["APP-N003"]["epic"], self.MISC)
+        # The caller can also drop the issue of a deleted task.
+        self.cmd("defer", "A2")
+        self.assertEqual(self.asks("open", "accepted"), [])
+        self.assertEqual(len(self.filed()), 3)
+
+    def test_a_deleted_merge_can_become_one_task_per_issue(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}), ("APP-0003", {"title": "c"}))
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1", "A2", "A3", "--merge")
+        self.assertIn("`aven delete APP-N001`", self.refused("file", "A1", "A2"))
+        self.change("APP-N001", deleted=True)
+        self.cmd("defer", "A3")
+        self.cmd("file", "A1")
+        self.cmd("file", "A2")
+        self.assertEqual([a["created"] for a in self.asks("settled")[:2]], ["APP-N002", "APP-N003"])
+        self.assertEqual(self.filed()["APP-N003"]["title"], "b")
+
+    def test_a_failed_read_does_not_replace_the_unfinished_task(self):
+        self.accepted(("APP-0001", {}))
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1")
+        self.fail_file.write_text("show")
+        self.assertIn("FILED APP-N001 for A1", self.cmd("file", "A1"))
+        self.assertEqual(list(self.filed()), ["APP-N001"])
+
+    def test_defer_drops_the_issues_of_a_task_that_aven_does_not_show(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1", "A2", "--merge")
+        self.forget("APP-N001")
+        self.assertIn(
+            "aven does not show the new task APP-N001",
+            self.refused("file", "A1", "A2", "--merge"),
+        )
+        self.assertEqual(self.filed(), {})
+        self.cmd("defer", "A1", "A2")
+        self.assertEqual(self.asks("open", "accepted"), [])
+
+    def test_file_keeps_the_epic_that_a_reviser_chose(self):
+        self.accepted(("APP-0001", {}))
+        self.task("APP-0200", is_epic=True)
+        self.fail_file.write_text("epic")
+        self.refused("file", "A1")
+        self.change("APP-N001", epic="APP-0200")
+        self.assertIn("epic=APP-0200", self.cmd("file", "A1"))
+        self.assertEqual(self.filed()["APP-N001"]["epic"], "APP-0200")
+
+    def test_a_second_change_of_a_missing_task_takes_the_misc_epic(self):
+        self.accepted(("APP-0001", {"split": True}))
+        self.forget("APP-0001")
+        p = self.call("file", "A1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("APP-0001 does not exist any more", p.stderr)
+        self.assertEqual(self.filed()["APP-N001"]["epic"], self.MISC)
+
+    def test_a_repeated_batch_files_only_the_rest(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.cmd("file", "A1")
+        out = self.cmd("file", "A1", "A2")
+        self.assertIn("kept A1, which has the task APP-N001", out)
+        self.assertEqual(len(self.filed()), 2)
+        self.assertEqual(self.notes().count("- Filed"), 2)
+
+    def test_a_merge_does_not_repeat_a_filed_issue(self):
+        self.accepted(("APP-0001", {}), ("APP-0002", {"title": "b"}))
+        self.cmd("file", "A1")
+        self.assertIn(
+            "run add APP-N001 --issue A2", self.refused("file", "A1", "A2", "--merge")
+        )
+        self.assertEqual(len(self.filed()), 1)
+
+    def test_a_deleted_reporter_gets_no_link(self):
+        self.accepted(("APP-0001", {}))
+        self.change("APP-0001", deleted=True)
+        p = self.call("file", "A1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("APP-0001 does not exist any more", p.stderr)
+        self.assertEqual(self.filed()["APP-N001"]["related"], [])
 
 
 class LaunchRoundsTest(Case):
@@ -3201,7 +3737,7 @@ class PauseTest(Case):
         out = self.cmd("answer", "A1", "Retry")
         self.assertTrue(self.action(out).startswith("Record the answer"), out)
         self.action(self.cmd("answer", "A2", "Retry"))
-        self.assertIn("File the issue", self.action(self.cmd("answer", "A3", "Create and review")))
+        self.assertIn("ultrareview.py file A3", self.action(self.cmd("answer", "A3", "Create and review")))
         self.assertTrue(self.action(self.cmd("status")).startswith("File the task"))
         self.task("APP-0004")
         out = self.cmd("add", "APP-0004", "--issue", "A3")

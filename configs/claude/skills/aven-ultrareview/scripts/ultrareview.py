@@ -71,6 +71,12 @@ gets each later answer and each later fix as a note.
 After the asks command prints a batch, the user is answering until no
 ask is open, and each action leads back to the asks command.
 
+The file command turns accepted issue asks into tasks. It creates each
+task with its type label, its epic, and its related links, adds the task
+to the run, and writes a line to notes.md. It records each task that it
+creates at once, with the type and the epic. So a second call after an
+error finishes that task and does not create another one.
+
 A launch ends in an error when one of its agents returns nothing twice.
 The result command still stores the questions, the proposal, the issues,
 and the fixes of the agents that finished, and the task gets one
@@ -205,10 +211,17 @@ KEEP_OPEN = "Keep open"
 APPLY = "Apply"
 KEEP = "Keep"
 # The Conventional Commits types that can label a task. Each issue names
-# one, and the orchestrator files the task of the issue with that label.
+# one, and the file command puts that label on the task of the issue.
 # The ISSUE schema of review-task.js lists the same types, so update both
 # together.
 TYPES = ("feat", "fix", "docs", "refactor", "perf", "test", "build", "ci", "chore")
+# The epic of each project that holds its standalone tasks. The
+# track-issue skill tells every agent to use this exact title.
+MISC = "Miscellaneous"
+# The most open asks that the caller reads whole at one time. For more of
+# them, each action names the short form of the asks command, because the
+# whole data fills the context of the caller.
+WHOLE_ASKS = 10
 
 
 def reference(name):
@@ -748,11 +761,20 @@ def answering(st):
     return "batch" in st and bool(asks_of(st))
 
 
+def many_asks(st):
+    return len(asks_of(st)) > WHOLE_ASKS
+
+
+def asks_command(st):
+    """The form of the asks command that fits the number of open asks."""
+    return f"`ultrareview.py asks{' --short' if many_asks(st) else ''}`"
+
+
 def ask_again(st):
     """What an action that starts tasks adds while the user is answering."""
     if not answering(st):
         return ""
-    return " Then run `ultrareview.py asks` again in the same turn."
+    return f" Then run {asks_command(st)} again in the same turn."
 
 
 def new_ask(st, kind, ref, data):
@@ -1350,6 +1372,21 @@ def stop_action(st, relaunch=False):
     )
 
 
+def ask_text(ask):
+    """What one ask decides, as text that fits on one line."""
+    d = ask["data"]
+    if ask["kind"] == "issue":
+        # An issue lacks a type when its agent did not give one, or when
+        # the run stored it before issues carried a type.
+        kind = f" type={d['type']}" if d.get("type") else ""
+        return f"{json.dumps(d['title'])}{kind}"
+    if ask["kind"] == "proposal":
+        return proposal_text(d)
+    if ask["kind"] == "close":
+        return f"close as {d['kind']}"
+    return json.dumps(clip(d["question"], 80))
+
+
 def action(st):
     """What the caller does next, from the state of the run.
 
@@ -1391,15 +1428,17 @@ def action(st):
             " each Workflow wakes you."
         )
     if asks_of(st):
-        return (
-            "ask: run `ultrareview.py asks`, and pass its questions to"
-            " AskUserQuestion."
+        then = (
+            "take the action that it prints"
+            if many_asks(st)
+            else "pass its questions to AskUserQuestion"
         )
+        return f"ask: run {asks_command(st)}, and {then}."
     if accepted := asks_of(st, states=("accepted",)):
         ids = ", ".join(a["id"] for a in accepted)
         return (
-            f"File the task of each accepted issue ask ({ids}), and record it with"
-            " `ultrareview.py add <new-ref> --issue <id>`. `ultrareview.py status`"
+            f"File the task of each accepted issue ask ({ids}) with"
+            " `ultrareview.py file <id>...`. `ultrareview.py status`"
             " prints the title, the type, and the description file of each, and"
             f" {reference('issues.md')} gives the steps."
         )
@@ -1504,13 +1543,16 @@ def check_project(repo, key):
     die(f"aven does not know the project {key}. `aven project list` prints each key")
 
 
-def check_label(repo, label):
-    known = {
+def label_names(repo):
+    return {
         line.split(" ", 1)[0]
         for line in out("aven", "label", "list", cwd=repo).splitlines()
         if line.strip()
     }
-    if label not in known:
+
+
+def check_label(repo, label):
+    if label not in label_names(repo):
         die(f"aven does not know the label {label}. `aven label list` prints each label")
 
 
@@ -1661,20 +1703,11 @@ def print_status(run, st):
             wait = f" (waits for {after})" if after else ""
             print(f"{state} {ref}{ran} {json.dumps(t['title'])}{wait}")
     for ask in asks_of(st, states=("open", "accepted")):
-        d = ask["data"]
-        if ask["kind"] == "issue":
-            # An issue whose agent gave no type, or that a run stored
-            # before issues carried a type, holds none. So print the type
-            # only when the ask holds one.
-            kind = f" type={d['type']}" if d.get("type") else ""
-            text = f"{json.dumps(d['title'])}{kind} description={d['file']}"
-        elif ask["kind"] == "proposal":
-            text = proposal_text(d)
-        elif ask["kind"] == "close":
-            text = f"close as {d['kind']}"
-        else:
-            text = json.dumps(clip(d["question"], 80))
-        print(f"ask {ask['id']} {ask['state']} {ask['kind']} {ask['ref']}: {text}")
+        file = f" description={ask['data']['file']}" if ask["kind"] == "issue" else ""
+        print(
+            f"ask {ask['id']} {ask['state']} {ask['kind']} {ask['ref']}:"
+            f" {ask_text(ask)}{file}"
+        )
     # The user can overturn each answer of the orchestrator, so status
     # lists them after the context of the orchestrator drops them.
     for ask in st["asks"]:
@@ -1718,13 +1751,107 @@ def split_answer(st, repo, ask, new_ref):
     return answer
 
 
+def split_answers(st, repo, issues, new_ref):
+    """The split_answer of each second change among issue asks, by ask id.
+
+    The function can write notes. So a caller runs it before its first
+    change of the state, because a write that fails must leave each ask
+    accepted for a second call.
+    """
+    return {
+        ask["id"]: split_answer(st, repo, ask, new_ref)
+        for ask in issues
+        if ask["data"].get("split")
+    }
+
+
+def unfinished(half):
+    """What an error says about a task that a stopped file command left."""
+    flag = " --merge" if len(half["ids"]) > 1 else ""
+    return (
+        f"an earlier call created {half['ref']} for {', '.join(half['ids'])}"
+        " and did not finish it. Finish it first with file"
+        f" {' '.join(half['ids'])}{flag}, or delete it with"
+        f" `aven delete {half['ref']}`"
+    )
+
+
+def check_unfinished(repo, asks, ref=None):
+    """End the command when it settles an ask whose new task is unfinished.
+
+    The ask holds the only record of a task that a stopped file command
+    left without its epic or its links. The function accepts an ask whose
+    task is deleted. It also accepts an ask whose task has the given ref
+    when the call names every ask of that task. An ask that the call
+    leaves out would keep a record that no file command can finish.
+    """
+    named = {x["id"] for x in asks}
+    for ask in asks:
+        half = ask.get("filed")
+        full = shown(repo, half["ref"]) if half else None
+        if full is None or full["task"]["deleted"]:
+            continue
+        if full["task"]["ref"] != ref or not set(half["ids"]) <= named:
+            die(unfinished(half))
+
+
+def release_deleted(st, repo, asks):
+    """Drop the record of each unfinished task that aven shows as deleted.
+
+    The caller deletes the task of a stopped file command to undo it, such
+    as after a wrong --merge. The function drops the record from every ask
+    of that task, so each of them can get another task. It keeps the
+    record when aven does not show the task, because a failed read must
+    not lead to a second task for one issue.
+    """
+    for ask in asks:
+        half = ask.get("filed")
+        full = shown(repo, half["ref"]) if half else None
+        if full and full["task"]["deleted"]:
+            for other in st["asks"]:
+                if other.get("filed", {}).get("ref") == half["ref"]:
+                    del other["filed"]
+
+
+def settle_issues(st, issues, new_ref, splits, routed):
+    """Record the task that covers accepted issue asks.
+
+    The splits argument holds the result of split_answers for the asks.
+    The routed argument says whether the user sent the issues to an
+    existing task. That task does not carry their descriptions, so its
+    next reviser gets each of them as an answer.
+    """
+    for ask in issues:
+        settle(ask, f"created {new_ref}")
+        ask["created"] = new_ref
+        ask.pop("filed", None)
+        origin = st["tasks"][ask["ref"]]
+        if answer := splits.get(ask["id"]):
+            origin["answers"].append(answer)
+            if answer.get("noted"):
+                print(f"SPLIT {ask['ref']} got the split of {new_ref} as a note")
+            elif origin["state"] in SETTLED:
+                origin["state"] = "pending"
+        if routed:
+            st["tasks"][new_ref]["answers"].append(
+                {
+                    "question": f'The review of {ask["ref"]} found the issue'
+                    f' "{ask["data"]["title"]}":\n\n{ask["data"]["description"]}',
+                    "answer": "The user sent this issue to this task. Make sure"
+                    " the task covers it, and drop each point that the task"
+                    " already settles.",
+                    "full": True,
+                }
+            )
+
+
 def cmd_add(a):
     repo = main_checkout()
     run = run_dir(repo)
     with edited(run) as st:
         cfg = st["config"]
         if a.issue and len(a.refs) != 1:
-            die("--issue takes the one new task of accepted issue asks")
+            die("--issue takes the one task that covers the accepted issue asks")
         issues = [find_ask(st, i, states=("accepted",)) for i in a.issue or ()]
         for ask in issues:
             if ask["kind"] != "issue":
@@ -1748,14 +1875,10 @@ def cmd_add(a):
             if not is_open(full):
                 die(f"{task['ref']} is {task['status']}, so the run does not review it")
             found[task["ref"]] = task
-        # The notes come before the first change of the state, because a
-        # write that fails must leave each ask accepted for a second call.
-        splits = {
-            ask["id"]: split_answer(st, repo, ask, next(iter(found)))
-            for ask in issues
-            if ask["data"].get("split")
-        }
-        known = {ref for ref in found if ref in st["tasks"]}
+        if issues:
+            (new_ref,) = found
+            check_unfinished(repo, issues, new_ref)
+            splits = split_answers(st, repo, issues, new_ref)
         for ref, task in found.items():
             t = st["tasks"].get(ref)
             if t is None:
@@ -1768,31 +1891,273 @@ def cmd_add(a):
                 print(f"added {ref} again, for another review")
             else:
                 print(f"kept {ref}, which is {t['state']}")
-        for ask in issues:
-            new_ref = next(iter(found))
-            settle(ask, f"created {new_ref}")
-            ask["created"] = new_ref
-            origin = st["tasks"][ask["ref"]]
-            if answer := splits.get(ask["id"]):
-                origin["answers"].append(answer)
-                if answer.get("noted"):
-                    print(f"SPLIT {ask['ref']} got the split of {new_ref} as a note")
-                elif origin["state"] in SETTLED:
-                    origin["state"] = "pending"
-            if new_ref in known:
-                # The user sent the issue to a task that the run already
-                # holds, so no new task carries its description. The next
-                # reviser of that task gets the issue as an answer.
-                st["tasks"][new_ref]["answers"].append(
-                    {
-                        "question": f'The review of {ask["ref"]} found the issue'
-                        f' "{ask["data"]["title"]}":\n\n{ask["data"]["description"]}',
-                        "answer": "The user sent this issue to this task. Make sure"
-                        " the task covers it, and drop each point that the task"
-                        " already settles.",
-                        "full": True,
-                    }
-                )
+        if issues:
+            settle_issues(st, issues, new_ref, splits, routed=True)
+        print_action(st, batch_action(st))
+
+
+def nested(text, levels):
+    """Markdown text with each heading moved down by the given levels.
+
+    A line that starts with # inside a fenced code block is not a heading.
+    """
+    lines, fence = [], ""
+    for line in text.splitlines():
+        mark = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        elif head := re.match(r"(#{1,6})(?=\s|$)", line):
+            line = "#" * min(6, len(head[1]) + levels) + line[head.end() :]
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def issue_text(asks):
+    """The description of the task that covers the given issue asks.
+
+    The first ask gives the description. The reports of the other asks
+    follow it under a heading of their own, because each of them can hold
+    a fact that the first one lacks.
+    """
+    texts = []
+    for ask in asks:
+        try:
+            texts.append(Path(ask["data"]["file"]).read_text().strip())
+        except OSError as e:
+            die(f"the description of the ask {ask['id']} is not readable: {e}")
+    parts = [texts[0]]
+    if len(asks) > 1:
+        parts.append(
+            "## Additional reports\n\nOther reports name the same issue. They can"
+            " hold facts that the earlier sections do not hold."
+        )
+    for ask, text in zip(asks[1:], texts[1:]):
+        parts.append(
+            f"### Report from the review of {ask['ref']}\n\n"
+            f"Title: {ask['data']['title']}\n\n{nested(text, 2)}"
+        )
+    return "\n\n".join(parts) + "\n"
+
+
+def misc_epic(repo, project):
+    """The ref of the open epic that holds the standalone tasks of a project."""
+    rows = [
+        t
+        for t in json.loads(
+            out("aven", "list", "--epics", "--json", "--project", project, cwd=repo)
+        )
+        if t["title"] == MISC and not t["deleted"]
+    ]
+    for t in rows:
+        if t["status"] in AVEN_OPEN:
+            return t["ref"]
+    if rows:
+        fix = f"Reopen it with `aven edit {rows[0]['ref']} --status inbox`"
+    else:
+        fix = f"File it with `aven add --project {project} {MISC} --epic`"
+    die(f"the project {project} has no open {MISC} epic. {fix}, or pass --epic <ref>")
+
+
+def split_epic(repo, project, ask):
+    """The open epic of the task that held a second change, or None.
+
+    The task itself can be an epic by now, such as when a reviser made it
+    the epic of its changes. An issue outside the task gives None, because
+    the epic of the task says nothing about it. An epic of another project
+    also gives None, because aven refuses to link a task to it. The task or
+    its epic can move to another project after the review.
+    """
+    if not ask["data"].get("split"):
+        return None
+    origin = shown(repo, ask["ref"])
+    if origin is None:
+        return None
+    epic = origin
+    if not origin["task"]["is_epic"]:
+        parent = origin["task"].get("epic_parent")
+        epic = shown(repo, parent["ref"]) if parent else None
+    if epic is None or not is_open(epic) or epic["task"]["project"] != project:
+        return None
+    return epic["task"]["ref"]
+
+
+def open_epic(repo, project, ref):
+    """The ref of an open epic of the project, as aven prints it.
+
+    The function ends the command for every other ref. aven checks the
+    epic only when it links a task, and the new task exists by then.
+    """
+    full = shown(repo, ref)
+    if full is None or not full["task"]["is_epic"] or not is_open(full):
+        die(f"{ref} is not an open epic. Pass the ref of an open epic with --epic")
+    epic = full["task"]
+    if epic["project"] != project:
+        die(
+            f"the epic {epic['ref']} belongs to the project {epic['project']}, and"
+            f" this run files tasks in the project {project}. Pass an epic of that"
+            " project with --epic"
+        )
+    return epic["ref"]
+
+
+def issue_groups(st, repo, ids, merge):
+    """The accepted issue asks of each task that the file command files.
+
+    With merge, one task covers every ask. The function leaves out an ask
+    whose task an earlier call finished, so a caller can run a command
+    again after an error. It ends the command when an ask is not ready,
+    or when the groups differ from those of a call that stopped in the
+    middle of a task.
+    """
+    picked = []
+    for ask_id in ids:
+        ask = find_ask(st, ask_id, states=("open", "accepted", "settled"))
+        if ask["kind"] != "issue":
+            die(f"the ask {ask['id']} is not an issue ask")
+        if ask["state"] == "open":
+            die(
+                f"the user has not accepted the ask {ask['id']}. Record the answer"
+                f" of the user with answer {ask['id']} '{CREATE}' first"
+            )
+        if ask["state"] == "settled" and not ask.get("created"):
+            die(f"the ask {ask['id']} is settled without a task: {ask['outcome']}")
+        if ask in picked:
+            die(f"the command names the ask {ask['id']} twice")
+        picked.append(ask)
+    groups = []
+    for group in [picked] if merge else [[x] for x in picked]:
+        finished = [x for x in group if x["state"] == "settled"]
+        rest = [x for x in group if x["state"] == "accepted"]
+        if finished and rest:
+            ref = finished[0]["created"]
+            die(
+                f"the ask {finished[0]['id']} already has the task {ref}. To send the"
+                f" other asks to that task, run add {ref} --issue"
+                f" {' '.join(x['id'] for x in rest)}"
+            )
+        for ask in finished:
+            print(f"kept {ask['id']}, which has the task {ask['created']}")
+        release_deleted(st, repo, rest)
+        named = {x["id"] for x in rest}
+        for ask in rest:
+            if (half := ask.get("filed")) and set(half["ids"]) != named:
+                die(unfinished(half))
+        if rest:
+            groups.append(rest)
+    return groups
+
+
+def file_issue(st, run, repo, asks, kind, epic, text):
+    """Create the task of accepted issue asks, link it, and add it to the run.
+
+    The function saves the ref, the type, and the epic of the new task
+    before the next aven write. When a later write fails, the next call
+    continues with that task, and cmd_file reads the type and the epic
+    from the ask.
+    aven accepts a link that exists already, so the call can repeat one.
+    """
+    ids = [x["id"] for x in asks]
+    title = asks[0]["data"]["title"]
+    if "filed" not in asks[0]:
+        cmd = ["aven", "add", "--project", st["config"]["project"], "--label", kind]
+        cmd += ["--description-stdin", "--", title]
+        p = subprocess.run(
+            cmd, cwd=repo, input=text, capture_output=True, text=True, check=False
+        )
+        if p.returncode:
+            die(f"{shlex.join(cmd)} failed in {repo}:\n{p.stdout}{p.stderr}")
+        made = re.match(r"created (\S+)", p.stdout)
+        if not made:
+            die(f"aven add printed no ref of the task for {', '.join(ids)}:\n{p.stdout}")
+        for ask in asks:
+            ask["filed"] = {"ref": made[1], "ids": ids, "type": kind, "epic": epic}
+        save(run, st)
+    new_ref = asks[0]["filed"]["ref"]
+    full = shown(repo, new_ref)
+    if full is None:
+        die(
+            f"aven does not show the new task {new_ref} of {', '.join(ids)}. Run the"
+            f" command again, or drop the issue with defer {' '.join(ids)}"
+        )
+    title = full["task"]["title"]
+    if parent := full["task"].get("epic_parent"):
+        # An earlier call or a reviser of the task put it in this epic.
+        epic = parent["ref"]
+    else:
+        sh("aven", "epic", "add", new_ref, epic, cwd=repo)
+    reporters = list(dict.fromkeys(x["ref"] for x in asks))
+    for ref in reporters:
+        origin = shown(repo, ref)
+        if origin is None or origin["task"]["deleted"]:
+            warn(f"{ref} does not exist any more, so {new_ref} has no link to it")
+        elif origin["task"]["ref"] != epic:
+            sh("aven", "related", "add", new_ref, ref, cwd=repo)
+    splits = split_answers(st, repo, asks, new_ref)
+    with open(run / "notes.md", "a") as f:
+        f.write(
+            f"- Filed {new_ref} ({kind}, epic {epic}) for {', '.join(ids)} from the"
+            f" review of {', '.join(reporters)}: {title}\n"
+        )
+    # The queue can have added the task after an earlier call stopped.
+    if new_ref not in st["tasks"]:
+        st["tasks"][new_ref] = new_task(title, full["task"]["priority"])
+    settle_issues(st, asks, new_ref, splits, routed=False)
+    save(run, st)
+    print(f"FILED {new_ref} for {' '.join(ids)} type={kind} epic={epic} {json.dumps(title)}")
+
+
+def cmd_file(a):
+    """File accepted issue asks as tasks, one per ask or one for all of them.
+
+    The command checks every ask, type, epic, and description before its
+    first write, so a refused command files nothing. It does not look for
+    duplicates. Two reports of one issue can use different words, so the
+    caller compares the issues with the open tasks.
+    """
+    repo = main_checkout()
+    run = run_dir(repo)
+    with edited(run) as st:
+        project = st["config"]["project"]
+        chosen_epic = open_epic(repo, project, a.epic) if a.epic else None
+        misc = None
+        plans, untyped = [], []
+        for asks in issue_groups(st, repo, a.ids, a.merge):
+            if half := asks[0].get("filed"):
+                # The task exists with its label and its description. The
+                # flags of this call can differ from those of the call
+                # that stopped, so the record gives the type and the epic.
+                epic = chosen_epic or open_epic(repo, project, half["epic"])
+                plans.append((asks, half["type"], epic, ""))
+                continue
+            kind = next((x["data"]["type"] for x in asks if x["data"].get("type")), a.type)
+            if not kind:
+                untyped += [x["id"] for x in asks]
+            splits = (split_epic(repo, project, x) for x in asks)
+            epic = chosen_epic or next(filter(None, splits), None)
+            if not epic:
+                epic = misc = misc or misc_epic(repo, project)
+            plans.append((asks, kind, epic, issue_text(asks)))
+        if untyped:
+            die(
+                f"the agents did not give a type for {', '.join(untyped)}. Pass --type with"
+                " the Conventional Commits type of the change. File issues of"
+                " different types with one command per type"
+            )
+        # An --epic of this call replaces the recorded epic. Record it
+        # before the first write, because this call can stop as well, and
+        # the command that finishes the task does not name the epic.
+        for asks, _, epic, _ in plans:
+            for ask in asks:
+                if "filed" in ask:
+                    ask["filed"]["epic"] = epic
+        save(run, st)
+        for kind in sorted({p[1] for p in plans} - label_names(repo)):
+            sh("aven", "label", "create", kind, cwd=repo)
+        for asks, kind, epic, text in plans:
+            file_issue(st, run, repo, asks, kind, epic, text)
         print_action(st, batch_action(st))
 
 
@@ -2387,6 +2752,11 @@ def cmd_asks(a):
     whose answers conflict. The caller sees each open ask at once, asks
     one question for each group of asks that ask the same thing, and
     passes each answer to every ask of its group.
+
+    With --short, the command prints one line per ask, so many asks do not
+    fill the context of the caller. The caller then reads the whole data
+    of the asks of one dialog by their ids. The batch holds every open ask
+    in each form, because the user is answering the whole run.
     """
     repo = main_checkout()
     run = run_dir(repo)
@@ -2397,10 +2767,26 @@ def cmd_asks(a):
             print("no ask is open")
             print_action(st)
             return
+        picked = [find_ask(st, i) for i in dict.fromkeys(a.ids)] or batch
         st["batch"] = [x["id"] for x in batch]
+        if a.short:
+            for x in picked:
+                title = json.dumps(st["tasks"][x["ref"]]["title"])
+                split = " split" if x["data"].get("split") else ""
+                print(f"{x['id']} {x['kind']} {x['ref']} {title}: {ask_text(x)}{split}")
+            print_action(
+                st,
+                f"Follow {reference('questions.md')}. Group the asks by their"
+                " lines. Then run `ultrareview.py asks <id>...` with the ids of the"
+                " asks that the next dialog covers, and take its action.",
+            )
+            return
         print(
             json.dumps(
-                {"ids": st["batch"], "asks": [ask_view(st, x) for x in batch]},
+                {
+                    "ids": [x["id"] for x in picked],
+                    "asks": [ask_view(st, x) for x in picked],
+                },
                 indent=1,
             )
         )
@@ -2640,32 +3026,29 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
     )
 
 
-def file_action(st, accepted):
-    """The action that files one task for the issue asks of one answer.
-
-    Asks that one answer accepts together report one issue, so the
-    caller files one task for all of them.
-    """
-    first = accepted[0]["data"]
-    # An issue whose agent gave no type, or that a run stored before
-    # issues carried a type, holds none. The orchestrator then picks the
-    # type itself.
-    kind = next((x["data"]["type"] for x in accepted if x["data"].get("type")), None)
-    label = f"the label {kind}" if kind else "the label that names its Conventional Commits type"
-    files = [x["data"]["file"] for x in accepted]
-    text = (
-        f"the description in {files[0]}"
-        if len(files) == 1
-        else f"one description that merges the descriptions in {', '.join(files)}"
-    )
-    refs = list(dict.fromkeys(x["ref"] for x in accepted))
-    links = " ".join(f"`aven related add <new-ref> {r}`" for r in refs)
+def file_action(accepted):
+    """The action that files the issue asks that one answer accepted."""
     ids = " ".join(x["id"] for x in accepted)
+    titles = ", ".join(json.dumps(x["data"]["title"]) for x in accepted)
+    if len(accepted) == 1:
+        text = f" Then file the issue with `ultrareview.py file {ids}`."
+    else:
+        text = (
+            " Then file one task for each issue with"
+            f" `ultrareview.py file {ids}`. When several of the asks report one"
+            " issue, file one task for them with `ultrareview.py file <id>..."
+            " --merge`, and leave them out of the other command."
+        )
+    # An issue lacks a type when its agent did not give one, or when the
+    # run stored it before issues carried a type. The orchestrator then
+    # picks the type.
+    if untyped := [x["id"] for x in accepted if not x["data"].get("type")]:
+        text += (
+            f" The agents did not give a type for {', '.join(untyped)}, so pass --type with"
+            " its Conventional Commits type."
+        )
     return (
-        f' File the issue "{first["title"]}" as a new task of the project'
-        f" {st['config']['project']}, with {label} and {text}. Search for a"
-        f" duplicate first. Link the new task with {links}, and record it with"
-        f" `ultrareview.py add <new-ref> --issue {ids}`."
+        f" Search the open tasks for a duplicate of {titles}.{text}"
         f" {reference('issues.md')} gives the steps."
     )
 
@@ -2857,7 +3240,7 @@ def cmd_answer(a):
                 " `ultrareview.py answer <id> '<answer>'`."
             )
         if accepted := [x for x in picked if x["state"] == "accepted"]:
-            extras.append(file_action(st, accepted))
+            extras.append(file_action(accepted))
         then = batch_action(st)
         extra = "".join(extras).strip()
         print_action(st, f"{extra} Then: {then}" if extra else then)
@@ -2871,6 +3254,7 @@ def cmd_defer(a):
             picked = [find_ask(st, i, states=("open", "accepted")) for i in a.ids]
         else:
             picked = asks_of(st, states=("open", "accepted"))
+        check_unfinished(repo, picked)
         for ask in picked:
             ref, d = ask["ref"], ask["data"]
             if ask["kind"] == "question":
@@ -3033,9 +3417,34 @@ def main():
         "--issue",
         nargs="+",
         metavar="ID",
-        help="the accepted issue asks whose new task the one REF names",
+        help="the accepted issue asks that the task of the one REF covers",
     )
     s.set_defaults(fn=cmd_add)
+
+    s = sub.add_parser(
+        "file", help="file accepted issue asks as tasks, and add the tasks to the run"
+    )
+    s.add_argument("ids", nargs="+", metavar="ID", help="the accepted issue asks")
+    s.add_argument(
+        "--merge",
+        action="store_true",
+        help="file one task for all the asks, because they report one issue. The"
+        " first ask gives the title and the start of the description. The default"
+        " is one task per ask",
+    )
+    s.add_argument(
+        "--epic",
+        metavar="REF",
+        help="the open epic of each new task. The default for a second change of a"
+        " task is the epic of that task, and the default for every other issue is"
+        f" the {MISC} epic of the project",
+    )
+    s.add_argument(
+        "--type",
+        choices=TYPES,
+        help="the type label of each issue whose agent did not give a type",
+    )
+    s.set_defaults(fn=cmd_file)
 
     s = sub.add_parser("next", help="start at most one task per free slot")
     s.add_argument(
@@ -3072,7 +3481,9 @@ def main():
     )
     s.set_defaults(fn=cmd_result)
 
-    s = sub.add_parser("asks", help="print every open ask for AskUserQuestion")
+    s = sub.add_parser("asks", help="print the open asks for AskUserQuestion")
+    s.add_argument("ids", nargs="*", metavar="ID", help="the default is every open ask")
+    s.add_argument("--short", action="store_true", help="print one line per ask")
     s.set_defaults(fn=cmd_asks)
 
     s = sub.add_parser(

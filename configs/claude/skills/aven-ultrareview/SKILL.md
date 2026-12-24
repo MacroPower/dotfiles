@@ -43,7 +43,7 @@ inside the repository.
 
 | Tool | Purpose |
 | --- | --- |
-| `ultrareview.py` | Keeps the run state, starts tasks, writes the review marker and the notes, and stores each question for the user. `--help` lists its commands, and `<command> --help` lists the flags of one. |
+| `ultrareview.py` | Keeps the run state, starts tasks, writes the review marker and the notes, stores each question for the user, and files the accepted issues. `--help` lists its commands, and `<command> --help` lists the flags of one. |
 | `review-task.js` | A Workflow script that takes one task through review and revision. |
 
 Each command of `ultrareview.py` that changes the run ends with an
@@ -162,7 +162,8 @@ These commands act on one task outside the loop:
   or asks to stop the questions, run `ultrareview.py defer`. A pause of
   the run does not end the questions.
 - **Issues:** the agents report each fault outside their task, and they do
-  not file a task. The user decides whether an issue becomes a task.
+  not file a task. The user decides whether an issue becomes a task, and
+  `ultrareview.py file` files the task, as `issues.md` says.
 - **Round cap:** the Workflow caps each launch at 2 review rounds, and the
   `--rounds` flag of `init` or `config` changes the cap. Agents must not
   learn the cap, because an agent that knows it rushes or softens its work
@@ -203,7 +204,8 @@ Append to `notes.md` in the run directory when something happens that the
 final report requires, because compaction drops whatever exists only in
 your context. Record:
 
-- Each task that you file for an issue, with the task that reported it.
+- Each issue that you sent to an open task, with the task that reported
+  it. `ultrareview.py file` writes the line of each task that it files.
 - Each answer in the user's own words, and what you did for it.
 - Each ask that you settled with `--orchestrator`, with its answer and
   your reason.

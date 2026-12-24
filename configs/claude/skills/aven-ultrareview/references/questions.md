@@ -14,9 +14,18 @@ even when Workflows run. An `ACTION` line that starts tasks also says to
 run `asks` again. Start and launch those tasks, then run `asks` in the
 same turn.
 
-1. Run `ultrareview.py asks`. It prints the ids of every open ask and an
-   `asks` list. Each entry holds the kind of one ask, its task, its
-   evidence, and its options.
+1. Run the `asks` command that the `ACTION` line gives.
+   `ultrareview.py asks` prints the ids of every open ask and an `asks`
+   list. Each entry holds the kind of one ask, its task, its evidence, and
+   its options.
+
+   When more than 10 asks are open, the line gives
+   `ultrareview.py asks --short`, because the full entries fill your
+   context. It prints one line per ask, with its id, its kind, its task,
+   and its title. Group the asks by those lines. Before each dialog, run
+   `ultrareview.py asks <id>...` for the full entries of the asks that the
+   dialog covers. When the user asks for the open questions, pick the
+   command by the number of open asks that `status` lists.
 2. Settle each ask that your session answers, as the Settling section
    says.
 3. Compare the other asks, and group them as the Merging section says.
@@ -138,7 +147,11 @@ contradict each other:
   kinds, run `answer` once per kind, with the label or the text that
   fits each kind.
 - For issue asks that report one issue, `Create and review` accepts each
-  of them, and you file one task for all of them, as `issues.md` says.
+  of them, and you file one task for all of them with `file --merge`, as
+  `issues.md` says.
+- One question can offer to create many issues that differ from each
+  other. Pass its answer to `answer` with the id of each of them, and
+  `file` then files one task per issue.
 
 Pass `--asked '<question>'` to `answer` when the question that the user
 saw covered several asks or asked something else than its ask. Each

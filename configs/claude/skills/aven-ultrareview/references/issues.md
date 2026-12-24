@@ -41,32 +41,66 @@ no Workflow runs for it, or pass that task to `add --issue` so that its
 next reviser applies the fix.
 
 After the answer `Create and review`, the `ACTION` line gives the title
-of the issue, its type, and the file that holds its description. Take
-these steps:
+and the id of each accepted issue. Take these steps:
 
-1. Search the skills that your session lists for each skill that covers
-   filing a task, and load each one that you find. Search the open tasks
-   for a duplicate before you file.
-2. File the task in the project of the run, with the title, the type as
-   its label, and the description file of the `ACTION` line, such as with
-   `aven add --project <key> "<title>" --label <type> --description-file <file>`.
-   When the line names several description files, merge them into one
-   file in your scratchpad first. Leave the status and the priority of
-   the task at their defaults.
-3. Link the new task to each reviewed task with the `aven related add`
-   commands of the `ACTION` line.
-4. Run `ultrareview.py add <new-ref> --issue <id>...` with the id of each
-   issue ask that the answer accepted. The run then reviews the new task.
-   When an open task already covers the issue, pass the ref of that task
-   in place of a new one.
+1. Search the open tasks for a duplicate of each issue. For more than
+   three issues, print the open tasks one time with
+   `aven list --open --project <key>`, and compare the titles. `file` does
+   not look for duplicates, because two reports of one issue can use
+   different words. When an open task already covers an issue, run
+   `ultrareview.py add <ref> --issue <id>...` with the ref of that task,
+   and leave the issue out of the next steps. The `track-issue` skill says
+   what to do when a closed task covers the issue.
+2. For each group of asks that report one issue, run
+   `ultrareview.py file <id>... --merge`. It files one task for the group.
+   The first id gives the title and the start of the description, so
+   name the most complete report first. The reports of the other asks
+   follow under the heading `Additional reports`.
+3. File the other issues with one `ultrareview.py file <id>...`. It files
+   one task per id.
 
-For a second change that a task holds, `add --issue` also sends the first
-task through the review again, and its agents remove the moved content.
-When the first task moved to another project after its review, this run
-does not review it again. `add --issue` then writes the instruction to
-remove the content into that task as a note.
-When you pass a task that the run already holds, `add --issue` gives its
-next reviser the description of the issue, because no new task carries it.
+`file` creates each task from the stored description, with the type of the
+issue as its label. It puts the task in its epic, links it to each task
+that reported the issue, adds it to the run, and writes its line to
+`notes.md`. The status and the priority of the task keep their defaults.
+These flags change the result:
+
+- `--epic <ref>` names the epic of each new task, which must be an open
+  epic of the project of the run. Without the flag, a second change of a
+  task takes the epic of that task, and every other issue takes the
+  `Miscellaneous` epic of the project. A second change also takes that
+  epic when the epic of its task is closed or in another project. With
+  `--merge`, the first second change of the group that gives an epic
+  decides. Pass the flag when an open epic covers the work of the issue.
+- `--type <type>` gives the label of each issue whose agent did not give a
+  type.
+
+When `file` ends with an error, fix the cause and run the same command
+again. It continues with a task that it created before the error, and it
+does not file an issue twice. The task keeps the type and the epic of the
+first call, and `--epic` replaces an epic that aven did not link yet.
+Until `file` finishes that task, these commands refuse its issues, and each
+error names the `file` command that finishes the task:
+
+- `defer`
+- `add --issue` with another task, or with only some of the issues of the
+  task
+- `file` with another grouping of the issues
+
+To undo a call that stopped, such as one with a wrong `--merge`, delete its
+task with `aven delete <ref>`. Then file the issues of that task again, and
+pass each flag that they need, because `file` does not reuse the type and
+the epic of a deleted task. To drop an issue instead, run
+`ultrareview.py defer <id>`.
+
+For a second change that a task holds, `file` and `add --issue` also send
+the first task through the review again, and its agents remove the moved
+content. When the first task moved to another project after its review,
+this run does not review it again. Both commands then write the
+instruction to remove the content into that task as a note.
+
+`add --issue` gives the next reviser of the task the description of each
+issue, because the task does not carry it.
 
 The run does not end while an issue waits for its task, and `status`
 lists each such issue as `accepted`.
