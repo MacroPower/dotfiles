@@ -75,6 +75,7 @@ var (
 //   - A byte order mark.
 //   - The charset parameter of contentType.
 //   - A meta element of the page.
+//   - An XML declaration at the start of the page.
 //
 // It guesses the charset of a page that declares none. The same body
 // and contentType always give the same result. Bytes that the charset
@@ -105,9 +106,8 @@ func Decode(body []byte, contentType string) ([]byte, error) {
 // bytes outside ASCII become U+FFFD.
 func DecodeText(body []byte, contentType string) ([]byte, error) {
 	enc := externalEncoding(body, contentType)
-
-	if match := xmlEncodingPattern.FindSubmatch(body); enc == nil && match != nil {
-		enc = labelEncoding(string(match[1]))
+	if enc == nil {
+		enc = xmlEncoding(body)
 	}
 
 	switch {
@@ -165,6 +165,17 @@ func declaredEncoding(body []byte, contentType string) encoding.Encoding {
 		return enc
 	}
 
+	if enc := metaEncoding(body); enc != nil {
+		return enc
+	}
+
+	return xmlEncoding(body)
+}
+
+// metaEncoding returns the encoding that the first meta element of the
+// page with a known charset names, or nil when no meta element names
+// one. It returns nil for a page that the parser rejects.
+func metaEncoding(body []byte) encoding.Encoding {
 	// The names and the values of a declaration are ASCII, so the tree
 	// of the undecoded bytes holds them.
 	doc, err := html.Parse(bytes.NewReader(body))
@@ -183,6 +194,18 @@ func declaredEncoding(body []byte, contentType string) encoding.Encoding {
 	}
 
 	return nil
+}
+
+// xmlEncoding returns the encoding that an XML declaration at the start
+// of body names, or nil when body does not start with a declaration that
+// names a known one.
+func xmlEncoding(body []byte) encoding.Encoding {
+	match := xmlEncodingPattern.FindSubmatch(body)
+	if match == nil {
+		return nil
+	}
+
+	return labelEncoding(string(match[1]))
 }
 
 // labelEncoding returns the encoding for the charset label that a

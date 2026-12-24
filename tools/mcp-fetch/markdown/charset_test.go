@@ -35,6 +35,7 @@ func TestDecode(t *testing.T) {
 	)
 
 	metaLatin := `<meta charset="windows-1252">`
+	xmlCyrillic := `<?xml version="1.0" encoding="windows-1251"?>`
 
 	tcs := map[string]struct {
 		body        string
@@ -102,6 +103,36 @@ func TestDecode(t *testing.T) {
 		"meta element that describes the charset": {
 			body: `<meta name="description" content="charset=windows-1251">` + german,
 			want: `<meta name="description" content="charset=windows-1251">` + german,
+		},
+		"XML declaration": {
+			body: encode(charmap.Windows1251, xmlCyrillic+shortRussian),
+			want: xmlCyrillic + shortRussian,
+		},
+		"XML declaration after an unknown charset in the header and in a meta element": {
+			body:        encode(charmap.Windows1251, xmlCyrillic+`<meta charset="none">`+shortRussian),
+			contentType: "text/html; charset=none",
+			want:        xmlCyrillic + `<meta charset="none">` + shortRussian,
+		},
+		"XML declaration in a page nested too deeply for the parser": {
+			body: encode(charmap.Windows1251, xmlCyrillic+strings.Repeat("<div>", 600)+shortRussian),
+			want: xmlCyrillic + strings.Repeat("<div>", 600) + shortRussian,
+		},
+		"UTF-8 byte order mark before the XML declaration": {
+			body: "\ufeff" + xmlCyrillic + german,
+			want: xmlCyrillic + german,
+		},
+		"header before the XML declaration": {
+			body:        encode(charmap.Windows1252, xmlCyrillic+german),
+			contentType: "text/html; charset=windows-1252",
+			want:        xmlCyrillic + german,
+		},
+		"meta element before the XML declaration": {
+			body: encode(charmap.Windows1252, xmlCyrillic+metaLatin+german),
+			want: xmlCyrillic + metaLatin + german,
+		},
+		"XML declaration in the middle of a page": {
+			body: "<p>text</p>" + xmlCyrillic + german,
+			want: "<p>text</p>" + xmlCyrillic + german,
 		},
 		"charset that browsers do not decode": {
 			body:        "<p>text</p>",
