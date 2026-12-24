@@ -30,6 +30,12 @@ in step 3.
    the free space of the disk falls to a threshold, so find that threshold
    for each cache. Do the same for each other repository that a task of the
    queue changes.
+
+   All worktrees share one golangci-lint cache. With a shared cache,
+   golangci-lint versions before 2.13.2 report issues under the path of
+   another worktree. When any repository of the run pins such a version,
+   upgrade the pin to 2.13.2 or later. The base branch of that repository
+   must hold the upgrade before step 3.
 3. Run `ultraclose.py init --run <scratchpad>/ultraclose --limit <N>` with
    the flags that the Flags section names. Before you replace a run with
    unfinished tasks, stop each Workflow that still runs one of them.
@@ -135,12 +141,6 @@ Every agent reads `rules.md`, so state each rule as an instruction:
   in worktrees unless the project requires it.
 - A section for each other repository of the run, named after it, with
   the rules of this list for that repository.
-- A private lint cache for each worktree, when the project lints with
-  golangci-lint. With the cache that all checkouts share, golangci-lint
-  2.12 reports the issues of a worktree that a landing removed. Tell agents
-  to set
-  `GOLANGCI_LINT_CACHE="$(git rev-parse --absolute-git-dir)/golangci-lint-cache"`
-  for each command that runs golangci-lint, such as `task lint`.
 
 Do not write these rules, because the Workflow prompts hold them:
 

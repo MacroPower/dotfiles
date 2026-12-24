@@ -674,17 +674,6 @@ the references directory that holds a longer procedure. The next command
 prints the line to its standard error, because its standard output holds
 only the JSON list.
 
-The land command sets GOLANGCI_LINT_CACHE for the check and for the
-commit, so that neither step reads the golangci-lint cache that every
-checkout shares. golangci-lint 2.12 reports the cached issues of another
-checkout of the same module, under the paths of that checkout, and a
-landing removes the worktree that those paths name. The check gets the
-golangci-lint-cache directory inside the git directory of the task
-worktree, which git removes together with the worktree. The commit runs
-in the main checkout, and it gets the golangci-lint-cache directory of
-the run directory. A check that sets the variable itself keeps its own
-value.
-
 A landing records how long its check and its commit took. The time of the
 commit includes the commit hooks. When the landing commits a second time,
 the time of the commit covers both attempts. The land command prints both
@@ -884,10 +873,6 @@ ROLES = ("implementer", "sync", "reviewer", "fixer", "narrow")
 # The role of a --model flag that names the model of each role without a
 # model of its own.
 DEFAULT_ROLE = "default"
-# The directory that holds a golangci-lint cache of one checkout. A landing
-# keeps one inside the git directory of the task worktree and one inside
-# the run directory.
-LINT_CACHE = "golangci-lint-cache"
 # The steps of a landing whose time the run records, in the order in which
 # a landing runs them. The commit step runs the commit hooks.
 TIMED = ("check", "commit")
@@ -4542,21 +4527,6 @@ def cmd_watch(a):
         time.sleep(a.interval)
 
 
-def lint_env(cache):
-    """The environment of a landing step that might run golangci-lint.
-
-    The step gets a golangci-lint cache that no other checkout writes.
-    golangci-lint 2.12 keys its cache by the path of each file inside its
-    module and by the content of the file, not by the directory of the
-    checkout. It stores each issue with the absolute path of its file. So
-    a checkout reads the issues that another checkout of the same module
-    cached, under the paths of that checkout. After a landing removes
-    that checkout, golangci-lint cannot read the nolint comments of those
-    files, and it reports each issue that they suppressed.
-    """
-    return {**os.environ, "GOLANGCI_LINT_CACHE": str(cache)}
-
-
 def step_timeout(cfg):
     """How long a timed step of a landing runs before the landing stops it.
 
@@ -4606,7 +4576,7 @@ def stop_group(p):
             return
 
 
-def run_step(cmd, cwd, env, log, limit):
+def run_step(cmd, cwd, log, limit):
     """Run one step of a landing, and return its exit status.
 
     The function writes the output of the step to the log file. The step
@@ -4639,7 +4609,6 @@ def run_step(cmd, cwd, env, log, limit):
             p = subprocess.Popen(
                 cmd,
                 cwd=cwd,
-                env=env,
                 stdout=f,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -5641,14 +5610,14 @@ def cmd_land(a):
             **place_facts(p),
         )
 
-    def logged(name, *cmd, cwd, env=None, limit=None):
+    def logged(name, *cmd, cwd, limit=None):
         """Run a step, and return its exit status and the path of its log.
 
         The exit status is None when the step ran longer than limit
         seconds and the landing stopped it, as run_step says.
         """
         path = logs / f"{ref}.{name}.log"
-        return run_step(cmd, cwd, env, path, limit), path
+        return run_step(cmd, cwd, path, limit), path
 
     def log_lock(rc, log, commit=False):
         """The lock file of an index that a failed step could not take.
@@ -5667,7 +5636,7 @@ def cmd_land(a):
             return ""
         return held_lock(Path(log).read_text(errors="replace"), first=commit)
 
-    def timed(name, *cmd, cwd, env=None, log=None):
+    def timed(name, *cmd, cwd, log=None):
         """Run a logged step under the step timeout of the run.
 
         Add how long the step took to the times. The log names the log
@@ -5675,7 +5644,7 @@ def cmd_land(a):
         of all the repositories of a task add to one time.
         """
         began = time.monotonic()
-        rc, path = logged(log or name, *cmd, cwd=cwd, env=env, limit=timeout)
+        rc, path = logged(log or name, *cmd, cwd=cwd, limit=timeout)
         times[name] = round(times.get(name, 0) + time.monotonic() - began, 1)
         return rc, path
 
@@ -6008,10 +5977,9 @@ def cmd_land(a):
         squashed = tree_changes(head, want, cwd=repo)
         first = None
         for attempt in (1, 2):
-            # The commit hooks run in the main checkout. Its cache sits in
-            # the run directory, where no worktree writes. git commit takes
-            # the lock file of the index before it runs a hook, so the
-            # commit runs again while another git process holds that file.
+            # git commit takes the lock file of the index before it runs a
+            # hook, so the commit runs again while another git process holds
+            # that file.
             rc, log = unlocked(
                 lambda: timed(
                     "commit",
@@ -6020,7 +5988,6 @@ def cmd_land(a):
                     "-F",
                     str(msg),
                     cwd=repo,
-                    env=lint_env(run / LINT_CACHE),
                 ),
                 lambda r: log_lock(*r, commit=True),
             )
@@ -6342,17 +6309,12 @@ def cmd_land(a):
         for p in live:
             if not p["check"]:
                 continue
-            # The cache sits in the git directory of the worktree. So the
-            # worktree remains clean, and git removes the cache together
-            # with the worktree.
-            git_dir = out("git", "rev-parse", "--absolute-git-dir", cwd=p["wt"])
             rc, log = timed(
                 "check",
                 "sh",
                 "-c",
                 p["check"],
                 cwd=p["wt"],
-                env=lint_env(Path(git_dir, LINT_CACHE)),
                 log=step_log("check", p),
             )
             if rc is None:

@@ -774,8 +774,6 @@ FINISHED = ("landed", "noted", "closed")
 # change, by the key of the resume field that carries each one. The agents
 # of close-task.js write the files, and the args command reads them.
 STORED_FILES = {"summary": "summary.txt", "notes": "notes.txt"}
-# The directory that holds a golangci-lint cache of one checkout.
-LINT_CACHE = "golangci-lint-cache"
 # The step timeout that a run starts with, in seconds.
 STEP_TIMEOUT = 3600
 # How long a landing waits for the processes of a step to end after each
@@ -6652,12 +6650,6 @@ class LandCase(unittest.TestCase):
     RECORD = 'touch "$RAN"'
     # A step that passes, and whose first run stops the service.
     STOP_ONCE = 'test -e "$RAN" || { touch "$RAN"; rm "$ENGINE"; }'
-    # A step that passes and records the golangci-lint cache that it got.
-    # The format argument names the file of the record.
-    SEEN_CACHE = 'printf %s "$GOLANGCI_LINT_CACHE" >"$SEEN.{}"'
-    # A step that passes and adds an entry to its golangci-lint cache, as
-    # golangci-lint does.
-    FILL_CACHE = 'mkdir -p "$GOLANGCI_LINT_CACHE" && touch "$GOLANGCI_LINT_CACHE/entry"'
     # What a step that hangs prints before it hangs.
     WAITS = "the step waits for the engine"
     # A step that hangs. It prints a line and waits for a process that
@@ -7076,11 +7068,9 @@ class LandTest(LandCase):
     later command fails. That command is the git command that removes the
     worktree, the git command that deletes the branch, or the aven command
     that sets the aven task to done. A landing that fails on uncommitted
-    changes lists them as git status --porcelain prints them. The check
-    and the commit hooks of a landing do not read the golangci-lint cache
-    that every checkout shares. A landing also records how long its check
-    and its commit took. It stops a check or a commit that runs longer
-    than the step timeout.
+    changes lists them as git status --porcelain prints them. A landing
+    also records how long its check and its commit took. It stops a check
+    or a commit that runs longer than the step timeout.
     """
 
     def test_result_line_comes_last(self):
@@ -7105,42 +7095,6 @@ class LandTest(LandCase):
                 landing = self.land(repo, env)
                 self.assert_failed(repo, env, landing, result)
                 self.assertIn(output, self.detail(landing[1]))
-
-    def test_lint_cache(self):
-        # golangci-lint 2.12 reports the cached issues of another checkout
-        # of the same module. So no step of a landing reads the cache that
-        # every checkout shares.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, env = self.start_task(
-                tmp,
-                "--check",
-                f"{self.SEEN_CACHE.format('check')} && {self.FILL_CACHE}",
-                hook=self.SEEN_CACHE.format("hook"),
-            )
-            shared = Path(tmp, "shared")
-            env["GOLANGCI_LINT_CACHE"] = str(shared)
-            env["SEEN"] = str(Path(tmp, "seen"))
-            wt = task_worktree(repo)
-            git_dir = git("rev-parse", "--absolute-git-dir", cwd=wt, env=env)
-            # The check filled its cache, and the worktree remained clean.
-            self.assert_landed(repo, env, self.land(repo, env))
-            seen = {
-                step: Path(tmp, f"seen.{step}").read_text()
-                for step in ("check", "hook")
-            }
-            # The cache of the check sits in the git directory of the
-            # worktree. The commit hooks run in the main checkout, and
-            # their cache sits in the run directory.
-            self.assertEqual(
-                seen,
-                {
-                    "check": str(Path(git_dir, LINT_CACHE)),
-                    "hook": str(Path(tmp, "run").resolve() / LINT_CACHE),
-                },
-            )
-            self.assertFalse(shared.exists())
-            # git removed the cache of the check together with the worktree.
-            self.assertFalse(Path(seen["check"]).exists())
 
     def test_landing_starts_no_task_during_a_usage_limit(self):
         # The list and the action write to one file, as the output of a

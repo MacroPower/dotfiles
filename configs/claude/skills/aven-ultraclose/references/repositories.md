@@ -24,6 +24,9 @@ repository with these flags of `init` or `config`:
   the repository.
 - **`--repo-check <name>='<command>'`:** the full check of the repository.
 
+Before you add a repository with `config`, check its golangci-lint pin as
+step 2 of `setup.md` says.
+
 Add a section for the repository to `rules.md`.
 
 In the triage row of the task, the `repos` field maps the name of each

@@ -215,9 +215,6 @@ way.
   the check and the hooks do not reuse, such as unused container volumes.
   When you cannot free enough space, lower the floor that the line names
   with `ultraclose.py config`, and record the change in `notes.md`.
-- **Lint cache:** golangci-lint issues under the path of another worktree
-  come from the lint cache that all checkouts share. Add the lint cache
-  rule of `setup.md` to `rules.md`, and do not clean the shared cache.
 
 ## User messages
 
