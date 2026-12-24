@@ -2,17 +2,33 @@
 name: self-improve
 description: >-
   Retrospective on the current session's friction (broken tool calls,
-  repeated prompts, wasted effort).
+  repeated prompts, wasted effort). With --since, or when the user asks
+  about past sessions, find the friction that recurs across them.
+argument-hint: "[--since <period>]"
 ---
 
 # Self-Improve
 
-Review this session for friction with Claude Code or its config, and file
+**Arguments:** $ARGUMENTS
+
+Review sessions for friction with Claude Code or its config, and file
 each systemic problem with the `track-issue` skill. Systemic problems recur
 in later sessions until someone changes the config. Skip
-one-off slips of your own. Two real tasks beat ten speculative ones, and
-each task points at something that happened this session.
+one-off slips of your own. Two real tasks beat ten speculative ones.
 
+The arguments select the sessions to review:
+
+- **Past sessions:** when the arguments hold `--since`, or when the user
+  asks to review past sessions or the session history, read
+  `${CLAUDE_SKILL_DIR}/references/history.md` and follow it. Its script
+  is `${CLAUDE_SKILL_DIR}/scripts/history.py`. The default period is the
+  last 30 days.
+- **This session:** in every other case, follow the section
+  `This session`. Other arguments name the friction to review first.
+
+## This session
+
+Each task points at something that happened this session.
 Look for these kinds of friction:
 
 - Tool calls that failed, or that a hook, a permission rule, or the fetch
@@ -31,6 +47,8 @@ Look for these kinds of friction:
 Work from what is in context, and read the raw transcript only when the
 user points you at one.
 
+## Report
+
 End by telling the user which tasks you filed or added notes to, with each
-ref and title. If the session had no systemic friction, say that you filed
+ref and title. If you did not find systemic friction, say that you filed
 nothing.
