@@ -1131,8 +1131,49 @@ class ResultTest(Case):
         output = self.write_output(json.dumps(value))
         err = self.refused("result", "APP-0001", str(output))
         self.assertIn(f"the log of {output} holds", err)
+        self.assertNotIn("another version", err)
         self.assertIn("`ultrareview.py relaunch APP-0001`", err)
         self.assertEqual(self.states()["APP-0001"], "inflight")
+
+    def test_result_applies_a_whole_result_that_the_script_returned(self):
+        # A Workflow of an earlier version of the skill returns its whole
+        # result and does not log it.
+        self.started("APP-0001")
+        res = {
+            "action": "a",
+            "ref": "APP-0001",
+            "status": "approved",
+            "rounds": 1,
+            "summary": "The task is sound.",
+            "findings": [],
+        }
+        output = self.write_output(json.dumps({**WRAPPER, "result": res}))
+        out = self.cmd("result", "APP-0001", str(output))
+        self.assertIn("RESULT APP-0001 reviewed review=1", out)
+        (note,) = self.aven("APP-0001")["notes"]
+        self.assertIn("The task is sound.", note)
+
+    def test_result_names_a_launch_of_another_version_of_the_skill(self):
+        self.started("APP-0001")
+        copy = self.run / "tasks" / "APP-0001" / "review-task.js"
+        value = wrapped({"ref": "APP-0001", "status": "approved", "summary": "s"})
+        value["logs"] = []
+        output = self.write_output(json.dumps(value))
+        # A copy without the LAUNCH line comes from a version that took
+        # its input from the args of the Workflow call.
+        for text in (copy.read_text() + "// Another version.\n", "const T = args.task\n"):
+            with self.subTest(text=text[-30:]):
+                copy.write_text(text)
+                err = self.refused("result", "APP-0001", str(output))
+                self.assertIn("came from another version of the skill", err)
+                self.assertIn("do not launch the task again yet", err)
+                self.assertIn("`findings`", err)
+                self.assertEqual(self.states()["APP-0001"], "inflight")
+        # The error tells the caller to convert the file to this form.
+        value["result"] = {"ref": "APP-0001", "status": "approved", "findings": []}
+        output = self.write_output(json.dumps(value))
+        out = self.cmd("result", "APP-0001", str(output))
+        self.assertIn("RESULT APP-0001 reviewed review=1", out)
 
     def test_an_output_file_without_a_result_counts_as_an_error(self):
         # A Workflow that fails leaves its output file empty, and a
@@ -3336,7 +3377,7 @@ class WorkflowTest(unittest.TestCase):
             output.write_text(
                 json.dumps({**WRAPPER, "logs": self.logs, "result": self.returned})
             )
-            result = script.load_result(output, REF)
+            result = script.load_result(output, REF, WORKFLOW)
         self.assertEqual([c["label"] for c in ran["calls"]], list(scenario["agents"]))
         return result, dict(zip(agents, ran["calls"]))
 
@@ -3652,6 +3693,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.returned["ref"], REF)
         self.assertEqual(self.returned["reason"], notes[:300])
         self.assertLess(len(json.dumps(self.returned)), 1000)
+        # The result command takes a value with this field as the whole result.
+        self.assertNotIn("findings", self.returned)
         parts = [line for line in self.logs if line.startswith("RESULT ")]
         self.assertGreater(len(parts), 1)
         # Claude Code 2.1 stored a log line of 10,039 characters whole.

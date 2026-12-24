@@ -114,7 +114,7 @@ Repeat until `ultrareview.py status` prints an `ended` line:
    notification holds only the status and the start of the reason for it.
    Before you run `result`, check the `reason` field as the User messages
    section says. `result` reads the whole result from the output file, so
-   do not read that file yourself.
+   read that file yourself only when an error of `result` tells you to.
 
 `result` writes the marker and the notes of the task, stores each question
 for the user, and sets the state of the task. Do not copy a result into a

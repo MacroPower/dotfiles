@@ -39,7 +39,11 @@ The result command reads the result of each Workflow from the output
 file that the completion notification of the Workflow names. The
 Workflow returns only the ref, the status, and the start of the reason
 for the status, so the notification remains short. The log in the output
-file holds the whole result. The command applies the result. Each
+file holds the whole result. A home-manager switch can install another
+version of the skill while a Workflow runs. So the command also reads a
+whole result that the script returned instead of logging it. When it
+cannot read the result of such a Workflow, its error says that the
+launch came from another version. The command applies the result. Each
 decision that belongs to the user becomes an ask. The asks command prints
 the open asks as data, the caller writes the questions of one
 AskUserQuestion call from them, and the answer command applies each
@@ -1907,23 +1911,62 @@ def typed(issue):
         issue.pop("type", None)
 
 
-def whole_result(path, wrapper, returned):
+def same_version(copy):
+    """Whether the copy of a launch matches the installed review-task.js.
+
+    A home-manager switch can install another version of the skill after
+    the launch. The function compares the text after the line that holds
+    the input of the launch. A copy without that line comes from another
+    version.
+    """
+
+    def code(path):
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        _, _, rest = text.partition(f"\n{LAUNCH.removesuffix('null')}")
+        return rest.partition("\n")[2]
+
+    return code(copy) == code(Path(__file__).with_name(WORKFLOW))
+
+
+def whole_result(path, wrapper, returned, copy):
     """The result that review-task.js wrote to its log in parts.
 
     Each part is one log line that starts with RESULT_LOG. The returned
     object gives the count of characters of the whole text, so a log
     that lost a part does not pass for the result.
+
+    A returned object with the findings field is the whole result.
+    Versions of review-task.js that do not log the result return that
+    object, and a Workflow of such a version can complete after an update
+    of the skill. The caller can also convert the result of any other
+    version to that form, and the error for such a version says how. The
+    copy argument is the script of the launch, which tells whether another
+    version wrote the result.
     """
+    if "findings" in returned:
+        return returned
     text = "".join(
         line.removeprefix(RESULT_LOG)
         for line in wrapper.get("logs") or []
         if line.startswith(RESULT_LOG)
     )
     if len(text) != returned.get("characters"):
+        ref = returned["ref"]
+        if not same_version(copy):
+            die(
+                f"the launch of {ref} came from another version of the skill, and this"
+                f" version cannot read its result in {path}. The Workflow finished, so"
+                " do not launch the task again yet. Look for the whole result in that file."
+                " When the file holds it, write a copy of the file with the whole result"
+                " as the object under the `result` key. That object must hold a"
+                " `findings` field, so add an empty list when the result has none. Then"
+                f" run `ultrareview.py result {ref} <copy>`. When the file does not"
+                f" hold it, run `ultrareview.py relaunch {ref}`"
+            )
         die(
             f"the log of {path} holds {len(text)} characters of the result, and the"
             f" result has {returned.get('characters')}. Launch the task again with"
-            f" `ultrareview.py relaunch {returned['ref']}`"
+            f" `ultrareview.py relaunch {ref}`"
         )
     return json.loads(text)
 
@@ -1955,8 +1998,10 @@ def stop_of(wrapper):
     return None
 
 
-def load_result(path, ref):
+def load_result(path, ref, copy):
     """Read and check the result in the output file of a Workflow.
+
+    The copy argument is the script that the Workflow ran.
 
     Claude Code writes the output file when a Workflow completes. The
     file holds a wrapper object, with the value that the script returned
@@ -1988,7 +2033,7 @@ def load_result(path, ref):
         die(f"{path} must hold a result whose status is one of {', '.join(RESULTS)}")
     if str(res.get("ref", "")).lower() != ref.lower():
         die(f"{path} holds the result of {res.get('ref')}, not of {ref}")
-    res = whole_result(path, wrapper, res)
+    res = whole_result(path, wrapper, res, copy)
     if res["status"] in ("error", "unconverged") and (stop := stop_of(wrapper)):
         res["status"], res["stop"] = "error", stop
     status = res["status"]
@@ -2159,7 +2204,7 @@ def cmd_result(a):
                 " launch or ended its review"
             )
         path = Path(a.output_file)
-        res = load_result(path, ref)
+        res = load_result(path, ref, script_path(run, ref))
         if res is None:
             # The error counter bounds the relaunches of a Workflow that
             # fails every time, so the launch counts as an error.

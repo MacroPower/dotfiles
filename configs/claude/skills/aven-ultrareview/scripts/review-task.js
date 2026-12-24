@@ -537,6 +537,9 @@ const REASON = 300
 // of the value that a script returns, and it does not show the log. The
 // output file of the Workflow holds both. So the script writes the whole
 // result to the log, and it returns only what the orchestrator acts on.
+// The returned value must not hold a findings field, because
+// `ultrareview.py result` takes a value with that field as the whole
+// result.
 // The log text is ASCII, so no display rule for a character changes it.
 const done = (status, { action = ACTION, ...extra } = {}) => {
   const result = { ref: T.ref, status, ...out, ...extra }
