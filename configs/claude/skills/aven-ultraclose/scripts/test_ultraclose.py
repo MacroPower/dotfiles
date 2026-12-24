@@ -6786,6 +6786,12 @@ class LandCase(unittest.TestCase):
         end of each land command that it does not yield. It fails the
         test when no step timeout of TIMEOUTS gives a land command to
         yield.
+
+        The caller of the test might ignore SIGINT, as a shell without job
+        control does for a command that ends in an ampersand. A step that
+        inherits the ignored SIGINT keeps running until the SIGTERM of the
+        stop. So the method starts each land command with the default
+        action of SIGINT.
         """
         for limit in self.TIMEOUTS:
             tmp = Path(top, f"timeout-{limit}")
@@ -6800,6 +6806,7 @@ class LandCase(unittest.TestCase):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
             )
             try:
                 while (
@@ -8047,6 +8054,22 @@ class LandTest(LandCase):
                 )
                 self.assert_landed(repo, env, self.land(repo, env, timeout=60))
 
+    def test_land_hung_ends_step_on_sigint_that_caller_ignores(self):
+        # The test process ignores SIGINT, as it does when a shell without
+        # job control starts it in the background.
+        self.addCleanup(
+            signal.signal,
+            signal.SIGINT,
+            signal.signal(signal.SIGINT, signal.SIG_IGN),
+        )
+        with tempfile.TemporaryDirectory() as top:
+            tmp, repo, env, limit, landing = self.land_hung(top, "--check", self.HANG)
+            self.assert_ended(self.hung_process(env))
+            self.assert_failed(repo, env, landing, "CHECKTIMEOUT")
+            # The step ended before the time of SIGTERM.
+            [entry] = state_of(Path(tmp, "run"))["landings"]
+            self.assertLess(entry["times"]["check"], limit + GRACE)
+
     def test_stops_process_group_that_step_ends_after_sigint(self):
         # The hook stands in for lefthook, which runs some hook commands
         # in process groups of their own and ends them only after SIGINT.
@@ -8291,8 +8314,8 @@ class LandTest(LandCase):
                 self.subTest(result=result, signal=sig.name),
                 tempfile.TemporaryDirectory() as top,
             ):
-                # The land command of this test inherits the signals that
-                # the caller of the test ignores, and it keeps them ignored.
+                # When the caller of the test ignores the signal, the land
+                # command of this test inherits that and ignores it as well.
                 if signal.getsignal(sig) == signal.SIG_IGN:
                     self.skipTest(f"the caller of the test ignores {sig.name}")
                 # The record of the wrapper of each task. land_hung starts
@@ -8348,8 +8371,8 @@ class LandTest(LandCase):
     def test_signal_stops_step_that_runs(self):
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             with self.subTest(sig.name), tempfile.TemporaryDirectory() as tmp:
-                # The land command of this test inherits the signals that
-                # the caller of the test ignores, and it keeps them ignored.
+                # When the caller of the test ignores the signal, the land
+                # command of this test inherits that and ignores it as well.
                 if signal.getsignal(sig) == signal.SIG_IGN:
                     self.skipTest(f"the caller of the test ignores {sig.name}")
                 repo, env = self.start_task(tmp, "--check", self.HANG)
@@ -8386,8 +8409,8 @@ class LandTest(LandCase):
         }
         for name, (first, second, status) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as top:
-                # The land command of this test inherits the signals that
-                # the caller of the test ignores, and it keeps them ignored.
+                # When the caller of the test ignores the signal, the land
+                # command of this test inherits that and ignores it as well.
                 if signal.getsignal(second) == signal.SIG_IGN:
                     self.skipTest(f"the caller of the test ignores {second.name}")
                 program = Path(top, "program.py")
