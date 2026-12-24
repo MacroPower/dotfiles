@@ -656,6 +656,95 @@ func TestPartialJSONResponse(t *testing.T) {
 	}
 }
 
+// TestCancelReachesUpstream verifies that a cancel of a tools/call by the
+// local client ends the call on the upstream.
+func TestCancelReachesUpstream(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		connect func(t *testing.T, upstreamURL string) *mcp.ClientSession
+	}{
+		"stdio": {
+			connect: func(t *testing.T, upstreamURL string) *mcp.ClientSession {
+				t.Helper()
+
+				return startProxy(t, []string{"--url", upstreamURL})
+			},
+		},
+		"listen": {
+			connect: func(t *testing.T, upstreamURL string) *mcp.ClientSession {
+				t.Helper()
+
+				return connectHTTP(t, startListening(t, upstreamURL).url, nil)
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			started := make(chan struct{})
+			ended := make(chan struct{})
+
+			srv := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
+			srv.AddTool(&mcp.Tool{
+				Name:        "block",
+				InputSchema: json.RawMessage(`{"type":"object"}`),
+			}, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				close(started)
+
+				select {
+				case <-ctx.Done():
+					close(ended)
+
+					return nil, ctx.Err()
+
+				case <-t.Context().Done():
+					// The test failed. A call that still runs blocks the
+					// close of the upstream.
+					return nil, t.Context().Err()
+				}
+			})
+
+			// The handler keeps sessions, so the end of the HTTP request does
+			// not end the context of the tool. Only notifications/cancelled
+			// with the ID of the upstream request does.
+			ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(
+				func(*http.Request) *mcp.Server { return srv },
+				nil,
+			))
+			t.Cleanup(ts.Close)
+
+			cs := tc.connect(t, ts.URL)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			t.Cleanup(cancel)
+
+			callCtx, cancelCall := context.WithCancel(ctx)
+			t.Cleanup(cancelCall)
+
+			go func() {
+				select {
+				case <-started:
+				case <-ctx.Done():
+				}
+
+				cancelCall()
+			}()
+
+			_, err := cs.CallTool(callCtx, &mcp.CallToolParams{Name: "block", Arguments: map[string]any{}})
+			require.ErrorIs(t, err, context.Canceled)
+
+			select {
+			case <-ended:
+			case <-ctx.Done():
+				require.FailNow(t, "the upstream did not end the call after the cancel")
+			}
+		})
+	}
+}
+
 // TestUnreadJSONResponse verifies that connect does not wait for the body of
 // a JSON response that the SDK does not read, and does not fail when that
 // body ends early.

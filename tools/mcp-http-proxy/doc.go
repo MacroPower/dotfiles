@@ -192,13 +192,26 @@
 // respond to notification methods, which cannot be constructed from
 // outside the mcp package. As a result:
 //
-//   - Local notifications/cancelled, notifications/progress, logging/setLevel
-//     fall through to the SDK's default handlers and do not reach upstream.
+//   - Local notifications/progress and logging/setLevel fall through to the
+//     SDK's default handlers and do not reach upstream.
 //   - Server-initiated requests and notifications from upstream other than
 //     elicitation/create, such as sampling/createMessage and
 //     tools/list_changed, reach only the proxy's client session.
 //
-// This is acceptable for stateless, tool-focused upstreams (e.g. GitHub's
-// readonly MCP endpoint). A richer proxy would either need SDK support for
-// exported forwarding primitives or a custom jsonrpc2-layer implementation.
+// A cancel still reaches the upstream. When the local client cancels a call
+// while its upstream request is open, the proxy sends the upstream its own
+// notifications/cancelled with the ID of that request. The proxy does not
+// send the notification in these two cases, in which the upstream does not
+// run the call:
+//
+//   - The upstream rejected the call with a 401 or 403, and the client
+//     canceled it before the proxy had a token for it.
+//   - The upstream answered the call with an input_required result, and the
+//     client canceled it while the proxy waited for the answer of the client
+//     to elicitation/create.
+//
+// These limits are acceptable for stateless, tool-focused upstreams (such as
+// GitHub's readonly MCP endpoint). A richer proxy would either need SDK
+// support for exported forwarding primitives or a custom jsonrpc2-layer
+// implementation.
 package main
