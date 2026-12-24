@@ -99,6 +99,12 @@ the pause.
 Each command that changes the run ends with an ACTION line, which names
 what the caller does next. The line of a step that takes a longer
 procedure names the file of the references directory that holds it.
+
+A home-manager switch can also change SKILL.md while a session holds the
+earlier text in its context. So the run records the version of the text
+that each session loaded. After a command of the session finds another
+version installed, each ACTION line tells the session to read SKILL.md
+again before it takes the action.
 """
 
 import argparse
@@ -224,13 +230,33 @@ MISC = "Miscellaneous"
 WHOLE_ASKS = 10
 
 
-def reference(name):
-    """The path of a file in the references directory of the skill.
+def skill_dir():
+    """The directory of the skill, which holds the SKILL.md that the caller loaded.
 
-    The path keeps the links of the skill directory, so it lies beside
-    the SKILL.md that the caller loaded.
+    The path keeps the links of the skill directory.
     """
-    return Path(__file__).absolute().parent.parent / "references" / name
+    return Path(__file__).absolute().parent.parent
+
+
+def reference(name):
+    """The path of a file in the references directory of the skill."""
+    return skill_dir() / "references" / name
+
+
+def text_version():
+    """The version of the text that the skill gives the caller.
+
+    The version is a hash of SKILL.md and of each file of the references
+    directory. It leaves out the scripts, because the caller does not
+    hold their text in its context.
+    """
+    skill = skill_dir()
+    digest = hashlib.sha256()
+    for file in (skill / "SKILL.md", *sorted(skill.glob("references/*.md"))):
+        # A copy of the scripts without a SKILL.md still has a version.
+        text = file.read_bytes() if file.is_file() else b""
+        digest.update(file.name.encode() + hashlib.sha256(text).digest())
+    return digest.hexdigest()[:12]
 
 
 def die(msg):
@@ -491,6 +517,23 @@ def save(run, st):
     replace_text(run / "fixes.md", fixes_text(st))
 
 
+def record_loaded(loaded):
+    """Record in loaded the version of the skill text that this session loaded.
+
+    The session loaded the text immediately before its first command, so
+    that command records the installed version. When a later command finds
+    another version, it replaces the record with an empty text, which
+    does not equal any version. The session then follows the text that
+    reread() names in place of the one that it loaded. So reread() returns
+    its instruction from then on, even after a switch installs the loaded
+    version again.
+    """
+    if mine := session():
+        version = text_version()
+        if loaded.setdefault(mine, version) != version:
+            loaded[mine] = ""
+
+
 @contextmanager
 def edited(run, claim=True):
     """Load state.json under a lock, and save it when the block ends.
@@ -499,6 +542,9 @@ def edited(run, claim=True):
     that, status does not tell the caller to relaunch the inflight tasks
     of an earlier session.
 
+    With or without claim, record_loaded() also updates the version of
+    the skill text that the session loaded.
+
     The function also saves the state when the block ends the command
     with an error. A command records each aven write that it finishes,
     and the record must outlive a later write that fails. So each
@@ -506,6 +552,7 @@ def edited(run, claim=True):
     """
     with locked(run / "state.lock"):
         st = json.loads((run / "state.json").read_text())
+        record_loaded(st.setdefault("loaded", {}))
         if claim and (mine := session()):
             st["session"] = mine
         try:
@@ -1495,12 +1542,41 @@ def status_action(st):
     )
 
 
+def reread(st):
+    """The instruction to read SKILL.md again, or an empty text.
+
+    The text is empty until a command of the session finds another version
+    of the skill than the one that the session loaded. It is also empty
+    outside a session.
+
+    Claude Code does not read a skill again while a session runs, and a
+    compaction puts the text that the session loaded back into the
+    context. So every line of the session repeats the instruction, and it
+    names the installed version. The caller can then tell whether its
+    context still holds that version.
+    """
+    version = text_version()
+    if st.get("loaded", {}).get(session(), version) == version:
+        return ""
+    return (
+        "The installed aven-ultrareview skill changed after this session loaded"
+        f" it. Unless your context still holds the whole text of version {version}"
+        f" of {skill_dir() / 'SKILL.md'}, read that file now. A summary that says"
+        " you read it does not count. Follow that file in place of the text that"
+        " the session loaded, which a compaction puts back into your context. Also"
+        " read each file of the references directory again before you follow it."
+        " Then: "
+    )
+
+
 def print_action(st, text=None):
     """Print the ACTION line, with text or the action of the run.
 
     Every ACTION line comes from this function. After a compaction, the
     line can be all that the caller knows of the run. So each line of a
-    paused run names the pause and the command that ends it.
+    paused run names the pause and the command that ends it. After the
+    skill changes, each line also starts with the text of reread(),
+    because the action can name a command that the caller does not know.
     """
     text = text or action(st)
     if st.get("paused") and not ended(st):
@@ -1509,7 +1585,7 @@ def print_action(st, text=None):
             " user asks to continue the run, run `ultrareview.py resume`. Until"
             f" then: {text}"
         )
-    print(f"ACTION {text}")
+    print(f"ACTION {reread(st)}{text}")
 
 
 # Commands
@@ -1591,8 +1667,13 @@ def free_dir(want):
 
 def cmd_init(a):
     repo = main_checkout()
+    # The version of the skill text that each session loaded. A session can
+    # run commands on the earlier run first, such as status, so the new run
+    # keeps the versions that the earlier run recorded.
+    loaded = {}
     if (old := named_run(repo)[0]) is not None:
         st = read(old)
+        loaded = st.get("loaded", {})
         busy = in_state(st, "pending", "inflight", "waiting")
         waiting = asks_of(st, states=("open", "accepted"))
         if busy or waiting:
@@ -1603,6 +1684,7 @@ def cmd_init(a):
                 " first, run defer for its asks and `set <ref> noted --note"
                 " '<reason>'` for each unfinished task"
             )
+    record_loaded(loaded)
     check_project(repo, a.project)
     if a.label:
         check_label(repo, a.label)
@@ -1631,6 +1713,7 @@ def cmd_init(a):
             "models": role_models({}, a.model),
         },
         "session": session(),
+        "loaded": loaded,
         "tasks": {},
         "asks": [],
         "nextAsk": 1,
@@ -1724,9 +1807,15 @@ def print_status(run, st):
 
 
 def cmd_status(a):
+    """Print the run.
+
+    A session starts with this command, so the command records the version
+    of the skill text that the session loaded. It does not claim the run.
+    """
     repo = main_checkout()
     run = run_dir(repo)
-    print_status(run, read(run))
+    with edited(run, claim=False) as st:
+        print_status(run, st)
 
 
 def split_answer(st, repo, ask, new_ref):

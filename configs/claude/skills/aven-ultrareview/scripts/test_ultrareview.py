@@ -235,6 +235,9 @@ class Case(unittest.TestCase):
     aven, and the project app whose refs start with APP.
     """
 
+    # The ultrareview.py that the test runs.
+    script = SCRIPT
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(self.clean)
@@ -335,7 +338,7 @@ class Case(unittest.TestCase):
 
     def call(self, *args):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *args],
+            [sys.executable, str(self.script), *args],
             cwd=self.repo,
             env=self.env,
             capture_output=True,
@@ -3802,6 +3805,151 @@ class PauseTest(Case):
         self.init()
         out = self.cmd("resume")
         self.assertTrue(out.startswith("the run is not paused\nACTION Run "), out)
+
+
+class SkillChangeTest(Case):
+    """A home-manager switch replaces the skill while a session runs."""
+
+    NOTICE = "ACTION The installed aven-ultrareview skill changed"
+
+    def setUp(self):
+        super().setUp()
+        self.skill = self.tmp / "skill"
+        (self.skill / "scripts").mkdir(parents=True)
+        for path in (SCRIPT, WORKFLOW):
+            shutil.copy(path, self.skill / "scripts")
+        shutil.copy(SKILL, self.skill)
+        shutil.copytree(REFERENCES, self.skill / "references")
+        self.script = self.skill / "scripts" / SCRIPT.name
+        self.env[SESSION] = "first"
+
+    def switch(self, name="SKILL.md"):
+        """Install another version of one file of the skill."""
+        with open(self.skill / name, "a") as f:
+            f.write("\nAnother version.\n")
+
+    def version(self, out):
+        """The version of SKILL.md that the ACTION line of a command names."""
+        self.assertEqual(out.count(self.NOTICE), 1, out)
+        # After a compaction, the summary can say that the session read the
+        # version although the context does not hold its text. So the
+        # condition is about the text.
+        found = re.search(
+            r"Unless your context still holds the whole text of version (\w+) of"
+            r" (\S+), read that file now\. A summary that says you read it does"
+            r" not count\.",
+            out,
+        )
+        self.assertIsNotNone(found, out)
+        self.assertEqual(found[2], str(self.skill / "SKILL.md"))
+        return found[1]
+
+    def test_each_command_names_the_change_before_its_action(self):
+        self.task("APP-0001")
+        self.assertNotIn(self.NOTICE, self.init("--limit", "1"))
+        self.assertNotIn(self.NOTICE, self.cmd("status"))
+        self.switch()
+        status = self.cmd("status")
+        version = self.version(status)
+        self.assertIn(" Then: Run `ultrareview.py next`", status)
+        out = self.cmd("next")
+        self.assertIn("LAUNCH APP-0001 ", out)
+        self.assertIn(" Then: Launch one Workflow per LAUNCH line", out)
+        # A compaction can drop the text that the session read after the
+        # first line, so each later line repeats the instruction.
+        self.assertEqual(self.version(out), version)
+        paused = self.cmd("pause")
+        self.assertEqual(self.version(paused), version)
+        self.assertIn(" Then: The run is paused", paused)
+        out = self.result("APP-0001", "approved")
+        self.assertEqual(self.version(out), version)
+        self.assertIn(" Then: The run has ended", out)
+
+    def test_a_second_change_names_another_version(self):
+        self.task("APP-0001")
+        self.init()
+        self.switch()
+        version = self.version(self.cmd("status"))
+        self.switch("references/questions.md")
+        self.assertNotEqual(self.version(self.cmd("status")), version)
+
+    def test_a_switch_back_to_the_loaded_version_names_that_version(self):
+        # The session read the later version, so it must read the version
+        # that it loaded again.
+        self.task("APP-0001")
+        self.init("--limit", "1")
+        first = (self.skill / "SKILL.md").read_text()
+        loaded = self.state()["loaded"]["first"]
+        self.switch()
+        self.assertNotEqual(self.version(self.cmd("status")), loaded)
+        (self.skill / "SKILL.md").write_text(first)
+        self.assertEqual(self.version(self.cmd("status")), loaded)
+        self.launch()
+        self.assertEqual(self.version(self.result("APP-0001", "approved")), loaded)
+        # A new run also tells the session to read the file.
+        self.task("APP-0002")
+        self.assertEqual(self.version(self.init()), loaded)
+
+    def test_a_skill_without_its_text_does_not_name_a_change(self):
+        self.task("APP-0001")
+        (self.skill / "SKILL.md").unlink()
+        self.assertNotIn(self.NOTICE, self.init())
+        self.assertNotIn(self.NOTICE, self.cmd("status"))
+
+    def test_a_change_of_the_scripts_alone_does_not_change_the_text(self):
+        self.task("APP-0001")
+        self.init()
+        (self.skill / "scripts" / WORKFLOW.name).write_text(
+            f"{WORKFLOW.read_text()}// Another version.\n"
+        )
+        self.assertNotIn(self.NOTICE, self.cmd("status"))
+
+    def test_a_new_session_loaded_the_installed_version(self):
+        self.task("APP-0001")
+        self.init()
+        self.switch()
+        self.env[SESSION] = "second"
+        # The status command records the version, and it does not claim the
+        # run. So a switch between it and the next command still shows.
+        self.assertNotIn(self.NOTICE, self.cmd("status"))
+        self.assertEqual(self.state()["session"], "first")
+        self.switch()
+        self.version(self.cmd("next"))
+        # The commands of the second session do not hide the change from
+        # the first one.
+        self.env[SESSION] = "first"
+        self.version(self.cmd("status"))
+
+    def test_a_new_run_keeps_the_versions_of_the_earlier_run(self):
+        self.task("APP-0001")
+        self.init()
+        self.launch()
+        self.result("APP-0001", "approved")
+        self.env[SESSION] = "second"
+        self.assertIn("\nended:", self.cmd("status"))
+        self.switch()
+        self.task("APP-0002")
+        self.version(self.init())
+
+    def test_a_command_outside_a_session_does_not_name_a_change(self):
+        self.task("APP-0001")
+        del self.env[SESSION]
+        self.init()
+        self.switch()
+        self.assertNotIn(self.NOTICE, self.cmd("status"))
+        self.assertEqual(self.state()["loaded"], {})
+
+    def test_a_run_of_an_earlier_script_continues(self):
+        # The state of such a run does not hold a version.
+        self.task("APP-0001")
+        self.init()
+        path = self.run / "state.json"
+        state = self.state()
+        del state["loaded"]
+        path.write_text(json.dumps(state))
+        self.assertNotIn(self.NOTICE, self.cmd("status"))
+        self.switch()
+        self.version(self.cmd("status"))
 
 
 # The Workflow tool runs the body of review-task.js inside an async

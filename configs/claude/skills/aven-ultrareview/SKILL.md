@@ -49,7 +49,9 @@ inside the repository.
 Each command of `ultrareview.py` that changes the run ends with an
 `ACTION` line. Take the action that the line gives. The script reads the
 state of the run for each line, so the line remains right after your
-context drops earlier output.
+context drops earlier output. A home-manager switch can replace this skill
+during a run. The line then tells you to read `SKILL.md` again before you
+take its action, and the text of that file replaces this text.
 
 `${CLAUDE_SKILL_DIR}/references` holds one procedure per file. Read a file
 when its case arises, or when an `ACTION` line names it. After a
