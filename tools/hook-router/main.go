@@ -133,7 +133,8 @@ import (
 // lookup of [recordedPullRequest].
 //
 // openEvents opens the event database for the row of one decision (see
-// [writeToolDecision]). nil turns the recording off, so a bare
+// [writeToolDecision]) or of one finished tool call (see
+// [handleToolCall]). nil turns the recording off, so a bare
 // config{} test literal does not create a database.
 //
 // agentScope limits [run] to payloads from the main conversation or to
@@ -204,6 +205,10 @@ func configFromEnv() config {
 
 // eventPostToolUse is the --event value of a PostToolUse hook.
 const eventPostToolUse = "PostToolUse"
+
+// eventPostToolUseFailure is the --event value of a PostToolUseFailure
+// hook.
+const eventPostToolUseFailure = "PostToolUseFailure"
 
 // Tool names that [run] routes on.
 const (
@@ -281,18 +286,18 @@ func main() {
 	event := flag.String(
 		"event",
 		"",
-		"hook event (PreToolUse, PostToolUse, PermissionRequest, Stop, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, TeammateIdle, PreCompact)",
+		"hook event (PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, TeammateIdle, PreCompact)",
 	)
 	tool := flag.String(
 		"tool",
 		"",
-		"tool name (Bash, ExitPlanMode, EnterPlanMode, AskUserQuestion, or a routing sentinel: MCP, FileWrite, or CreatePullRequest)",
+		"tool name (Bash, ExitPlanMode, EnterPlanMode, AskUserQuestion, or a routing sentinel: MCP, FileWrite, CreatePullRequest, or ToolCall)",
 	)
 	dbPath := flag.String("db", "", "path to SQLite state database")
 	eventsPath := flag.String(
 		"events-db",
 		"",
-		"path to the SQLite database that gets a row for each deny, ask, and allow decision (\"\" turns the recording off)",
+		"path to the SQLite database that gets a row for each deny, ask, and allow decision and for each finished tool call (\"\" turns the recording off)",
 	)
 	postImplSkills := flag.String("post-impl-skills", "", "JSON array of {label, description} entries")
 	commitSkills := flag.String(
@@ -483,10 +488,10 @@ func mainErr(
 	}
 
 	// Read stdin once so [eventNeedsStore] can peek at the payload's
-	// tool_name. The matcher-less PostToolUse hook fires hook-router
-	// on every tool call (Read/Bash/Grep/...), so opening SQLite
-	// unconditionally would add ~5-15ms per call to events that route
-	// to no-op handlers.
+	// tool_name. The matcher-less ToolCall entry fires hook-router on
+	// every tool call (Read/Bash/Grep/...), so opening the store
+	// unconditionally would add ~5-15ms per call to handlers that do
+	// not read it.
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return fmt.Errorf("reading stdin: %w", err)
@@ -705,6 +710,8 @@ func (f configFlags) parse(
 // [mainErr] can skip the SQLite open on the hot path. PreToolUse:MCP
 // is one of them. A rule that reads the pull request record opens the
 // store itself, through the opener that [parseMCPRules] takes.
+// PostToolUse:ToolCall and PostToolUseFailure write only to the event
+// database, so they do not need the store either.
 func eventNeedsStore(event, tool string, input []byte) bool {
 	switch event {
 	case "Stop", "SessionStart", "UserPromptSubmit",
@@ -805,7 +812,7 @@ func run(
 		// $CLAUDE_TOOL_NAME env var, so the tool name comes from the
 		// stdin payload. The --tool flag overrides that name for
 		// ad-hoc invocations, and it carries the CreatePullRequest
-		// routing sentinel.
+		// and ToolCall routing sentinels.
 		toolName := tool
 		if toolName == "" {
 			parsed, err := hook.ParseInput(input)
@@ -855,9 +862,20 @@ func run(
 
 			return handlePostCreatePullRequest(ctx, input, store, logger)
 
+		case "ToolCall":
+			// Routing sentinel from the matcher-less hook entry that
+			// records each call. The entry is async, so Claude Code
+			// ignores its output. A call of a tool with a handler in
+			// this switch therefore starts a second process for that
+			// handler.
+			return handleToolCall(ctx, input, events.ResultSuccess, cfg, logger)
+
 		default:
 			return nil
 		}
+
+	case eventPostToolUseFailure:
+		return handleToolCall(ctx, input, events.ResultFailure, cfg, logger)
 
 	case "PermissionRequest":
 		return handlePermissionRequest(ctx, input, stdout, cfg, logger)

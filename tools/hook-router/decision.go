@@ -80,14 +80,16 @@ func writeToolDecision(
 		return nil
 	}
 
-	err = recordDecision(ctx, cfg.openEvents, events.Decision{
-		SessionID: h.SessionID,
-		AgentID:   h.AgentID,
-		ToolUseID: h.ToolUseID,
-		Tool:      h.ToolName,
-		Rule:      d.rule.name,
-		Pattern:   d.rule.pattern,
-		Action:    d.action,
+	err = recordEvent(ctx, cfg.openEvents, func(db *events.DB) error {
+		return db.RecordDecision(ctx, events.Decision{
+			SessionID: h.SessionID,
+			AgentID:   h.AgentID,
+			ToolUseID: h.ToolUseID,
+			Tool:      h.ToolName,
+			Rule:      d.rule.name,
+			Pattern:   d.rule.pattern,
+			Action:    d.action,
+		})
 	})
 	if err != nil {
 		logger.WarnContext(ctx, "decision not recorded",
@@ -100,17 +102,17 @@ func writeToolDecision(
 	return nil
 }
 
-// recordDecision opens the event database through open, records d, and
-// closes the database again.
-func recordDecision(
+// recordEvent opens the event database through open, writes one row with
+// record, and closes the database again.
+func recordEvent(
 	ctx context.Context,
 	open func(context.Context) (*events.DB, error),
-	d events.Decision,
+	record func(*events.DB) error,
 ) error {
 	db, err := open(ctx)
 	if err != nil {
 		return fmt.Errorf("opening event database: %w", err)
 	}
 
-	return errors.Join(db.RecordDecision(ctx, d), db.Close())
+	return errors.Join(record(db), db.Close())
 }

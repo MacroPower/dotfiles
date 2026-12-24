@@ -28,8 +28,15 @@ const (
 // from the main conversation. TeammateName is set on TeammateIdle, and
 // Trigger on PreCompact and PostCompact (one of "manual", "auto").
 // ToolUseID is the ID that the transcript gives a tool call. It is set
-// on PreToolUse and PostToolUse, and PermissionRequest does not carry
-// it.
+// on PreToolUse, PostToolUse, and PostToolUseFailure, and
+// PermissionRequest does not carry it.
+//
+// DurationMS is the run time of a tool call in milliseconds, without
+// the time in permission prompts and PreToolUse hooks. Claude Code sets
+// it on PostToolUse and PostToolUseFailure, but documents it as
+// optional, so it is nil when the payload has none. The field takes a
+// fraction, because a number that does not fit its field fails the
+// decode of the whole payload.
 //
 // The tool_response of a PostToolUse payload has one of two forms.
 // Claude Code sends a JSON object for its own tools, such as Bash, and
@@ -52,6 +59,7 @@ type Input struct {
 	Source         string         `json:"source"`
 	SessionID      string         `json:"session_id"`
 	AgentType      string         `json:"agent_type"`
+	DurationMS     *float64       `json:"duration_ms"`
 	ToolContent    []ContentBlock `json:"-"`
 	StopHookActive bool           `json:"stop_hook_active"`
 }

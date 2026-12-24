@@ -61,6 +61,28 @@ func TestParseInput(t *testing.T) {
 			Type: "text",
 			Text: `{"id":"5205026092","url":"https://github.com/MacroPower/terrarium/pull/44"}`,
 		}}, got.ToolContent)
+		assert.Equal(t, "toolu_01F18cNuFkaeyTCHJeh7UBCf", got.ToolUseID)
+		require.NotNil(t, got.DurationMS)
+		assert.InDelta(t, 8, *got.DurationMS, 0)
+	})
+
+	t.Run("fraction in duration_ms", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := hook.ParseInput([]byte(`{"tool_name": "Bash", "duration_ms": 7.5}`))
+		require.NoError(t, err)
+
+		assert.Equal(t, "Bash", got.ToolName)
+		require.NotNil(t, got.DurationMS)
+		assert.InDelta(t, 7.5, *got.DurationMS, 0)
+	})
+
+	t.Run("no duration_ms", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := hook.ParseInput([]byte(`{"tool_name": "Bash"}`))
+		require.NoError(t, err)
+		assert.Nil(t, got.DurationMS)
 	})
 
 	t.Run("invalid JSON", func(t *testing.T) {

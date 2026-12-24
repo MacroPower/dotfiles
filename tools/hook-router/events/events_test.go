@@ -115,6 +115,95 @@ func TestRecordDecision(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
+// millis returns the DurationMS field of an [events.ToolCall] that ran
+// for n milliseconds.
+func millis(n int64) *int64 { return &n }
+
+func TestRecordToolCall(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "events.db")
+	want := []events.ToolCall{
+		{
+			SessionID:  "s1",
+			AgentID:    "a1",
+			ToolUseID:  "toolu_1",
+			Tool:       "Bash",
+			DurationMS: millis(12_345),
+			Result:     events.ResultSuccess,
+		},
+		{SessionID: "s1", ToolUseID: "toolu_2", Tool: "Read", DurationMS: millis(0), Result: events.ResultFailure},
+		{SessionID: "s1", ToolUseID: "toolu_3", Tool: "Write", Result: events.ResultSuccess},
+	}
+
+	db, err := events.Open(t.Context(), path)
+	require.NoError(t, err)
+
+	before := time.Now().Add(-time.Second)
+
+	for _, call := range want {
+		require.NoError(t, db.RecordToolCall(t.Context(), call))
+	}
+
+	require.NoError(t, db.Close())
+
+	rows, err := openRaw(t, path).QueryContext(t.Context(), `
+		SELECT created_at, session_id, agent_id, tool_use_id, tool, duration_ms, result
+		FROM tool_calls ORDER BY id`)
+	require.NoError(t, err)
+
+	defer func() {
+		require.NoError(t, rows.Close())
+	}()
+
+	var got []events.ToolCall
+
+	for rows.Next() {
+		var (
+			call      events.ToolCall
+			createdAt string
+		)
+
+		require.NoError(t, rows.Scan(
+			&createdAt, &call.SessionID, &call.AgentID, &call.ToolUseID, &call.Tool, &call.DurationMS, &call.Result,
+		))
+
+		created, err := time.Parse(time.RFC3339, createdAt)
+		require.NoError(t, err)
+		assert.WithinRange(t, created, before, time.Now().Add(time.Second))
+
+		got = append(got, call)
+	}
+
+	require.NoError(t, rows.Err())
+	assert.Equal(t, want, got)
+}
+
+// A database that an earlier hook-router created has only the decisions
+// table. Open must add the other table and keep the rows.
+func TestOpen_AddsMissingTable(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "events.db")
+	record(t, path, events.Decision{Action: events.ActionAllow})
+
+	raw := openRaw(t, path)
+	_, err := raw.ExecContext(t.Context(), `DROP TABLE tool_calls`)
+	require.NoError(t, err)
+
+	db, err := events.Open(t.Context(), path)
+	require.NoError(t, err)
+	require.NoError(t, db.RecordToolCall(t.Context(), events.ToolCall{Result: events.ResultSuccess}))
+	require.NoError(t, db.Close())
+
+	for _, table := range []string{"decisions", "tool_calls"} {
+		var count int
+
+		require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT count(*) FROM `+table).Scan(&count))
+		assert.Equal(t, 1, count, table)
+	}
+}
+
 func TestOpen_PrivateWAL(t *testing.T) {
 	t.Parallel()
 
@@ -157,6 +246,9 @@ func TestRecordDecision_Locked(t *testing.T) {
 	err = db.RecordDecision(t.Context(), events.Decision{Action: events.ActionDeny})
 	elapsed := time.Since(start)
 
+	require.ErrorContains(t, err, "database is locked")
+
+	err = db.RecordToolCall(t.Context(), events.ToolCall{Result: events.ResultSuccess})
 	require.ErrorContains(t, err, "database is locked")
 	require.NoError(t, db.Close())
 

@@ -146,6 +146,16 @@ func TestEventNeedsStore(t *testing.T) {
 			input: `{"tool_name":"Bash","tool_response":"ok"}`,
 			want:  true,
 		},
+		"PostToolUse ToolCall of a Bash call skips store": {
+			event: "PostToolUse", tool: "ToolCall",
+			input: `{"tool_name":"Bash"}`,
+			want:  false,
+		},
+		"PostToolUseFailure skips store": {
+			event: "PostToolUseFailure",
+			input: `{"tool_name":"Bash"}`,
+			want:  false,
+		},
 		"PostToolUse Write skips store": {
 			event: "PostToolUse",
 			input: `{"tool_name":"Write"}`,

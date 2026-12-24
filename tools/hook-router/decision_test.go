@@ -75,6 +75,30 @@ func readDecisions(t *testing.T, path string) []events.Decision {
 	return got
 }
 
+// lockEvents creates the event database at path and holds its write lock
+// until the test ends.
+func lockEvents(t *testing.T, path string) {
+	t.Helper()
+
+	db, err := events.Open(t.Context(), path)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	holder, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+
+	// The transaction belongs to one connection, and the close of the
+	// pool ends it.
+	holder.SetMaxOpenConns(1)
+
+	_, err = holder.ExecContext(t.Context(), "BEGIN IMMEDIATE")
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		require.NoError(t, holder.Close())
+	})
+}
+
 // TestRunRecordsDecisions checks the row that each rule writes to the
 // event database, and that a call without a decision writes none.
 func TestRunRecordsDecisions(t *testing.T) {
@@ -369,24 +393,7 @@ func TestRunDecisionWithoutEvents(t *testing.T) {
 				t.Helper()
 
 				path := filepath.Join(t.TempDir(), "events.db")
-
-				db, err := events.Open(t.Context(), path)
-				require.NoError(t, err)
-				require.NoError(t, db.Close())
-
-				holder, err := sql.Open("sqlite", "file:"+path)
-				require.NoError(t, err)
-
-				// The transaction belongs to one connection, and the
-				// close of the pool ends it.
-				holder.SetMaxOpenConns(1)
-
-				_, err = holder.ExecContext(t.Context(), "BEGIN IMMEDIATE")
-				require.NoError(t, err)
-
-				t.Cleanup(func() {
-					require.NoError(t, holder.Close())
-				})
+				lockEvents(t, path)
 
 				return path
 			},

@@ -54,12 +54,17 @@
 //     conditional rule can allow later edits to it. "CreatePullRequest"
 //     is a routing sentinel like "MCP", and the hook matcher names the
 //     tool.
+//   - PostToolUse:ToolCall records the run time of each call that
+//     succeeded in the database of --events-db. "ToolCall" is a routing
+//     sentinel like "MCP", and the tool name comes from the payload.
 //   - PostToolUse:Write/Edit/MultiEdit runs the matching file formatter
 //     on the written file, then the matching linter from --linter-rules.
 //     Findings block through exit code 2, which reaches the agent that
 //     made the edit. A Write reports every finding, and an Edit reports
 //     those on the lines it wrote and those it created elsewhere in the
 //     file.
+//   - PostToolUseFailure records the run time of each call that failed in
+//     the database of --events-db.
 //   - Stop blocks with a message that instructs an AskUserQuestion call,
 //     until the post-impl question has an answer for the current plan
 //     cycle.
@@ -92,19 +97,34 @@
 // Session state is persisted in a SQLite database.
 //
 // With --events-db, the router also writes to a second SQLite
-// database. Each deny, ask, and allow that it returns on a tool call
-// gets a row. The row names the call, the agent that made it, and the
-// rule that decided it. It does not hold the arguments of the call.
-// PostToolUse findings and the blocks of Stop and TeammateIdle do not
-// get a row.
-// The router returns its decision first. When the write fails or
+// database. Its rows name the tool call and the agent that made it, but
+// they do not hold the arguments of the call. When a write fails or
 // another process holds the lock for too long, the router logs the
 // failure and drops the row.
+//
+// Each deny, ask, and allow that the router returns on a tool call gets
+// a row in the decisions table, which also names the rule that decided
+// the call. The router returns its decision before it writes the row.
+// PostToolUse findings and the blocks of Stop and TeammateIdle do not
+// get a row.
 //
 // This query counts the denies and asks of each rule:
 //
 //	SELECT rule, pattern, action, count(*) FROM decisions
 //	WHERE action != 'allow' GROUP BY 1, 2, 3 ORDER BY 4 DESC;
+//
+// Each finished tool call that fires PostToolUse or PostToolUseFailure
+// gets a row in the tool_calls table. Its duration_ms is the run time
+// that Claude Code reports, which excludes permission prompts and
+// PreToolUse hooks. For a command or an agent that runs in the
+// background, it covers only the time until the call returned. Claude
+// Code does not fire either event for a call that it rejects before the
+// tool starts or for a call that the user cancels.
+//
+// This query lists the calls that ran for more than 10 seconds:
+//
+//	SELECT created_at, session_id, tool_use_id, tool, duration_ms, result
+//	FROM tool_calls WHERE duration_ms > 10000 ORDER BY duration_ms DESC;
 //
 // With --log-file, the router appends its log to that file, one JSON
 // record per line. When the file reaches --log-max-bytes, the router
@@ -142,7 +162,7 @@
 //   - msglint: commit message, pull request, and MCP tool argument
 //     linting.
 //   - state: SQLite session state.
-//   - events: the SQLite record of decisions.
+//   - events: the SQLite record of decisions and tool calls.
 //   - logrotate: rotation of the log file by size.
 //   - kubectx: kubectl gating and session dir lifecycle.
 //   - git: repo queries.

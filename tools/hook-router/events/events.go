@@ -12,8 +12,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// schema creates the decisions table. The statement does not take the
-// write lock when the table exists.
+// schema creates the tables. The statements do not take the write lock
+// when the tables exist.
 //
 // Each created_at is a UTC time in the format of the timestamps in the
 // transcripts of Claude Code, such as 2026-01-31T14:05:09.123Z.
@@ -28,11 +28,22 @@ CREATE TABLE IF NOT EXISTS decisions (
     rule        TEXT NOT NULL,
     pattern     TEXT NOT NULL,
     action      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id          INTEGER PRIMARY KEY,
+    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    session_id  TEXT NOT NULL,
+    agent_id    TEXT NOT NULL,
+    tool_use_id TEXT NOT NULL,
+    tool        TEXT NOT NULL,
+    duration_ms INTEGER,
+    result      TEXT NOT NULL
 )`
 
 // busyTimeoutMs is the time in milliseconds that a statement waits for
-// the lock of another process. A tool call waits for the write, so the
-// time is short.
+// the lock of another process. A tool call waits for the write of its
+// decision, so the time is short.
 const busyTimeoutMs = 250
 
 // Action is what a [Decision] does with its tool call.
@@ -66,6 +77,32 @@ type Decision struct {
 	Rule      string
 	Pattern   string
 	Action    Action
+}
+
+// Result tells how a [ToolCall] ended.
+type Result string
+
+const (
+	// ResultSuccess is the result of a call that returned normally.
+	ResultSuccess Result = "success"
+
+	// ResultFailure is the result of a call that ended in an error,
+	// such as a Bash command with a nonzero exit code.
+	ResultFailure Result = "failure"
+)
+
+// ToolCall is one finished tool call.
+//
+// AgentID is empty for a call of the main conversation. DurationMS is
+// the run time of the call in milliseconds. It is nil when Claude Code
+// did not report the run time, and the row then holds NULL.
+type ToolCall struct {
+	DurationMS *int64
+	SessionID  string
+	AgentID    string
+	ToolUseID  string
+	Tool       string
+	Result     Result
 }
 
 // DB is the event database. Create one with [Open].
@@ -139,6 +176,21 @@ func (d *DB) RecordDecision(ctx context.Context, dec Decision) error {
 		dec.SessionID, dec.AgentID, dec.ToolUseID, dec.Tool, dec.Rule, dec.Pattern, string(dec.Action))
 	if err != nil {
 		return fmt.Errorf("recording decision: %w", err)
+	}
+
+	return nil
+}
+
+// RecordToolCall appends a row for call. It returns an error when
+// another process holds the write lock for longer than the busy
+// timeout.
+func (d *DB) RecordToolCall(ctx context.Context, call ToolCall) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO tool_calls (session_id, agent_id, tool_use_id, tool, duration_ms, result)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		call.SessionID, call.AgentID, call.ToolUseID, call.Tool, call.DurationMS, string(call.Result))
+	if err != nil {
+		return fmt.Errorf("recording tool call: %w", err)
 	}
 
 	return nil

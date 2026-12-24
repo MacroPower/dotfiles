@@ -5931,6 +5931,10 @@ in
                       scope
                     ];
                   };
+                # A router hook that only writes to the event database.
+                # Claude Code does not wait for it, so the agent
+                # continues before the write.
+                recorder = event: tool: (router event tool) // { async = true; };
                 # workmux hooks emit nothing Claude Code reads, so they
                 # run in the background and never block a turn.
                 status = s: {
@@ -6022,6 +6026,14 @@ in
                   # the window back from `waiting` to `working`. --dedupe skips
                   # the repeats within a turn (see workmuxStatus).
                   { hooks = [ (status "working --dedupe") ]; }
+                  # Matcher-less on purpose, so the event database of
+                  # hook-router gets the run time of every tool call
+                  # (tools/hook-router/toolcall.go). "ToolCall" is a
+                  # routing sentinel. Claude Code ignores the decision of
+                  # an async hook. So the entry is separate from the
+                  # synchronous entries below, whose output Claude reads,
+                  # and a call that matches both starts two processes.
+                  { hooks = [ (recorder "PostToolUse" "ToolCall") ]; }
                   {
                     # Mirrors hook-router's PostToolUse switch
                     # (tools/hook-router/main.go). Every other tool is a
@@ -6080,15 +6092,16 @@ in
                   matcher = "^mcp__github__create_pull_request$";
                   hooks = [ (router "PostToolUse" "CreatePullRequest") ];
                 };
-                # Fires when a tool call throws, not when one exits
-                # non-zero: the Bash tool returns normally on a non-zero
-                # exit and folds the code into stderr. The realistic
-                # trigger here is a sandbox violation, which is exactly
-                # when the window should ask for attention. Permission
-                # denials and pre-execution rejections do not fire it, so
-                # hook-router's own denies never reach it.
+                # Fires when a tool call fails, such as a Bash command
+                # that exits non-zero or that the sandbox stops, and a Read
+                # of a missing file. Permission denials and pre-execution
+                # rejections do not fire it, so hook-router's own denies
+                # never reach it.
                 PostToolUseFailure = [
                   { hooks = [ (status "waiting") ]; }
+                  # The counterpart of the ToolCall entry of PostToolUse
+                  # for a call that failed. Matcher-less on purpose.
+                  { hooks = [ (recorder "PostToolUseFailure" null) ]; }
                 ];
                 Stop = [
                   { hooks = [ (status "done") ]; }
