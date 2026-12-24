@@ -506,8 +506,10 @@ The two skills leave out some pages on purpose:
 - When the bump moved an input or a package, run all of Step 8.
 - When the bump moved nothing and this step changed a file, run `task check` in
   place of Step 8, then continue at Step 9.
-- When neither the bump nor this step changed a file, report that everything is
-  current. Name each package and each comfyui pin that remains behind, and stop.
+- When neither the bump nor this step changed a file, name each package and
+  each comfyui pin that remains behind. Name each vendored skill that you could
+  not sync, such as one whose upstream path has no successor, and say why. Report
+  that everything else is current, and stop.
 
 ## Step 8: Verify
 
