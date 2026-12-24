@@ -214,6 +214,11 @@
                     inherit home;
                   };
 
+                  claude-context-color = import ./lib/claude-context-color-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib home;
+                  };
+
                   workmux-status = import ./lib/workmux-status-check.nix {
                     inherit (host) pkgs;
                     inherit lib home;

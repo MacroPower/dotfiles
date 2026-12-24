@@ -2855,6 +2855,16 @@ in
                           showPercentageOnly = false;
                           displayStyle = "text";
                           autocompactBuffer = 100000;
+                          # Percentage used, although the segment prints
+                          # the percentage left. On a model with a window
+                          # of 1M tokens, 66% is 594k of the 900k tokens
+                          # that autocompactBuffer leaves. Claude Code
+                          # compacts there at 633k tokens, which is
+                          # autoCompactWindow less 33k tokens that it
+                          # reserves. The default of 80% is 720k tokens,
+                          # so its color never shows. The flake check
+                          # claude-context-color renders the segment.
+                          criticalThreshold = 66;
                         };
                       };
                     }
@@ -6282,6 +6292,8 @@ in
             # a timestamped backup (home.backupCommand in home/default.nix).
             agentPushNotifEnabled = true;
             autoCompactEnabled = true;
+            # The criticalThreshold of the context segment in the status
+            # line depends on this window.
             autoCompactWindow = 666666;
             # Inline Bash output up to the 128K character ceiling before
             # Claude Code saves it to a file. hook-router's PostToolUse
