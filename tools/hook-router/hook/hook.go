@@ -38,6 +38,11 @@ const (
 // fraction, because a number that does not fit its field fails the
 // decode of the whole payload.
 //
+// Error and IsInterrupt are set on PostToolUseFailure, whose payload has
+// no tool_response. Error holds the text that Claude Code shows the
+// model as the result of the failed call. IsInterrupt is true when an
+// abort ended the call, and the payload can leave it out.
+//
 // The tool_response of a PostToolUse payload has one of two forms.
 // Claude Code sends a JSON object for its own tools, such as Bash, and
 // ToolResponse holds that object. It sends a list of content blocks for
@@ -59,9 +64,11 @@ type Input struct {
 	Source         string         `json:"source"`
 	SessionID      string         `json:"session_id"`
 	AgentType      string         `json:"agent_type"`
+	Error          string         `json:"error"`
 	DurationMS     *float64       `json:"duration_ms"`
 	ToolContent    []ContentBlock `json:"-"`
 	StopHookActive bool           `json:"stop_hook_active"`
+	IsInterrupt    bool           `json:"is_interrupt"`
 }
 
 // ContentBlock is one block of the result of an MCP tool call. Type

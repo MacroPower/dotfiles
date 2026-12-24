@@ -32,8 +32,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 // migrations brings older databases forward to the current schema. Each
 // statement runs individually; "duplicate column name" errors are
-// silently ignored so the additive ALTERs on `sessions` remain
-// re-runnable on databases pre-dating user_version.
+// silently ignored so the additive ALTERs remain re-runnable on
+// databases pre-dating user_version.
 //
 // The slice is append-only: historical entries replay verbatim on every
 // fresh open, and later steps may DROP+CREATE tables that earlier steps
@@ -68,13 +68,14 @@ var migrations = []string{
 	    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
 	    PRIMARY KEY (cwd, claude_pid)
 	)`,
-	// bash_failures: commands whose PostToolUse payload signaled failure.
-	// WARNING: command/stdout/stderr can contain secrets (URLs with tokens,
+	// bash_failures: one row per Bash command that failed.
+	// WARNING: command and output can contain secrets (URLs with tokens,
 	// env vars echoed by shells). The DB remains local; treat it
-	// accordingly. stderr is kept verbatim (tail-biased 16 KiB) for human
-	// analysis only; the recorder never re-reads it to decide whether a
-	// command failed. Failure precedence: is_error -> interrupted ->
-	// exit_code.
+	// accordingly. The hook_event_name, stdout, stderr, and is_error
+	// columns are vestigial like the review columns of sessions. Nothing
+	// reads or writes them, because Claude Code reports a failed command
+	// as one text that holds both streams. A later step adds the output
+	// column for that text.
 	`CREATE TABLE IF NOT EXISTS bash_failures (
 	    id              INTEGER PRIMARY KEY,
 	    session_id      TEXT NOT NULL,
@@ -150,6 +151,7 @@ var migrations = []string{
 	    created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	    PRIMARY KEY (owner, repo, number)
 	)`,
+	`ALTER TABLE bash_failures ADD COLUMN output TEXT NOT NULL DEFAULT ''`,
 }
 
 const (
@@ -159,7 +161,7 @@ const (
 
 // SchemaVersion is the PRAGMA user_version a fully migrated database
 // reports. [Open] migrates older databases forward to it.
-const SchemaVersion = 10
+const SchemaVersion = 11
 
 // Store manages plan-guard session state in a SQLite database.
 type Store struct {
@@ -691,18 +693,17 @@ func boolToInt(b bool) int {
 }
 
 // BashFailure holds the input to [*Store.RecordBashFailure].
-// ExitCode is a pointer because Claude Code does not always include
-// exit_code on the tool_response payload; nil maps to SQL NULL.
+// ExitCode is nil when Claude Code reports a failure without an exit
+// code, such as a shell that did not start. The row then holds NULL.
+// Output holds stdout and stderr interleaved, because Claude Code does
+// not report the two streams of a failed command separately.
 type BashFailure struct {
 	ExitCode       *int
 	SessionID      string
 	TranscriptPath string
-	HookEventName  string
 	Cwd            string
 	Command        string
-	Stdout         string
-	Stderr         string
-	IsError        bool
+	Output         string
 	Interrupted    bool
 }
 
@@ -710,19 +711,11 @@ type BashFailure struct {
 // classification is the caller's job; this method just writes whatever
 // it is handed.
 func (s *Store) RecordBashFailure(ctx context.Context, f BashFailure) error {
-	var exitCode any
-
-	if f.ExitCode != nil {
-		exitCode = *f.ExitCode
-	}
-
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO bash_failures (
-		    session_id, transcript_path, hook_event_name, cwd, command,
-		    stdout, stderr, is_error, interrupted, exit_code
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		f.SessionID, f.TranscriptPath, f.HookEventName, f.Cwd, f.Command,
-		f.Stdout, f.Stderr, boolToInt(f.IsError), boolToInt(f.Interrupted), exitCode)
+		    session_id, transcript_path, cwd, command, output, interrupted, exit_code
+		) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		f.SessionID, f.TranscriptPath, f.Cwd, f.Command, f.Output, boolToInt(f.Interrupted), f.ExitCode)
 	if err != nil {
 		return fmt.Errorf("recording bash failure: %w", err)
 	}

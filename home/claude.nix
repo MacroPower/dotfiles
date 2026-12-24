@@ -3067,8 +3067,8 @@ in
             description = ''
               Whether hook-router compacts redundant successful Bash
               output on PostToolUse:Bash. Failing commands route to
-              PostToolUseFailure, which carries no output, so this is
-              a success-path-only optimization.
+              PostToolUseFailure, whose hooks cannot replace the
+              output, so this is a success-path-only optimization.
             '';
           };
           stripAnsi = mkOption {
@@ -5935,9 +5935,9 @@ in
                       scope
                     ];
                   };
-                # A router hook that only writes to the event database.
-                # Claude Code does not wait for it, so the agent
-                # continues before the write.
+                # A router hook that only writes to the databases of
+                # hook-router. Claude Code does not wait for it, so the
+                # agent continues before the write.
                 recorder = event: tool: (router event tool) // { async = true; };
                 # workmux hooks emit nothing Claude Code reads, so they
                 # run in the background and never block a turn.
@@ -6109,7 +6109,9 @@ in
                   # the entry.
                   { hooks = [ (status "working --dedupe") ]; }
                   # The counterpart of the ToolCall entry of PostToolUse
-                  # for a call that failed. Matcher-less on purpose.
+                  # for a call that failed. Matcher-less on purpose. It
+                  # also records each failed Bash command in the state
+                  # database (handleBashFailure, tools/hook-router/bash.go).
                   { hooks = [ (recorder "PostToolUseFailure" null) ]; }
                 ];
                 Stop = [

@@ -1051,20 +1051,11 @@ func TestRecordBashFailure(t *testing.T) {
 		failure  state.BashFailure
 		wantExit sql.NullInt64
 	}{
-		"basic insert (nil exit_code maps to NULL)": {
+		"nil exit_code maps to NULL": {
 			failure: state.BashFailure{
 				SessionID: "s1",
 				Cwd:       "/tmp",
 				Command:   "false",
-			},
-			wantExit: sql.NullInt64{Valid: false},
-		},
-		"is_error true": {
-			failure: state.BashFailure{
-				SessionID: "s1",
-				Cwd:       "/tmp",
-				Command:   "bogus",
-				IsError:   true,
 			},
 			wantExit: sql.NullInt64{Valid: false},
 		},
@@ -1082,20 +1073,17 @@ func TestRecordBashFailure(t *testing.T) {
 				SessionID: "s1",
 				Cwd:       "/tmp",
 				Command:   "weird",
-				IsError:   true,
 				ExitCode:  intPtr(0),
 			},
 			wantExit: sql.NullInt64{Int64: 0, Valid: true},
 		},
-		"exit_code 127 with stdout/stderr": {
+		"exit_code 127 with output": {
 			failure: state.BashFailure{
 				SessionID:      "s1",
 				TranscriptPath: "/tmp/t.jsonl",
-				HookEventName:  "PostToolUse",
 				Cwd:            "/tmp",
 				Command:        "nope",
-				Stdout:         "out",
-				Stderr:         "err",
+				Output:         "out\nerr",
 				ExitCode:       intPtr(127),
 			},
 			wantExit: sql.NullInt64{Int64: 127, Valid: true},
@@ -1112,28 +1100,24 @@ func TestRecordBashFailure(t *testing.T) {
 			require.NoError(t, store.RecordBashFailure(ctx, tt.failure))
 
 			var (
-				gotSession, gotTranscript, gotEvent, gotCwd string
-				gotCommand, gotStdout, gotStderr            string
-				gotIsError, gotInterrupted                  int
-				gotExit                                     sql.NullInt64
+				gotSession, gotTranscript, gotCwd string
+				gotCommand, gotOutput             string
+				gotInterrupted                    int
+				gotExit                           sql.NullInt64
 			)
 
 			err := store.DB().QueryRowContext(ctx, `
-				SELECT session_id, transcript_path, hook_event_name, cwd, command,
-				       stdout, stderr, is_error, interrupted, exit_code
+				SELECT session_id, transcript_path, cwd, command, output, interrupted, exit_code
 				FROM bash_failures`).Scan(
-				&gotSession, &gotTranscript, &gotEvent, &gotCwd, &gotCommand,
-				&gotStdout, &gotStderr, &gotIsError, &gotInterrupted, &gotExit,
+				&gotSession, &gotTranscript, &gotCwd, &gotCommand,
+				&gotOutput, &gotInterrupted, &gotExit,
 			)
 			require.NoError(t, err)
 			assert.Equal(t, tt.failure.SessionID, gotSession)
 			assert.Equal(t, tt.failure.TranscriptPath, gotTranscript)
-			assert.Equal(t, tt.failure.HookEventName, gotEvent)
 			assert.Equal(t, tt.failure.Cwd, gotCwd)
 			assert.Equal(t, tt.failure.Command, gotCommand)
-			assert.Equal(t, tt.failure.Stdout, gotStdout)
-			assert.Equal(t, tt.failure.Stderr, gotStderr)
-			assert.Equal(t, boolToInt(tt.failure.IsError), gotIsError)
+			assert.Equal(t, tt.failure.Output, gotOutput)
 			assert.Equal(t, boolToInt(tt.failure.Interrupted), gotInterrupted)
 			assert.Equal(t, tt.wantExit, gotExit)
 		})
@@ -1406,6 +1390,53 @@ func TestEnsureSchema_UpgradesFromV9(t *testing.T) {
 	found, err := store.HasPullRequest(t.Context(), pr)
 	require.NoError(t, err)
 	assert.True(t, found)
+}
+
+// TestEnsureSchema_UpgradesFromV10 seeds a DB at the v10 schema, whose
+// bash_failures has no output column, and reopens it. The step from v10
+// to v11 must land and keep the rows of the table.
+func TestEnsureSchema_UpgradesFromV10(t *testing.T) {
+	t.Parallel()
+
+	dbPath := filepath.Join(t.TempDir(), "v10.db")
+
+	seed, err := state.Open(t.Context(), dbPath)
+	require.NoError(t, err)
+
+	for _, stmt := range []string{
+		`ALTER TABLE bash_failures DROP COLUMN output`,
+		`INSERT INTO bash_failures (session_id, cwd, command) VALUES ('s1', '/tmp', 'old')`,
+		`PRAGMA user_version = 10`,
+	} {
+		_, err = seed.DB().ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	require.NoError(t, seed.Close())
+
+	store, err := state.Open(t.Context(), dbPath)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		require.NoError(t, store.Close())
+	})
+
+	var version int
+
+	require.NoError(t, store.DB().QueryRowContext(t.Context(),
+		`PRAGMA user_version`).Scan(&version))
+	assert.Equal(t, state.SchemaVersion, version, "user_version must reach current state.SchemaVersion after migration")
+
+	require.NoError(t, store.RecordBashFailure(t.Context(), state.BashFailure{
+		SessionID: "s1", Cwd: "/tmp", Command: "new", Output: "out",
+	}))
+
+	var got string
+
+	require.NoError(t, store.DB().QueryRowContext(t.Context(), `
+		SELECT group_concat(command || '=' || output, ',')
+		FROM (SELECT command, output FROM bash_failures ORDER BY id)`).Scan(&got))
+	assert.Equal(t, "old=,new=out", got)
 }
 
 func TestStoreRecordPullRequest(t *testing.T) {

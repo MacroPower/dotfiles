@@ -130,7 +130,8 @@ import (
 // so the hot path skips the open, and this opener is how
 // [lintMessages] reaches it anyway. nil disables the waiver, which
 // fails open. mainErr hands the same opener to [parseMCPRules] for the
-// lookup of [recordedPullRequest].
+// lookup of [recordedPullRequest]. [handleBashFailure] opens the store
+// through it as well, and nil turns that recording off.
 //
 // openEvents opens the event database for the row of one decision (see
 // [writeToolDecision]) or of one finished tool call (see
@@ -463,9 +464,10 @@ func mainErr(
 	}
 	defer closeLog()
 
-	// PreToolUse:MCP runs with the store closed. The pull request
-	// lookup of the MCP rules and the message-lint waiver open it
-	// through this opener.
+	// PreToolUse:Bash, PreToolUse:MCP, and PostToolUseFailure run with
+	// the store closed. The pull request lookup of the MCP rules, the
+	// message-lint waiver, and [handleBashFailure] open it through this
+	// opener.
 	var openStore func(context.Context) (*state.Store, error)
 
 	if dbPath != "" {
@@ -710,8 +712,10 @@ func (f configFlags) parse(
 // [mainErr] can skip the SQLite open on the hot path. PreToolUse:MCP
 // is one of them. A rule that reads the pull request record opens the
 // store itself, through the opener that [parseMCPRules] takes.
-// PostToolUse:ToolCall and PostToolUseFailure write only to the event
-// database, so they do not need the store either.
+// PostToolUse:ToolCall writes only to the event database, so it does not
+// need the store either. PostToolUseFailure does not need it, because
+// [handleBashFailure] opens the store itself. A store that does not open
+// then leaves the row of [handleToolCall] in place.
 func eventNeedsStore(event, tool string, input []byte) bool {
 	switch event {
 	case "Stop", "SessionStart", "UserPromptSubmit",
@@ -732,7 +736,7 @@ func eventNeedsStore(event, tool string, input []byte) bool {
 			return true
 		}
 
-		return toolName == toolAskUserQuestion || toolName == toolBash
+		return toolName == toolAskUserQuestion
 	}
 
 	return false
@@ -830,17 +834,9 @@ func run(
 			return handlePostAskUserQuestion(ctx, input, store, cfg, logger)
 
 		case toolBash:
-			// The recorder is store-gated; the edit formatter and the
-			// compactor are store-independent. All three run, but only
-			// handlePostBashCompact writes to stdout, so there is at
-			// most one updatedToolOutput decision.
-			if store != nil {
-				err := handlePostBash(ctx, input, store, logger)
-				if err != nil {
-					return err
-				}
-			}
-
+			// Both handlers run, but only handlePostBashCompact writes
+			// to stdout, so there is at most one updatedToolOutput
+			// decision.
 			err := handlePostBashEdits(ctx, input, cfg, logger)
 			if err != nil {
 				return err
@@ -875,7 +871,12 @@ func run(
 		}
 
 	case eventPostToolUseFailure:
-		return handleToolCall(ctx, input, events.ResultFailure, cfg, logger)
+		err := handleToolCall(ctx, input, events.ResultFailure, cfg, logger)
+		if err != nil {
+			return err
+		}
+
+		return handleBashFailure(ctx, input, cfg, logger)
 
 	case "PermissionRequest":
 		return handlePermissionRequest(ctx, input, stdout, cfg, logger)

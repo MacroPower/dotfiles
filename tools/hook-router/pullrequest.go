@@ -30,10 +30,10 @@ var pullRequestURL = regexp.MustCompile(`^https://[^/?#]+/[^/?#]+/[^/?#]+/pull/(
 // whose call the user approved at a prompt.
 //
 // Claude Code fires PostToolUse only for a call that succeeded. A call
-// whose result is an error fires PostToolUseFailure instead, and that
-// event reaches no handler. A call that opened no pull request
-// therefore leaves no record, and neither does a result that names no
-// pull request.
+// whose result is an error fires PostToolUseFailure instead, and no
+// handler of that event records a pull request. A call that opened no
+// pull request therefore leaves no record, and neither does a result
+// that names no pull request.
 //
 // The handler is observational and takes no [io.Writer], the way
 // [handleSubagentStart] does. Every store operation is fail-open. A

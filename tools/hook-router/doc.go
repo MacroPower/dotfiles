@@ -64,7 +64,8 @@
 //     those on the lines it wrote and those it created elsewhere in the
 //     file.
 //   - PostToolUseFailure records the run time of each call that failed in
-//     the database of --events-db.
+//     the database of --events-db. For a Bash command, it also records
+//     the command, the exit code, and the output in the state database.
 //   - Stop blocks with a message that instructs an AskUserQuestion call,
 //     until the post-impl question has an answer for the current plan
 //     cycle.
@@ -94,7 +95,19 @@
 // fires that event for. Claude Code skips the event for a prompt that
 // only a person can answer, so such a prompt still holds the agent.
 //
-// Session state is persisted in a SQLite database.
+// Session state is persisted in a SQLite database. Its bash_failures
+// table keeps each failed Bash command for 30 days. This query lists
+// them:
+//
+//	SELECT created_at, session_id, cwd, exit_code, command, output
+//	FROM bash_failures ORDER BY id DESC;
+//
+// Claude Code reads some nonzero exit codes as a result and not as a
+// failure, such as the exit code 1 of a grep without a match. Such a
+// command is not in the table. A command that ends in the background is
+// not in the table either, because its call returned before the command
+// failed. By default, Claude Code also moves a command that reaches its
+// timeout to the background.
 //
 // With --events-db, the router also writes to a second SQLite
 // database. Its rows name the tool call and the agent that made it, but

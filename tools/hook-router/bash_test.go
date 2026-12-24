@@ -1218,186 +1218,239 @@ func postBashPayload(t *testing.T, command string, response map[string]any) []by
 	return b
 }
 
-// TestHandlePostBash covers the failure-detection precedence and
-// type-coercion guards documented on [handlePostBash]. Each case
-// either records exactly one row or leaves the table empty;
-// per-row field assertions live in dedicated tests below.
-func TestHandlePostBash(t *testing.T) {
+// bashFailurePayload builds the PostToolUseFailure payload that Claude
+// Code 2.1.354 sends for a failed Bash command, with extra merged into
+// it.
+func bashFailurePayload(t *testing.T, command, text string, extra map[string]any) string {
+	t.Helper()
+
+	payload := map[string]any{
+		"session_id":      "s1",
+		"transcript_path": "/tmp/t.jsonl",
+		"cwd":             "/tmp",
+		"hook_event_name": "PostToolUseFailure",
+		"tool_name":       "Bash",
+		"tool_input":      map[string]any{"command": command},
+		"tool_use_id":     "toolu_1",
+		"error":           text,
+		"is_interrupt":    false,
+		"duration_ms":     12,
+	}
+	maps.Copy(payload, extra)
+
+	b, err := json.Marshal(payload)
+	require.NoError(t, err)
+
+	return string(b)
+}
+
+// bashFailureRow holds the columns of bash_failures that
+// [handleBashFailure] fills.
+type bashFailureRow struct {
+	exitCode                                  *int
+	session, transcript, cwd, command, output string
+	interrupted                               bool
+}
+
+// readBashFailures returns the bash_failures rows of the state database
+// at path in the order of their writes.
+func readBashFailures(t *testing.T, path string) []bashFailureRow {
+	t.Helper()
+
+	store, err := state.Open(t.Context(), path)
+	require.NoError(t, err)
+
+	defer func() {
+		require.NoError(t, store.Close())
+	}()
+
+	rows, err := store.DB().QueryContext(t.Context(), `
+		SELECT session_id, transcript_path, cwd, command, output, interrupted, exit_code
+		FROM bash_failures ORDER BY id`)
+	require.NoError(t, err)
+
+	defer func() {
+		require.NoError(t, rows.Close())
+	}()
+
+	var got []bashFailureRow
+
+	for rows.Next() {
+		var r bashFailureRow
+
+		require.NoError(t, rows.Scan(
+			&r.session, &r.transcript, &r.cwd, &r.command, &r.output, &r.interrupted, &r.exitCode,
+		))
+
+		got = append(got, r)
+	}
+
+	require.NoError(t, rows.Err())
+
+	return got
+}
+
+// TestRunRecordsBashFailures checks which payloads leave a row in
+// bash_failures, and what the row holds.
+func TestRunRecordsBashFailures(t *testing.T) {
 	t.Parallel()
 
-	logger := slog.New(slog.DiscardHandler)
+	code := func(n int) *int { return &n }
+	row := func(command, output string, exitCode *int) *bashFailureRow {
+		return &bashFailureRow{
+			session: "s1", transcript: "/tmp/t.jsonl", cwd: "/tmp",
+			command: command, output: output, exitCode: exitCode,
+		}
+	}
 
-	tests := map[string]struct {
-		input    []byte
-		wantRows int
+	interrupted := row("sleep 999", "aborted", nil)
+	interrupted.interrupted = true
+
+	tcs := map[string]struct {
+		event string
+		input string
+		want  *bashFailureRow
 	}{
-		"exit_code=0 no-op": {
-			input: postBashPayload(t, "true", map[string]any{
-				"exit_code": float64(0),
-			}),
-			wantRows: 0,
+		"exit code and output": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "echo out; exit 3", "Exit code 3\nout\nerr", nil),
+			want:  row("echo out; exit 3", "out\nerr", code(3)),
 		},
-		"exit_code=1 insert": {
-			input: postBashPayload(t, "false", map[string]any{
-				"exit_code": float64(1),
-			}),
-			wantRows: 1,
+		"exit code without output": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "false", "Exit code 1", nil),
+			want:  row("false", "", code(1)),
 		},
-		"interrupted=true insert (exit_code absent)": {
-			input: postBashPayload(t, "sleep 999", map[string]any{
-				"interrupted": true,
-			}),
-			wantRows: 1,
+		"message without an exit code": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "true", "spawn /bin/bash ENOENT", nil),
+			want:  row("true", "spawn /bin/bash ENOENT", nil),
 		},
-		"is_error=true insert (exit_code absent)": {
-			input: postBashPayload(t, "weird", map[string]any{
-				"is_error": true,
-			}),
-			wantRows: 1,
+		"exit code after the first line": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "true", "no shell\nExit code 3", nil),
+			want:  row("true", "no shell\nExit code 3", nil),
 		},
-		"is_error=false with exit_code=0 no-op even with stderr noise": {
-			input: postBashPayload(t, "kubectl get pods", map[string]any{
-				"exit_code": float64(0),
-				"is_error":  false,
-				"stderr":    strings.Repeat("warning: x\n", 20),
-			}),
-			wantRows: 0,
+		"first line that only starts like an exit code": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "true", "Exit code 3 of the shell", nil),
+			want:  row("true", "Exit code 3 of the shell", nil),
 		},
-		"missing tool_response no-op": {
-			input:    postBashPayload(t, "true", nil),
-			wantRows: 0,
+		"exit code out of range": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "true", "Exit code 99999999999999999999\nout", nil),
+			want:  row("true", "Exit code 99999999999999999999\nout", nil),
 		},
-		"malformed JSON no-op (warn only)": {
-			input:    []byte("not json"),
-			wantRows: 0,
+		"interrupt": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "sleep 999", "aborted", map[string]any{"is_interrupt": true}),
+			want:  interrupted,
 		},
-		"exit_code as JSON string is treated as absent (no-op)": {
-			input: postBashPayload(t, "false", map[string]any{
-				"exit_code": "1",
-			}),
-			wantRows: 0,
+		"no command": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "", "Exit code 1", nil),
 		},
-		"empty command no-op": {
-			input: postBashPayload(t, "", map[string]any{
-				"exit_code": float64(1),
-			}),
-			wantRows: 0,
+		"another tool with a command": {
+			event: "PostToolUseFailure",
+			input: bashFailurePayload(t, "false", "Exit code 1", map[string]any{"tool_name": "Monitor"}),
 		},
-		"is_error wins over exit_code=0": {
-			input: postBashPayload(t, "weird", map[string]any{
-				"exit_code": float64(0),
-				"is_error":  true,
-			}),
-			wantRows: 1,
+		"malformed JSON": {
+			event: "PostToolUseFailure",
+			input: "not json",
+		},
+		"success": {
+			event: "PostToolUse",
+			input: string(postBashPayload(t, "grep x f", map[string]any{
+				"stdout": "", "stderr": "", "interrupted": false,
+				"returnCodeInterpretation": "No matches found",
+			})),
 		},
 	}
 
-	for name, tt := range tests {
+	for name, tc := range tcs {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			store := newTestStore(t)
+			path := filepath.Join(t.TempDir(), "state.db")
+			cfg := config{openStore: func(ctx context.Context) (*state.Store, error) {
+				return state.Open(ctx, path)
+			}}
 
-			require.NoError(t, handlePostBash(t.Context(), tt.input, store, logger))
+			var stdout bytes.Buffer
 
-			var count int
+			require.NoError(t, run(
+				t.Context(), strings.NewReader(tc.input), &stdout,
+				tc.event, "", nil, cfg, slog.New(slog.DiscardHandler),
+			))
+			assert.Empty(t, stdout.String())
 
-			require.NoError(t, store.DB().QueryRowContext(t.Context(),
-				`SELECT COUNT(*) FROM bash_failures`).Scan(&count))
-			assert.Equal(t, tt.wantRows, count)
+			var want []bashFailureRow
+
+			if tc.want != nil {
+				want = append(want, *tc.want)
+			}
+
+			assert.Equal(t, want, readBashFailures(t, path))
 		})
 	}
 }
 
-// TestHandlePostBash_RecordsFailureFields checks that an inserted row
-// carries the structured signals (is_error, interrupted, exit_code)
-// alongside the transcript and event metadata, so later analysis has
-// enough to replay.
-func TestHandlePostBash_RecordsFailureFields(t *testing.T) {
+// TestRunBashFailureNotRecorded checks that a state database that does
+// not open, or that does not take the row, fails neither the hook nor
+// the row of the tool call. The log then names the cause.
+func TestRunBashFailureNotRecorded(t *testing.T) {
 	t.Parallel()
 
-	store := newTestStore(t)
-	logger := slog.New(slog.DiscardHandler)
-
-	input := postBashPayload(t, "false", map[string]any{
-		"exit_code":   float64(2),
-		"is_error":    true,
-		"interrupted": false,
-		"stdout":      "out",
-		"stderr":      "err",
-	})
-
-	require.NoError(t, handlePostBash(t.Context(), input, store, logger))
-
-	var (
-		session, transcript, event, cwd, command, stdout, stderr string
-		isError, interrupted                                     int
-		exitCode                                                 int
-	)
-
-	err := store.DB().QueryRowContext(t.Context(), `
-		SELECT session_id, transcript_path, hook_event_name, cwd, command,
-		       stdout, stderr, is_error, interrupted, exit_code
-		FROM bash_failures`).Scan(
-		&session, &transcript, &event, &cwd, &command,
-		&stdout, &stderr, &isError, &interrupted, &exitCode,
-	)
+	// A closed store fails each write.
+	closed, err := state.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
 	require.NoError(t, err)
-	assert.Equal(t, "s1", session)
-	assert.Equal(t, "/tmp/t.jsonl", transcript)
-	assert.Equal(t, "PostToolUse", event)
-	assert.Equal(t, "/tmp", cwd)
-	assert.Equal(t, "false", command)
-	assert.Equal(t, "out", stdout)
-	assert.Equal(t, "err", stderr)
-	assert.Equal(t, 1, isError)
-	assert.Equal(t, 0, interrupted)
-	assert.Equal(t, 2, exitCode)
-}
+	require.NoError(t, closed.Close())
 
-// TestHandlePostBash_Truncation pins the stdout/stderr capture limits:
-// stderr keeps the last 16 KiB, stdout keeps a 2 KiB head and 2 KiB
-// tail joined by the sentinel.
-func TestHandlePostBash_Truncation(t *testing.T) {
-	t.Parallel()
+	tcs := map[string]struct {
+		openStore func(context.Context) (*state.Store, error)
+		want      string
+	}{
+		"no state database": {},
+		"not openable": {
+			openStore: func(context.Context) (*state.Store, error) {
+				return nil, errors.New("disk on fire")
+			},
+			want: "disk on fire",
+		},
+		"not writable": {
+			openStore: func(context.Context) (*state.Store, error) {
+				return closed, nil
+			},
+			want: "database is closed",
+		},
+	}
 
-	store := newTestStore(t)
-	logger := slog.New(slog.DiscardHandler)
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	// stderr: 20 KiB so the head is dropped, last 16 KiB kept.
-	const stderrLen = 20 * 1024
+			path := filepath.Join(t.TempDir(), "events.db")
+			cfg := config{openStore: tc.openStore, openEvents: eventsOpener(path)}
 
-	stderr := strings.Repeat("E", stderrLen)
+			var stdout, log bytes.Buffer
 
-	// stdout: 20 KiB so head+tail truncation fires.
-	const stdoutLen = 20 * 1024
+			require.NoError(t, run(
+				t.Context(), strings.NewReader(bashFailurePayload(t, "false", "Exit code 1", nil)), &stdout,
+				"PostToolUseFailure", "", nil, cfg, slog.New(slog.NewJSONHandler(&log, nil)),
+			))
+			assert.Empty(t, stdout.String())
+			assert.Len(t, readToolCalls(t, path), 1)
 
-	stdout := strings.Repeat("H", bashStdoutHeadBytes) +
-		strings.Repeat("M", stdoutLen-bashStdoutHeadBytes-bashStdoutTailBytes) +
-		strings.Repeat("T", bashStdoutTailBytes)
+			if tc.want == "" {
+				assert.NotContains(t, log.String(), "not recorded")
 
-	input := postBashPayload(t, "noisy", map[string]any{
-		"exit_code": float64(1),
-		"stdout":    stdout,
-		"stderr":    stderr,
-	})
+				return
+			}
 
-	require.NoError(t, handlePostBash(t.Context(), input, store, logger))
-
-	var gotStdout, gotStderr string
-
-	require.NoError(t, store.DB().QueryRowContext(t.Context(),
-		`SELECT stdout, stderr FROM bash_failures`).Scan(&gotStdout, &gotStderr))
-
-	assert.Len(t, gotStderr, bashStderrTailBytes, "stderr must be tail-truncated to 16 KiB")
-	assert.Equal(t, strings.Repeat("E", bashStderrTailBytes), gotStderr,
-		"tail bytes must be preserved verbatim")
-
-	assert.Contains(t, gotStdout, bashTruncSentinel, "stdout must carry the truncation sentinel")
-	assert.True(t, strings.HasPrefix(gotStdout, strings.Repeat("H", bashStdoutHeadBytes)),
-		"stdout head 2 KiB must be preserved")
-	assert.True(t, strings.HasSuffix(gotStdout, strings.Repeat("T", bashStdoutTailBytes)),
-		"stdout tail 2 KiB must be preserved")
+			assert.Contains(t, log.String(), "bash failure not recorded")
+			assert.Contains(t, log.String(), tc.want)
+		})
+	}
 }
 
 // decodeUpdatedOutput extracts the updatedToolOutput map from a
@@ -1804,50 +1857,6 @@ func TestHandlePostBashCompact(t *testing.T) {
 		}).Compact(raw)
 		require.True(t, did)
 		assert.Equal(t, want, got, "disabled-archive output must equal the pure compactor output")
-	})
-}
-
-func TestTruncateTail(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]struct {
-		in   string
-		n    int
-		want string
-	}{
-		"short string unchanged":  {in: "hello", n: 16, want: "hello"},
-		"exact length unchanged":  {in: "abcd", n: 4, want: "abcd"},
-		"keeps last n bytes":      {in: "abcdef", n: 3, want: "def"},
-		"multi-byte rune aligned": {in: "abcédef", n: 4, want: "def"},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, truncateTail(tt.in, tt.n))
-		})
-	}
-}
-
-func TestTruncateHeadTail(t *testing.T) {
-	t.Parallel()
-
-	t.Run("under threshold returns input verbatim", func(t *testing.T) {
-		t.Parallel()
-
-		in := strings.Repeat("x", 100)
-		assert.Equal(t, in, truncateHeadTail(in, 50, 50))
-	})
-
-	t.Run("over threshold splits head + sentinel + tail", func(t *testing.T) {
-		t.Parallel()
-
-		in := strings.Repeat("H", 50) + strings.Repeat("M", 1000) + strings.Repeat("T", 50)
-		out := truncateHeadTail(in, 50, 50)
-		assert.Contains(t, out, bashTruncSentinel)
-		assert.True(t, strings.HasPrefix(out, strings.Repeat("H", 50)))
-		assert.True(t, strings.HasSuffix(out, strings.Repeat("T", 50)))
-		assert.NotContains(t, out, "M", "middle must be dropped")
 	})
 }
 

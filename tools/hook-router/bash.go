@@ -5,8 +5,9 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"regexp"
+	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -21,62 +22,6 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/sleepguard"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/state"
 )
-
-const (
-	// bashStderrTailBytes keeps the last 16 KiB of stderr. Errors
-	// usually print at the end, so the tail is where the signal lives.
-	bashStderrTailBytes = 16 * 1024
-	// bashStdoutHeadBytes and bashStdoutTailBytes split stdout into a
-	// head+tail capture. Long `go test -v` or `npm install` logs need
-	// context at both ends to be readable.
-	bashStdoutHeadBytes = 2 * 1024
-	bashStdoutTailBytes = 2 * 1024
-	bashTruncSentinel   = "\n...truncated...\n"
-)
-
-// truncateTail returns the last n bytes of s, aligned forward to a
-// UTF-8 rune boundary so a multi-byte char is never split. Strings
-// shorter than n pass through unchanged.
-func truncateTail(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-
-	start := len(s) - n
-	for start < len(s) && !utf8.RuneStart(s[start]) {
-		start++
-	}
-
-	return s[start:]
-}
-
-// truncateHeadTail keeps the first head bytes and the last tail bytes
-// of s, joined by [bashTruncSentinel]. Returns s unchanged when
-// len(s) <= head+tail+len(sentinel), so a string barely over the limit
-// is not expanded by the sentinel insertion. Both indices are aligned
-// to UTF-8 rune boundaries (head rounds down, tail rounds up).
-//
-// Indices are clamped to len(s) to remain safe if a caller passes
-// head or tail values larger than the input.
-func truncateHeadTail(s string, head, tail int) string {
-	if len(s) <= head+tail+len(bashTruncSentinel) {
-		return s
-	}
-
-	headEnd := min(head, len(s))
-
-	for headEnd > 0 && !utf8.RuneStart(s[headEnd]) {
-		headEnd--
-	}
-
-	tailStart := max(len(s)-tail, 0)
-
-	for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
-		tailStart++
-	}
-
-	return s[:headEnd] + bashTruncSentinel + s[tailStart:]
-}
 
 func handleBash(input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
 	return handleBashCtx(context.Background(), input, stdout, cfg, logger)
@@ -362,75 +307,52 @@ func remoteURL(logger *slog.Logger) cmdrules.RemoteResolver {
 	}
 }
 
-// handlePostBash records bash command failures for later analysis.
-// Successful runs are dropped silently. Every error path returns nil:
-// parse failures, missing tool_response, and DB write errors all log
-// at warn and swallow. PostToolUse hook errors get fed back to Claude
-// as "error" feedback, and surfacing DB-locked errors there is just
-// noise.
+// exitCodeLine matches the first line of the error field of a failed
+// Bash command that ran and exited.
+var exitCodeLine = regexp.MustCompile(`^Exit code (\d+)(?:\n|$)`)
+
+// handleBashFailure records the failed Bash command of a
+// PostToolUseFailure payload in the state database, for later analysis.
+// It ignores the payload of every other tool.
 //
-// A row is written when any of is_error, interrupted, or a non-zero
-// exit_code is set on tool_response. All three are persisted to their
-// own columns regardless of which one tripped the gate, so analysis
-// can disambiguate. Stderr is never a failure signal on its own:
-// kubectl, git, pre-commit, npm, and cargo all chatter to stderr on
-// success.
-func handlePostBash(
-	ctx context.Context,
-	input []byte,
-	store *state.Store,
-	logger *slog.Logger,
-) error {
+// The error field of the payload starts with the line "Exit code N"
+// when the command ran and exited, and the output of the command
+// follows. The row holds N and the output in separate columns. An error
+// without that line, such as the message of a shell that did not start,
+// leaves the exit code NULL, and the whole text becomes the output.
+// Claude Code shortens a long error itself, so the row holds the text
+// that arrives.
+//
+// Claude Code fires PostToolUse for a command whose nonzero exit code
+// it reads as a result, such as a grep without a match. It also fires
+// PostToolUse for a command that it runs in the background. Neither
+// command gets a row.
+//
+// The handler opens the store through cfg.openStore. A store that does
+// not open or does not take the row loses only this row, and the log
+// then holds the cause. The handler writes nothing to stdout.
+func handleBashFailure(ctx context.Context, input []byte, cfg config, logger *slog.Logger) error {
+	if cfg.openStore == nil {
+		return nil
+	}
+
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+		logger.InfoContext(ctx, "invalid JSON, falling through", slog.Any("error", err))
 
 		return nil
 	}
 
 	command := field[string](h.ToolInput, "command")
-	if command == "" {
+	if h.ToolName != toolBash || command == "" {
 		return nil
 	}
 
-	if h.ToolResponse == nil {
-		return nil
-	}
+	exitCode, output := splitExitCode(h.Error)
 
-	isError := field[bool](h.ToolResponse, "is_error")
-	interrupted := field[bool](h.ToolResponse, "interrupted")
-
-	var exitCode *int
-
-	if v, ok := h.ToolResponse["exit_code"].(float64); ok {
-		ec := int(v)
-		exitCode = &ec
-	}
-
-	failure := isError || interrupted || (exitCode != nil && *exitCode != 0)
-	if !failure {
-		logger.DebugContext(ctx, "bash command succeeded", slog.String("command", command))
-
-		return nil
-	}
-
-	stdout := field[string](h.ToolResponse, "stdout")
-	stderr := field[string](h.ToolResponse, "stderr")
-
-	err = store.RecordBashFailure(ctx, state.BashFailure{
-		SessionID:      h.SessionID,
-		TranscriptPath: h.TranscriptPath,
-		HookEventName:  h.HookEventName,
-		Cwd:            h.Cwd,
-		Command:        command,
-		Stdout:         truncateHeadTail(stdout, bashStdoutHeadBytes, bashStdoutTailBytes),
-		Stderr:         truncateTail(stderr, bashStderrTailBytes),
-		IsError:        isError,
-		Interrupted:    interrupted,
-		ExitCode:       exitCode,
-	})
+	store, err := cfg.openStore(ctx)
 	if err != nil {
-		logger.WarnContext(ctx, "recording bash failure",
+		logger.WarnContext(ctx, "bash failure not recorded",
 			slog.String("command", command),
 			slog.Any("error", err),
 		)
@@ -438,13 +360,47 @@ func handlePostBash(
 		return nil
 	}
 
-	logger.InfoContext(ctx, "recorded bash failure",
-		slog.String("command", command),
-		slog.Bool("is_error", isError),
-		slog.Bool("interrupted", interrupted),
-	)
+	defer closeStore(ctx, store, logger)
+
+	err = store.RecordBashFailure(ctx, state.BashFailure{
+		SessionID:      h.SessionID,
+		TranscriptPath: h.TranscriptPath,
+		Cwd:            h.Cwd,
+		Command:        command,
+		Output:         output,
+		Interrupted:    h.IsInterrupt,
+		ExitCode:       exitCode,
+	})
+	if err != nil {
+		logger.WarnContext(ctx, "bash failure not recorded",
+			slog.String("command", command),
+			slog.Any("error", err),
+		)
+
+		return nil
+	}
+
+	logger.InfoContext(ctx, "recorded bash failure", slog.String("command", command))
 
 	return nil
+}
+
+// splitExitCode splits the error field of a failed Bash command into
+// the exit code of its first line and the text after that line. It
+// returns nil and the whole text when the first line does not name an
+// exit code.
+func splitExitCode(text string) (*int, string) {
+	m := exitCodeLine.FindStringSubmatch(text)
+	if m == nil {
+		return nil, text
+	}
+
+	code, err := strconv.Atoi(m[1])
+	if err != nil {
+		return nil, text
+	}
+
+	return &code, text[len(m[0]):]
 }
 
 // handlePostBashCompact rewrites a successful Bash command's surfaced
