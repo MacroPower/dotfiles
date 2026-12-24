@@ -23,6 +23,15 @@ buildDotnetGlobalTool {
   # above. The tool targets net10.0, so it needs the 10.0 runtime.
   dotnet-runtime = dotnetCorePackages.runtime_10_0-bin;
 
+  # photo-cli reads the appsettings.json of its install directory after
+  # the environment, so each key of the file overrides the environment
+  # variable of the same name. home/photo-cli.nix passes its settings as
+  # environment variables, and the bundled file defines most of them.
+  # The grep fails the build when the package does not hold the file.
+  postInstall = ''
+    find $out/lib/photo-cli -name appsettings.json -print -delete | grep .
+  '';
+
   meta = {
     description = "Photo organizer: extract EXIF dates/locations, copy into organized folders";
     homepage = "https://github.com/photo-cli/photo-cli";

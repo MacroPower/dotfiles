@@ -234,6 +234,11 @@
                     guest = home;
                   };
 
+                  photo-cli = import ./lib/photo-cli-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib;
+                  };
+
                   # Every Mac runs the same terrarium image, so the check
                   # reads the proxies and the Lima defaults of every Mac,
                   # also of a Mac that leaves the gmail tool bundle off.

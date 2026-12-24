@@ -478,8 +478,8 @@ let
 
   # makeWrapper executes blocks in declaration order: env-var sets,
   # then `--run` blocks, then `exec ... "$@"`. The dispatcher mutates
-  # `"$@"` via `set --`; the trailing exec picks up the rewrite. The
-  # corollary: this wrapper must never gain `--add-flags`, since those
+  # `"$@"` via `set --`; the exec after it passes the new arguments.
+  # So this wrapper must never gain `--add-flags`, because those flags
   # land before `"$@"` and would shove an arg ahead of the verb.
   dispatcher = ''
     ${hasFlagFn}
@@ -492,7 +492,13 @@ let
     lib.attrValues cfg.commandDefaults
   );
 
-  flatSettings = flattenSettings cfg.settings;
+  # Bash can export only a variable whose name is a shell identifier. A
+  # LogLevel category such as "System.Net.Http.HttpClient" puts a dot in
+  # the name, so `dottedEnvRunBlock` passes that variable through env(1).
+  isShellName = name: builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null;
+  splitSettings = lib.partition (v: isShellName v.name) (
+    lib.attrsToList (flattenSettings cfg.settings)
+  );
 
   # Use --set-default (not --set) so a user-supplied env var still wins over
   # the Nix-declared value. makeWrapper's --set is an unconditional overwrite;
@@ -500,10 +506,23 @@ let
   # sets the var when it's absent. Aligns with photo-cli's natural "env vars
   # are an override knob" workflow.
   envFlags = lib.concatStringsSep " \\\n" (
-    lib.mapAttrsToList (
-      k: v: "  --set-default ${lib.escapeShellArg k} ${lib.escapeShellArg v}"
-    ) flatSettings
+    map (
+      v: "  --set-default ${lib.escapeShellArg v.name} ${lib.escapeShellArg v.value}"
+    ) splitSettings.right
   );
+
+  # Starts photo-cli in place of the exec line of makeWrapper, so this
+  # block must be the last `--run` block. `printenv` skips each variable
+  # that the environment already holds, as `--set-default` does.
+  dottedEnvRunBlock = ''
+    dotted_env=()
+    ${lib.concatMapStringsSep "\n" (
+      v:
+      "${pkgs.coreutils}/bin/printenv ${lib.escapeShellArg v.name} >/dev/null"
+      + " || dotted_env+=(${lib.escapeShellArg "${v.name}=${v.value}"})"
+    ) splitSettings.wrong}
+    exec ${pkgs.coreutils}/bin/env "''${dotted_env[@]}" ${pkgs.photo-cli}/bin/photo-cli "$@"
+  '';
 
   geocoderRunBlock = lib.concatStrings [
     (lib.optionalString cfg.geocoder.bigDataCloud.enable (
@@ -530,7 +549,11 @@ let
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
             wrapProgram $out/bin/photo-cli \
-      ${envFlags}${lib.optionalString anyGeocoder " \\\n  --run ${lib.escapeShellArg geocoderRunBlock}"}${lib.optionalString anyCommandDefault " \\\n  --run ${lib.escapeShellArg dispatcher}"}
+      ${envFlags}${lib.optionalString anyGeocoder " \\\n  --run ${lib.escapeShellArg geocoderRunBlock}"}${lib.optionalString anyCommandDefault " \\\n  --run ${lib.escapeShellArg dispatcher}"}${
+        lib.optionalString (
+          splitSettings.wrong != [ ]
+        ) " \\\n  --run ${lib.escapeShellArg dottedEnvRunBlock}"
+      }
     '';
   };
 in
@@ -548,10 +571,11 @@ in
         constructor defaults; each option's description records that
         constant for reference.
 
-        Note: photo-cli also tries to read `appsettings.json` relative to
-        the invocation CWD (not the install dir). If a user's CWD happens
-        to contain that file, it overrides env vars including the ones
-        the wrapper sets here.
+        Note: photo-cli also reads `appsettings.json` from its install
+        directory, and the values of that file override env vars.
+        `pkgs/photo-cli.nix` deletes the file, so that the settings here
+        apply. photo-cli does not read the file from the current
+        directory.
 
         API keys for reverse geocoders are NOT configured here; enable
         them under `dotfiles.photo-cli.geocoder.*` and provide values via
@@ -625,9 +649,7 @@ in
           ArchivePhotoTakenDateHashSeparator = settingOpt lib.types.str ''
             Separator between the taken-date prefix and content-hash
             suffix in archive paths produced by the `archive` verb.
-            Constructor default: "-". The bundled `appsettings.json`
-            ships this with a misspelled key (`...Default`), so the
-            JSON layer never overrides it even when loaded.
+            Constructor default: "-".
           '';
 
           PhotoFormatInvalidFolderName = settingOpt lib.types.str ''
@@ -681,12 +703,13 @@ in
 
           SupportedExtensions = settingOpt (lib.types.listOf lib.types.str) ''
             File extensions (lowercase, without leading dot) that
-            photo-cli treats as photos. Setting `null` (the default)
-            falls back to the constructor default
-            `[ "jpg" "jpeg" "heic" "png" ]`; pass an explicit list to
-            override. An empty list `[ ]` flattens to no env vars and
-            therefore also falls back to the constructor default --
-            it is not a way to disable photo recognition.
+            photo-cli treats as photos. This module sets the
+            constructor default plus `hif`, which upstream adds in its
+            bundled `appsettings.json`. A list that you set replaces
+            the whole list. Constructor default:
+            `[ "jpg" "jpeg" "heic" "png" ]`. An empty list `[ ]`
+            flattens to no env vars, so photo-cli then uses the
+            constructor default and still recognizes photos.
           '';
 
           ExpectedDayRange = settingOpt lib.types.ints.s16 ''
@@ -726,12 +749,15 @@ in
               category names (e.g. "Default", "PhotoCli", "Microsoft",
               "System.Net.Http.HttpClient"); values are one of Trace,
               Debug, Information, Warning, Error, Critical, None.
-              Empty by default; only categories you set here are
-              overridden, the rest fall through to the constructor
+              Empty by default, so photo-cli uses the constructor
               defaults (`Default=Error`, `PhotoCli=Warning`, plus
               `Polly`, `Microsoft`, `System.Net.Http.HttpClient`, and
               `PhotoCli.Services.Implementations.ReverseGeocodes` all
-              at `Warning`).
+              at `Warning`). A single key here replaces all of these
+              defaults. A category without a key then takes the level
+              of its closest parent category, or the level of `Default`
+              when no parent has a key. Set `Default` too, because
+              photo-cli treats a missing `Default` as `Trace`.
             '';
           };
 
@@ -828,6 +854,15 @@ in
       DateFormatWithDay = lib.mkDefault "yyyy-MM-dd";
       DateTimeFormatWithMinutes = lib.mkDefault "yyyy-MM-dd_HH-mm";
       DateTimeFormatWithSeconds = lib.mkDefault "yyyy-MM-dd_HH-mm-ss";
+      # The bundled appsettings.json, which pkgs/photo-cli.nix deletes,
+      # adds hif to the constructor default of photo-cli.
+      SupportedExtensions = lib.mkDefault [
+        "jpg"
+        "jpeg"
+        "heic"
+        "png"
+        "hif"
+      ];
     };
 
     home.packages = [ photoCliWrapped ];
