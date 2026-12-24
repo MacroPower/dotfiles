@@ -6,3 +6,9 @@ creation_rules:
     key_groups:
       - age:
           - *primary
+
+# sops indents YAML by 4 spaces by default. The commit hook accepts only
+# the 2 spaces that prettier writes.
+stores:
+  yaml:
+    indent: 2

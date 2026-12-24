@@ -8,11 +8,17 @@ vars:
 # here declares `sources`.
 tasks:
   # The treefmt check formats a copy of the source, so it does not change
-  # the working tree as `nix fmt -- --fail-on-change` does.
+  # the working tree as `nix fmt -- --fail-on-change` does. The sops-format
+  # check fails when the treefmt check would reject secrets/dotfiles.yaml
+  # as the tasks of taskfiles/secrets write it.
   lint:
-    desc: Check formatting and lint (nixfmt, deadnix, statix, shfmt, prettier, gofmt, rustfmt via treefmt, and clippy)
+    desc: Check formatting and lint (nixfmt, deadnix, statix, shfmt, prettier, gofmt, rustfmt via treefmt, clippy, and the format of sops files)
     cmds:
-      - nix build --no-link --no-update-lock-file .#checks.{{.NIX_SYSTEM}}.treefmt .#prose-lint.tests.clippy
+      - >-
+        nix build --no-link --no-update-lock-file
+        .#checks.{{.NIX_SYSTEM}}.treefmt
+        .#checks.{{.NIX_SYSTEM}}.sops-format
+        .#prose-lint.tests.clippy
 
   editorconfig:
     desc: Check the files against .editorconfig

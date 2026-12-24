@@ -116,6 +116,8 @@
 
       perSystem =
         {
+          config,
+          pkgs,
           system,
           ...
         }:
@@ -166,6 +168,12 @@
               (lib.mapAttrs (_: cfg: cfg.config.system.build.toplevel) (
                 filterSystem (self.darwinConfigurations // self.nixosConfigurations)
               ))
+              {
+                sops-format = import ./lib/sops-format-check.nix {
+                  inherit pkgs;
+                  prettier = config.treefmt.programs.prettier.package;
+                };
+              }
               (lib.optionalAttrs (lib.hasSuffix "-linux" system) (
                 let
                   arch = builtins.head (lib.splitString "-" system);
