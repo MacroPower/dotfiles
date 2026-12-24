@@ -104,6 +104,15 @@ let
   # task`. It runs a shell command on a stack's worker and returns the
   # task's logs.
   #
+  # Upstream's run log tools follow a run until it completes. When the run
+  # waits for a person, such as to confirm the plan, the call blocks until
+  # that person acts. The fourth patch makes every tool that returns run
+  # logs stop there and return the logs so far with the state of the run.
+  # Upstream reports each state of a run one time, so the logs omit the
+  # plan of a replan. The patch reports a state each time that the run
+  # enters it, so the logs hold the plan that waits for the person. It
+  # also changes the tools that the other patches add, so it applies last.
+  #
   # nixpkgs ships spacectl 1.26.0. 1.29.1 requires Go 1.27, newer than
   # nixpkgs' default Go. The Nix sandbox points SSL_CERT_FILE at a missing
   # file, and 1.29.1 loads SSL_CERT_FILE as its CA bundle. preCheck unsets
@@ -125,6 +134,7 @@ let
           ../pkgs/spacectl-module-mcp-tools.patch
           ../pkgs/spacectl-stack-local-preview-no-path.patch
           ../pkgs/spacectl-stack-task-mcp-tool.patch
+          ../pkgs/spacectl-mcp-stop-on-review.patch
         ];
         preCheck = (old.preCheck or "") + ''
           unset SSL_CERT_FILE

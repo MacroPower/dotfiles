@@ -1,0 +1,872 @@
+diff --git a/README.md b/README.md
+index 32b570d..674d690 100644
+--- a/README.md
++++ b/README.md
+@@ -484,7 +484,7 @@ Or if you prefer using Docker:
+ - **list_stack_runs**: View tracked runs for a stack
+ - **list_stack_proposed_runs**: View preview runs for a stack
+ - **get_stack_run**: Get run details
+-- **get_stack_run_logs**: Access run logs with pagination
++- **get_stack_run_logs**: Follow a run until it completes or needs a person, and get its logs with pagination
+ - **get_stack_run_changes**: See infrastructure changes from a run
+ - **trigger_stack_run**: Start new runs (PROPOSED or TRACKED)
+ - **confirm_stack_run**: Approve runs waiting for confirmation
+diff --git a/client/structs/run_state_transition.go b/client/structs/run_state_transition.go
+index cd24c5b..dd41366 100644
+--- a/client/structs/run_state_transition.go
++++ b/client/structs/run_state_transition.go
+@@ -42,3 +42,13 @@ func (r *RunStateTransition) Error() error {
+ 
+ 	return fmt.Errorf("finished with %s state", r.State)
+ }
++
++// Outcome says whether the run completed, and names its state. It is a
++// predicate, so the caller puts the name of the run before it.
++func (r *RunStateTransition) Outcome() string {
++	if r.Terminal {
++		return fmt.Sprintf("completed with state: %s", r.State)
++	}
++
++	return fmt.Sprintf("is still open in state: %s. It waits for a person to review it, and these are its logs so far.", r.State)
++}
+diff --git a/internal/cmd/module/mcp_runs.go b/internal/cmd/module/mcp_runs.go
+index 713ec11..29f48eb 100644
+--- a/internal/cmd/module/mcp_runs.go
++++ b/internal/cmd/module/mcp_runs.go
+@@ -28,7 +28,7 @@ type McpOptions struct {
+ 
+ func registerGetModuleRunLogsTool(s *server.MCPServer) {
+ 	moduleRunLogsTool := mcp.NewTool("get_module_run_logs",
+-		mcp.WithDescription(`Retrieve logs for a specific run of a Spacelift module, such as a test run started by a proposed version or a local preview. You can use skip and limit parameters to retrieve specific line ranges.`),
++		mcp.WithDescription(`Retrieve logs for a specific run of a Spacelift module, such as a test run started by a proposed version or a local preview. The tool waits until the run completes or until it needs a person, such as to approve it, and then returns the logs so far with the state of the run. You can use skip and limit parameters to retrieve specific line ranges.`),
+ 		mcp.WithToolAnnotation(mcp.ToolAnnotation{
+ 			Title:        "Get Module Run Logs",
+ 			ReadOnlyHint: new(true),
+@@ -60,17 +60,12 @@ func registerGetModuleRunLogsTool(s *server.MCPServer) {
+ 			limit = &limitVal
+ 		}
+ 
+-		runLogs, terminal, err := collectModuleRunLogs(ctx, moduleID, runID)
++		runLogs, last, err := collectModuleRunLogs(ctx, moduleID, runID)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 
+-		output := fmt.Sprintf("Logs for run %s in module %s:\n\n%s", runID, moduleID, runLogs)
+-
+-		if terminal != nil {
+-			output += fmt.Sprintf("\n\nRun completed with state: %s", terminal.State)
+-		}
+-
++		output := fmt.Sprintf("Logs for run %s in module %s:\n\n%s\n\nRun %s", runID, moduleID, runLogs, last.Outcome())
+ 		output = trimStringByLines(output, skip, limit)
+ 
+ 		return mcp.NewToolResultText(output), nil
+@@ -92,7 +87,7 @@ func registerModuleLocalPreviewTool(s *server.MCPServer, options McpOptions) {
+ 		mcp.WithString("path", mcp.Description("A path inside the module's repository. The repository root containing it is uploaded. If not provided, the current working directory will be used.")),
+ 		mcp.WithString(
+ 			"await_for_completion",
+-			mcp.Description("Wait for the runs to complete before returning the result. If true, the tool will wait for every run to complete and return their logs."),
++			mcp.Description("Wait for the runs before returning the result. If true, the tool waits until each run completes or needs a person, such as to approve it, and then returns the logs so far with the state of each run."),
+ 			mcp.DefaultString("true"),
+ 			mcp.Enum("true", "false"),
+ 		),
+@@ -145,16 +140,12 @@ func registerModuleLocalPreviewTool(s *server.MCPServer, options McpOptions) {
+ 		}
+ 
+ 		for _, run := range runs {
+-			runLogs, terminal, err := collectModuleRunLogs(ctx, moduleID, run.ID)
++			runLogs, last, err := collectModuleRunLogs(ctx, moduleID, run.ID)
+ 			if err != nil {
+ 				return nil, err
+ 			}
+ 
+-			output += fmt.Sprintf("\n\nLogs for run '%s' (%s):\n\n%s", run.ID, run.Title, runLogs)
+-
+-			if terminal != nil {
+-				output += fmt.Sprintf("\n\nRun '%s' completed with state: %s\n", run.ID, terminal.State)
+-			}
++			output += fmt.Sprintf("\n\nLogs for run '%s' (%s):\n\n%s\n\nRun '%s' %s\n", run.ID, run.Title, runLogs, run.ID, last.Outcome())
+ 		}
+ 
+ 		outputLines := strings.Split(output, "\n")
+@@ -266,8 +257,8 @@ func createModuleLocalPreviewRuns(ctx context.Context, moduleID string, tests []
+ 	return triggerMutation.VersionProposeLocalWorkspace, nil
+ }
+ 
+-// collectModuleRunLogs follows a module run until it reaches a terminal state
+-// and returns its logs.
++// collectModuleRunLogs follows a module run until it completes or waits for a
++// person. It returns the logs so far and the state that the run stopped in.
+ func collectModuleRunLogs(ctx context.Context, moduleID, runID string) (string, *structs.RunStateTransition, error) {
+ 	logLines := make(chan string)
+ 	done := make(chan struct{})
+@@ -280,7 +271,7 @@ func collectModuleRunLogs(ctx context.Context, moduleID, runID string) (string,
+ 		}
+ 	}()
+ 
+-	terminal, err := logs.NewModuleExplorer(moduleID, runID).RunFilteredStates(ctx, logLines)
++	last, err := logs.NewModuleExplorer(moduleID, runID, logs.WithStopOnReview()).RunFilteredStates(ctx, logLines)
+ 	close(logLines)
+ 	<-done
+ 
+@@ -288,7 +279,7 @@ func collectModuleRunLogs(ctx context.Context, moduleID, runID string) (string,
+ 		return "", nil, errors.Wrap(err, "failed to collect run logs")
+ 	}
+ 
+-	return runLogs.String(), terminal, nil
++	return runLogs.String(), last, nil
+ }
+ 
+ func trimStringByLines(input string, skip *int, limit *int) string {
+diff --git a/internal/cmd/module/mcp_runs_test.go b/internal/cmd/module/mcp_runs_test.go
+new file mode 100644
+index 0000000..16f9b55
+--- /dev/null
++++ b/internal/cmd/module/mcp_runs_test.go
+@@ -0,0 +1,82 @@
++package module
++
++import (
++	"os"
++	"strings"
++	"testing"
++
++	"github.com/mark3labs/mcp-go/mcp"
++	"github.com/mark3labs/mcp-go/server"
++
++	"github.com/spacelift-io/spacectl/client/structs"
++	"github.com/spacelift-io/spacectl/internal/fakeapi"
++)
++
++func TestMCPToolsNameTheStateOfARun(t *testing.T) {
++	responses := map[string]string{
++		"uploadLocalWorkspace":         `{"uploadLocalWorkspace":{"id":"my-workspace","uploadUrl":"{{url}}/upload"}}`,
++		"versionProposeLocalWorkspace": `{"versionProposeLocalWorkspace":[{"id":"my-run","title":"my-test"}]}`,
++	}
++
++	testCases := []struct {
++		name string
++		tool string
++		args map[string]any
++		run  fakeapi.Snapshot
++		want string
++	}{
++		{
++			name: "logs of a run that waits for an approval",
++			tool: "get_module_run_logs",
++			args: map[string]any{"module_id": "my-module", "run_id": "my-run"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"PLANNING", "PENDING_REVIEW"}},
++			want: "Run is still open in state: PENDING_REVIEW.",
++		},
++		{
++			name: "logs of a queued run that waits for an approval",
++			tool: "get_module_run_logs",
++			args: map[string]any{"module_id": "my-module", "run_id": "my-run"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"QUEUED"}, NeedsApproval: true},
++			want: "Run is still open in state: QUEUED.",
++		},
++		{
++			name: "logs of a finished run",
++			tool: "get_module_run_logs",
++			args: map[string]any{"module_id": "my-module", "run_id": "my-run"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"PLANNING", "FINISHED"}},
++			want: "Run completed with state: FINISHED",
++		},
++		{
++			name: "local preview that waits for an approval",
++			tool: "local_preview_module",
++			args: map[string]any{"module_id": "my-module"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"PLANNING", "PENDING_REVIEW"}},
++			want: "Run 'my-run' is still open in state: PENDING_REVIEW.",
++		},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			fakeapi.Start(t, responses, tc.run)
++			t.Setenv("TMPDIR", t.TempDir())
++			t.Chdir(t.TempDir())
++			if err := os.Mkdir(".git", 0o755); err != nil {
++				t.Fatal(err)
++			}
++
++			s := server.NewMCPServer("test", "test")
++			RegisterMCPTools(s, McpOptions{})
++
++			request := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: tc.tool, Arguments: tc.args}}
++			result, err := s.GetTool(tc.tool).Handler(t.Context(), request)
++			if err != nil {
++				t.Fatalf("unexpected error: %v", err)
++			}
++
++			text := result.Content[0].(mcp.TextContent).Text
++			if !strings.Contains(text, tc.want) {
++				t.Errorf("result does not contain %q: %s", tc.want, text)
++			}
++		})
++	}
++}
+diff --git a/internal/cmd/stack/mcp.go b/internal/cmd/stack/mcp.go
+index 9a18b9e..18d7944 100644
+--- a/internal/cmd/stack/mcp.go
++++ b/internal/cmd/stack/mcp.go
+@@ -14,7 +14,6 @@ import (
+ 
+ 	"github.com/spacelift-io/spacectl/client/structs"
+ 	"github.com/spacelift-io/spacectl/internal/cmd/authenticated"
+-	"github.com/spacelift-io/spacectl/internal/logs"
+ )
+ 
+ const maxLocalPreviewRunLogLines = 1000
+@@ -272,7 +271,7 @@ func registerGetStackRunTool(s *server.MCPServer) {
+ 
+ func registerGetStackRunLogsTool(s *server.MCPServer) {
+ 	stackRunLogsTool := mcp.NewTool("get_stack_run_logs",
+-		mcp.WithDescription(`Retrieve logs for a specific run of a Spacelift stack. Shows output generated during the run execution, including commands, errors, and results. You can use skip and limit parameters to retrieve specific line ranges.`),
++		mcp.WithDescription(`Retrieve logs for a specific run of a Spacelift stack. Shows output generated during the run execution, including commands, errors, and results. The tool waits until the run completes or until it needs a person, such as to confirm a plan, and then returns the logs so far with the state of the run. You can use skip and limit parameters to retrieve specific line ranges.`),
+ 		mcp.WithToolAnnotation(mcp.ToolAnnotation{
+ 			Title:        "Get Stack Run Logs",
+ 			ReadOnlyHint: new(true),
+@@ -304,32 +303,12 @@ func registerGetStackRunLogsTool(s *server.MCPServer) {
+ 			limit = &limitVal
+ 		}
+ 
+-		logLines := make(chan string)
+-		var allLogs []string
+-		var terminal *structs.RunStateTransition
+-
+-		go func() {
+-			for line := range logLines {
+-				allLogs = append(allLogs, line)
+-			}
+-		}()
+-
+-		terminal, err = logs.NewStackExplorer(stackID, runID).RunFilteredStates(ctx, logLines)
+-		close(logLines)
+-
++		runLogs, last, err := collectStackRunLogs(ctx, stackID, runID)
+ 		if err != nil {
+-			return nil, errors.Wrap(err, "failed to collect run logs")
+-		}
+-
+-		output := fmt.Sprintf("Logs for run %s in stack %s:\n\n", runID, stackID)
+-
+-		for _, line := range allLogs {
+-			output += line
++			return nil, err
+ 		}
+ 
+-		if terminal != nil {
+-			output += fmt.Sprintf("\n\nRun completed with state: %s", terminal.State)
+-		}
++		output := fmt.Sprintf("Logs for run %s in stack %s:\n\n%s\n\nRun %s", runID, stackID, runLogs, last.Outcome())
+ 
+ 		output = trimStringByLines(output, skip, limit)
+ 
+@@ -593,7 +572,7 @@ func registerLocalPreviewTool(s *server.MCPServer, options McpOptions) {
+ 		),
+ 		mcp.WithString(
+ 			"await_for_completion",
+-			mcp.Description("Wait for the run to complete before returning the result. If true, the tool will wait for the run to complete and return logs once it is complete."),
++			mcp.Description("Wait for the run before returning the result. If true, the tool waits until the run completes or until it needs a person, such as to approve it, and then returns the logs so far with the state of the run."),
+ 			mcp.DefaultString("true"),
+ 			mcp.Enum("true", "false"),
+ 		),
+@@ -685,31 +664,13 @@ func registerLocalPreviewTool(s *server.MCPServer, options McpOptions) {
+ 			return mcp.NewToolResultText(output), nil
+ 		}
+ 
+-		logLines := make(chan string)
+-		var allLogs []string
+-
+-		go func() {
+-			for line := range logLines {
+-				allLogs = append(allLogs, line)
+-			}
+-		}()
+-
+-		terminal, err := logs.NewStackExplorer(stackID, runID).RunFilteredStates(ctx, logLines)
+-		close(logLines)
+-
++		runLogs, last, err := collectStackRunLogs(ctx, stackID, runID)
+ 		if err != nil {
+-			return nil, fmt.Errorf("failed to collect run logs: %w", err)
++			return nil, err
+ 		}
+ 
+ 		// Add logs to output
+-		output += "\n\nRun logs:\n\n"
+-		for _, line := range allLogs {
+-			output += line
+-		}
+-
+-		if terminal != nil {
+-			output += fmt.Sprintf("\n\nRun '%s' completed with state: %s\n", runID, terminal.State)
+-		}
++		output += fmt.Sprintf("\n\nRun logs:\n\n%s\n\nRun '%s' %s\n", runLogs, runID, last.Outcome())
+ 
+ 		outputLines := strings.Split(output, "\n")
+ 		outputLinesCount := len(outputLines)
+diff --git a/internal/cmd/stack/mcp_review_test.go b/internal/cmd/stack/mcp_review_test.go
+new file mode 100644
+index 0000000..2d09d82
+--- /dev/null
++++ b/internal/cmd/stack/mcp_review_test.go
+@@ -0,0 +1,84 @@
++package stack
++
++import (
++	"os"
++	"strings"
++	"testing"
++
++	"github.com/mark3labs/mcp-go/mcp"
++	"github.com/mark3labs/mcp-go/server"
++
++	"github.com/spacelift-io/spacectl/client/structs"
++	"github.com/spacelift-io/spacectl/internal/fakeapi"
++)
++
++func TestMCPToolsNameTheStateOfARun(t *testing.T) {
++	responses := map[string]string{
++		"taskCreate":               `{"taskCreate":{"id":"my-run"}}`,
++		"localPreviewEnabled":      `{"stack":{"id":"my-stack","localPreviewEnabled":true}}`,
++		"uploadLocalWorkspace":     `{"uploadLocalWorkspace":{"id":"my-workspace","uploadUrl":"{{url}}/upload"}}`,
++		"runProposeLocalWorkspace": `{"runProposeLocalWorkspace":{"id":"my-run"}}`,
++	}
++
++	testCases := []struct {
++		name string
++		tool string
++		args map[string]any
++		run  fakeapi.Snapshot
++		want string
++	}{
++		{
++			name: "logs of a run that waits for a confirmation",
++			tool: "get_stack_run_logs",
++			args: map[string]any{"stack_id": "my-stack", "run_id": "my-run"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"PLANNING", "UNCONFIRMED"}},
++			want: "Run is still open in state: UNCONFIRMED.",
++		},
++		{
++			name: "logs of a finished run",
++			tool: "get_stack_run_logs",
++			args: map[string]any{"stack_id": "my-stack", "run_id": "my-run"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"PLANNING", "FINISHED"}},
++			want: "Run completed with state: FINISHED",
++		},
++		{
++			name: "task that waits for an approval",
++			tool: "run_stack_task",
++			args: map[string]any{"stack_id": "my-stack", "command": "true"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"QUEUED"}, NeedsApproval: true},
++			want: "Task 'my-run' is still open in state: QUEUED.",
++		},
++		{
++			name: "local preview that waits for an approval",
++			tool: "local_preview",
++			args: map[string]any{"stack_id": "my-stack"},
++			run:  fakeapi.Snapshot{States: []structs.RunState{"PLANNING", "PENDING_REVIEW"}},
++			want: "Run 'my-run' is still open in state: PENDING_REVIEW.",
++		},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			fakeapi.Start(t, responses, tc.run)
++			t.Setenv("TMPDIR", t.TempDir())
++			t.Chdir(t.TempDir())
++			if err := os.Mkdir(".git", 0o755); err != nil {
++				t.Fatal(err)
++			}
++
++			s := server.NewMCPServer("test", "test")
++			RegisterMCPTools(s, McpOptions{})
++
++			request := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: tc.tool, Arguments: tc.args}}
++			result, err := s.GetTool(tc.tool).Handler(t.Context(), request)
++			if err != nil {
++				t.Fatalf("unexpected error: %v", err)
++			}
++
++			text := result.Content[0].(mcp.TextContent).Text
++			if !strings.Contains(text, tc.want) {
++				t.Errorf("result does not contain %q: %s", tc.want, text)
++			}
++		})
++	}
++}
+diff --git a/internal/cmd/stack/mcp_task.go b/internal/cmd/stack/mcp_task.go
+index dc3ddb2..fd6cba4 100644
+--- a/internal/cmd/stack/mcp_task.go
++++ b/internal/cmd/stack/mcp_task.go
+@@ -33,7 +33,7 @@ func registerRunStackTaskTool(s *server.MCPServer) {
+ 		),
+ 		mcp.WithString(
+ 			"await_for_completion",
+-			mcp.Description("Wait for the task to complete before returning the result. If true, the tool waits for the task to complete and returns its logs."),
++			mcp.Description("Wait for the task before returning the result. If true, the tool waits until the task completes or until it needs a person, such as to approve it, and then returns the logs so far with the state of the task."),
+ 			mcp.DefaultString("true"),
+ 			mcp.Enum("true", "false"),
+ 		),
+@@ -83,17 +83,13 @@ func registerRunStackTaskTool(s *server.MCPServer) {
+ 			return mcp.NewToolResultText(output), nil
+ 		}
+ 
+-		taskLogs, terminal, err := collectStackRunLogs(ctx, stackID, runID)
++		taskLogs, last, err := collectStackRunLogs(ctx, stackID, runID)
+ 		if err != nil {
+ 			// The task started, so tell the caller its ID instead of inviting a retry.
+ 			return nil, fmt.Errorf("task %s started, but collecting its logs failed: %w", runID, err)
+ 		}
+ 
+-		output += "\n\nTask logs:\n\n" + taskLogs
+-
+-		if terminal != nil {
+-			output += fmt.Sprintf("\n\nTask '%s' completed with state: %s\n", runID, terminal.State)
+-		}
++		output += fmt.Sprintf("\n\nTask logs:\n\n%s\n\nTask '%s' %s\n", taskLogs, runID, last.Outcome())
+ 
+ 		outputLines := strings.Split(output, "\n")
+ 		outputLinesCount := len(outputLines)
+@@ -110,8 +106,8 @@ func registerRunStackTaskTool(s *server.MCPServer) {
+ 	})
+ }
+ 
+-// collectStackRunLogs follows a stack run until it reaches a terminal state
+-// and returns its logs.
++// collectStackRunLogs follows a stack run until it completes or waits for a
++// person. It returns the logs so far and the state that the run stopped in.
+ func collectStackRunLogs(ctx context.Context, stackID, runID string) (string, *structs.RunStateTransition, error) {
+ 	logLines := make(chan string)
+ 	done := make(chan struct{})
+@@ -124,7 +120,7 @@ func collectStackRunLogs(ctx context.Context, stackID, runID string) (string, *s
+ 		}
+ 	}()
+ 
+-	terminal, err := logs.NewStackExplorer(stackID, runID).RunFilteredStates(ctx, logLines)
++	last, err := logs.NewStackExplorer(stackID, runID, logs.WithStopOnReview()).RunFilteredStates(ctx, logLines)
+ 	close(logLines)
+ 	<-done
+ 
+@@ -132,5 +128,5 @@ func collectStackRunLogs(ctx context.Context, stackID, runID string) (string, *s
+ 		return "", nil, errors.Wrap(err, "failed to collect run logs")
+ 	}
+ 
+-	return runLogs.String(), terminal, nil
++	return runLogs.String(), last, nil
+ }
+diff --git a/internal/fakeapi/fakeapi.go b/internal/fakeapi/fakeapi.go
+new file mode 100644
+index 0000000..bda6cbd
+--- /dev/null
++++ b/internal/fakeapi/fakeapi.go
+@@ -0,0 +1,128 @@
++// Package fakeapi serves the Spacelift API to tests that follow a run.
++package fakeapi
++
++import (
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"sync"
++	"testing"
++
++	"github.com/spacelift-io/spacectl/client/structs"
++	"github.com/spacelift-io/spacectl/internal/cmd/authenticated"
++)
++
++const waitsForPerson = `{"errors":[{"message":"polled a run that waits for a person"}]}`
++
++// Snapshot is the run at one poll. The states are oldest first.
++type Snapshot struct {
++	States        []structs.RunState
++	NeedsApproval bool
++}
++
++// Start serves a run that moves to the next snapshot at each poll, and points
++// the authenticated client at the server. The poll after the last snapshot
++// returns an error, because the run then changes only when a person acts.
++//
++// A mutation or a query whose text contains a key of responses gets the value
++// of that key as its data. "{{url}}" in a value becomes the URL of the server.
++func Start(t *testing.T, responses map[string]string, snapshots ...Snapshot) {
++	t.Helper()
++
++	var mu sync.Mutex
++	var url string
++	unfinishedRead := make(map[any]bool)
++
++	respond := func(w http.ResponseWriter, data string) {
++		fmt.Fprintf(w, `{"data":%s}`, strings.ReplaceAll(data, "{{url}}", url))
++	}
++
++	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		mu.Lock()
++		defer mu.Unlock()
++
++		if r.Method == http.MethodPut {
++			_, _ = io.Copy(io.Discard, r.Body)
++			return
++		}
++
++		var request struct {
++			Query     string         `json:"query"`
++			Variables map[string]any `json:"variables"`
++		}
++		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
++			http.Error(w, err.Error(), http.StatusBadRequest)
++			return
++		}
++
++		for key, data := range responses {
++			if strings.Contains(request.Query, key) {
++				respond(w, data)
++				return
++			}
++		}
++
++		entity := "stack"
++		if strings.Contains(request.Query, "module(id:") {
++			entity = "module"
++		}
++
++		switch {
++		case strings.Contains(request.Query, "apiKeyUser"):
++			respond(w, `{"apiKeyUser":{"jwt":"fake","validUntil":4102444800}}`)
++		case strings.Contains(request.Query, "logs(state:"):
++			// The log of UNCONFIRMED never finishes, so a client that waits
++			// for the rest of it gets the same error as one that polls the run.
++			state, version := request.Variables["state"], request.Variables["stateVersion"]
++			finished := state != "UNCONFIRMED"
++			if !finished {
++				if unfinishedRead[version] {
++					fmt.Fprint(w, waitsForPerson)
++					return
++				}
++				unfinishedRead[version] = true
++			}
++			respond(w, fmt.Sprintf(`{%q:{"run":{"logs":{"exists":true,"finished":%t,"hasMore":false,"messages":[{"message":"output of %s v%v\n"}],"nextToken":null}}}}`, entity, finished, state, version))
++		case strings.Contains(request.Query, "history"):
++			if len(snapshots) == 0 {
++				fmt.Fprint(w, waitsForPerson)
++				return
++			}
++
++			respond(w, runData(entity, snapshots[0]))
++			snapshots = snapshots[1:]
++		default:
++			http.Error(w, "unexpected query: "+request.Query, http.StatusBadRequest)
++		}
++	}))
++	t.Cleanup(server.Close)
++
++	url = server.URL
++
++	t.Setenv("SPACELIFT_API_PREFERRED_METHOD", "apikey")
++	t.Setenv("SPACELIFT_API_KEY_ENDPOINT", server.URL)
++	t.Setenv("SPACELIFT_API_KEY_ID", "fake")
++	t.Setenv("SPACELIFT_API_KEY_SECRET", "fake")
++
++	if _, err := authenticated.Ensure(t.Context(), nil); err != nil {
++		t.Fatalf("failed to sign in to the fake API: %v", err)
++	}
++}
++
++// runData returns the run with its history newest first, like the real API.
++// The state version of each state is its position in the snapshot, from 1.
++func runData(entity string, snapshot Snapshot) string {
++	history := make([]string, len(snapshot.States))
++	for i, state := range snapshot.States {
++		terminal := state == "FINISHED" || state == "DISCARDED"
++		history[len(history)-1-i] = fmt.Sprintf(
++			`{"hasLogs":%t,"note":null,"state":%q,"stateVersion":%d,"terminal":%t,"timestamp":1,"username":null}`,
++			state != "QUEUED" && !terminal, state, i+1, terminal,
++		)
++	}
++
++	return fmt.Sprintf(`{%q:{"run":{"history":[%s],"needsApproval":%t}}}`, entity, strings.Join(history, ","), snapshot.NeedsApproval)
++}
+diff --git a/internal/logs/explorer.go b/internal/logs/explorer.go
+index 38da509..372a79e 100644
+--- a/internal/logs/explorer.go
++++ b/internal/logs/explorer.go
+@@ -26,9 +26,19 @@ type Explorer struct {
+ 	targetPhase        *structs.RunState
+ 	targetPhaseReached bool
+ 
++	stopOnReview  bool
++	needsApproval bool
++
+ 	backoff time.Duration
+ }
+ 
++// stateVisit identifies one visit of a run to a state. A run can enter a state
++// again, such as PLANNING after a targeted replan, with a new state version.
++type stateVisit struct {
++	state   structs.RunState
++	version int
++}
++
+ // NewStackExplorer creates a new Explorer for a run belonging to a stack.
+ // By default the explorer always tails the logs.
+ func NewStackExplorer(stackID, run string, opts ...Option) *Explorer {
+@@ -77,7 +87,7 @@ func (e *Explorer) RunFilteredLogs(ctx context.Context) (terminal *structs.RunSt
+ //
+ // Usually you want to use RunFilteredLogs instead.
+ func (e *Explorer) RunFilteredStates(ctx context.Context, sink chan<- string) (*structs.RunStateTransition, error) {
+-	reportedStates := make(map[structs.RunState]struct{})
++	reported := make(map[stateVisit]struct{})
+ 
+ 	for {
+ 		history, err := e.getHistory(ctx)
+@@ -85,12 +95,12 @@ func (e *Explorer) RunFilteredStates(ctx context.Context, sink chan<- string) (*
+ 			return nil, err
+ 		}
+ 
+-		transition, ok, err := e.processHistory(ctx, sink, history, reportedStates)
++		transition, ok, err := e.processHistory(ctx, sink, history, reported)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 
+-		if !ok {
++		if !ok || e.waitsForReview(transition.State) {
+ 			return transition, nil
+ 		}
+ 
+@@ -104,7 +114,8 @@ func (e *Explorer) RunFilteredStates(ctx context.Context, sink chan<- string) (*
+ 
+ func (e *Explorer) getHistory(ctx context.Context) ([]structs.RunStateTransition, error) {
+ 	type runHistory struct {
+-		History []structs.RunStateTransition `graphql:"history"`
++		History       []structs.RunStateTransition `graphql:"history"`
++		NeedsApproval bool                         `graphql:"needsApproval"`
+ 	}
+ 
+ 	variables := map[string]any{
+@@ -131,6 +142,8 @@ func (e *Explorer) getHistory(ctx context.Context) ([]structs.RunStateTransition
+ 			return nil, fmt.Errorf("run %q in %s %q not found", e.run, e.entity, e.id)
+ 		}
+ 
++		e.needsApproval = query.Module.Run.NeedsApproval
++
+ 		return query.Module.Run.History, nil
+ 	}
+ 
+@@ -152,18 +165,39 @@ func (e *Explorer) getHistory(ctx context.Context) ([]structs.RunStateTransition
+ 		return nil, fmt.Errorf("run %q in %s %q not found", e.run, e.entity, e.id)
+ 	}
+ 
++	e.needsApproval = query.Stack.Run.NeedsApproval
++
+ 	return query.Stack.Run.History, nil
+ }
+ 
+-func (e *Explorer) processHistory(ctx context.Context, sink chan<- string, history []structs.RunStateTransition, reportedStates map[structs.RunState]struct{}) (*structs.RunStateTransition, bool, error) {
++// waitsForReview reports whether a run in the given state waits for a person
++// and the explorer stops there. A queued run waits for a person only when an
++// approval policy holds it.
++func (e *Explorer) waitsForReview(state structs.RunState) bool {
++	if !e.stopOnReview {
++		return false
++	}
++
++	switch state {
++	case "UNCONFIRMED", "PENDING_REVIEW":
++		return true
++	case "QUEUED":
++		return e.needsApproval
++	default:
++		return false
++	}
++}
++
++func (e *Explorer) processHistory(ctx context.Context, sink chan<- string, history []structs.RunStateTransition, reported map[stateVisit]struct{}) (*structs.RunStateTransition, bool, error) {
+ 	var transition structs.RunStateTransition
+ 
+ 	for _, transition = range slices.Backward(history) {
+-		if _, ok := reportedStates[transition.State]; ok {
++		visit := stateVisit{state: transition.State, version: transition.StateVersion}
++		if _, ok := reported[visit]; ok {
+ 			continue
+ 		}
+ 		e.backoff = 0
+-		reportedStates[transition.State] = struct{}{}
++		reported[visit] = struct{}{}
+ 
+ 		skip, terminal, err := e.processTargetPhase(&transition, sink)
+ 		if err != nil {
+@@ -217,7 +251,9 @@ func (e *Explorer) processTargetPhase(transition *structs.RunStateTransition, si
+ 
+ func (e *Explorer) processTransition(ctx context.Context, transition *structs.RunStateTransition, sink chan<- string) (bool, error) {
+ 	if transition.HasLogs {
+-		if err := e.runStateLogs(ctx, transition.State, transition.StateVersion, sink, transition.Terminal); err != nil {
++		// No worker runs in a state that waits for a person, so it logs nothing more.
++		final := transition.Terminal || e.waitsForReview(transition.State)
++		if err := e.runStateLogs(ctx, transition.State, transition.StateVersion, sink, final); err != nil {
+ 			return false, err
+ 		}
+ 	}
+diff --git a/internal/logs/option.go b/internal/logs/option.go
+index f2b90ea..8e636d3 100644
+--- a/internal/logs/option.go
++++ b/internal/logs/option.go
+@@ -44,3 +44,13 @@ func WithTail(tail bool) Option {
+ 		e.tail = tail
+ 	}
+ }
++
++// WithStopOnReview makes a tailing explorer stop when the run waits for a
++// person. The explorer then returns a transition that is not terminal. A run
++// waits for a person while it is UNCONFIRMED or PENDING_REVIEW, and while
++// it is QUEUED and needs an approval.
++func WithStopOnReview() Option {
++	return func(e *Explorer) {
++		e.stopOnReview = true
++	}
++}
+diff --git a/internal/logs/query.go b/internal/logs/query.go
+index f13a4ca..2c38677 100644
+--- a/internal/logs/query.go
++++ b/internal/logs/query.go
+@@ -21,7 +21,7 @@ type logsQuery struct {
+ 	NextToken *graphql.String `graphql:"nextToken"`
+ }
+ 
+-func (e *Explorer) runStateLogs(ctx context.Context, state structs.RunState, version int, sink chan<- string, stateTerminal bool) error {
++func (e *Explorer) runStateLogs(ctx context.Context, state structs.RunState, version int, sink chan<- string, stateFinal bool) error {
+ 	var token *graphql.String
+ 	variables := map[string]any{
+ 		"id":           graphql.ID(e.id),
+@@ -45,7 +45,7 @@ func (e *Explorer) runStateLogs(ctx context.Context, state structs.RunState, ver
+ 			sink <- message.Body
+ 		}
+ 
+-		if logs.Finished || (!logs.HasMore && stateTerminal) {
++		if logs.Finished || (!logs.HasMore && stateFinal) {
+ 			break
+ 		}
+ 
+diff --git a/internal/logs/stop_on_review_test.go b/internal/logs/stop_on_review_test.go
+new file mode 100644
+index 0000000..3fa7f22
+--- /dev/null
++++ b/internal/logs/stop_on_review_test.go
+@@ -0,0 +1,111 @@
++package logs
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/spacelift-io/spacectl/client/structs"
++	"github.com/spacelift-io/spacectl/internal/fakeapi"
++)
++
++func TestStopOnReview(t *testing.T) {
++	type states = []structs.RunState
++
++	testCases := []struct {
++		name      string
++		opts      []Option
++		snapshots []fakeapi.Snapshot
++		want      structs.RunState
++		wantLogs  []string
++	}{
++		{
++			name: "waits for the plan and stops at the confirmation",
++			opts: []Option{WithStopOnReview()},
++			snapshots: []fakeapi.Snapshot{
++				{States: states{"QUEUED"}},
++				{States: states{"QUEUED", "PLANNING"}},
++				{States: states{"QUEUED", "PLANNING", "UNCONFIRMED"}},
++			},
++			want:     "UNCONFIRMED",
++			wantLogs: []string{"PLANNING"},
++		},
++		{
++			name:      "stops at a pending review",
++			opts:      []Option{WithStopOnReview()},
++			snapshots: []fakeapi.Snapshot{{States: states{"QUEUED", "PLANNING", "PENDING_REVIEW"}}},
++			want:      "PENDING_REVIEW",
++			wantLogs:  []string{"PLANNING"},
++		},
++		{
++			name:      "stops at a queued run that needs an approval",
++			opts:      []Option{WithStopOnReview()},
++			snapshots: []fakeapi.Snapshot{{States: states{"QUEUED"}, NeedsApproval: true}},
++			want:      "QUEUED",
++		},
++		{
++			name: "reports both plans of a run that a person replanned",
++			opts: []Option{WithStopOnReview()},
++			snapshots: []fakeapi.Snapshot{
++				{States: states{"PLANNING", "UNCONFIRMED", "REPLAN_REQUESTED"}},
++				{States: states{"PLANNING", "UNCONFIRMED", "REPLAN_REQUESTED", "PLANNING"}},
++				{States: states{"PLANNING", "UNCONFIRMED", "REPLAN_REQUESTED", "PLANNING", "UNCONFIRMED"}},
++			},
++			want:     "UNCONFIRMED",
++			wantLogs: []string{"PLANNING v1", "PLANNING v4"},
++		},
++		{
++			name: "follows a run that a person confirmed",
++			opts: []Option{WithStopOnReview()},
++			snapshots: []fakeapi.Snapshot{
++				{States: states{"QUEUED", "PLANNING", "UNCONFIRMED", "CONFIRMED", "APPLYING"}},
++				{States: states{"QUEUED", "PLANNING", "UNCONFIRMED", "CONFIRMED", "APPLYING", "FINISHED"}},
++			},
++			want:     "FINISHED",
++			wantLogs: []string{"PLANNING", "APPLYING"},
++		},
++		{
++			name: "follows a run past a pending review without the option",
++			snapshots: []fakeapi.Snapshot{
++				{States: states{"QUEUED"}, NeedsApproval: true},
++				{States: states{"QUEUED", "PLANNING", "PENDING_REVIEW"}},
++				{States: states{"QUEUED", "PLANNING", "PENDING_REVIEW", "FINISHED"}},
++			},
++			want:     "FINISHED",
++			wantLogs: []string{"PLANNING"},
++		},
++	}
++
++	for _, tc := range testCases {
++		t.Run(tc.name, func(t *testing.T) {
++			fakeapi.Start(t, nil, tc.snapshots...)
++
++			lines := make(chan string)
++			collected := make(chan string)
++			go func() {
++				var output strings.Builder
++				for line := range lines {
++					output.WriteString(line)
++				}
++				collected <- output.String()
++			}()
++
++			last, err := NewStackExplorer("my-stack", "my-run", tc.opts...).RunFilteredStates(t.Context(), lines)
++			close(lines)
++			output := <-collected
++
++			if err != nil {
++				t.Fatalf("unexpected error: %v", err)
++			}
++
++			if last.State != tc.want {
++				t.Errorf("stopped in state %s, want %s", last.State, tc.want)
++			}
++
++			for _, state := range tc.wantLogs {
++				if count := strings.Count(output, "output of "+state); count != 1 {
++					t.Errorf("logs of %s appear %d times in %q, want 1", state, count, output)
++				}
++			}
++		})
++	}
++}
