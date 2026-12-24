@@ -13,7 +13,7 @@
   "playwright-cli": {
     "repo": "https://github.com/microsoft/playwright-cli",
     "path": "skills/playwright-cli",
-    "revision": "3a1bafc8b4e973c72d0364eb5b427d1ce0aa8317",
+    "revision": "d699ce8a1bab86b75e25caf3c465b821b1ca24a1",
     "updateScript": "pkgs/playwright-cli-update.sh"
   },
   "presenterm": {

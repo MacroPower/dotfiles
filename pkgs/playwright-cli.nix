@@ -8,14 +8,15 @@
   jq,
   # Chromium runtime deps. The list mirrors the `buildInputs +
   # appendRunpaths` of nixpkgs' pkgs/development/web/playwright/chromium.nix
-  # at the same pin. We do not use nixpkgs' chromium binary itself, which
-  # is revision-locked to 1208, and alpha 1.61 expects 1224. We borrow
-  # only its dynamic-link dep closure to populate LD_LIBRARY_PATH. The
-  # alpha chromium that `playwright-cli install-browser chromium`
-  # downloads into ~/.cache/ms-playwright can then exec on NixOS. Net
-  # cost on a typical NixOS host is small, because most libs are already
-  # in the system closure. On a minimal headless host, it is a few MiB
-  # of net-new paths.
+  # at the same pin. We do not use nixpkgs' chromium binary itself, because
+  # its revision belongs to the playwright release of nixpkgs. The alpha
+  # playwright-core of this package expects another revision, which its
+  # browsers.json names. We borrow only its dynamic-link dep closure to
+  # populate LD_LIBRARY_PATH. The alpha chromium that `playwright-cli
+  # install-browser chromium` downloads into ~/.cache/ms-playwright can
+  # then exec on NixOS. Net cost on a typical NixOS host is small, because
+  # most libs are already in the system closure. On a minimal headless
+  # host, it is a few MiB of net-new paths.
   alsa-lib,
   at-spi2-atk,
   atk,
@@ -44,9 +45,8 @@
 }:
 
 # Unlike pkgs/claude-powerline.nix (fetchurl + mkDerivation + tar), the
-# playwright-cli bin is a one-line `require('playwright-core/lib/tools/
-# cli-client/program')` shim, so we need npm to populate
-# node_modules/playwright-core. The alpha playwright dep predates
+# playwright-cli bin loads `playwright-core/lib/tools/cli-client/program`,
+# so we need npm to populate node_modules/playwright-core. The alpha playwright dep predates
 # anything in nixpkgs, so we cannot symlink pkgs.playwright-test the
 # way playwright-mcp does upstream.
 #
@@ -55,53 +55,67 @@
 # `rev` is the gitHead reported by `npm view @playwright/cli@<ver>`.
 buildNpmPackage {
   pname = "playwright-cli";
-  version = "0.1.13";
+  version = "0.1.27";
 
   src = fetchFromGitHub {
     owner = "microsoft";
     repo = "playwright-cli";
-    rev = "3a1bafc8b4e973c72d0364eb5b427d1ce0aa8317";
-    hash = "sha256-hHK/GR5Drlt+e0L9kyNmn+ht1PCrVH6WrVbxGB1Wsxg=";
+    rev = "d699ce8a1bab86b75e25caf3c465b821b1ca24a1";
+    hash = "sha256-Fmw8u25KkRBaBfHDe6O3ZXbTGQ8Gd+Y4aEz/0Z/xe9s=";
   };
 
-  npmDepsHash = "sha256-Ulp6IttsZcOOA7LaYDpVKkBYbe2j4RFG8lJARWifOSk=";
+  npmDepsHash = "sha256-534jscCnU71BM4rsi2A2rfrL10HJPu8Chf6QjgxFjpU=";
 
   dontNpmBuild = true;
 
-  nativeBuildInputs = lib.optionals stdenv.hostPlatform.isLinux [ makeWrapper ];
+  nativeBuildInputs = [ makeWrapper ];
 
-  postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
-    wrapProgram $out/bin/playwright-cli \
-      --prefix LD_LIBRARY_PATH : ${
-        lib.makeLibraryPath [
-          alsa-lib
-          at-spi2-atk
-          atk
-          cairo
-          cups
-          dbus
-          expat
-          glib
-          gobject-introspection
-          libgbm
-          libGL
-          libx11
-          libxcb
-          libxcomposite
-          libxdamage
-          libxext
-          libxfixes
-          libxkbcommon
-          libxrandr
-          nspr
-          nss
-          pango
-          pciutils
-          stdenv.cc.cc.lib
-          systemd
-          vulkan-loader
+  # playwright-cli looks for a newer release once a day. Its notice tells
+  # the reader to run `npm install -g` and `playwright-cli install --skills`.
+  # Nix pins the package and the skill, so the wrapper turns the check off.
+  postFixup = ''
+    wrapProgram $out/bin/playwright-cli ${
+      lib.escapeShellArgs (
+        [
+          "--set-default"
+          "NO_UPDATE_NOTIFIER"
+          "1"
         ]
-      }
+        ++ lib.optionals stdenv.hostPlatform.isLinux [
+          "--prefix"
+          "LD_LIBRARY_PATH"
+          ":"
+          (lib.makeLibraryPath [
+            alsa-lib
+            at-spi2-atk
+            atk
+            cairo
+            cups
+            dbus
+            expat
+            glib
+            gobject-introspection
+            libgbm
+            libGL
+            libx11
+            libxcb
+            libxcomposite
+            libxdamage
+            libxext
+            libxfixes
+            libxkbcommon
+            libxrandr
+            nspr
+            nss
+            pango
+            pciutils
+            stdenv.cc.cc.lib
+            systemd
+            vulkan-loader
+          ])
+        ]
+      )
+    }
   '';
 
   # Runs pkgs/playwright-cli-update-test.sh, which tests

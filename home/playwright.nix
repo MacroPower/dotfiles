@@ -26,7 +26,12 @@ let
   # fallback, so sessions use the bundled chromium from ~/.cache/ms-playwright
   # instead of system Google Chrome.
   cliConfig = (pkgs.formats.json { }).generate "playwright-cli-config.json" {
-    browser.browserName = "chromium";
+    browser = {
+      browserName = "chromium";
+      # On Linux, playwright-cli 0.1.20 and later start the bundled
+      # Chromium without its sandbox by default.
+      launchOptions.chromiumSandbox = true;
+    };
   };
 in
 {
