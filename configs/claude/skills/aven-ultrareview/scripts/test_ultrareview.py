@@ -3441,6 +3441,46 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["status"], "approved")
         self.assertIn("the bug still shows", calls["review r2"]["prompt"])
 
+    def test_a_wontfix_close_is_not_refuted_by_a_real_fault(self):
+        # The proposal accepts that the fault is real. A challenger that
+        # only reproduces the fault must not keep the task open, because
+        # the user decides whether the work is worth its cost.
+        wontfix = {"kind": "wontfix", "evidence": "Nobody meets it.", "duplicate_of": ""}
+        result, calls = self.run_workflow(
+            {
+                "review r1": {**CLOSE, "close": wontfix},
+                "challenge r1": {"upheld": True, "evidence": "e"},
+            }
+        )
+        self.assertEqual(result["status"], "close")
+        self.assertEqual(result["close"], wontfix)
+        self.assertIn(
+            "a fault that reproduces does not refute the proposal",
+            calls["challenge r1"]["prompt"],
+        )
+        kind = calls["review r1"]["schema"]["properties"]["close"]["properties"]["kind"]
+        self.assertEqual(kind["enum"], ["", *load_script().CLOSE_STATUS])
+
+    def test_the_reviewer_and_the_reviser_share_the_rule_for_a_solution(self):
+        _, calls = self.run_workflow(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1),
+                "review r2": CHANGES,
+                "revise r2": revised(2),
+                "review final": APPROVE,
+            },
+            rounds=2,
+        )
+        rule = "The best solution is the simplest one"
+        self.assertIn(rule, calls["review r1"]["prompt"])
+        self.assertIn(rule, calls["revise r1"]["prompt"])
+        # The minimal pass at the cap applies exact fixes, so it must not
+        # ask for another solution.
+        simplify = "whether a simpler solution or a smaller scope"
+        self.assertIn(simplify, calls["revise r1"]["prompt"])
+        self.assertNotIn(simplify, calls["revise r2"]["prompt"])
+
     def test_a_refuted_close_with_findings_goes_to_the_reviser(self):
         result, _ = self.run_workflow(
             {

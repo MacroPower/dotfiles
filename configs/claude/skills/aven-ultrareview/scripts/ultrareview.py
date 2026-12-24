@@ -172,7 +172,12 @@ EXPIRED_LOGIN = re.compile(
 STOPS = {"expiredLogin": EXPIRED_LOGIN, "usageLimit": USAGE_LIMIT}
 # The aven status that a close of each kind sets. The QUESTION and CLOSE
 # schemas of review-task.js list the same kinds, so update both together.
-CLOSE_STATUS = {"fixed": "done", "duplicate": "canceled", "invalid": "canceled"}
+CLOSE_STATUS = {
+    "fixed": "done",
+    "duplicate": "canceled",
+    "invalid": "canceled",
+    "wontfix": "canceled",
+}
 KINDS = ("question", "close", "proposal", "issue")
 # The asks of a task that end when the task leaves the review.
 OWN = ("question", "close")

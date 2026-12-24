@@ -14,10 +14,11 @@ disable-model-invocation: true
 
 Review every open task in the project's aven queue, and change only the
 aven tasks. Each task gets a loop of adversarial review and revision. The
-loop verifies the observations of the task, finds or checks its root cause
-and its proposed solution, repairs its form, and answers its open
-questions. An implementer can then act on the task without a design
-decision of its own.
+loop verifies the observations of the task and judges whether the work is
+worth doing. It finds or checks the root cause, and it looks for the
+simplest solution that keeps the project healthy in the long term. Then it
+repairs the form of the task and answers its open questions. An
+implementer can then act on the task without a design decision of its own.
 
 You are the orchestrator. You schedule tasks, record each result, and ask
 the user. Workflow agents read the code, run the tests, and edit the

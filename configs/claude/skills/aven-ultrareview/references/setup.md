@@ -61,6 +61,9 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
    - The commands that build and test the project.
    - Commands that agents must not run, such as a command that changes
      the main checkout from a linked worktree.
+   - What the project is for, who uses it, and what it leaves out on
+     purpose. Take these from the README, CLAUDE.md, and the words of the
+     user. The reviewers judge against them whether a task is worth doing.
    - Whether breaking changes are free. The reviewers judge each proposed
      solution against that policy.
    - The conventions of the tasks: the form of a title, the scope of a

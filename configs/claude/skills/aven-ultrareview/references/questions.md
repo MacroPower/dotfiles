@@ -83,7 +83,8 @@ by hand after `answer`:
 1. When a Workflow runs for the task, wait until you ran `result` for it.
 2. Write the decision into the task with
    `aven note <ref> 'Review decision: the user closed this task as <kind>. <why>'`.
-   For `<kind>`, give `fixed`, `duplicate of <surviving-ref>`, or `invalid`.
+   For `<kind>`, give `fixed`, `duplicate of <surviving-ref>`, `invalid`, or
+   `wontfix`.
 3. For a duplicate, link the two tasks with
    `aven related add <ref> <surviving-ref>`.
 4. Close the task with `aven edit <ref> --status done` when a commit
@@ -162,6 +163,10 @@ dialog can hide your earlier output:
   descriptions. You may add an option of your own, such as a close of
   another kind. `answer` passes such an option to you as the user's own
   words.
+- For a Close ask of the kind `wontfix`, the fault or the gap is real, and
+  the user decides whether the work is worth its cost. State in the
+  question who meets the fault and how often, what happens when nobody
+  does the work, and what the work costs.
 - For a question of the agents, you may reword the question and its
   options, and you may add an option. `answer` records the text that you
   pass as the decision of the user. When the chosen label does not state
