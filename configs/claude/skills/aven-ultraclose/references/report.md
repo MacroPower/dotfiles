@@ -7,7 +7,10 @@ End with a report that lists:
   for it, also in its `repos` field.
 - The proposed tasks of a run that stops before its end, each with its
   pull request.
-- The noted tasks, each with its reason, its branch, and its pull request.
+- The noted tasks, each with its reason, its branch, the path of the work
+  clone that holds the branch, and its pull request. The main checkout does
+  not hold the branch. `ultraclose.py set <ref> noted` writes the branch and
+  the path to a note on the aven task, which `aven context <ref>` prints.
 - The tasks that the run filed for follow-ups and for defects, each with
   the task that reported it. Mark each task that the filters of the run
   left out, because it waits for a later run.

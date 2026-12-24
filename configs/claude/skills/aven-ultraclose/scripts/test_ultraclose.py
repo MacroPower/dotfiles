@@ -655,6 +655,19 @@ def work_clone(repo):
     return work_of(repo) / "repo.git"
 
 
+def branch_note(repo, name):
+    """The text that the set command adds to the note of a noted task.
+
+    The command adds it for each repository in which the branch of the task
+    remains. The repo argument is the main checkout of the repository, and
+    name is the branch.
+    """
+    return (
+        f"\n\nIn the work clone {work_clone(repo)} of {Path(repo).resolve()}, the"
+        f" branch {name} holds the work of this attempt."
+    )
+
+
 def cloned(repo, env, base="main"):
     """Create the work clone of a repository before a command of the script does.
 
@@ -6247,12 +6260,13 @@ RENAMED = (
 )
 MOVED = f"{REF} has no leftover work. A new attempt starts on a new branch from main"
 # The note that the leftover command adds to the aven task for a branch
-# that it renames. The format arguments are the new name of the branch and
-# its old name.
+# that it renames. The format arguments are the new name of the branch, its
+# work clone, and its old name.
 KEPT_NOTE = (
-    "The branch {} holds an earlier attempt at this task. It had the name {}"
-    " before. The branch stays as a reference only, so do not merge it and"
-    " do not rebase onto it. A new attempt starts on a new branch from main."
+    "The branch {} of the clone {} holds an earlier attempt at this task. It"
+    " had the name {} before. The branch stays as a reference only, so do not"
+    " merge it and do not rebase onto it. A new attempt starts on a new branch"
+    " from main."
 )
 
 
@@ -6442,7 +6456,8 @@ class LeftoverTest(unittest.TestCase):
                     self.assertEqual(added, [])
                 else:
                     self.assertRegex(new[0], rf"^kept/{REF}-\d{{8}}$")
-                    self.assertEqual(added, [(REF, KEPT_NOTE.format(new[0], BRANCH))])
+                    want = KEPT_NOTE.format(new[0], work_clone(repo), BRANCH)
+                    self.assertEqual(added, [(REF, want)])
                     # The branch keeps each commit and each uncommitted
                     # change of the earlier run.
                     self.assertEqual(self.ahead(repo, env, new[0]), kept)
@@ -6485,9 +6500,8 @@ class LeftoverTest(unittest.TestCase):
             failing.unlink()
             ultraclose("leftover", REF, cwd=repo, env=env)
             [kept] = kept_branches(repo, env)
-            self.assertEqual(
-                aven_notes(env)[notes:], [(REF, KEPT_NOTE.format(kept, BRANCH))]
-            )
+            want = KEPT_NOTE.format(kept, work_clone(repo), BRANCH)
+            self.assertEqual(aven_notes(env)[notes:], [(REF, want)])
 
     def test_leftover_names_free_branch(self):
         # A branch has the name that the command gives the task branch on
@@ -6524,7 +6538,11 @@ class LeftoverTest(unittest.TestCase):
             self.assertIn(RENAMED.format(BRANCH, kept[1], "1 commit"), out)
             added = aven_notes(env)[notes:]
             self.assertEqual([ref for ref, _ in added], [REF, REF])
-            self.assertIn(f"The branch {kept[0]} holds an earlier attempt", added[0][1])
+            self.assertIn(
+                f"The branch {kept[0]} of the clone {work_clone(repo)} holds an earlier"
+                " attempt",
+                added[0][1],
+            )
             self.assertIn("the detached HEAD of the worktree", added[0][1])
 
     def test_leftover_takes_only_work_of_earlier_run(self):
@@ -10359,9 +10377,8 @@ class PullRequestTest(LandCase):
                 self.assertEqual(
                     out.splitlines(), [RENAMED.format(HEAD, kept, "1 commit"), MOVED]
                 )
-                self.assertEqual(
-                    aven_notes(env)[-1], (REF, KEPT_NOTE.format(kept, HEAD))
-                )
+                want = KEPT_NOTE.format(kept, work_clone(repo), HEAD)
+                self.assertEqual(aven_notes(env)[-1], (REF, want))
                 # The run drops the record of the branch, and the task
                 # starts on a new branch from the base branch.
                 self.assertEqual(state_of(third), {**before, "left": {}})
@@ -10419,7 +10436,8 @@ class PullRequestTest(LandCase):
                     # The branch keeps the change that the base branch
                     # lacks, and its note says that the task is done.
                     _, note = aven_notes(env)[-1]
-                    self.assertIn(f"The branch {kept[0]} holds an earlier", note)
+                    held = f"The branch {kept[0]} of the clone {work_clone(repo)} holds"
+                    self.assertIn(held, note)
                     self.assertIn("merged, so the task is done.", note)
                 # The command closes the task in aven and in the run, so
                 # the task that waits for it starts.
@@ -12146,16 +12164,17 @@ class OtherRepoTest(LandCase):
             self.assertFalse(Path(wt).exists())
             self.assertNotIn(f"task/{REF}", branches(work_clone(other), env))
 
-    def test_set_noted_names_branch_of_other_repository(self):
+    def test_set_noted_names_branch_and_clone_of_each_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env, launch = self.start(tmp)
             ultraclose(*set_args(REF, "noted"), cwd=repo, env=env)
-            # The note names the work clone, which holds the branch.
-            [(ref, note)] = aven_notes(env)
-            clone = work_clone(other)
-            self.assertIn(f"In the work clone {clone} of ", note)
-            self.assertIn(f", the branch task/{REF} holds the work", note)
-            self.assertIn(f"task/{REF}", branches(clone, env))
+            # The note names the work clone of each repository, which holds
+            # the branch.
+            want = NOTE
+            for path in (repo, other):
+                want += branch_note(path, f"task/{REF}")
+                self.assertIn(f"task/{REF}", branches(work_clone(path), env))
+            self.assertEqual(aven_notes(env), [(REF, want)])
 
     def test_next_refuses_leftover_work_in_other_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -12246,10 +12265,6 @@ class SetTest(LandCase):
     command removes for a noted task and for a closed task.
     """
 
-    # The sentence that the command adds to the note of a noted task whose
-    # branch remains, with the name of the branch.
-    BRANCH_NOTE = "\n\nThe branch {} holds the work of this attempt."
-
     def worktree(self, repo):
         """The worktree of the task of start_task."""
         return task_worktree(repo)
@@ -12257,20 +12272,18 @@ class SetTest(LandCase):
     def test_sets_aven_task(self):
         # The task of start_task is active in aven.
         # name: (the state, the status that the aven task gets, the note
-        # that the aven task gets)
+        # that the aven task gets, whether the note also names the branch)
         cases = {
-            "a noted task": (
-                "noted",
-                "todo",
-                NOTE + self.BRANCH_NOTE.format(f"task/{REF}"),
-            ),
-            "a closed task": ("closed", "done", NOTE),
-            "a landed task": ("landed", "done", None),
-            "a pending task": ("pending", None, None),
+            "a noted task": ("noted", "todo", NOTE, True),
+            "a closed task": ("closed", "done", NOTE, False),
+            "a landed task": ("landed", "done", None, False),
+            "a pending task": ("pending", None, None, False),
         }
-        for name, (task_state, status, note) in cases.items():
+        for name, (task_state, status, note, named) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env = self.start_task(tmp)
+                if named:
+                    note += branch_note(repo, f"task/{REF}")
                 ultraclose(*set_args(REF, task_state), cwd=repo, env=env)
                 self.assertEqual(self.task_states(tmp), {REF: task_state})
                 edits = [f"{REF} --status {status}"] if status else []
@@ -12305,7 +12318,7 @@ class SetTest(LandCase):
             self.assertEqual(self.task_states(tmp), {REF: "inflight"})
             self.assertEqual(aven_notes(env), [])
 
-    def test_note_of_noted_task_names_branch_and_pull_request(self):
+    def test_note_of_noted_task_names_branch_clone_and_pull_request(self):
         with tempfile.TemporaryDirectory() as tmp:
             # The run proposed the task, and the user closed the pull
             # request.
@@ -12320,7 +12333,7 @@ class SetTest(LandCase):
             self.assertEqual(
                 aven_notes(env),
                 [
-                    (REF, NOTE + self.BRANCH_NOTE.format(HEAD) + opened),
+                    (REF, NOTE + branch_note(repo, HEAD) + opened),
                     (self.OTHER, NOTE),
                 ],
             )
@@ -14583,10 +14596,11 @@ class WorkflowActionTest(WorkflowCase):
         f"ultraclose.py set {REF} noted --note '<the reason and the open findings>'"
     )
     NOTE = (
-        f"Note the task: run `{NOTE_COMMAND}`. The command adds the note and the"
-        " branch of the task to the aven task, sets the aven task to todo, and"
-        " keeps the branch. Describe the findings in the note, and do not count"
-        " the review rounds there. Do not force the task through."
+        f"Note the task: run `{NOTE_COMMAND}`. The command adds the note to the"
+        " aven task, with each branch of the task and the work clone that holds"
+        " it, sets the aven task to todo, and keeps the branch. Describe the"
+        " findings in the note, and do not count the review rounds there. Do not"
+        " force the task through."
     )
     # The start of the action of each result that ends a launch because an
     # agent returned nothing.

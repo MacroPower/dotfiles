@@ -513,8 +513,8 @@ const out = { ref: T.ref, title: T.title, rounds: 0, summary: RESUME ? RESUME.su
 //
 // The set command of `ultraclose.py` runs the aven commands of a noted
 // task and of a closed task. It adds the note, and it sets the status of
-// the aven task. For a noted task, it also adds the branch and the pull
-// request of the task to the note.
+// the aven task. For a noted task, it also adds each branch of the task
+// to the note, with its work clone and its pull request.
 //
 // The pr field of the task holds the address of the pull request that
 // the task records. Only the relaunch of a proposed task has one. The
@@ -528,7 +528,7 @@ const NOTE_COMMAND = `ultraclose.py set ${T.ref} noted --note '<the reason and t
 const PRS = [T.pr, ...OTHERS.map(o => o.pr)].filter(Boolean)
 const PR_TEXT = PRS.length > 1 ? `pull requests ${PRS.join(' and ')}` : `pull request ${PRS[0]}`
 const PR_IT = PRS.length > 1 ? 'them' : 'it'
-const noteAfter = lead => `${lead}: run \`${NOTE_COMMAND}\`. The command adds the note and the branch of the task to the aven task, sets the aven task to todo, and keeps the branch. Describe the findings in the note, and do not count the review rounds there. Do not force the task through.${PRS.length ? ` Leave the ${PR_TEXT} open for the user, and record ${PR_IT} in notes.md.` : ''}`
+const noteAfter = lead => `${lead}: run \`${NOTE_COMMAND}\`. The command adds the note to the aven task, with each branch of the task and the work clone that holds it, sets the aven task to todo, and keeps the branch. Describe the findings in the note, and do not count the review rounds there. Do not force the task through.${PRS.length ? ` Leave the ${PR_TEXT} open for the user, and record ${PR_IT} in notes.md.` : ''}`
 const NOTE = noteAfter('Note the task')
 const CLOSE = `close the task: run \`ultraclose.py set ${T.ref} closed --note '<the evidence>'\` with the evidence that the notes give. The command adds the note to the aven task and sets the aven task to done.`
 // A review that covered only the final fixes. The orchestrator reports

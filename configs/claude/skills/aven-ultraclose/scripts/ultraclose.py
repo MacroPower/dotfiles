@@ -191,11 +191,11 @@ worktree. Then it counts the commits of each branch, so the count
 includes that commit. It deletes each branch that holds no commit that
 the base branch lacks. It renames every other branch to kept/REF-DATE,
 with the date of the day, and it adds a counter to a name that a branch
-has. It names the kept branch and the old name of that branch in a note
-on the aven task. The implementer of a new attempt reads the note in its
-task file. The command also keeps the commits of a detached HEAD of the
-worktree in a kept branch. After the command, run next or args again,
-and run next after a landing.
+has. It names the kept branch, the work clone that holds the branch, and
+the old name of that branch in a note on the aven task. The implementer
+of a new attempt reads the note in its task file. The command also keeps
+the commits of a detached HEAD of the worktree in a kept branch. After
+the command, run next or args again, and run next after a landing.
 
 An earlier run also keeps the branch of each task that a landing
 proposed as a pull request, when init does not move that task to the new
@@ -220,11 +220,11 @@ The set command also sets the aven task of a task that it sets to
 noted, closed, or landed. A noted task gets the aven status todo, and a
 closed task or a landed task gets the aven status done. The states noted
 and closed require the --note flag, and the command adds the note to the
-aven task. To the note of a noted task, it adds the branch of the task
-and the pull request that the task records. A failed aven command ends
-the command before it changes the run. After it notes a task, the
-command prints a stuck line for each pending task that waits for a
-noted task, as the status command does.
+aven task. To the note of a noted task, it adds each branch of the task,
+the work clone that holds the branch, and the pull request that the task
+records for it. A failed aven command ends the command before it changes
+the run. After it notes a task, the command prints a stuck line for each
+pending task that waits for a noted task, as the status command does.
 
 The set command removes the clean worktree of a task that it sets to
 noted, closed, or landed. When it removes the worktree of a closed task,
@@ -3873,13 +3873,12 @@ def cmd_leftover(a):
                 if closing
                 else f"A new attempt starts on a new branch from {place['base']}."
             )
-            where = f" of the clone {place['repo']}" if place["name"] else ""
             aven_note(
                 repo,
                 ref,
-                f"The branch {kept}{where} holds an earlier attempt at this task."
-                f" {origin} The branch stays as a reference only, so do not"
-                f" merge it and do not rebase onto it. {after}",
+                f"The branch {kept} of the clone {place['repo']} holds an earlier"
+                f" attempt at this task. {origin} The branch stays as a reference"
+                f" only, so do not merge it and do not rebase onto it. {after}",
             )
 
         def ahead_of_base(place, commit):
@@ -4523,7 +4522,6 @@ def cmd_set(a):
     with state(run) as st:
         cfg = st["config"]
         t = st["tasks"].get(a.ref) or die(f"unknown task {a.ref}")
-        name, url = branch(t, a.ref), t.get("pr")
         places = task_repos(cfg, t, a.ref)
         mine = owns(run, a.ref)
         # A failed aven command ends the command before it changes the
@@ -4534,12 +4532,10 @@ def cmd_set(a):
             sh("aven", "edit", a.ref, "--status", AVEN_STATUS[a.state], cwd=repo)
         if a.state == "noted" and mine:
             # The command keeps the branch of a noted task, and a
-            # later attempt reads the note in its task file.
-            if branch_exists(places[0]["repo"], name):
-                note += f"\n\nThe branch {name} holds the work of this attempt."
-                if url:
-                    note += f" The pull request of that branch is {url}."
-            for p in places[1:]:
+            # later attempt reads the note in its task file. The main
+            # checkout does not hold the branch, so the note names the
+            # work clone.
+            for p in places:
                 if branch_exists(p["repo"], p["branch"]):
                     note += (
                         f"\n\nIn the work clone {p['repo']} of {p['main']}, the branch"
@@ -7554,9 +7550,9 @@ def main():
         metavar="TEXT",
         help="the note that the command adds to the aven task. The states"
         f" {' and '.join(NOTING)} require it. A noted task takes the reason,"
-        " such as its open findings, and the command adds the branch and the"
-        " pull request of the task. A closed task takes the evidence that"
-        " closes it",
+        " such as its open findings, and the command adds each branch of the"
+        " task with its work clone and its pull request. A closed task takes"
+        " the evidence that closes it",
     )
     s.set_defaults(fn=cmd_set)
 
