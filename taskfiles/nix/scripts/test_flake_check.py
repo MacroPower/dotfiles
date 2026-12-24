@@ -77,6 +77,10 @@ class FlakeCheckTest(unittest.TestCase):
         self.source = self.repo / "flake.nix"
         self.source.write_text("{ }\n")
         self.git("init", "-q")
+        # By default, a commit starts git maintenance in the background.
+        # The maintenance can still change files under .git after the
+        # commit returns.
+        self.git("config", "maintenance.auto", "false")
         self.git("add", ".")
         self.commit()
 
