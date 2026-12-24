@@ -348,7 +348,7 @@ func reason(src string, secs float64, readable bool, limit float64) string {
 		clause = fmt.Sprintf("blocks this session for %ss (limit %ss)", formatSeconds(secs), maxStr)
 	}
 
-	return fmt.Sprintf("Foreground sleep is denied: `%s` %s.", src, clause) + "\n\n" + guidance()
+	return fmt.Sprintf("Foreground sleep is denied: %#q %s.", src, clause) + "\n\n" + guidance()
 }
 
 // fillerReason builds the deny message for a filler wait: a command
@@ -356,7 +356,7 @@ func reason(src string, secs float64, readable bool, limit float64) string {
 // duration.
 func fillerReason(src string) string {
 	return fmt.Sprintf(
-		"Filler wait denied: `%s` does nothing but pass time in the foreground.",
+		"Filler wait denied: %#q does nothing but pass time in the foreground.",
 		src,
 	) + "\n\n" + guidance()
 }

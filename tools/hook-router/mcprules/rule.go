@@ -336,26 +336,26 @@ func zero(value any) bool {
 func (c condition) describe() string {
 	switch c.Test {
 	case TestMatches:
-		return fmt.Sprintf("`%s` matches `%s`", c.Field, c.Pattern)
+		return fmt.Sprintf("%#q matches %#q", c.Field, c.Pattern)
 	case TestBranchMatches:
 		return fmt.Sprintf(
-			"`%s`, or the current branch of `%s` when `%s` is empty, matches `%s`",
+			"%#q, or the current branch of %#q when %#q is empty, matches %#q",
 			c.Field, c.RepoField, c.Field, c.Pattern,
 		)
 
 	case TestTrue:
-		return fmt.Sprintf("`%s` is true", c.Field)
+		return fmt.Sprintf("%#q is true", c.Field)
 	case TestAbsentOrTrue:
-		return fmt.Sprintf("`%s` is absent or true", c.Field)
+		return fmt.Sprintf("%#q is absent or true", c.Field)
 	case TestAbsent:
-		return fmt.Sprintf("`%s` is absent", c.Field)
+		return fmt.Sprintf("%#q is absent", c.Field)
 	case TestPullRequestRecorded:
 		return fmt.Sprintf(
-			"`%s` is a pull request of `%s`/`%s` that an agent opened from this host",
+			"%#q is a pull request of %#q/%#q that an agent opened from this host",
 			c.Field, ownerKey, repoKey,
 		)
 
 	default:
-		return fmt.Sprintf("`%s` is absent, false, or empty", c.Field)
+		return fmt.Sprintf("%#q is absent, false, or empty", c.Field)
 	}
 }

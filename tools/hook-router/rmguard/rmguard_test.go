@@ -120,6 +120,14 @@ func TestCheckReason(t *testing.T) {
 			command: `rm -rf ./a $X/ $Y/`,
 			want:    "targets `$X/`,",
 		},
+		"suggested target keeps its backquotes": {
+			command: "rm -rf \"$X/`date`\"",
+			want:    "write the target as `\"${X:?}/`date`\"`,",
+		},
+		"call of several lines is named on one line": {
+			command: "rm -rf $X/ \\\n  ./a",
+			want:    `"rm -rf $X/ \\\n  ./a" targets ` + "`$X/`,",
+		},
 		"default form gets the generic advice": {
 			command: `rm -rf ${X:-}/`,
 			want:    generic,

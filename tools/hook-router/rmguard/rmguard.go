@@ -782,14 +782,13 @@ func (s script) reason(call *syntax.CallExpr, operand *syntax.Word, k kind) stri
 	if k == kindVariable {
 		fix := "add `:?` to the leading variable so the command fails when it is empty, e.g. `\"${VAR:?}/...\"`"
 		if fixed, ok := s.rewrite(operand); ok {
-			fix = fmt.Sprintf(
-				"write the target as `%s`, which fails instead of expanding when a variable is empty",
-				fixed,
-			)
+			// The agent copies the target, so it must keep its exact text.
+			// %#q escapes a target that holds a backquote.
+			fix = "write the target as `" + fixed + "`, which fails instead of expanding when a variable is empty"
 		}
 
 		return fmt.Sprintf(
-			"%s `%s`%s targets `%s`, which starts with a variable expansion and resolves to `/` or a top-level directory when that variable is empty.",
+			"%s %#q%s targets %#q, which starts with a variable expansion and resolves to `/` or a top-level directory when that variable is empty.",
 			ReasonPrefix,
 			callSrc,
 			where,
@@ -821,6 +820,6 @@ func (s script) reason(call *syntax.CallExpr, operand *syntax.Word, k kind) stri
 		fix = "Write the directory as a literal absolute path. To empty a directory, remove the directory itself and recreate it."
 	}
 
-	return fmt.Sprintf("%s `%s`%s targets `%s`, which %s.", UnresolvablePrefix, callSrc, where, target, why) + "\n\n" +
+	return fmt.Sprintf("%s %#q%s targets %#q, which %s.", UnresolvablePrefix, callSrc, where, target, why) + "\n\n" +
 		prompt + " " + fix
 }
