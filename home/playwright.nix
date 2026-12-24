@@ -6,6 +6,7 @@
 }:
 
 let
+  runOnline = import ../lib/run-online.nix { inherit pkgs; };
   commandScope = config.dotfiles.claude.commandScope;
   # `playwright-cli open` starts a daemon that holds the browser, and
   # later commands talk to it. The scope of a command of Claude Code
@@ -52,6 +53,20 @@ in
     extraInventoryPackages = lib.optionals commandScope.enable [ pkgs.playwright-cli ];
   };
 
-  home.packages = [ playwrightCli ];
-  home.file.".playwright/cli.config.json".source = cliConfig;
+  home = {
+    packages = [ playwrightCli ];
+    file.".playwright/cli.config.json".source = cliConfig;
+
+    # Each playwright-cli release needs one revision of Chromium, and
+    # `open` fails until that revision is in the browser cache. The command
+    # downloads only what the cache lacks, so most activations download
+    # nothing. It also deletes the revisions that no installed Playwright
+    # uses. The container of hosts/linux/container.nix leaves the step out,
+    # because its published image would then hold the browser.
+    activation.installPlaywrightBrowser = lib.mkIf (config.dotfiles.hostname != "linux") (
+      lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run ${lib.getExe runOnline} ${lib.getExe pkgs.playwright-cli} install-browser chromium
+      ''
+    );
+  };
 }

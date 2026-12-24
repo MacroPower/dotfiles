@@ -275,6 +275,7 @@
                     let
                       runOnline = import ./lib/run-online.nix { inherit (host) pkgs; };
                       steps = [
+                        "installPlaywrightBrowser"
                         "installPython"
                         "krew"
                       ];
