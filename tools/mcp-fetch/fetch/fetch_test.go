@@ -124,18 +124,65 @@ func TestHandle(t *testing.T) {
 func TestHandleCharset(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=windows-1251")
-		// The text is too short for a guess of its charset.
-		mustWrite(w, []byte("<html><body><p>\xe4\xe0</p></body></html>"))
+	const (
+		htmlType = "text/html; charset=windows-1251"
+		textType = "text/plain; charset=windows-1251"
+		metaPage = `<html><head><meta charset="windows-1251"></head><body>%s</body></html>`
+	)
+
+	// The texts are too short for a guess of their charset.
+	bodies := map[string]struct {
+		contentType string
+		body        string
+	}{
+		"/html": {contentType: htmlType, body: "<html><body><p>\xe4\xe0</p></body></html>"},
+		"/meta": {contentType: "text/html", body: fmt.Sprintf(metaPage, "\xe4\xe0")},
+		"/text": {contentType: textType, body: "\xe4\xe0\n\xed\xe5\xf2"},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", bodies[r.URL.Path].contentType)
+		mustWrite(w, []byte(bodies[r.URL.Path].body))
 	}))
 	t.Cleanup(srv.Close)
 
-	h := newTestHandler(t, srv.Client())
+	tests := map[string]struct {
+		input fetch.Input
+		want  string
+	}{
+		"html to markdown": {
+			input: fetch.Input{URL: srv.URL + "/html"},
+			want:  "\u0434\u0430",
+		},
+		"raw html with a charset in the header": {
+			input: fetch.Input{URL: srv.URL + "/html", Raw: true},
+			want:  "Content-Type: " + htmlType + "\n\n<html><body><p>\u0434\u0430</p></body></html>",
+		},
+		"raw html with a charset in a meta element": {
+			input: fetch.Input{URL: srv.URL + "/meta", Raw: true},
+			want:  "Content-Type: text/html\n\n" + fmt.Sprintf(metaPage, "\u0434\u0430"),
+		},
+		"plain text": {
+			input: fetch.Input{URL: srv.URL + "/text"},
+			want:  "Content-Type: " + textType + "\n\n\u0434\u0430\n\u043d\u0435\u0442",
+		},
+		"plain text with a pattern": {
+			input: fetch.Input{URL: srv.URL + "/text", Pattern: "^\u043d\u0435\u0442$"},
+			want:  "4:\u043d\u0435\u0442",
+		},
+	}
 
-	result, _, err := h.Handle(t.Context(), nil, fetch.Input{URL: srv.URL})
-	require.NoError(t, err)
-	assert.Equal(t, "\u0434\u0430", resultText(t, result))
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newTestHandler(t, srv.Client())
+
+			result, _, err := h.Handle(t.Context(), nil, tt.input)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, resultText(t, result))
+		})
+	}
 }
 
 func TestHandleGrep(t *testing.T) {

@@ -830,23 +830,36 @@ func isHTML(body []byte, contentType string) bool {
 }
 
 // processBody returns the body of the page at pageURL as the text of a
-// result, and the notice from [Handler.conversionNotice]. It converts
-// HTML to Markdown when raw is not set. The rendered argument says
-// whether body is the HTML after a JavaScript render.
+// result, and the notice from [Handler.conversionNotice]. It decodes the
+// body to UTF-8, and converts HTML to Markdown when raw is not set. The
+// rendered argument says whether body is the HTML after a JavaScript
+// render.
 func (h *Handler) processBody(
 	pageURL *url.URL,
 	body []byte,
 	contentType string,
 	raw, rendered bool,
 ) (string, string, error) {
-	if !isHTML(body, contentType) || raw {
+	bodyIsHTML := isHTML(body, contentType)
+
+	if !bodyIsHTML || raw {
+		decode := markdown.DecodeText
+		if bodyIsHTML {
+			decode = markdown.Decode
+		}
+
+		text, err := decode(body, contentType)
+		if err != nil {
+			return "", "", fmt.Errorf("decoding text: %w", err)
+		}
+
 		var prefix string
 
 		if contentType != "" {
 			prefix = "Content-Type: " + contentType + "\n\n"
 		}
 
-		return prefix + string(body), "", nil
+		return prefix + string(text), "", nil
 	}
 
 	doc, err := markdown.Convert(body, contentType, pageURL)

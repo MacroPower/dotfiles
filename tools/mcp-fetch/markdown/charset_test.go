@@ -154,6 +154,16 @@ func TestDecode(t *testing.T) {
 			body: "<p>\x1b$)C\x0e12\x0f \x1b$)C \x1b$)C</p>",
 			want: "<p>\x1b$)C\x0e12\x0f \x1b$)C \x1b$)C</p>",
 		},
+		"no declaration, long UTF-8 text with an invalid byte": {
+			// The detector has a confidence of 98 in windows-1252 and of 25
+			// in UTF-8 for this page.
+			body: strings.Repeat("<p>It\u2019s the key of the program.</p>", 20) + "<p>\xff</p>",
+			want: strings.Repeat("<p>It\u2019s the key of the program.</p>", 20) + "<p>\ufffd</p>",
+		},
+		"no declaration, short UTF-8 text with an invalid byte": {
+			body: "<p>Fran\u00e7ois and Ren\u00e9e at the caf\u00e9 \xff</p>",
+			want: "<p>Fran\u00e7ois and Ren\u00e9e at the caf\u00e9 \ufffd</p>",
+		},
 		"charset attribute of another element": {
 			body: `<script charset="windows-1251"></script>` + german,
 			want: `<script charset="windows-1251"></script>` + german,
@@ -181,6 +191,141 @@ func TestDecode(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, tc.want, string(got))
 			}
+		})
+	}
+}
+
+func TestDecodeText(t *testing.T) {
+	t.Parallel()
+
+	metaExample := `<meta charset="windows-1251">`
+
+	tcs := map[string]struct {
+		body        string
+		contentType string
+		want        string
+	}{
+		"header": {
+			body:        "\xe4\xe0",
+			contentType: "text/plain; charset=windows-1251",
+			want:        "\u0434\u0430",
+		},
+		"header with an unknown charset": {
+			body:        "pr\u00fcft",
+			contentType: "text/plain; charset=none",
+			want:        "pr\u00fcft",
+		},
+		"header with a charset that browsers do not decode": {
+			body:        "text",
+			contentType: "text/plain; charset=hz-gb-2312",
+			want:        "text",
+		},
+		"UTF-8 byte order mark before the header": {
+			body:        "\ufeffpr\u00fcft",
+			contentType: "text/plain; charset=windows-1252",
+			want:        "pr\u00fcft",
+		},
+		"UTF-16 byte order mark": {
+			body:        "\xff\xfep\x00r\x00\xfc\x00f\x00t\x00",
+			contentType: "text/plain",
+			want:        "pr\u00fcft",
+		},
+		"UTF-16 in the header without a byte order mark": {
+			body:        "p\x00r\x00\xfc\x00f\x00t\x00",
+			contentType: "text/plain; charset=utf-16le",
+			want:        "pr\u00fcft",
+		},
+		"meta element in a UTF-8 text": {
+			body:        "pr\u00fcft " + metaExample,
+			contentType: "text/markdown",
+			want:        "pr\u00fcft " + metaExample,
+		},
+		"meta element in a western text": {
+			body:        "pr\xfcft " + metaExample,
+			contentType: "text/plain",
+			want:        "pr\u00fcft " + metaExample,
+		},
+		"no declaration, western text": {
+			body:        "pr\xfcft",
+			contentType: "text/plain",
+			want:        "pr\u00fcft",
+		},
+		"no declaration, western text that starts like a bitmap": {
+			body:        "BMW f\xfcr Stra\xdfe und \xdcber",
+			contentType: "text/plain",
+			want:        "BMW f\u00fcr Stra\u00dfe und \u00dcber",
+		},
+		"no content type, western text": {
+			body: "pr\xfcft",
+			want: "pr\u00fcft",
+		},
+		"no declaration, two UTF-8 characters for an invalid byte": {
+			body:        "Ren\u00e9e at the caf\u00e9 \xff",
+			contentType: "text/plain",
+			want:        "Ren\u00e9e at the caf\u00e9 \ufffd",
+		},
+		"no declaration, western text with an accidental UTF-8 character": {
+			// The last two bytes of the quoted word are a valid UTF-8
+			// character, and the first byte is not.
+			body:        "Le \xabCAF\xc9\xbb ouvre",
+			contentType: "text/plain",
+			want:        "Le \u00abCAF\u00c9\u00bb ouvre",
+		},
+		"XML declaration": {
+			body:        "<?xml version=\"1.0\" encoding=\"windows-1251\"?><t>\xe4\xe0</t>",
+			contentType: "application/rss+xml",
+			want:        `<?xml version="1.0" encoding="windows-1251"?><t>` + "\u0434\u0430</t>",
+		},
+		"header before the XML declaration": {
+			body:        "<?xml version=\"1.0\" encoding=\"windows-1252\"?><t>\xe4\xe0</t>",
+			contentType: "application/xml; charset=windows-1251",
+			want:        `<?xml version="1.0" encoding="windows-1252"?><t>` + "\u0434\u0430</t>",
+		},
+		"XML declaration with single quotes and no version": {
+			body:        "<?xml encoding = 'windows-1251'?><t>\xe4\xe0</t>",
+			contentType: "application/xml",
+			want:        `<?xml encoding = 'windows-1251'?><t>` + "\u0434\u0430</t>",
+		},
+		"XML declaration with an unknown charset": {
+			body:        "<?xml version=\"1.0\" encoding=\"none\"?><t>pr\xfcft</t>",
+			contentType: "application/xml",
+			want:        `<?xml version="1.0" encoding="none"?><t>` + "pr\u00fcft</t>",
+		},
+		"XML declaration with UTF-16 in single-byte text": {
+			body:        "<?xml version=\"1.0\" encoding=\"utf-16\"?><t>pr\u00fcft</t>",
+			contentType: "application/xml",
+			want:        `<?xml version="1.0" encoding="utf-16"?><t>` + "pr\u00fcft</t>",
+		},
+		"XML declaration without an encoding": {
+			body:        "<?xml version=\"1.0\"?><t encoding=\"windows-1251\">pr\u00fcft</t>",
+			contentType: "application/xml",
+			want:        `<?xml version="1.0"?><t encoding="windows-1251">` + "pr\u00fcft</t>",
+		},
+		"XML declaration in the middle of a text": {
+			body:        "pr\u00fcft <?xml version=\"1.0\" encoding=\"windows-1251\"?>",
+			contentType: "text/plain",
+			want:        "pr\u00fcft <?xml version=\"1.0\" encoding=\"windows-1251\"?>",
+		},
+		"binary signature": {
+			body:        "%PDF-1.7\n%\xe4\xfc",
+			contentType: "application/pdf",
+			want:        "%PDF-1.7\n%\ufffd\ufffd",
+		},
+		"binary control character": {
+			body:        "\x00\x01pr\xfcft",
+			contentType: "application/octet-stream",
+			want:        "\x00\x01pr\ufffdft",
+		},
+		"empty": {contentType: "text/plain"},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := markdown.DecodeText([]byte(tc.body), tc.contentType)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(got))
 		})
 	}
 }

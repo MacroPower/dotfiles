@@ -22,6 +22,10 @@
 // renderer, another notice names the cap and the skipped subresources,
 // whether or not the render produced content.
 //
+// A result that is not converted, such as a text file or a page with the
+// raw input, holds the body as UTF-8. The handler decodes the body before
+// it filters or paginates the text.
+//
 // The conversion to Markdown can leave out content of a page. A notice
 // then says so, and names the Markdown version that the page links. For
 // a page without that version, the notice suggests the raw input. After
