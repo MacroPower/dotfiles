@@ -13602,6 +13602,29 @@ def land_results():
     }
 
 
+def action_commands():
+    """The commands of ultraclose.py that print an ACTION line.
+
+    Some commands call print_action() through another function. So the
+    function follows the calls from the function of each command.
+    """
+    calls = {
+        node.name: {
+            call.func.id
+            for call in ast.walk(node)
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+        }
+        for node in ast.parse(SCRIPT.read_text()).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    printers = {"print_action"}
+    while more := {name for name in calls if calls[name] & printers} - printers:
+        printers |= more
+    return {
+        name.removeprefix("cmd_") for name in printers if name.startswith("cmd_")
+    }
+
+
 def skill_section(name):
     """The text of the section of SKILL.md with the given heading."""
     _, section = SKILL.read_text().split(f"\n## {name}\n")
@@ -13715,6 +13738,12 @@ class SkillTest(unittest.TestCase):
         self.assertIn(
             "take the action that the `action` field of the result gives.", loop
         )
+
+    def test_skill_lists_each_command_that_prints_an_action(self):
+        # The list tells the orchestrator which output holds its next step.
+        _, listed = skill_section("Tools").split("\nBoth tools print what you do next")
+        item = listed.split("\n- ", 2)[1]
+        self.assertEqual(set(re.findall(r"`([a-z]+)`", item)), action_commands())
 
     def test_skill_and_script_name_the_reference_files(self):
         files = {path.name for path in REFERENCES.iterdir()}

@@ -44,7 +44,7 @@ inside the repository.
 Both tools print what you do next, so act on their output:
 
 - `status`, `triage`, `next`, `stopped`, `opened`, and `land` print an
-  `ACTION` line.
+  `ACTION` line. `merged` prints one when it lands the task.
 - Each Workflow result carries an `action` field.
 - Each command that refuses its task names the command that removes the
   cause.
