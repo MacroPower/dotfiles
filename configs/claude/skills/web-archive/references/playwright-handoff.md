@@ -38,11 +38,15 @@ script the capture itself.
 3. Capture with the appropriate playwright-cli command, writing into
    `~/Documents/archives/<host>/<YYYY-MM-DD>-<slug>.<ext>`:
    - PDF render -> `pdf --filename ...pdf`
-   - HTML snapshot -> this `eval` command. `outerHTML` leaves out
-     the doctype, and a browser renders a file without one in quirks
-     mode, so the expression adds the doctype of the page:
+   - HTML snapshot -> this `eval` command. The expression adds two
+     things that `outerHTML` leaves out:
+     - A byte order mark (`\uFEFF`). playwright-cli writes the file as
+       UTF-8. The mark makes a browser decode the file as UTF-8 even
+       when a `meta` tag of the page declares another charset.
+     - The doctype of the page. Without it, a browser renders the file
+       in quirks mode.
      ```bash
-     playwright-cli eval "(document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML" --format=string --filename ...html
+     playwright-cli eval "'\uFEFF' + (document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML" --format=string --filename ...html
      ```
    - Element screenshot -> `screenshot <ref> --filename ...png`
 4. Close the browser session when finished.
