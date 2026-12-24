@@ -269,6 +269,7 @@ in
       with pkgs;
       [
         # Core utilities (GNU replacements for macOS BSD defaults)
+        bc
         coreutils-full
         diffutils
         findutils
