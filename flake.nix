@@ -308,7 +308,6 @@
                 marksman-bin = ./pkgs/marksman-bin.nix;
                 mcp-opentofu = ./tools/mcp-opentofu/package.nix;
                 mcp-destiny = ./tools/mcp-destiny/package.nix;
-                leanspec-cli = ./pkgs/leanspec-cli.nix;
                 claude-json-sync = ./pkgs/claude-json-sync.nix;
                 claude-powerline = ./pkgs/claude-powerline.nix;
                 fira-code-symbols = ./pkgs/fira-code-symbols.nix;

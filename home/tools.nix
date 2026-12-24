@@ -454,7 +454,6 @@ in
   home.packages =
     with pkgs;
     [
-      leanspec-cli
       copilotApiProxyWrapped
       bfs
       go-task

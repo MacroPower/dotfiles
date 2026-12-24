@@ -36,7 +36,6 @@ let
     marksman-bin = final.callPackage paths.marksman-bin { };
     mcp-opentofu = final.callPackage paths.mcp-opentofu { };
     mcp-destiny = final.callPackage paths.mcp-destiny { };
-    leanspec-cli = final.callPackage paths.leanspec-cli { };
     claude-json-sync = final.callPackage paths.claude-json-sync { };
     claude-powerline = final.callPackage paths.claude-powerline { };
     fira-code-symbols = final.callPackage paths.fira-code-symbols { };
