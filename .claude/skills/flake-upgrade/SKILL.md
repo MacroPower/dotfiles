@@ -279,11 +279,12 @@ EOF
 ```
 
 Fill every section, so the task stands alone after the session ends. The
-title is a plain subject in sentence case, without a Conventional Commits type
-or scope. It keeps the upstream spelling of the option or feature name, so the
-search of a later upgrade finds the task. Leave the status and the priority at
-their defaults for the user to triage. Keep the ref that `aven add` prints for
-the Step 8 report.
+title is in plain sentence case, without a Conventional Commits type or scope.
+It names the change and opens with a verb, such as
+`Adopt sync.mode from atuin`. It keeps the upstream spelling of the option or
+feature name, so the search of a later upgrade finds the task. Leave the
+status and the priority at their defaults for the user to triage. Keep the ref
+that `aven add` prints for the Step 8 report.
 
 The `feat` label names the Conventional Commits type of the change. When
 `aven add` fails with `unknown-label`, create the label with

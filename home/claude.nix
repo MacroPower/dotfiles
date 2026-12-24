@@ -1296,7 +1296,7 @@ let
       sed -n '/^## Local Conventions/,$p' <<<"$out" | sed '/^Use sentence case for task titles: /c\
       Scope each task to one commit or one pull request. For a change that takes several commits or pull requests, file an epic with one child task for each of them.\
       Put every task in an epic: an open epic of the work that it belongs to, a new epic for a change that takes several commits or pull requests, or the `Miscellaneous` epic of the project for a standalone task. The `track-issue` skill says how to find and file each epic.\
-      Title each task as a plain subject in sentence case, such as `Retry loop ignores the context deadline`. The title names the symptom or the goal, not the fix, and it does not take a Conventional Commits type or scope.\
+      Title each task in plain sentence case, without a Conventional Commits type or scope. The title of a `fix` task names the symptom, such as `Retry loop ignores the context deadline`. The title of every other task names the change and opens with a verb, such as `Add a per-request timeout to the HTTP client`.\
       Label each task with the Conventional Commits type of the change that closes it, such as `fix` or `feat`. The label holds the type alone, never a scope.'
     '';
   };

@@ -87,9 +87,9 @@ const othersRule = SEVERAL ? `
 const NEW_TASK = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'Plain subject in sentence case that names the symptom, not the fix, without a Conventional Commits type or scope' },
+    title: { type: 'string', description: 'Plain sentence-case title without a Conventional Commits type or scope. For the type fix, it names the symptom, such as "Retry loop ignores the context deadline". For every other type, it names the change and opens with a verb, such as "Add a per-request timeout to the HTTP client"' },
     type: { type: 'string', enum: ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'build', 'ci', 'chore'], description: 'Conventional Commits type of the change that closes the task: fix for a defect, feat for a missing capability' },
-    description: { type: 'string', description: 'Markdown with the sections Observed, Expected, Reproduction, and Evidence' },
+    description: { type: 'string', description: 'Markdown with the sections Observed, Expected, Reproduction, and Evidence for the type fix, and with the sections Goal, Current state, Motivation, and References for every other type' },
   },
   required: ['title', 'type', 'description'],
 }

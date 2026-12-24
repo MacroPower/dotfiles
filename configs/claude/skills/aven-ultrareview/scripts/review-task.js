@@ -122,7 +122,7 @@ const QUESTION = {
 const ISSUE = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'Plain subject in sentence case that names the symptom or the goal, not the fix, without a Conventional Commits type or scope' },
+    title: { type: 'string', description: 'Plain sentence-case title without a Conventional Commits type or scope. For the type fix, it names the symptom, such as "Retry loop ignores the context deadline". For every other type, it names the change and opens with a verb, such as "Add a per-request timeout to the HTTP client"' },
     type: { type: 'string', enum: ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'build', 'ci', 'chore'], description: 'Conventional Commits type of the change that closes the issue: fix for a defect, feat for a missing capability' },
     description: { type: 'string', description: 'Markdown that follows the description template of rules.md for the type' },
     split: { type: 'boolean', description: 'true when the issue is a second change that this task holds, false for a fault outside the task' },

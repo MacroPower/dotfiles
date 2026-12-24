@@ -110,11 +110,15 @@ ends.
 
 ## Title
 
-Title the task as a plain subject in sentence case, as in
-`Retry loop ignores the context deadline`. The title names the symptom or
-the goal, not the fix. It does not take a Conventional Commits type or
-scope. The commit or the pull request that closes the task takes a title
-of its own.
+Title the task in plain sentence case, by its type:
+
+- **`fix`:** name the symptom, not the fix, as in
+  `Retry loop ignores the context deadline`.
+- **Every other type:** name the change, and open with a verb, as in
+  `Add a per-request timeout to the HTTP client`.
+
+The title does not take a Conventional Commits type or scope. The commit
+or the pull request that closes the task takes a title of its own.
 
 Give the task one label that names the Conventional Commits type of the
 change that closes it. Pick the type from `feat`, `fix`, `docs`,
@@ -143,9 +147,10 @@ Every task belongs to one epic. Pick the epic in this order:
    `aven add --project <key> "Miscellaneous" --epic`. When it is done or
    canceled, reopen it with `aven edit <ref> --status inbox`.
 
-Title a new epic as you title a task, and leave the type label off, because
-each child carries its own. The `Miscellaneous` epic keeps that exact
-title, so that every agent finds the same epic.
+Title a new epic as you title a task. Name the symptom when the epic
+collects the fixes of one defect, and name the change otherwise. Leave the
+type label off, because each child carries its own. The `Miscellaneous`
+epic keeps that exact title, so that every agent finds the same epic.
 
 After you file the task, add it to the epic with
 `aven epic add <ref> <epic-ref>`.
