@@ -168,6 +168,21 @@
 // even though the upstream still serves them. tools/call is not filtered: a
 // dropped tool simply never appears for the client to call.
 //
+// # Structured output
+//
+// On protocol 2026-07-28 and later, the structured content of a tool result
+// can be any JSON value. A client on an earlier protocol accepts only a JSON
+// object there, and it rejects the whole result otherwise. GitHub's server
+// returns an array for its list tools, such as list_releases. So the proxy
+// changes these two parts of a response for a local client on a protocol
+// before 2026-07-28:
+//
+//   - It removes structured content that is not a JSON object from a tool
+//     result. When no text block of the result holds that value as JSON, the
+//     proxy adds one.
+//   - It removes each output schema whose root type is not "object" from
+//     tools/list.
+//
 // # Elicitation
 //
 // The proxy declares form elicitation to the upstream and relays each

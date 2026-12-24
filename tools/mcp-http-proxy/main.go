@@ -512,8 +512,8 @@ func newToolFilter(allow, deny []string) *toolFilter {
 	return f
 }
 
-// active reports whether the filter would remove any tool. When false, a
-// tools/list response is forwarded unmodified.
+// active reports whether the filter would remove any tool. When false, the
+// filter keeps every tool of a tools/list response.
 func (f *toolFilter) active() bool {
 	return len(f.allow) > 0 || len(f.deny) > 0
 }
@@ -582,7 +582,12 @@ func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *to
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			switch method {
 			case "tools/list":
-				return forwardCall(ctx, logger, method, req, listTools)
+				res, err := forwardCall(ctx, logger, method, req, listTools)
+				if list, ok := res.(*mcp.ListToolsResult); ok && err == nil && !acceptsAnyOutput(req) {
+					return withObjectOutputSchemas(list), nil
+				}
+
+				return res, err
 
 			case methodCallTool:
 				start := time.Now()
@@ -680,7 +685,11 @@ func callTool(ctx context.Context, cs *mcp.ClientSession, req mcp.Request) (mcp.
 		return nil, need.rpcError()
 	}
 
-	return out, err
+	if err != nil || acceptsAnyOutput(req) {
+		return out, err
+	}
+
+	return withObjectOutput(out)
 }
 
 // withoutSessionMeta returns a copy of p whose _meta does not hold
