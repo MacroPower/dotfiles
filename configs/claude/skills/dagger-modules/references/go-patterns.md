@@ -516,25 +516,27 @@ type MyModule struct {
 Restrict argument values to a predefined set:
 
 ```go
-type Platform string
+type TargetOS string
 
 const (
-    // Linux platform
-    PlatformLinux   Platform = "linux"
-    // macOS platform
-    PlatformDarwin  Platform = "darwin"
-    // Windows platform
-    PlatformWindows Platform = "windows"
+    // Linux
+    TargetOSLinux   TargetOS = "linux"
+    // macOS
+    TargetOSDarwin  TargetOS = "darwin"
+    // Windows
+    TargetOSWindows TargetOS = "windows"
 )
 
 func (m *MyModule) Build(
     ctx context.Context,
-    // Target platform
-    platform Platform,
+    // Target operating system
+    targetOS TargetOS,
 ) *dagger.Container {
 ```
 
-Comments above each const value become descriptions in the API. Dagger names each value in `SCREAMING_SNAKE_CASE` after its constant, without the name of the enum type. So callers pass `LINUX` for `PlatformLinux`, and the function receives the string of the constant, `"linux"`. Before v1.0.0-beta.26, Dagger splits digits and acronyms of the name into more words, as [API names](architecture.md#api-names) in architecture.md describes.
+Comments above each const value become descriptions in the API. Dagger names each value in `SCREAMING_SNAKE_CASE` after its constant, without the name of the enum type. So callers pass `LINUX` for `TargetOSLinux`, and the function receives the string of the constant, `"linux"`. Before v1.0.0-beta.26, Dagger splits digits and acronyms of the name into more words, as [API names](architecture.md#api-names) in architecture.md describes.
+
+Do not name an enum `Platform`. The Dagger API has a scalar of that name, so the module fails to load with `could not resolve enum def Platform`.
 
 ---
 
@@ -731,7 +733,7 @@ Pass the `ctx` that `Start` returns to each Dagger call of the step, so that Dag
 
 `EndWithCause` ends the span, and it reads the error of the function through the pointer to the named return value `rerr`. When the error is not nil, `EndWithCause` marks the span as failed. The message of the returned error then holds a `[traceparent:<trace-id>-<span-id>]` marker, which names the span where the error began.
 
-Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0-beta.33 and Go SDK v1.14.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
+Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the Dagger 0.21 docs imports. Dagger v1.0.0 and Go SDK v1.16.0 do not generate that package. So a module that imports it does not compile, and the `go` command reports `package dagger/my-module/internal/telemetry is not in std`.
 
 ---
 
@@ -752,7 +754,7 @@ func (m *MyModule) Build(
 ) *dagger.Container {
 ```
 
-Write the description of a module in the comment before the `package` clause of the file that declares the main object. Dagger v1.0.0-beta.33 publishes that comment for a module of each layout. It publishes only the first comment block of that file and drops each block after it, so put the whole description in one block. Blank lines end a comment block, so separate the paragraphs of the description with an empty `//` line:
+Write the description of a module in the comment before the `package` clause of the file that declares the main object. Dagger v1.0.0 publishes that comment for a module of each layout. It publishes only the first comment block of that file and drops each block after it, so put the whole description in one block. Blank lines end a comment block, so separate the paragraphs of the description with an empty `//` line:
 
 ```go
 // A simple example module to say hello.
