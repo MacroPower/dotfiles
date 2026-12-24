@@ -75,6 +75,8 @@
 // client retries the call, which then carries the new token. The proxy
 // waits up to 10 minutes for the redirect. Concurrent calls get the URL of
 // the sign-in that runs, and a call after a failed sign-in starts a new one.
+// A call that the client canceled does not start a sign-in, and neither does
+// the notifications/cancelled that the proxy sends for it.
 //
 // The browser must reach the loopback port of the proxy. So a proxy in a VM
 // relies on the VM forwarding that port to the host that runs the browser,

@@ -159,12 +159,13 @@ func (c *oauthConfig) handlerConfig(store *tokenStore, client *http.Client) *aut
 
 // serveHandler is the [auth.OAuthHandler] of serve mode. It reads the token
 // from the token file and refreshes it. The upstream might ask for a sign-in
-// during a tools/call of a local client that declares URL elicitation. The
-// handler then starts a background sign-in, and the call fails with a
-// URLElicitationRequired error that carries the authorization URL. The local
-// client shows the URL and retries the call after the user signs in. Every
-// other request that needs a sign-in fails with an error that names the
-// `login` command.
+// during a tools/call of a local client that declares URL elicitation and
+// that waits for the result. The handler then starts a background sign-in,
+// and the call fails with a URLElicitationRequired error that carries the
+// authorization URL. The local client shows the URL and retries the call
+// after the user signs in. A call that the client canceled fails with the
+// error of its context. Every other request that needs a sign-in fails with
+// an error that names the `login` command.
 type serveHandler struct {
 	config *oauthConfig
 	client *http.Client
@@ -262,8 +263,11 @@ func (h *serveHandler) TokenSource(context.Context) (oauth2.TokenSource, error) 
 // Otherwise, for a call of a local client that declares URL elicitation,
 // Authorize starts a sign-in or joins the one that runs. It returns a
 // [*signInRequiredError] as soon as the authorization URL is known, so it
-// never waits for the user. Every other request fails with the hint to run
-// `login`.
+// never waits for the user. When ctx already ended, nobody waits for the
+// call, and Authorize returns the error of ctx without a sign-in. Every
+// other message fails with the hint to run `login`. Such a message can come
+// from the same local client, because the SDK sends the
+// notifications/cancelled of a call with the context values of that call.
 //
 // When ctx comes from [authFailureMiddleware], Authorize stores its error for
 // [authFailureTransport] and returns nil.
@@ -283,6 +287,7 @@ func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *h
 // authorize does the work of [serveHandler.Authorize] and returns its error.
 func (h *serveHandler) authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
 	ss := downstreamFrom(ctx)
+	_, callErr := requestCall(req)
 
 	h.mu.Lock()
 
@@ -293,10 +298,17 @@ func (h *serveHandler) authorize(ctx context.Context, req *http.Request, resp *h
 		return nil
 	}
 
-	if ss == nil || !elicitsURL(ss) {
+	if ss == nil || !elicitsURL(ss) || callErr != nil {
 		h.mu.Unlock()
 
 		return h.fallback.Authorize(ctx, req, resp) //nolint:wrapcheck // The error already names the login command.
+	}
+
+	if ctx.Err() != nil {
+		h.mu.Unlock()
+		discardBody(ctx, h.logger, resp)
+
+		return fmt.Errorf("starting the sign-in: %w", ctx.Err())
 	}
 
 	p := h.pending

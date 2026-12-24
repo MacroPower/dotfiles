@@ -1250,18 +1250,7 @@ func TestServeCancelDuringAuthorize(t *testing.T) {
 	}
 	p := h.pending
 
-	u := &upstream{
-		url:        f.mcpURL(),
-		httpClient: &http.Client{Transport: http.DefaultTransport},
-		oauth:      h,
-		logger:     slog.New(slog.DiscardHandler),
-		filter:     newToolFilter(nil, nil),
-	}
-	cs, _, err := u.connect(t.Context(), "")
-	require.NoError(t, err)
-
-	closeSession := sync.OnceValue(cs.Close)
-	t.Cleanup(func() { assert.NoError(t, closeSession()) })
+	cs, closeSession := connectTestUpstream(t, f, h, http.DefaultTransport)
 
 	ctx, cancel := context.WithCancel(withDownstream(t.Context(), ss))
 	defer cancel()
@@ -1290,13 +1279,103 @@ func TestServeCancelDuringAuthorize(t *testing.T) {
 		require.FailNow(t, "the call did not return after the cancel")
 	}
 
-	_, err = cs.ListTools(t.Context(), nil)
+	_, err := cs.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 
 	// The SDK sends the notification from a goroutine, and the close waits
 	// for it.
 	require.NoError(t, closeSession())
 	assert.Zero(t, f.cancelCount())
+}
+
+// connectTestUpstream opens an upstream session with f that h authorizes and
+// that sends its requests through base. The session closes at the end of the
+// test, or earlier when the test calls the function that connectTestUpstream
+// returns.
+func connectTestUpstream(
+	t *testing.T,
+	f *fakeOAuthServer,
+	h *serveHandler,
+	base http.RoundTripper,
+) (*mcp.ClientSession, func() error) {
+	t.Helper()
+
+	u := &upstream{
+		url:        f.mcpURL(),
+		httpClient: &http.Client{Transport: base},
+		oauth:      h,
+		logger:     slog.New(slog.DiscardHandler),
+		filter:     newToolFilter(nil, nil),
+	}
+	cs, _, err := u.connect(t.Context(), "")
+	require.NoError(t, err)
+
+	closeSession := sync.OnceValue(cs.Close)
+	t.Cleanup(func() { assert.NoError(t, closeSession()) })
+
+	return cs, closeSession
+}
+
+// stalledCallTransport holds each tools/call until its context ends, as an
+// upstream that does not answer the call does. It sends every other request
+// through base.
+type stalledCallTransport struct {
+	base http.RoundTripper
+	// stalled gets a value when a tools/call arrives.
+	stalled chan struct{}
+}
+
+func (s *stalledCallTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	call, err := requestCall(req)
+	if err != nil || call.Method != methodCallTool {
+		return s.base.RoundTrip(req) //nolint:wrapcheck // A RoundTripper returns the error of its base as is.
+	}
+
+	s.stalled <- struct{}{}
+
+	<-req.Context().Done()
+
+	return nil, errors.Join(req.Context().Err(), req.Body.Close())
+}
+
+// TestServeCancelBeforeResponse verifies that the notifications/cancelled of
+// a tools/call does not start a sign-in when the upstream answers it with a
+// 401. The session then still serves the next call.
+func TestServeCancelBeforeResponse(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	f.guardCancels = true
+	h := newTestServeHandler(t, filepath.Join(t.TempDir(), "token.json"))
+	transport := &stalledCallTransport{base: http.DefaultTransport, stalled: make(chan struct{}, 1)}
+	cs, closeSession := connectTestUpstream(t, f, h, transport)
+
+	ctx, cancel := context.WithCancel(withDownstream(t.Context(), urlElicitingSession(t)))
+	defer cancel()
+
+	go func() {
+		<-transport.stalled
+		cancel()
+	}()
+
+	_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{}})
+	require.ErrorIs(t, err, context.Canceled)
+
+	// The SDK sends the notification from a goroutine, and it drops a
+	// notification that the goroutine sends after the close starts.
+	require.Eventually(t, func() bool { return f.cancelCount() == 1 }, 5*time.Second, time.Millisecond)
+
+	_, err = cs.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+
+	// The close waits until the handler has answered the 401 of the
+	// notification.
+	require.NoError(t, closeSession())
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	assert.Nil(t, h.pending, "no sign-in must start")
 }
 
 // TestCallbackAnswersBeforeResult verifies that the browser gets the whole
@@ -1477,17 +1556,23 @@ func newTestServeHandler(t *testing.T, tokenFile string) *serveHandler {
 	return h
 }
 
-// unauthorizedCall returns a tools/call request to f that carried the
+// Bodies of a request to the upstream.
+const (
+	callBody   = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo"}}`
+	cancelBody = `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`
+)
+
+// unauthorizedRequest returns a request to f with body that carried the
 // Authorization header auth, and the 401 that f answered it with.
-func unauthorizedCall(
+func unauthorizedRequest(
 	ctx context.Context,
 	t *testing.T,
 	f *fakeOAuthServer,
-	auth string,
+	body, auth string,
 ) (*http.Request, *http.Response) {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.mcpURL(), http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.mcpURL(), strings.NewReader(body))
 	require.NoError(t, err)
 
 	if auth != "" {
@@ -1506,19 +1591,20 @@ func unauthorizedCall(
 	return req, resp
 }
 
-// authorizeCall runs h.Authorize for a 401 of a tools/call to f that
-// carried the Authorization header auth, on behalf of the local session ss.
-func authorizeCall(
+// authorizeRequest runs h.Authorize for a 401 of a request to f with body
+// that carried the Authorization header auth, on behalf of the local session
+// ss.
+func authorizeRequest(
 	ctx context.Context,
 	t *testing.T,
 	h *serveHandler,
 	f *fakeOAuthServer,
 	ss *mcp.ServerSession,
-	auth string,
+	body, auth string,
 ) error {
 	t.Helper()
 
-	req, resp := unauthorizedCall(ctx, t, f, auth) //nolint:bodyclose // Authorize closes the body.
+	req, resp := unauthorizedRequest(ctx, t, f, body, auth) //nolint:bodyclose // Authorize closes the body.
 
 	return h.Authorize(withDownstream(ctx, ss), req, resp)
 }
@@ -1539,7 +1625,7 @@ func TestServeRetriesWithTokenOfFile(t *testing.T) {
 	ss := urlElicitingSession(t)
 
 	for _, auth := range []string{"", "Bearer stale"} {
-		require.NoError(t, authorizeCall(t.Context(), t, h, f, ss, auth), "authorization %q", auth)
+		require.NoError(t, authorizeRequest(t.Context(), t, h, f, ss, callBody, auth), "authorization %q", auth)
 	}
 
 	assert.Nil(t, h.pending, "no sign-in must start")
@@ -1550,7 +1636,7 @@ func TestServeRetriesWithTokenOfFile(t *testing.T) {
 
 	var signIn *signInRequiredError
 
-	require.ErrorAs(t, authorizeCall(t.Context(), t, h, f, ss, "Bearer "+tok), &signIn)
+	require.ErrorAs(t, authorizeRequest(t.Context(), t, h, f, ss, callBody, "Bearer "+tok), &signIn)
 
 	p := h.pending
 
@@ -1583,12 +1669,22 @@ func TestServeCancelBeforeSignInURL(t *testing.T) {
 	h.pending = p
 
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
 	errc := make(chan error, 1)
 
-	req, resp := unauthorizedCall(ctx, t, f, "") //nolint:bodyclose // Authorize closes the body.
+	req, resp := unauthorizedRequest(ctx, t, f, callBody, "") //nolint:bodyclose // Authorize closes the body.
 
 	go func() { errc <- h.Authorize(withDownstream(ctx, ss), req, resp) }()
 
+	require.Eventually(t, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+
+		_, joined := p.sessions[ss]
+
+		return joined
+	}, 5*time.Second, time.Millisecond)
 	cancel()
 
 	select {
@@ -1597,8 +1693,65 @@ func TestServeCancelBeforeSignInURL(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "Authorize did not return after the cancel")
 	}
+}
 
-	assert.Contains(t, p.sessions, ss)
+// TestServeAuthorizeWithoutWaiter verifies that a 401 of a message that no
+// local client waits for neither starts a sign-in nor joins the one that
+// runs.
+func TestServeAuthorizeWithoutWaiter(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	ss := urlElicitingSession(t)
+
+	tests := map[string]struct {
+		body     string
+		canceled bool
+		err      error
+	}{
+		"notification":  {body: cancelBody, err: errNoUsableToken},
+		"canceled call": {body: callBody, canceled: true, err: context.Canceled},
+	}
+
+	for name, tc := range tests {
+		for _, running := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, sign-in running %t", name, running), func(t *testing.T) {
+				t.Parallel()
+
+				h := newTestServeHandler(t, filepath.Join(t.TempDir(), "token.json"))
+
+				var pending *pendingSignIn
+
+				if running {
+					pending = &pendingSignIn{
+						ready:    make(chan struct{}),
+						done:     make(chan struct{}),
+						sessions: map[*mcp.ServerSession]struct{}{},
+					}
+				}
+
+				h.pending = pending
+
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+
+				if tc.canceled {
+					cancel()
+				}
+
+				require.ErrorIs(t, authorizeRequest(ctx, t, h, f, ss, tc.body, ""), tc.err)
+
+				h.mu.Lock()
+				defer h.mu.Unlock()
+
+				assert.Same(t, pending, h.pending)
+
+				if running {
+					assert.Empty(t, pending.sessions)
+				}
+			})
+		}
+	}
 }
 
 // TestServeSignInEndsBeforeURL verifies that a call that joins a sign-in
@@ -1648,7 +1801,7 @@ func TestServeSignInEndsBeforeURL(t *testing.T) {
 				sessions: map[*mcp.ServerSession]struct{}{},
 			}
 
-			err := authorizeCall(t.Context(), t, h, f, ss, "")
+			err := authorizeRequest(t.Context(), t, h, f, ss, callBody, "")
 			if tc.err == nil {
 				require.NoError(t, err)
 

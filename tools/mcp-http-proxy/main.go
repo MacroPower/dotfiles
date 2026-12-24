@@ -44,6 +44,7 @@ var (
 	errBadHeader   = errors.New("header must be K=V")
 	errParamsType  = errors.New("request params have an unexpected type")
 	errSessionType = errors.New("request session has an unexpected type")
+	errNotCall     = errors.New("request does not hold a JSON-RPC call")
 
 	// sessionMetaKeys are the _meta keys that an SDK client session adds to each
 	// request after it negotiates protocol 2026-07-28 or later (SEP-2575). They
@@ -374,35 +375,15 @@ func (b *jsonBody) Close() error {
 }
 
 // callErrorResponse returns a JSON-RPC response that fails the call in the
-// body of req with cause. When req does not hold a call, it returns cause.
+// body of req with cause. When req does not hold a call, it returns an error
+// that wraps cause.
 func callErrorResponse(req *http.Request, cause error) ([]byte, error) {
-	if req.GetBody == nil {
-		return nil, cause
-	}
-
-	body, err := req.GetBody()
+	call, err := requestCall(req)
 	if err != nil {
 		return nil, errors.Join(cause, err)
 	}
 
-	data, err := io.ReadAll(body)
-
-	err = errors.Join(err, body.Close())
-	if err != nil {
-		return nil, errors.Join(cause, err)
-	}
-
-	msg, err := jsonrpc.DecodeMessage(data)
-	if err != nil {
-		return nil, errors.Join(cause, err)
-	}
-
-	call, ok := msg.(*jsonrpc.Request)
-	if !ok || !call.IsCall() {
-		return nil, cause
-	}
-
-	data, err = jsonrpc.EncodeMessage(&jsonrpc.Response{
+	data, err := jsonrpc.EncodeMessage(&jsonrpc.Response{
 		ID:    call.ID,
 		Error: &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: cause.Error()},
 	})
@@ -411,6 +392,40 @@ func callErrorResponse(req *http.Request, cause error) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// requestCall returns the JSON-RPC call in the body of req. It reads a copy
+// of the body, so it also works after the transport sent req. It returns
+// [errNotCall] when the body holds a notification or a response, or when req
+// has no copy of its body.
+func requestCall(req *http.Request) (*jsonrpc.Request, error) {
+	if req.GetBody == nil {
+		return nil, errNotCall
+	}
+
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, fmt.Errorf("copying the request body: %w", err)
+	}
+
+	data, err := io.ReadAll(body)
+
+	err = errors.Join(err, body.Close())
+	if err != nil {
+		return nil, fmt.Errorf("reading the request body: %w", err)
+	}
+
+	msg, err := jsonrpc.DecodeMessage(data)
+	if err != nil {
+		return nil, fmt.Errorf("decoding the request body: %w", err)
+	}
+
+	call, ok := msg.(*jsonrpc.Request)
+	if !ok || !call.IsCall() {
+		return nil, errNotCall
+	}
+
+	return call, nil
 }
 
 // newProxyServer builds an [*mcp.Server] whose handlers forward incoming MCP
