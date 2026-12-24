@@ -16,7 +16,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -262,7 +264,24 @@ func (h *serveHandler) TokenSource(context.Context) (oauth2.TokenSource, error) 
 // [*signInRequiredError] as soon as the authorization URL is known, so it
 // never waits for the user. Every other request fails with the hint to run
 // `login`.
+//
+// When ctx comes from [authFailureMiddleware], Authorize stores its error for
+// [authFailureTransport] and returns nil.
 func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
+	err := h.authorize(ctx, req, resp)
+
+	f, ok := ctx.Value(authFailureKey{}).(*authFailure)
+	if err == nil || !ok {
+		return err
+	}
+
+	f.err.Store(&err)
+
+	return nil
+}
+
+// authorize does the work of [serveHandler.Authorize] and returns its error.
+func (h *serveHandler) authorize(ctx context.Context, req *http.Request, resp *http.Response) error {
 	ss := downstreamFrom(ctx)
 
 	h.mu.Lock()
@@ -311,6 +330,61 @@ func (h *serveHandler) Authorize(ctx context.Context, req *http.Request, resp *h
 	default:
 		return &signInRequiredError{params: p.elicit}
 	}
+}
+
+// authFailure carries the error of [serveHandler.Authorize] to
+// [authFailureTransport], which fails the retry of the request with it.
+//
+// The SDK's transport closes the upstream session when Authorize returns an
+// error after the context of the request ended. A local client that cancels a
+// call during Authorize would then break every later call of its session. An
+// error of the retry fails only the request.
+//
+// The error also fails the notifications/cancelled that the SDK sends for a
+// canceled call. The upstream rejected that call, so it has nothing to
+// cancel. An upstream that wants a token for the notification answers it with
+// a 401, and Authorize would then run again for the abandoned call.
+type authFailure struct {
+	err atomic.Pointer[error]
+}
+
+// authFailureKey is the context key of the [*authFailure] of a request.
+type authFailureKey struct{}
+
+// authFailureMiddleware is a sending middleware that gives each request and
+// each notification of the upstream session an [*authFailure]. The SDK sends
+// the notifications/cancelled of a call with the context of that call, so the
+// two share one [*authFailure].
+func authFailureMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		return next(context.WithValue(ctx, authFailureKey{}, &authFailure{}), method, req)
+	}
+}
+
+// authFailureTransport fails every request whose [*authFailure] holds an
+// error of [serveHandler.Authorize], and sends every other request through
+// base.
+type authFailureTransport struct {
+	base http.RoundTripper
+}
+
+// RoundTrip implements [http.RoundTripper].
+func (t *authFailureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	f, ok := req.Context().Value(authFailureKey{}).(*authFailure)
+	if !ok {
+		return t.base.RoundTrip(req) //nolint:wrapcheck // A RoundTripper returns the error of its base as is.
+	}
+
+	authErr := f.err.Load()
+	if authErr == nil {
+		return t.base.RoundTrip(req) //nolint:wrapcheck // A RoundTripper returns the error of its base as is.
+	}
+
+	if req.Body != nil {
+		return nil, errors.Join(*authErr, req.Body.Close())
+	}
+
+	return nil, *authErr
 }
 
 // tokenChanged reports whether the token file holds a usable token other
@@ -1058,7 +1132,9 @@ type callbackResult struct {
 }
 
 // callbackHandler serves the redirect of the authorization server. It sends
-// the first response that carries a code or an error to results.
+// the first response that carries a code or an error to results. The receiver
+// closes the server when the sign-in ends, so the handler answers the browser
+// before it sends the result.
 func callbackHandler(results chan<- callbackResult) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -1074,7 +1150,7 @@ func callbackHandler(results chan<- callbackResult) http.Handler {
 		switch {
 		case q.Get("error") != "":
 			res.err = fmt.Errorf("%w: %s: %s", errAuthorizeDenied, q.Get("error"), q.Get("error_description"))
-			http.Error(w, "Sign-in failed: "+q.Get("error")+". You can close this tab.", http.StatusBadRequest)
+			answerCallback(w, http.StatusBadRequest, "Sign-in failed: "+q.Get("error")+". You can close this tab.\n")
 
 		case q.Get("code") != "":
 			res.result = &auth.AuthorizationResult{
@@ -1082,9 +1158,8 @@ func callbackHandler(results chan<- callbackResult) http.Handler {
 				State: q.Get("state"),
 				Iss:   q.Get("iss"),
 			}
-			// The code arrived, so a failed write to the browser does not
-			// change the result of the sign-in.
-			_, _ = io.WriteString(w, "Signed in. You can close this tab.\n") //nolint:errcheck // See above.
+
+			answerCallback(w, http.StatusOK, "Signed in. You can close this tab.\n")
 
 		default:
 			http.Error(w, "The redirect does not carry a code.", http.StatusBadRequest)
@@ -1097,4 +1172,21 @@ func callbackHandler(results chan<- callbackResult) http.Handler {
 		default:
 		}
 	})
+}
+
+// answerCallback writes a plain text response and flushes it. The
+// Content-Length completes the response at the flush, so a close of the
+// server after answerCallback returns does not cut it.
+func answerCallback(w http.ResponseWriter, status int, text string) {
+	h := w.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Length", strconv.Itoa(len(text)))
+	w.WriteHeader(status)
+
+	// The redirect already carried the result of the sign-in, so a failed
+	// write to the browser does not change it. The response is plain text, so
+	// the browser does not run markup in it.
+	_, _ = io.WriteString(w, text)            //nolint:errcheck,gosec // See above.
+	_ = http.NewResponseController(w).Flush() //nolint:errcheck // See above.
 }

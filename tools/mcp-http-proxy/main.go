@@ -204,6 +204,8 @@ func run(ctx context.Context, args []string, opts runOptions) error {
 // upstream sends during a call reaches the downstream session that made the
 // call.
 type upstream struct {
+	// httpClient sends every request to the upstream. Its Transport must not
+	// be nil.
 	httpClient *http.Client
 	oauth      auth.OAuthHandler
 	logger     *slog.Logger
@@ -232,9 +234,14 @@ func (u *upstream) connect(ctx context.Context, sessionID string) (*mcp.ClientSe
 		},
 	)
 
+	client.AddSendingMiddleware(authFailureMiddleware)
+
+	httpClient := *u.httpClient
+	httpClient.Transport = &authFailureTransport{base: u.httpClient.Transport}
+
 	transport := &mcp.StreamableClientTransport{
 		Endpoint:     u.url,
-		HTTPClient:   u.httpClient,
+		HTTPClient:   &httpClient,
 		OAuthHandler: u.oauth,
 	}
 

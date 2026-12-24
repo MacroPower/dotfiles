@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -55,6 +56,11 @@ type fakeOAuthServer struct {
 	// onRefresh, when set, runs once on the next valid refresh_token grant,
 	// before /token answers it. It runs with mu held.
 	onRefresh func()
+	// guardCancels makes /mcp ask for a token on notifications/cancelled
+	// too, as an upstream that wants a token for every message does.
+	guardCancels bool
+	// cancels counts the notifications/cancelled that /mcp got.
+	cancels int
 }
 
 func newFakeOAuthServer(t *testing.T, expiresIn int) *fakeOAuthServer {
@@ -113,7 +119,7 @@ func newFakeOAuthServer(t *testing.T, expiresIn int) *fakeOAuthServer {
 
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if bytes.Contains(body, []byte(`"method":"tools/call"`)) && !f.accepts(tok) {
+			if f.needsToken(body) && !f.accepts(tok) {
 				w.Header().Set("WWW-Authenticate",
 					fmt.Sprintf(`Bearer resource_metadata=%q`, f.ts.URL+"/.well-known/oauth-protected-resource/mcp"))
 				w.WriteHeader(http.StatusUnauthorized)
@@ -137,6 +143,29 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 	// The status line is already sent, so nothing can report a failed write.
 	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck,errchkjson // See above.
+}
+
+// needsToken reports whether /mcp asks for a token on the message in body.
+// It counts each notifications/cancelled in cancels.
+func (f *fakeOAuthServer) needsToken(body []byte) bool {
+	if bytes.Contains(body, []byte(`"method":"notifications/cancelled"`)) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+
+		f.cancels++
+
+		return f.guardCancels
+	}
+
+	return bytes.Contains(body, []byte(`"method":"tools/call"`))
+}
+
+// cancelCount returns the number of notifications/cancelled that /mcp got.
+func (f *fakeOAuthServer) cancelCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.cancels
 }
 
 func (f *fakeOAuthServer) accepts(tok string) bool {
@@ -1198,6 +1227,147 @@ func TestServeCallsDuringSignIn(t *testing.T) {
 	_, err = cs.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.authorizeCount())
+}
+
+// TestServeCancelDuringAuthorize verifies that a tools/call that ends while
+// the handler authorizes it leaves the upstream session open for the next
+// call. The proxy does not send the notifications/cancelled of that call,
+// because a 401 for it would authorize the abandoned call again and delay the
+// close of the session.
+func TestServeCancelDuringAuthorize(t *testing.T) {
+	t.Parallel()
+
+	f := newFakeOAuthServer(t, 3600)
+	f.guardCancels = true
+	h := newTestServeHandler(t, filepath.Join(t.TempDir(), "token.json"))
+	ss := urlElicitingSession(t)
+
+	// The sign-in never publishes its URL, so Authorize waits for the cancel.
+	h.pending = &pendingSignIn{
+		ready:    make(chan struct{}),
+		done:     make(chan struct{}),
+		sessions: map[*mcp.ServerSession]struct{}{},
+	}
+	p := h.pending
+
+	u := &upstream{
+		url:        f.mcpURL(),
+		httpClient: &http.Client{Transport: http.DefaultTransport},
+		oauth:      h,
+		logger:     slog.New(slog.DiscardHandler),
+		filter:     newToolFilter(nil, nil),
+	}
+	cs, _, err := u.connect(t.Context(), "")
+	require.NoError(t, err)
+
+	closeSession := sync.OnceValue(cs.Close)
+	t.Cleanup(func() { assert.NoError(t, closeSession()) })
+
+	ctx, cancel := context.WithCancel(withDownstream(t.Context(), ss))
+	defer cancel()
+
+	errc := make(chan error, 1)
+
+	go func() {
+		_, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{}})
+		errc <- err
+	}()
+
+	require.Eventually(t, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+
+		_, joined := p.sessions[ss]
+
+		return joined
+	}, 5*time.Second, time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-errc:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the call did not return after the cancel")
+	}
+
+	_, err = cs.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+
+	// The SDK sends the notification from a goroutine, and the close waits
+	// for it.
+	require.NoError(t, closeSession())
+	assert.Zero(t, f.cancelCount())
+}
+
+// TestCallbackAnswersBeforeResult verifies that the browser gets the whole
+// response of the redirect listener when the sign-in closes the listener as
+// soon as it has the result.
+func TestCallbackAnswersBeforeResult(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		query      string
+		wantBody   string
+		wantStatus int
+	}{
+		"code": {
+			query:      "?code=c&state=s",
+			wantStatus: http.StatusOK,
+			wantBody:   "Signed in. You can close this tab.\n",
+		},
+		"error": {
+			query:      "?error=access_denied",
+			wantStatus: http.StatusBadRequest,
+			wantBody:   "Sign-in failed: access_denied. You can close this tab.\n",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+
+			results := make(chan callbackResult, 1)
+			closed := make(chan struct{})
+			handler := callbackHandler(results)
+			stop := startCallback(&http.Server{
+				// The handler returns after the close, so the server
+				// itself never flushes the response.
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					handler.ServeHTTP(w, r)
+					<-closed
+				}),
+				ReadHeaderTimeout: 10 * time.Second,
+			}, ln)
+
+			go func() {
+				defer close(closed)
+
+				<-results
+				assert.NoError(t, stop())
+			}()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			target := "http://" + ln.Addr().String() + "/" + tc.query
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+			require.NoError(t, err)
+
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, tc.wantStatus, resp.StatusCode)
+			assert.Equal(t, tc.wantBody, string(body))
+
+			<-closed
+		})
+	}
 }
 
 // TestServeSignInDenied covers a sign-in that the authorization server
