@@ -753,11 +753,22 @@ in
           };
           # home/claude.nix renders this text as the Host Environment
           # section of ~/.claude/CLAUDE.md. Only this host has the access
-          # log, the daemon that redirects UDP datagrams, and the memory
-          # limit on login sessions. So the guidance lives here and not in
-          # the instructions that every host gets.
+          # log, the daemon that redirects TCP connections and UDP
+          # datagrams, and the memory limit on login sessions. So the
+          # guidance lives here and not in the instructions that every
+          # host gets.
           hostContext = ''
             This host is the terrarium VM. The terrarium daemon routes each outbound connection of the VM and of its containers through Envoy.
+
+            When a client pins an IP address outside loopback for port 443 or port 80, Envoy ignores that address. Envoy reads the TLS server name of a connection to port 443, or the `Host` header of a plain HTTP request to port 80, and connects to an address that DNS returns for the name. So `curl --resolve`, `curl --connect-to`, and `openssl s_client -connect <ip>:443 -servername <domain>` show the certificate and the response of the server in DNS, although `curl` reports the pinned address. A connection to port 443 without a server name, such as `https://<ip>/`, fails with `Connection reset by peer`. TCP connections to ports other than 53, 80, and 443 reach the pinned address.
+
+            Never test in this VM whether a chosen IP address serves a domain over HTTPS or HTTP, such as the origin of a domain behind the Cloudflare proxy. The test can pass although that server does not hold a valid certificate for the domain. Give the user the command to run in a terminal on the Mac instead, and ask for its output:
+
+            ```sh
+            curl -sv -o /dev/null --resolve <domain>:443:<ip> https://<domain>/
+            ```
+
+            A DNS query to a chosen nameserver does not reach that nameserver. The daemon redirects each query that a non-root process sends to port 53, over UDP or over TCP, to its own DNS proxy. So `dig @<ip> <domain>` shows the answer of that proxy, although `dig` reports the chosen address. To check what one nameserver answers, such as after a change of a DNS record, give the user the `dig` command to run on the Mac.
 
             When a build, a fetch, or a commit hook is slow, read `${logs.envoyAccess}` first. Envoy appends one JSON line when an outbound connection closes, so the log does not show a download in progress. These fields show the destination of a connection, what it downloaded, and how fast:
 
@@ -789,7 +800,7 @@ in
 
             Tests that send UDP over loopback, such as the tests of a DNS server, fail with a timeout on this host. Go tests report the timeout as `read udp 127.0.0.1:50210->127.0.0.1:39613: i/o timeout`. The terrarium daemon redirects to Envoy each UDP datagram that a non-root process sends to a port other than 53. Datagrams to an address of the VM itself, such as `127.0.0.1` or `::1`, then never arrive at the sockets that listen for them.
 
-            TCP connections over loopback work as on a host without the daemon. The daemon redirects to Envoy each TCP connection that a non-root process opens to another address. A connection to a port of `127.0.0.1` or `::1` without a listener fails with `connection refused`. A TCP connection to port 53 of a loopback address still reaches the DNS proxy of the daemon.
+            TCP connections over loopback work as on a host without the daemon. The daemon redirects to Envoy each TCP connection that a non-root process opens to a port other than 53 of another address. A connection to a port of `127.0.0.1` or `::1` without a listener fails with `connection refused`. A TCP connection to port 53 of a loopback address still reaches the DNS proxy of the daemon.
 
             To run a command that sends UDP over loopback, start it in a new network namespace, where the rules of the daemon do not apply:
 
