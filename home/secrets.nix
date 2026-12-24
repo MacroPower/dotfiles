@@ -19,6 +19,9 @@ lib.mkIf config.dotfiles.sops.enable {
       # signs in to Google's Gmail MCP server with.
       google_gmail_mcp_client_id.key = "GOOGLE_GMAIL_MCP_CLIENT_ID";
       google_gmail_mcp_client_secret.key = "GOOGLE_GMAIL_MCP_CLIENT_SECRET";
+      # The read-only API token that cloudflareWrapper in claude.nix sends
+      # to the Cloudflare API MCP server.
+      cloudflare_mcp_read_token.key = "CLOUDFLARE_MCP_READ_TOKEN";
       # Rendered to disk so the workmux wrapper can cat and export them into
       # the sandbox for atuin auto-login. Only the host register task reads
       # ATUIN_EMAIL, through `sops exec-env`, so this list leaves it out.

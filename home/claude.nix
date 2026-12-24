@@ -1509,6 +1509,23 @@ let
       "$@"
   '';
 
+  # The endpoint takes a Cloudflare API token as a bearer token. The
+  # execute tool sends any API request that the token allows. A process
+  # that reaches the host proxy can also call the tool without the
+  # permission rules of Claude Code. So the token must hold read
+  # permissions only.
+  #
+  # The single quotes keep the token out of the proxy's arguments, as in
+  # githubWrapper.
+  cloudflareWrapper = pkgs.writeShellScript "cloudflare-mcp-wrapper" ''
+    ${exportSecret "CLOUDFLARE_MCP_READ_TOKEN" "cloudflare_mcp_read_token"}
+    exec ${pkgs.mcp-http-proxy}/bin/mcp-http-proxy \
+      --url https://mcp.cloudflare.com/mcp \
+      --header 'Authorization=Bearer $CLOUDFLARE_MCP_READ_TOKEN' \
+      --log-file "${config.xdg.stateHome}/mcp-http-proxy/cloudflare.log" \
+      "$@"
+  '';
+
   # A server entry with `hostProxy.port` runs its command, an
   # mcp-http-proxy wrapper, on the macOS host and not in the session.
   # The secrets of the upstream then remain on the Mac, out of the
@@ -5238,6 +5255,35 @@ in
         ];
         instructions.items = [
           "Use `mcp__gmail__*` tools for Gmail. Google can ask the user to approve a call through a form, and a declined form fails the call."
+        ];
+      };
+
+      # The Cloudflare API MCP server, reached through mcp-http-proxy with
+      # a read-only API token (cloudflareWrapper). The proxy runs on the
+      # macOS host (hostProxyRole), so the token never enters the
+      # terrarium VM.
+      cloudflare = {
+        servers.cloudflare = {
+          type = "stdio";
+          command = "${cloudflareWrapper}";
+          hostProxy.port = 7803;
+        };
+        # The token cannot change the account, so every tool except
+        # submit_feedback runs without a prompt.
+        permissions.allow = [
+          "mcp__cloudflare__d1_studio"
+          "mcp__cloudflare__dns_records"
+          "mcp__cloudflare__docs"
+          "mcp__cloudflare__execute"
+          "mcp__cloudflare__search"
+          "mcp__cloudflare__whoami"
+          "mcp__cloudflare__workers_diagram"
+        ];
+        # This tool sends a report to Cloudflare, so Claude Code prompts
+        # before each call.
+        permissions.ask = [ "mcp__cloudflare__submit_feedback" ];
+        instructions.items = [
+          "Use `mcp__cloudflare__*` tools to read the Cloudflare account, such as zones, DNS records, zone settings, rulesets, bot settings, and certificates. Find an endpoint with `mcp__cloudflare__search`, then call it with `mcp__cloudflare__execute`. The API token of the server is read-only, so a request that changes the account fails."
         ];
       };
 

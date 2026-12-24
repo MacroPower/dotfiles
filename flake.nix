@@ -217,6 +217,7 @@
                       servers = [
                         "github"
                         "gmail"
+                        "cloudflare"
                       ];
                     };
 
