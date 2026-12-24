@@ -214,7 +214,7 @@
                     inherit home;
                   };
 
-                  claude-context-color = import ./lib/claude-context-color-check.nix {
+                  claude-powerline-color = import ./lib/claude-powerline-color-check.nix {
                     inherit (host) pkgs;
                     inherit lib home;
                   };

@@ -2863,7 +2863,7 @@ in
                           # autoCompactWindow less 33k tokens that it
                           # reserves. The default of 80% is 720k tokens,
                           # so its color never shows. The flake check
-                          # claude-context-color renders the segment.
+                          # claude-powerline-color renders the segment.
                           criticalThreshold = 66;
                         };
                       };
@@ -2877,10 +2877,17 @@ in
                         # the usage, as in `62%/57%`. The second
                         # percentage is the usage that an even spend
                         # over the 7-day window reaches by the time of
-                        # the render.
+                        # the render. `colorBy` starts the warning color
+                        # 5 points ahead of that percentage, and the
+                        # critical color 15 points ahead of it or at 95%
+                        # used. So 90% used late in the window does not
+                        # show either color when an even spend has also
+                        # reached 90%. The flake check
+                        # claude-powerline-color renders the segment.
                         weekly = {
                           enabled = true;
                           showPace = true;
+                          colorBy = "pace";
                         };
                       };
                     }
