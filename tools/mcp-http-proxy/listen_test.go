@@ -93,11 +93,18 @@ func connectHTTPClient(t *testing.T, url string, opts *mcp.ClientOptions, httpCl
 	return cs
 }
 
-// countSessions returns how many sessions srv holds.
+// countSessions returns how many initialized sessions srv holds. Before the
+// SDK client sends initialize, it sends server/discover, and the SDK server
+// opens a session for that request too. The server closes that session after
+// it sends the response, so the session can still be open when the client
+// finishes its connect. countSessions leaves that session out.
 func countSessions(srv *mcp.Server) int {
 	n := 0
-	for range srv.Sessions() {
-		n++
+
+	for ss := range srv.Sessions() {
+		if ss.InitializeParams() != nil {
+			n++
+		}
 	}
 
 	return n
@@ -688,7 +695,19 @@ func TestListenClosesFailedInitialize(t *testing.T) {
 func TestListenClosesSessionAfterInitialize(t *testing.T) {
 	t.Parallel()
 
+	var inits atomic.Int32
+
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
+	upstream.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "initialize" {
+				inits.Add(1)
+			}
+
+			return next(ctx, method, req)
+		}
+	})
+
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, nil))
 	t.Cleanup(ts.Close)
 
@@ -701,7 +720,10 @@ func TestListenClosesSessionAfterInitialize(t *testing.T) {
 	drainResponse(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NotEmpty(t, resp.Header.Get(sessionIDHeader))
-	require.Equal(t, 1, countSessions(upstream))
+	// On a busy machine, the idle timer can close the session before this
+	// line runs. So the test counts the sessions that the proxy opened, not
+	// the sessions that are open.
+	require.EqualValues(t, 1, inits.Load(), "the proxy should open one upstream session")
 
 	assert.Eventually(t, func() bool { return countSessions(upstream) == 0 },
 		5*time.Second, 10*time.Millisecond, "the proxy should close a session that sends nothing after initialize")
