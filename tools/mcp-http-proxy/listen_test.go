@@ -67,23 +67,36 @@ func (p *listeningProxy) stop() {
 	<-p.done
 }
 
-// connectHTTP connects a downstream client to the proxy at url over
-// Streamable HTTP.
-func connectHTTP(t *testing.T, url string, opts *mcp.ClientOptions) *mcp.ClientSession {
+// connectHTTP connects a downstream client with the given options and
+// sending middleware to the proxy at url over Streamable HTTP.
+func connectHTTP(
+	t *testing.T,
+	url string,
+	opts *mcp.ClientOptions,
+	middleware ...mcp.Middleware,
+) *mcp.ClientSession {
 	t.Helper()
 
-	return connectHTTPClient(t, url, opts, nil)
+	return connectHTTPClient(t, url, opts, nil, middleware...)
 }
 
-// connectHTTPClient connects a downstream client to the proxy at url over
-// Streamable HTTP, and sends its requests with httpClient.
-func connectHTTPClient(t *testing.T, url string, opts *mcp.ClientOptions, httpClient *http.Client) *mcp.ClientSession {
+// connectHTTPClient connects a downstream client as [connectHTTP] does, and
+// sends its requests with httpClient.
+func connectHTTPClient(
+	t *testing.T,
+	url string,
+	opts *mcp.ClientOptions,
+	httpClient *http.Client,
+	middleware ...mcp.Middleware,
+) *mcp.ClientSession {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "local", Version: "v0.0.1"}, opts)
+	client.AddSendingMiddleware(middleware...)
+
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: httpClient}, nil)
 	require.NoError(t, err)
 	// The DELETE of the close fails when the proxy or the client already
@@ -206,7 +219,7 @@ func TestListenRoutesElicitation(t *testing.T) {
 			upstreamURL: func(t *testing.T) string {
 				t.Helper()
 
-				return newApprovalUpstream(t, nil).ts.URL
+				return newApprovalUpstream(t).ts.URL
 			},
 			want: func(action string) string {
 				if action == "accept" {
@@ -343,6 +356,35 @@ func TestListenRoutesElicitation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestListenRelaysElicitationAfterDowngrade checks that the proxy sends
+// elicitation/create to a client that asked for protocol 2026-07-28 in
+// initialize and got an earlier version.
+func TestListenRelaysElicitationAfterDowngrade(t *testing.T) {
+	t.Parallel()
+
+	up := newApprovalUpstream(t)
+	p := startListening(t, up.ts.URL)
+
+	cs := connectHTTP(t, p.url, &mcp.ClientOptions{
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"ok": true}}, nil
+		},
+		// The SDK client answers an input_required result on every protocol
+		// version, but an older client cannot read one.
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	}, askForLatest)
+	require.Equal(t, "2025-11-25", cs.InitializeResult().ProtocolVersion)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "approve", Arguments: map[string]any{}})
+	require.NoError(t, err)
+	assert.False(t, res.NeedsInput())
+	assert.Equal(t, textBlocks(`{"action":"accept","content":{"ok":true}}`), res.Content)
+	assert.Equal(t, int32(2), up.calls.Load())
 }
 
 // waitCtx waits for wg or for ctx to end.

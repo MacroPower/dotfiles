@@ -416,7 +416,7 @@ func readBatch(body []byte) ([]jsonrpc.Message, bool, error) {
 // decodes the params, such as for a field of the wrong type.
 func isInitialize(msg jsonrpc.Message) bool {
 	req, ok := msg.(*jsonrpc.Request)
-	if !ok || req.Method != "initialize" || !req.IsCall() {
+	if !ok || req.Method != methodInitialize || !req.IsCall() {
 		return false
 	}
 
@@ -440,7 +440,7 @@ type methodRules struct {
 var serverMethods = map[string]methodRules{
 	"completion/complete":              {},
 	"server/discover":                  {paramsOptional: true},
-	"initialize":                       {},
+	methodInitialize:                   {},
 	"ping":                             {paramsOptional: true},
 	"prompts/list":                     {paramsOptional: true},
 	"prompts/get":                      {},

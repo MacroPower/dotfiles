@@ -33,6 +33,10 @@ const (
 	// implementation info that it reports to MCP clients.
 	serverName = "mcp-http-proxy"
 
+	// methodInitialize is the MCP method that starts a session on a protocol
+	// version before 2026-07-28.
+	methodInitialize = "initialize"
+
 	// methodCallTool is the MCP method that calls a tool.
 	methodCallTool = "tools/call"
 
@@ -560,8 +564,9 @@ func filterTools(ctx context.Context, tools []*mcp.Tool, f *toolFilter, logger *
 }
 
 // forwardingMiddleware replaces the server's default receiving handler for
-// the MCP methods we proxy. Unknown methods (ping, initialize, notifications)
-// fall through to next so the SDK's default handling runs. Each forwarded
+// the MCP methods we proxy. Other methods (ping, initialize, notifications)
+// fall through to next so the SDK's default handling runs. An initialize
+// request first passes through [capInitializeVersion]. Each forwarded
 // request drops the per-request session keys from its _meta (see
 // [withoutSessionMeta]) and keeps every other _meta key.
 func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *toolFilter) mcp.Middleware {
@@ -610,6 +615,11 @@ func forwardingMiddleware(cs *mcp.ClientSession, logger *slog.Logger, filter *to
 
 			case "prompts/get":
 				return forwardCall(ctx, logger, method, req, cs.GetPrompt)
+
+			case methodInitialize:
+				capInitializeVersion(req)
+
+				return next(ctx, method, req)
 
 			default:
 				return next(ctx, method, req)

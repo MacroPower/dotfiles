@@ -27,13 +27,39 @@ var (
 // downstreamAnswersInput reports whether the local client answers an
 // input_required result itself, so the proxy can return the result
 // unchanged. It mirrors the SDK's own check, which treats a session without
-// initialize params as the latest protocol.
+// initialize params as the latest protocol. The params hold the version that
+// the client asked for, and [capInitializeVersion] lowers that version to the
+// one that the session negotiates.
 func downstreamAnswersInput(ss *mcp.ServerSession) bool {
 	if ip := ss.InitializeParams(); ip != nil {
 		return ip.ProtocolVersion >= multiRoundTripProtocol
 	}
 
 	return true
+}
+
+// capInitializeVersion lowers the protocol version in the params of the
+// initialize request req to the version that the SDK negotiates for it. The
+// SDK negotiates a version before [multiRoundTripProtocol] for every
+// initialize request, but the session keeps the params as the client sent
+// them. For a client that asks for a later version, the SDK then refuses to
+// send elicitation/create, and [downstreamAnswersInput] reports true. So call
+// the function before the SDK handles the request.
+func capInitializeVersion(req mcp.Request) {
+	params, ok := req.GetParams().(*mcp.InitializeParams)
+	if !ok || params == nil || params.ProtocolVersion < multiRoundTripProtocol {
+		return
+	}
+
+	// The SDK lists the newest version first and negotiates the first version
+	// before multiRoundTripProtocol.
+	for _, v := range mcp.SupportedProtocolVersions() {
+		if v < multiRoundTripProtocol {
+			params.ProtocolVersion = v
+
+			return
+		}
+	}
 }
 
 // callToolRelayed forwards a tools/call to the upstream session cs and

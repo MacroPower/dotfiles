@@ -38,11 +38,11 @@ type approvalUpstream struct {
 	gotState  atomic.Value // string
 }
 
-func newApprovalUpstream(t *testing.T, opts *mcp.ServerOptions) *approvalUpstream {
+func newApprovalUpstream(t *testing.T) *approvalUpstream {
 	t.Helper()
 
 	u := &approvalUpstream{}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, opts)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"}, nil)
 	srv.AddTool(&mcp.Tool{
 		Name:        "approve",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
@@ -106,9 +106,27 @@ func newApprovalUpstream(t *testing.T, opts *mcp.ServerOptions) *approvalUpstrea
 	return u
 }
 
+// askForLatest is a sending middleware for a local client. Its initialize
+// request asks for protocol 2026-07-28, which the SDK client never does.
+func askForLatest(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if params, ok := req.GetParams().(*mcp.InitializeParams); ok {
+			params.ProtocolVersion = "2026-07-28"
+		}
+
+		return next(ctx, method, req)
+	}
+}
+
 // connectThroughProxy runs the proxy against url and connects a local client
-// with the given options and protocol version.
-func connectThroughProxy(t *testing.T, url string, opts *mcp.ClientOptions, protocol string) *mcp.ClientSession {
+// with the given options, protocol version, and sending middleware.
+func connectThroughProxy(
+	t *testing.T,
+	url string,
+	opts *mcp.ClientOptions,
+	protocol string,
+	middleware ...mcp.Middleware,
+) *mcp.ClientSession {
 	t.Helper()
 
 	localCli, localSrv := mcp.NewInMemoryTransports()
@@ -121,6 +139,8 @@ func connectThroughProxy(t *testing.T, url string, opts *mcp.ClientOptions, prot
 	})
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "local", Version: "v0.0.1"}, opts)
+	client.AddSendingMiddleware(middleware...)
+
 	cs, err := client.Connect(ctx, localCli, &mcp.ClientSessionOptions{ProtocolVersion: protocol})
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -137,17 +157,22 @@ func TestProxyRelaysElicitation(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		protocol string
+		protocol   string
+		middleware []mcp.Middleware
 	}{
 		"local client answers input_required": {protocol: "2026-07-28"},
 		"proxy asks an older local client":    {protocol: "2025-11-25"},
+		"proxy asks a local client that asked for a later protocol": {
+			protocol:   "2025-11-25",
+			middleware: []mcp.Middleware{askForLatest},
+		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			up := newApprovalUpstream(t, nil)
+			up := newApprovalUpstream(t)
 
 			var asked atomic.Value // *mcp.ElicitParams
 
@@ -157,7 +182,10 @@ func TestProxyRelaysElicitation(t *testing.T) {
 
 					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"ok": true}}, nil
 				},
-			}, tc.protocol)
+				// The SDK client answers an input_required result on every
+				// protocol version, but an older client cannot read one.
+				MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: tc.protocol < "2026-07-28"},
+			}, tc.protocol, tc.middleware...)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			t.Cleanup(cancel)
@@ -233,7 +261,7 @@ func TestProxyRelaysElicitationWithoutSupport(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			up := newApprovalUpstream(t, nil)
+			up := newApprovalUpstream(t)
 			cs := connectThroughProxy(t, up.ts.URL, nil, tc.protocol)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -251,6 +279,13 @@ func TestProxyRelaysElicitationWithoutSupport(t *testing.T) {
 // request that an upstream on an older protocol sends during a tools/call.
 func TestProxyRelaysElicitationCreate(t *testing.T) {
 	t.Parallel()
+
+	tests := map[string]struct {
+		middleware []mcp.Middleware
+	}{
+		"local client asked for an older protocol": {},
+		"local client asked for a later protocol":  {middleware: []mcp.Middleware{askForLatest}},
+	}
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "upstream", Version: "v0.0.1"},
 		&mcp.ServerOptions{SupportedProtocolVersions: []string{"2025-11-25"}})
@@ -272,20 +307,23 @@ func TestProxyRelaysElicitationCreate(t *testing.T) {
 	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
 	t.Cleanup(ts.Close)
 
-	cs := connectThroughProxy(t, ts.URL, &mcp.ClientOptions{
-		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-			return &mcp.ElicitResult{Action: "decline"}, nil
-		},
-	}, "2025-11-25")
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	t.Cleanup(cancel)
+			cs := connectThroughProxy(t, ts.URL, &mcp.ClientOptions{
+				ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+					return &mcp.ElicitResult{Action: "decline"}, nil
+				},
+			}, "2025-11-25", tc.middleware...)
 
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "approve", Arguments: map[string]any{}})
-	require.NoError(t, err)
-	require.Len(t, res.Content, 1)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			t.Cleanup(cancel)
 
-	text, ok := res.Content[0].(*mcp.TextContent)
-	require.True(t, ok)
-	assert.Equal(t, "decline", text.Text)
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "approve", Arguments: map[string]any{}})
+			require.NoError(t, err)
+			require.False(t, res.IsError)
+			assert.Equal(t, textBlocks("decline"), res.Content)
+		})
+	}
 }

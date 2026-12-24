@@ -194,11 +194,14 @@
 // client then retries the call with its answers, and the proxy forwards them.
 // An older local client cannot read the result, so the proxy sends it an
 // elicitation/create request for each input request and retries the call
-// upstream itself. An upstream on an older protocol sends elicitation/create
-// during the call, and the proxy forwards that request to the local client.
-// When the local client does not support elicitation, the call fails.
-// With --listen, the local client is the downstream client whose session
-// made the call.
+// upstream itself. A client that starts its session with initialize counts
+// as an older client, because initialize negotiates a version before
+// 2026-07-28 even when the client asks for a later one.
+//
+// An upstream on an older protocol sends elicitation/create during the call,
+// and the proxy forwards that request to the local client. When the local
+// client does not support elicitation, the call fails. With --listen, the
+// local client is the downstream client whose session made the call.
 //
 // # Limitations
 //
