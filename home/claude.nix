@@ -1088,7 +1088,13 @@ let
       "$target" --check-flags
     '';
     text = ''
+      # The runs table of the event database holds the wall time of each
+      # run. It counts from this line, so it includes the start of the
+      # hook-router process. bash writes EPOCHREALTIME in seconds with six
+      # decimals, and the decimal separator depends on the locale.
+      # Without the separator, the value is a count of microseconds.
       exec hook-router \
+        --start-us "''${EPOCHREALTIME/[^0-9]/}" \
         --db "${config.xdg.stateHome}/hook-router/state.db" \
         --events-db "${config.xdg.stateHome}/hook-router/events.db" \
         --log-file "${config.xdg.stateHome}/hook-router/hook-router.log" \

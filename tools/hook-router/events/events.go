@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -39,6 +40,25 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     tool        TEXT NOT NULL,
     duration_ms INTEGER,
     result      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id                      INTEGER PRIMARY KEY,
+    created_at              TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    session_id              TEXT NOT NULL,
+    agent_id                TEXT NOT NULL,
+    tool_use_id             TEXT NOT NULL,
+    event                   TEXT NOT NULL,
+    route                   TEXT NOT NULL,
+    tool                    TEXT NOT NULL,
+    decision_id             INTEGER REFERENCES decisions (id),
+    wall_us                 INTEGER NOT NULL,
+    user_us                 INTEGER NOT NULL,
+    system_us               INTEGER NOT NULL,
+    peak_rss_bytes          INTEGER NOT NULL,
+    children_user_us        INTEGER NOT NULL,
+    children_system_us      INTEGER NOT NULL,
+    children_peak_rss_bytes INTEGER NOT NULL
 )`
 
 // busyTimeoutMs is the time in milliseconds that a statement waits for
@@ -105,6 +125,44 @@ type ToolCall struct {
 	Result     Result
 }
 
+// Usage is the CPU time and the peak resident memory of the processes
+// that a [Run] measured.
+type Usage struct {
+	User         time.Duration
+	System       time.Duration
+	PeakRSSBytes int64
+}
+
+// Run is one run of hook-router, which handles one hook event.
+//
+// Event and Route are the values of the --event and --tool flags. Tool
+// is the tool name of the payload. Claude Code starts a run for each hook
+// entry that fires for one event of one tool. Route tells apart only the
+// entries with different --tool values. SessionID, AgentID, ToolUseID,
+// and Tool are empty when the payload leaves them out.
+//
+// DecisionID is the ID that [DB.RecordDecision] returned in this run. It
+// is nil when the run did not record a decision, and the row then holds
+// NULL.
+//
+// Self is the usage of hook-router. Children is the usage of the
+// programs that it ran, such as git and the formatters, and its peak is
+// the peak of the largest one.
+//
+// The row holds each time in whole microseconds.
+type Run struct {
+	DecisionID *int64
+	SessionID  string
+	AgentID    string
+	ToolUseID  string
+	Event      string
+	Route      string
+	Tool       string
+	Self       Usage
+	Children   Usage
+	Wall       time.Duration
+}
+
 // DB is the event database. Create one with [Open].
 type DB struct {
 	db *sql.DB
@@ -167,18 +225,24 @@ func createPrivate(path string) error {
 	return nil
 }
 
-// RecordDecision appends a row for dec. It returns an error when another
-// process holds the write lock for longer than the busy timeout.
-func (d *DB) RecordDecision(ctx context.Context, dec Decision) error {
-	_, err := d.db.ExecContext(ctx,
+// RecordDecision appends a row for dec and returns the ID of the row. It
+// returns an error when another process holds the write lock for longer
+// than the busy timeout.
+func (d *DB) RecordDecision(ctx context.Context, dec Decision) (int64, error) {
+	res, err := d.db.ExecContext(ctx,
 		`INSERT INTO decisions (session_id, agent_id, tool_use_id, tool, rule, pattern, action)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		dec.SessionID, dec.AgentID, dec.ToolUseID, dec.Tool, dec.Rule, dec.Pattern, string(dec.Action))
 	if err != nil {
-		return fmt.Errorf("recording decision: %w", err)
+		return 0, fmt.Errorf("recording decision: %w", err)
 	}
 
-	return nil
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("reading decision ID: %w", err)
+	}
+
+	return id, nil
 }
 
 // RecordToolCall appends a row for call. It returns an error when
@@ -191,6 +255,25 @@ func (d *DB) RecordToolCall(ctx context.Context, call ToolCall) error {
 		call.SessionID, call.AgentID, call.ToolUseID, call.Tool, call.DurationMS, string(call.Result))
 	if err != nil {
 		return fmt.Errorf("recording tool call: %w", err)
+	}
+
+	return nil
+}
+
+// RecordRun appends a row for run. It returns an error when another
+// process holds the write lock for longer than the busy timeout.
+func (d *DB) RecordRun(ctx context.Context, run Run) error {
+	_, err := d.db.ExecContext(ctx,
+		`INSERT INTO runs (session_id, agent_id, tool_use_id, event, route, tool, decision_id,
+			wall_us, user_us, system_us, peak_rss_bytes,
+			children_user_us, children_system_us, children_peak_rss_bytes)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.SessionID, run.AgentID, run.ToolUseID, run.Event, run.Route, run.Tool, run.DecisionID,
+		run.Wall.Microseconds(),
+		run.Self.User.Microseconds(), run.Self.System.Microseconds(), run.Self.PeakRSSBytes,
+		run.Children.User.Microseconds(), run.Children.System.Microseconds(), run.Children.PeakRSSBytes)
+	if err != nil {
+		return fmt.Errorf("recording run: %w", err)
 	}
 
 	return nil

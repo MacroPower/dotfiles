@@ -110,10 +110,10 @@
 // timeout to the background.
 //
 // With --events-db, the router also writes to a second SQLite
-// database. Its rows name the tool call and the agent that made it, but
-// they do not hold the arguments of the call. When a write fails or
-// another process holds the lock for too long, the router logs the
-// failure and drops the row.
+// database. A row that belongs to a tool call names the call and the
+// agent that made it. No row holds the arguments of a call. When a write
+// fails or another process holds the lock for too long, the router logs
+// the failure and drops the row.
 //
 // Each deny, ask, and allow that the router returns on a tool call gets
 // a row in the decisions table, which also names the rule that decided
@@ -138,6 +138,58 @@
 //
 //	SELECT created_at, session_id, tool_use_id, tool, duration_ms, result
 //	FROM tool_calls WHERE duration_ms > 10000 ORDER BY duration_ms DESC;
+//
+// Each run of the router gets a row in the runs table, whether or not
+// the run decided a call. The row holds these values:
+//
+//   - event and route are the values of --event and --tool. Claude Code
+//     starts one run for each hook entry that an event matches, and
+//     route tells apart the entries that pass different --tool values.
+//     The runs with the route ToolCall and the runs of
+//     PostToolUseFailure do not hold up the agent, because
+//     home/claude.nix makes their entries async.
+//   - tool, session_id, agent_id, and tool_use_id come from the payload.
+//     Each one is empty when the payload leaves it out.
+//   - decision_id is the id of the row that the run wrote to the
+//     decisions table. It is NULL when the run wrote none.
+//   - wall_us is the wall time in microseconds since --start-us. The
+//     wrapper in home/claude.nix sets that flag to the time at which it
+//     starts the router. Without the flag, wall_us leaves out the start
+//     of the process.
+//   - user_us and system_us are the CPU time of the router in
+//     microseconds. They include the CPU time of the wrapper shell, so
+//     they can add up to more than wall_us.
+//   - peak_rss_bytes is the peak resident memory of the router in bytes.
+//   - children_user_us, children_system_us, and children_peak_rss_bytes
+//     are the same values for the programs that the router ran, such as
+//     git, the formatters, and the linters. The peak is the one of the
+//     largest program. On Linux, a program that needs less memory than
+//     the router shows about the peak of the router. The values are 0
+//     when the router did not run a program.
+//
+// The values leave out the write of the row itself. A run that Claude
+// Code kills, such as at the timeout of its hook, does not get a row.
+//
+// A Write, Edit, or MultiEdit gets two PostToolUse rows with an empty
+// route, one for each --agent-scope entry in home/claude.nix. The run
+// whose scope does not match the caller does nothing, and no column
+// names the scope. The entry for the main conversation runs in the
+// background (asyncRewake), so its runs do not hold up the agent.
+//
+// This query lists the event, route, tool, and rule of the runs that
+// took the most time:
+//
+//	SELECT r.event, r.route, r.tool, d.rule, count(*) AS runs,
+//	  sum(r.wall_us) / 1000 AS wall_ms,
+//	  sum(r.user_us + r.system_us) / 1000 AS cpu_ms,
+//	  sum(r.children_user_us + r.children_system_us) / 1000 AS children_cpu_ms,
+//	  max(r.peak_rss_bytes) >> 20 AS peak_mib
+//	FROM runs r LEFT JOIN decisions d ON d.id = r.decision_id
+//	GROUP BY 1, 2, 3, 4 ORDER BY wall_ms DESC;
+//
+// A run whose wall time is much longer than its own CPU time and the
+// CPU time of its programs waited, such as for a database lock or for a
+// busy CPU.
 //
 // With --log-file, the router appends its log to that file, one JSON
 // record per line. When the file reaches --log-max-bytes, the router
@@ -175,7 +227,8 @@
 //   - msglint: commit message, pull request, and MCP tool argument
 //     linting.
 //   - state: SQLite session state.
-//   - events: the SQLite record of decisions and tool calls.
+//   - events: the SQLite record of decisions, tool calls, and runs.
+//   - usage: the CPU time and the peak memory of the process.
 //   - logrotate: rotation of the log file by size.
 //   - kubectx: kubectl gating and session dir lifecycle.
 //   - git: repo queries.

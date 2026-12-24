@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -461,7 +462,7 @@ func TestMainErrRecordsDecision(t *testing.T) { //nolint:paralleltest // replace
 		}
 
 		flags := configFlags{commandRules: `[{"command":"git","args":["push"],"reason":"no"}]`}
-		require.NoError(t, mainErr("", "PreToolUse", "Bash", "", path, flags, false, 1, 3))
+		require.NoError(t, mainErr("", "PreToolUse", "Bash", "", path, flags, false, 1, 3, time.Now()))
 
 		require.NoError(t, os.Stdin.Close())
 		require.NoError(t, os.Stdout.Close())

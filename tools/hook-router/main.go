@@ -134,9 +134,13 @@ import (
 // through it as well, and nil turns that recording off.
 //
 // openEvents opens the event database for the row of one decision (see
-// [writeToolDecision]) or of one finished tool call (see
-// [handleToolCall]). nil turns the recording off, so a bare
-// config{} test literal does not create a database.
+// [writeToolDecision]), of one finished tool call (see
+// [handleToolCall]), or of the run (see [recordRun]). nil turns the
+// recording off, so a bare config{} test literal does not create a
+// database.
+//
+// onDecision gets the ID of the row that [writeToolDecision] wrote, so
+// that the row of the run can name the decision. nil discards the ID.
 //
 // agentScope limits [run] to payloads from the main conversation or to
 // payloads from a subagent (see [agentScope]). Its zero value handles
@@ -158,6 +162,7 @@ import (
 type config struct {
 	openStore      func(context.Context) (*state.Store, error)
 	openEvents     func(context.Context) (*events.DB, error)
+	onDecision     func(id int64)
 	postImpl       *postimpl.Catalog
 	commandRules   *cmdrules.Engine
 	formatterRules *formatter.Engine
@@ -273,6 +278,8 @@ func (s agentScope) accepts(agentID string) bool {
 }
 
 func main() {
+	start := time.Now()
+
 	logFile := flag.String("log-file", "", "path to JSON log file (append)")
 	logMaxBytes := flag.Int64(
 		"log-max-bytes",
@@ -298,7 +305,12 @@ func main() {
 	eventsPath := flag.String(
 		"events-db",
 		"",
-		"path to the SQLite database that gets a row for each deny, ask, and allow decision and for each finished tool call (\"\" turns the recording off)",
+		"path to the SQLite database that gets a row for each deny, ask, and allow decision, for each finished tool call, and for each run of hook-router (\"\" turns the recording off)",
+	)
+	startUS := flag.Int64(
+		"start-us",
+		0,
+		"time in microseconds since the Unix epoch from which the --events-db row of this run counts its wall time, such as the start of a wrapper script (0 counts from the start of hook-router)",
 	)
 	postImplSkills := flag.String("post-impl-skills", "", "JSON array of {label, description} entries")
 	commitSkills := flag.String(
@@ -389,6 +401,10 @@ func main() {
 
 	flag.Parse()
 
+	if *startUS > 0 {
+		start = time.UnixMicro(*startUS)
+	}
+
 	err := mainErr(
 		*logFile,
 		*event,
@@ -417,6 +433,7 @@ func main() {
 		*checkFlags,
 		*logMaxBytes,
 		*logBackups,
+		start,
 	)
 	if err == nil {
 		return
@@ -438,7 +455,8 @@ func main() {
 
 // mainErr handles one hook event. It parses the flags that configure
 // the handlers, reads the payload of the event from stdin, and hands
-// both to [run].
+// both to [run]. It then records what the run used since start in the
+// event database (see [recordRun]).
 //
 // With checkFlags, it parses those flags and returns the error of the
 // first one that does not parse. It then opens neither the log file
@@ -451,6 +469,7 @@ func mainErr(
 	checkFlags bool,
 	logMaxBytes int64,
 	logBackups int,
+	start time.Time,
 ) error {
 	if checkFlags {
 		_, err := flags.parse(config{}, nil, slog.New(slog.DiscardHandler))
@@ -478,10 +497,29 @@ func mainErr(
 
 	base := configFromEnv()
 
+	var input []byte
+
 	if eventsPath != "" {
 		base.openEvents = func(ctx context.Context) (*events.DB, error) {
 			return events.Open(ctx, eventsPath)
 		}
+
+		var decisionID *int64
+
+		base.onDecision = func(id int64) { decisionID = &id }
+
+		// The deferred call also records a run that returns an error.
+		// The defer of the store runs before it, so the row covers the
+		// close of the store.
+		defer func() {
+			recordRun(base.openEvents, routerRun{
+				start:      start,
+				event:      event,
+				route:      tool,
+				input:      input,
+				decisionID: decisionID,
+			}, logger)
+		}()
 	}
 
 	cfg, err := flags.parse(base, openStore, logger)
@@ -494,7 +532,7 @@ func mainErr(
 	// every tool call (Read/Bash/Grep/...), so opening the store
 	// unconditionally would add ~5-15ms per call to handlers that do
 	// not read it.
-	input, err := io.ReadAll(os.Stdin)
+	input, err = io.ReadAll(os.Stdin)
 	if err != nil {
 		return fmt.Errorf("reading stdin: %w", err)
 	}

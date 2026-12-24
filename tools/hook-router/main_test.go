@@ -50,7 +50,16 @@ import (
 // the 40 characters of SHA-1. TestMain therefore unsets those
 // variables as well, and git init creates each repository in the
 // default formats of the installed git.
+//
+// With [routerEnv] set, TestMain runs the router and no test, so that
+// [runRouter] can start the router in a process of its own.
 func TestMain(m *testing.M) {
+	if os.Getenv(routerEnv) != "" {
+		main()
+
+		return
+	}
+
 	err := gittest.IsolateEnv(context.Background())
 	if err != nil {
 		panic(err)
@@ -1325,7 +1334,7 @@ func TestMainErrCheckFlags(t *testing.T) {
 			dbPath := filepath.Join(dir, "state.db")
 			eventsPath := filepath.Join(dir, "events.db")
 
-			err := mainErr(logFile, "Stop", "", dbPath, eventsPath, tc.flags, true, 1, 3)
+			err := mainErr(logFile, "Stop", "", dbPath, eventsPath, tc.flags, true, 1, 3, time.Now())
 
 			if tc.err == "" {
 				require.NoError(t, err)

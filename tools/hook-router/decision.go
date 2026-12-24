@@ -81,7 +81,7 @@ func writeToolDecision(
 	}
 
 	err = recordEvent(ctx, cfg.openEvents, func(db *events.DB) error {
-		return db.RecordDecision(ctx, events.Decision{
+		id, err := db.RecordDecision(ctx, events.Decision{
 			SessionID: h.SessionID,
 			AgentID:   h.AgentID,
 			ToolUseID: h.ToolUseID,
@@ -90,6 +90,15 @@ func writeToolDecision(
 			Pattern:   d.rule.pattern,
 			Action:    d.action,
 		})
+		if err != nil {
+			return err //nolint:wrapcheck // recordEvent hands the error to the log below
+		}
+
+		if cfg.onDecision != nil {
+			cfg.onDecision(id)
+		}
+
+		return nil
 	})
 	if err != nil {
 		logger.WarnContext(ctx, "decision not recorded",
