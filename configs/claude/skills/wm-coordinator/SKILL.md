@@ -261,12 +261,19 @@ Output is ANSI-stripped plain text.
 
 ### Send Instructions
 
+Send only changes that the agent can act on in its current assignment, such as
+corrections, verified blockers, concrete integration requirements, and approved
+scope changes. Batch the guidance. Keep speculative plans and progress chatter
+to yourself. Give each later phase its own assignment and worktree instead of
+adding it to an active agent.
+
 ```bash
 # Send a short instruction
 workmux send agent-a "fix the failing tests"
 
-# Send a skill command
-workmux send agent-a "/commit"
+# Invoke a skill, typed in the syntax of the agent (/rebase, /skill:rebase, or
+# $rebase). The text after the target becomes the arguments of the skill.
+workmux send agent-a --skill rebase main
 
 # Send from file (for long prompts)
 workmux send agent-a -f followup.md
@@ -276,6 +283,30 @@ workmux send other-worktree "run the tests"
 
 # Disambiguate with project:handle when names collide
 workmux send myproject:docs-update "also add the API reference"
+
+# Confirm that the agent started on the instruction
+workmux send --wait --until working agent-a "fix the failing tests"
+```
+
+`send` refuses an agent that waits on a dialog (`agent_waiting`, exit 3). Read
+the dialog with `workmux capture` before you answer it. It also refuses a
+worktree with several agents (`ambiguous_target`, exit 4). Send to one of the
+pane IDs that the error lists instead.
+
+Always invoke a skill with `--skill`, never by typing `/name`, because worktree
+agents other than Claude Code invoke skills in another syntax. When `send`
+refuses with `skill_unsupported` (exit 9), workmux does not know the skill
+syntax of that agent. For a skill that workmux bundles (`merge`, `rebase`, or
+`open-pr`), tell the agent to run `workmux skill show <name>` and to follow the
+output. For every other skill, tell the user instead of guessing a syntax.
+
+`workmux skill show merge` prints the skill of upstream. It reads the base
+branch from `.git/config`, but the patched workmux of this config stores the
+base branch in `workmux-config` in the git common directory. So name the base
+branch in the instruction:
+
+```bash
+workmux send agent-a "Run \`workmux skill show merge\` and follow the output. The base branch is main."
 ```
 
 ### Run Commands
@@ -301,12 +332,12 @@ The command runs in a new split pane. Exit code is propagated (exits 124 on time
 
 ### Merge & Cleanup
 
-Tell the agent to merge its own branch via `/merge`. This lets the agent handle
-rebasing and conflict resolution.
+Tell the agent to merge its own branch with the merge skill. The agent then
+handles rebasing and conflict resolution.
 
 ```bash
 # Tell agent to commit, rebase, and merge
-workmux send agent-a "/merge"
+workmux send agent-a --skill merge
 ```
 
 On the macOS path with the Lima backend, the agent runs in the VM, and its
@@ -392,19 +423,19 @@ workmux wait auth-module api-tests docs-update --any --timeout 7200
 # 5. Identify the finished agent, review its output, and merge it immediately
 workmux status auth-module api-tests docs-update
 workmux capture auth-module -n 50
-workmux send auth-module "/merge"
+workmux send auth-module --skill merge
 workmux wait auth-module --timeout 120
 
 # 6. Repeat with the remaining agents so completed work does not wait idle
 workmux wait api-tests docs-update --any --timeout 7200
 workmux status api-tests docs-update
 workmux capture docs-update -n 50
-workmux send docs-update "/merge"
+workmux send docs-update --skill merge
 workmux wait docs-update --timeout 120
 
 workmux wait api-tests --timeout 7200
 workmux capture api-tests -n 50
-workmux send api-tests "/merge"
+workmux send api-tests --skill merge
 workmux wait api-tests --timeout 120
 ```
 
@@ -431,8 +462,9 @@ one at a time before waiting on the remaining handles. Keep finished handles out
    finishes, identify it with `workmux status`, capture and review its output,
    and merge it before waiting again on the remaining handles.
 6. **Capture and review output** before merging. Do not blindly merge.
-7. **Merge one at a time** by sending `/merge` to each agent sequentially. Wait
-   for each merge to complete before starting the next to avoid conflicts.
+7. **Merge one at a time** by sending `--skill merge` to each agent
+   sequentially. Wait for each merge to complete before starting the next to
+   avoid conflicts.
 8. **Use `--timeout`** to avoid waiting forever. Handle timeout exits
    gracefully.
 9. **Prompt files should use relative paths** (each worktree has its own root).

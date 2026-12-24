@@ -67,6 +67,11 @@ git config --file "$(git rev-parse --git-common-dir)/workmux-config" --get "bran
 
 If no base branch is configured, default to "main".
 
+If the base branch does not exist locally (`git rev-parse --verify --quiet
+<base-branch>` prints nothing), skip this step. A workspace on a remote server
+does not hold that branch, and `workmux merge --rebase` rebases on the local
+machine instead.
+
 Rebase onto the local base branch (do NOT fetch from origin first):
 
 ```

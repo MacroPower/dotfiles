@@ -18,6 +18,56 @@ the commands or hand them over, as "Session Paths" says. Do NOT explore,
 read, or research the codebase first. Use context you already have. The
 worktree agent does all the work.
 
+## Opening Agents in Projects
+
+When the user asks to open or start an agent in `<project>`, treat the project
+name as the name of a tmux session. Start a terminal agent in a new window of
+that session, with the directory of the project as its working directory. Create
+the session when it does not exist. Use the agent that the user names, or the
+configured default.
+
+The commands of this section talk to tmux, so run them yourself only on the
+Linux path. On the macOS path, give each of them to the user to type at the `!`
+prompt. On the VM path, give them to the user to type in a host terminal (see
+"Session Paths").
+
+Find the directory of an existing session in the tmux metadata, not in
+directory listings:
+
+```bash
+tmux list-sessions -F '#{session_name}\t#{session_path}'
+```
+
+For an existing session, add a window:
+
+```bash
+tmux new-window -d -P -F '#{window_id}' -t <project> -n <name> \
+  -c <project-path> <agent>
+```
+
+Without a session, create it with the agent in its first window:
+
+```bash
+tmux new-session -d -P -F '#{window_id}' -s <project> -n <name> \
+  -c <project-path> <agent>
+```
+
+Both commands print the ID of the new window. Use that ID in later commands
+instead of listing the windows again. Switch to the window only when the user
+asks for it.
+
+When a separate worktree clearly benefits the task, use `workmux add` with
+`--parent-session <project>` instead (see "Cross-project worktree creation").
+
+## Checking Agent Status
+
+Reuse the sessions, paths, and handles that you know. When you do not know the
+handles, look at the coordinator of the session or at the dashboard first.
+
+Run `workmux status` and `workmux capture <handle> -n 50` for the relevant
+agents in one tool call. Skip idle shells and unrelated projects. Report the
+task, the progress, the blockers, and the evidence of completion.
+
 ## Key Concepts
 
 - **Handle**: the worktree directory name, derived from the branch name
@@ -157,7 +207,11 @@ rejects `--dry-run`, `--layout`, `--config`, `--mode`, `--session`, and
 - `-e, --prompt-editor`: write prompt in $EDITOR
 - `-A, --auto-name`: generate branch name from prompt via LLM
 - `-a <agent>` (host only): override the agent (can specify multiple for multi-worktree)
-- `-w, --with-changes` (host only): move uncommitted changes to the new worktree
+- `-w, --with-changes` (host only): move uncommitted changes to the new worktree,
+  which starts from the current HEAD. `-u` adds untracked files, and `--patch`
+  picks hunks (not with `-u` or staged changes). A stash backup remains after the
+  transfer. It works with `-p`, `-P`, `-e`, `-A`, and a single `-a`, and it
+  rejects `--base`, `--pr`, and stdin input
 - `--base <branch>` (host only): branch from a specific base
 - `--name <name>` (host only): override the worktree handle
 - `--target-name <name>` (host only): override the workmux-managed tmux window or session name
@@ -170,7 +224,8 @@ rejects `--dry-run`, `--layout`, `--config`, `--mode`, `--session`, and
 - `--fork` (host only): fork an existing Claude Code conversation into a new worktree, resuming with full context from a previous session (not with the Lima sandbox, see "Forks and Lima")
 - `-c, --continue` (host only): resume the agent's most recent session at the destination worktree path (combine with `-p`/`-P`; conflicts with `--fork`)
 - `--no-hooks, --no-file-ops, --no-pane-cmds`: skip setup steps
-- `--headless` (host only): create the worktree without a tmux target
+- `--headless` (host only): create the worktree without a tmux target (see
+  "Create without a multiplexer")
 - `--remote [name]` (host only): create the agent on a configured remote
 - `--local` (host only): create the agent locally when the config places
   agents on a remote
@@ -191,6 +246,25 @@ The project `.workmux.yaml` or `.workmux.yml` can set the same keys, and its
 values win. When `enabled` is `true` and `backend` is `lima`, do not pass
 `--fork`. Tell the user that the new agent cannot resume this conversation.
 Then dispatch without `--fork`, and summarize the conversation in the prompt.
+
+### Create without a multiplexer
+
+```bash
+workmux add <branch-name> --headless --json
+```
+
+The command runs the file operations and the post-create hooks. It does not
+create a window or start an agent, and it does not need a running multiplexer.
+`--json` requires `--headless`. It prints one JSON receipt with the handle, the
+path of the worktree, and the effective working directory. The output of the
+hooks is on stderr.
+
+Name a local branch, or pass `--pr <number|url>` to check out a pull request,
+which makes the branch name optional. The command accepts `--base`, `--name`,
+`--no-hooks`, and `--no-file-ops`. It rejects prompts, `--background`, and the
+other options for a multiplexer or an agent. Remove the worktree with
+`workmux remove <handle>`, or attach a window to it later with
+`workmux open <handle>`.
 
 ### List worktrees
 
@@ -264,14 +338,51 @@ workmux capture agent-a -n 50           # last 50 lines
 
 # Send instructions to an agent
 workmux send agent-a "fix the tests"    # short message
-workmux send agent-a "/merge"           # send a skill command
+workmux send agent-a --skill merge      # invoke a skill in the agent's syntax
+workmux send agent-a --skill rebase main  # skill with arguments
 workmux send agent-a -f followup.md     # from file
 workmux send myproject:docs "update the API section"  # cross-project
+workmux send %42 "fix the tests"        # by pane ID (worktrees with several agents)
+workmux send --wait agent-a "fix it"    # confirm delivery, wait for done or waiting
+workmux send --wait --until working agent-a "fix it"  # confirm delivery only
+workmux send --wait --timeout 600 agent-a -f task.md  # stop waiting after 10 min
 
 # Run shell commands in an agent's worktree
 workmux run agent-a -- pytest tests/    # wait and stream output
 workmux run agent-a -b -- npm run build # run in background
 ```
+
+`send` refuses an agent that waits on a dialog, because Enter answers the
+dialog. It also refuses a worktree with several agents. Target one of those
+agents by the pane ID that `workmux status --json` prints.
+
+Use `--skill <name>` instead of typing a skill command. Each agent has its own
+syntax (`/merge` in Claude Code, `/skill:merge` in Pi, `$merge` in Codex), and
+`send` types the syntax of the target agent. The text after the target becomes
+the arguments of the skill.
+
+`workmux skill show <name> [args]` prints the instructions of a skill that
+workmux bundles, such as `merge`, `rebase`, or `open-pr`. When `--skill` fails
+with `skill_unsupported`, tell the agent to run that command and to follow the
+output. The printed `merge` and `rebase` skills read the base branch from
+`.git/config`, where the patched workmux of this config does not store it. So
+name the base branch in the instruction.
+
+A failed `send` prints a stable error name and exits with its code:
+
+| Error                  | Exit | Meaning                                                    |
+| ---------------------- | ---- | ---------------------------------------------------------- |
+| `agent_waiting`        | 3    | The agent waits on a dialog, and workmux sent nothing      |
+| `ambiguous_target`     | 4    | The target matches several agents, and the error lists IDs |
+| `agent_not_found`      | 5    | The target has no live agent                               |
+| `send_stalled`         | 6    | `--wait`: an idle agent showed no activity within 5s       |
+| `agent_gone`           | 7    | `--wait`: the agent exited before its turn settled         |
+| `agent_status_unknown` | 8    | `--wait`: the agent reports no status, and nothing is sent |
+| `skill_unsupported`    | 9    | `--skill`: workmux does not know the syntax of the agent   |
+| `timeout`              | 124  | `--wait --timeout` expired                                 |
+
+After a `send`, `workmux wait` counts only the agent that you sent to, and only
+the states of the turn that the send started.
 
 ### Other commands
 

@@ -36,31 +36,31 @@
   "wm-coordinator": {
     "repo": "https://github.com/raine/workmux",
     "path": "skills/coordinator",
-    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "revision": "ed6f3ac961a3ffb132f547fbc3e72603a8322250",
     "package": "workmux-bin"
   },
   "wm-merge": {
     "repo": "https://github.com/raine/workmux",
     "path": "skills/merge",
-    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "revision": "ed6f3ac961a3ffb132f547fbc3e72603a8322250",
     "package": "workmux-bin"
   },
   "wm-rebase": {
     "repo": "https://github.com/raine/workmux",
     "path": "skills/rebase",
-    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "revision": "ed6f3ac961a3ffb132f547fbc3e72603a8322250",
     "package": "workmux-bin"
   },
   "wm-workmux": {
     "repo": "https://github.com/raine/workmux",
     "path": "skills/workmux",
-    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "revision": "ed6f3ac961a3ffb132f547fbc3e72603a8322250",
     "package": "workmux-bin"
   },
   "worktree": {
     "repo": "https://github.com/raine/workmux",
     "path": "skills/worktree",
-    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "revision": "ed6f3ac961a3ffb132f547fbc3e72603a8322250",
     "package": "workmux-bin"
   }
 }
