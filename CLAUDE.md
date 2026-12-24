@@ -112,10 +112,10 @@ In CI, `.github/workflows/validate.yaml` calls the `ci` Dagger module, which run
 - Add a tool that a check runs to `devbox.json` with a pinned version. The CI container has only those tools, Nix, and the base packages of Debian.
 - Write a function of a Dagger module only for work that needs a container. `task check:ci` runs the checks that need Dagger.
 - Do not give a check the `sources` key of Task. Task records the checksum of the sources before the commands run, so a killed run counts as a pass. It also keeps that checksum in the `.task` directory of the worktree, so a fresh worktree repeats the check.
-- The Go, golangci-lint, and Nix caches already skip finished work. To skip other work, follow `_test:slow` in `taskfiles/py/Taskfile.yaml`. It writes a record only after a pass, under a hash of the sources, and every worktree of the host reads the record. The records lie in `~/Library/Caches/dotfiles-checks` on macOS and in `~/.cache/dotfiles-checks` on Linux.
+- The Go, golangci-lint, and Nix caches already skip finished work. To skip other work, follow `_test:slow` in `taskfiles/py/Taskfile.yaml`. It writes a record only after a pass, under a hash of the sources, and every worktree of the host reads the record. The records lie in `~/Library/Caches/dotfiles-checks` on macOS and in `~/.cache/dotfiles-checks` on Linux. `task nix:flake-check` keeps records of the same kind under a hash of the git tree and the Nix version. To run a check again on sources that passed, pass `--force` to its task, such as `task nix:flake-check --force`.
 - List each new Go module in `taskfiles/go/Taskfile.yaml` and each new Python test file in `taskfiles/py/Taskfile.yaml`. `task check` fails on a module or a test file that the lists leave out.
 
-The commit hook runs `task check:staged`, which runs `task check` on a copy of the staged tree.
+The commit hook runs `task check:staged`, which runs `task check` on a copy of the staged tree. `scripts/staged-tree.sh` makes the copy, which is not a git repository, and passes the hash of the tree in `STAGED_TREE`.
 
 `dagger.toml` installs the Dagger modules of the repository. Dagger loads each module from its committed bindings, so run `task dagger:generate` after you change the signature of a function, and commit the result. `task dagger:update VERSION=<tag>` changes every pin of the Dagger version except the `dagger` flake input.
 

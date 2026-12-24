@@ -12,6 +12,7 @@ vars:
     scripts/test_staged_tree.py
     taskfiles/lima/test_image.py
     taskfiles/nix/scripts/test_check_pkg_update.py
+    taskfiles/nix/scripts/test_flake_check.py
     taskfiles/nix/scripts/test_flake_pkg_diff.py
     taskfiles/nix/scripts/test_inventory.py
     taskfiles/nix/scripts/test_update_inventory.py

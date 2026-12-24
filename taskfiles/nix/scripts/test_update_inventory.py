@@ -120,10 +120,10 @@ class UpdateInventoryTest(unittest.TestCase):
         self.assert_failed(proc, "error: syntax error, unexpected end of file")
 
     def test_staged_prints_export_error(self) -> None:
-        # A missing index file reads as an empty index, so staged-tree.sh
-        # retries and then fails with its own message.
+        # staged-tree.sh retries the missing index file and then fails with
+        # its own message.
         proc = self.run_script("--staged", GIT_INDEX_FILE=str(self.root / "no-such-index"))
-        self.assert_failed(proc, "staged-tree: git read an index with no entries; retry the commit")
+        self.assert_failed(proc, "staged-tree: git could not export the index; retry the commit")
 
     def test_success_is_silent(self) -> None:
         self.assert_succeeded(self.run_script(FAKE_NIX_MODE="ok"))

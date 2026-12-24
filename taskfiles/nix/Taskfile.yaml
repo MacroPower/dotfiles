@@ -4,8 +4,9 @@ vars:
   NIX_SYSTEM:
     sh: "echo $(uname -m | sed 's/arm64/aarch64/')-$(uname -s | tr '[:upper:]' '[:lower:]')"
 
-# Nix skips the work of the checks that it finished before, so no task
-# here declares `sources`.
+# Nix skips the builds that it finished before, so no task here declares
+# `sources`. `nix flake check` evaluates every host again on each run, also
+# on a tree that passed, so flake-check records its passes.
 tasks:
   # The treefmt check formats a copy of the source, so it does not change
   # the working tree as `nix fmt -- --fail-on-change` does. The sops-format
@@ -33,10 +34,34 @@ tasks:
   # The checks output of the flake holds each darwin, NixOS, and
   # home-manager configuration, so --all-systems evaluates every host in
   # one run.
+  #
+  # Each pass leaves an empty file in the cache directory of the user,
+  # named by the key that flake-check-key.sh prints. Every worktree of the
+  # host reads these records, and so does the copy of the staged tree that
+  # the commit hook checks. Nothing removes old records.
   flake-check:
-    desc: Validate the flake and evaluate every darwin, NixOS, and home-manager configuration
+    desc: Validate the flake and evaluate every darwin, NixOS, and home-manager configuration (skips a git tree that passed)
+    vars:
+      KEY:
+        sh: "{{.TASKFILE_DIR}}/scripts/flake-check-key.sh"
+      RECORDS: >-
+        $HOME/{{if eq OS "darwin"}}Library/Caches{{else}}.cache{{end}}/dotfiles-checks/flake-check
+    status:
+      - test -n "{{.KEY}}"
+      - test -f "{{.RECORDS}}/{{.KEY}}"
     cmds:
       - nix flake check --no-build --all-systems --no-update-lock-file
+      # When a file changes during the run, Nix might have read either
+      # version, so the task does not record the pass. A record that the
+      # task cannot write does not fail the check.
+      - silent: true
+        if: test -n "{{.KEY}}"
+        cmd: |
+          if [ "$({{.TASKFILE_DIR}}/scripts/flake-check-key.sh)" != "{{.KEY}}" ]; then
+            echo "flake-check: the tree changed during the run, so the pass is not recorded" >&2
+          elif ! { mkdir -p "{{.RECORDS}}" && touch "{{.RECORDS}}/{{.KEY}}"; }; then
+            echo "flake-check: cannot record the pass in {{.RECORDS}}" >&2
+          fi
 
   # The activation needs a container, so this task runs in Dagger.
   build:home:

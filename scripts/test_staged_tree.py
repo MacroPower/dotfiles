@@ -40,9 +40,6 @@ FAKE_SLEEP = """\
 exit 0
 """
 
-# git reads a missing index as an empty one.
-READ_EMPTY_INDEX = 'export GIT_INDEX_FILE="$FAKE_DIR/no-index"\n'
-
 
 class StagedTreeTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -102,9 +99,9 @@ class StagedTreeTest(unittest.TestCase):
     def before_call(self, n: int, script: str) -> None:
         (self.root / f"call-{n}").write_text(script)
 
-    def export(self) -> subprocess.CompletedProcess:
+    def export(self, command: str = "cat A.md z.txt") -> subprocess.CompletedProcess:
         return subprocess.run(
-            [str(SCRIPT), "sh", "-c", "cat A.md z.txt"],
+            [str(SCRIPT), "sh", "-c", command],
             check=False,
             cwd=self.repo,
             env=self.env,
@@ -141,24 +138,82 @@ class StagedTreeTest(unittest.TestCase):
         )
         self.assertEqual(self.calls(), 5)
 
-    def test_rejects_partial_tree_after_empty_index(self) -> None:
+    def test_passes_the_hash_of_the_staged_tree(self) -> None:
         self.stage_files()
+        tree = self.git("write-tree")
+        (self.repo / "A.md").write_text("unstaged\n")
+        (self.repo / "new").touch()
+        self.git("add", "-N", "new")
+
+        proc = self.export('echo "$STAGED_TREE" && ls')
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.split(), [tree, "A.md", "z.txt"])
+
+    def test_exports_the_tree_of_its_hash_when_the_index_changes(self) -> None:
+        self.stage_files()
+        tree = self.git("write-tree")
+        # The index changes after the script hashed it.
+        self.before_call(
+            1,
+            "echo changed >A.md\n"
+            '(unset GIT_INDEX_FILE && "$REAL_GIT" add A.md)\n',
+        )
+
+        proc = self.export('echo "$STAGED_TREE" && cat A.md')
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, f"{tree}\na\n")
+        self.assertNotEqual(self.git("write-tree"), tree)
+
+    def test_a_retry_exports_the_same_tree(self) -> None:
+        self.stage_files()
+        tree = self.git("write-tree")
         obj = self.lock_object()
-        self.before_call(2, f"chmod 444 '{obj}'\n{READ_EMPTY_INDEX}")
+        self.before_call(
+            1,
+            "echo changed >A.md\n"
+            '(unset GIT_INDEX_FILE && "$REAL_GIT" add A.md)\n',
+        )
+        self.before_call(2, f"chmod 444 '{obj}'\n")
+
+        proc = self.export('echo "$STAGED_TREE" && cat A.md')
+
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, f"{tree}\na\n")
+        self.assertEqual(self.calls(), 2)
+
+    def test_retries_missing_index(self) -> None:
+        self.stage_files()
+        index = self.repo / ".git" / "index"
+        hidden = index.rename(self.root / "hidden")
+        sleep = self.root / "bin" / "sleep"
+        sleep.write_text(f"#!/bin/sh\nmv '{hidden}' '{index}'\n")
 
         proc = self.export()
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout, "a\nz\n")
-        self.assertEqual(self.calls(), 3)
+
+    def test_fails_on_missing_index(self) -> None:
+        proc = self.export()
+
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertTrue(
+            proc.stderr.endswith("staged-tree: git could not export the index; retry the commit\n"),
+            proc.stderr,
+        )
 
     def test_fails_on_empty_index(self) -> None:
+        self.git("read-tree", "--empty")
+
         proc = self.export()
 
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(proc.stdout, "")
         self.assertEqual(proc.stderr, "staged-tree: git read an index with no entries; retry the commit\n")
-        self.assertEqual(self.calls(), 5)
+        self.assertEqual(self.calls(), 1)
 
 
 if __name__ == "__main__":
