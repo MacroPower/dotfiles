@@ -3,8 +3,8 @@
   stdenv,
   fetchurl,
   autoPatchelfHook,
+  versionCheckHook,
   icu,
-  zlib,
   jq,
   runCommand,
 }:
@@ -40,19 +40,25 @@ stdenv.mkDerivation {
   dontUnpack = true;
   dontStrip = true;
 
-  # The Linux binaries link against system icu and zlib, so autoPatchelf
-  # points them at the nix store copies. The macOS binary is self-contained.
+  # The Linux binaries link against libstdc++, which autoPatchelf points
+  # at the nix store copy. The .NET runtime in the binaries opens icu with
+  # dlopen, so icu is not one of their ELF dependencies. autoPatchelf adds
+  # it to the RPATH only from runtimeDependencies. Without icu, the binary
+  # aborts at startup. The macOS binary uses the icu of macOS.
   nativeBuildInputs = lib.optionals stdenv.hostPlatform.isLinux [ autoPatchelfHook ];
 
-  buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
-    icu
-    zlib
-    stdenv.cc.cc.lib
-  ];
+  buildInputs = lib.optionals stdenv.hostPlatform.isLinux [ stdenv.cc.cc.lib ];
+
+  runtimeDependencies = lib.optionals stdenv.hostPlatform.isLinux [ (lib.getLib icu) ];
 
   installPhase = ''
     install -Dm755 $src $out/bin/marksman
   '';
+
+  # The check runs `marksman --version`, which aborts when the binary does
+  # not find icu.
+  doInstallCheck = stdenv.hostPlatform.isLinux;
+  nativeInstallCheckInputs = [ versionCheckHook ];
 
   # Runs pkgs/marksman-bin-update-test.sh, which tests
   # pkgs/marksman-bin-update.sh on a copy of this file. The update script
