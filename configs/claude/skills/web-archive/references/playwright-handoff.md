@@ -38,8 +38,8 @@ script the capture itself.
 3. Capture with the appropriate playwright-cli command, writing into
    `~/Documents/archives/<host>/<YYYY-MM-DD>-<slug>.<ext>`:
    - PDF render -> `pdf --filename ...pdf`
-   - HTML snapshot -> `--raw eval "document.documentElement.outerHTML"`
-     redirected to `...html`
+   - HTML snapshot ->
+     `eval "document.documentElement.outerHTML" --format=string --filename ...html`
    - Element screenshot -> `screenshot <ref> --filename ...png`
 4. Close the browser session when finished.
 
