@@ -29,10 +29,16 @@
     stylix = {
       url = "github:nix-community/stylix";
       inputs.nixpkgs.follows = "nixpkgs";
-      # stylix pins gnome-shell from gitlab.gnome.org, whose API archive
-      # endpoint 404s for unauthenticated fetches; use the GitHub mirror
-      # at the same rev.
-      inputs.gnome-shell.url = "github:GNOME/gnome-shell/e0fdc4c13250e9a9b8ea9594c83925274f4a5dca";
+      inputs.gnome-shell.follows = "gnome-shell";
+    };
+    # stylix pins gnome-shell from gitlab.gnome.org, whose API archive
+    # endpoint 404s for unauthenticated fetches; use the GitHub mirror
+    # at the same rev. The mirror is an input of its own, because Lix
+    # writes a lock entry for a nested url that Nix rejects as outdated,
+    # and the CI container runs Nix.
+    gnome-shell = {
+      url = "github:GNOME/gnome-shell/e0fdc4c13250e9a9b8ea9594c83925274f4a5dca";
+      flake = false;
     };
     nix-index-database = {
       url = "github:nix-community/nix-index-database";

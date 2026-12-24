@@ -257,11 +257,10 @@
         "type": "github"
       },
       "original": {
-        "host": "gitlab.gnome.org",
         "owner": "GNOME",
-        "ref": "50.1",
         "repo": "gnome-shell",
-        "type": "gitlab"
+        "rev": "e0fdc4c13250e9a9b8ea9594c83925274f4a5dca",
+        "type": "github"
       }
     },
     "home-manager": {
@@ -593,6 +592,7 @@
         "brew-src": "brew-src",
         "dagger": "dagger",
         "flake-parts": "flake-parts",
+        "gnome-shell": "gnome-shell",
         "home-manager": "home-manager",
         "homebrew-bundle": "homebrew-bundle",
         "homebrew-cask": "homebrew-cask",
@@ -656,7 +656,9 @@
         "base16-vim": "base16-vim",
         "firefox-gnome-theme": "firefox-gnome-theme",
         "flake-parts": "flake-parts_3",
-        "gnome-shell": "gnome-shell",
+        "gnome-shell": [
+          "gnome-shell"
+        ],
         "nixpkgs": [
           "nixpkgs"
         ],
