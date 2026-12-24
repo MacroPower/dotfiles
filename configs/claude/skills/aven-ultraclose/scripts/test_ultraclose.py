@@ -241,7 +241,7 @@ case "$1 $2" in
     if [ -e "$answer" ]; then
         cat "$answer"
     else
-        printf '{"ref": "%s", "status": "todo", "priority": "none", "labels": []}' "$2"
+        printf '{"ref": "%s", "status": "todo", "priority": "none", "labels": [], "is_epic": false}' "$2"
     fi
     ;;
 "label list")
@@ -3849,22 +3849,27 @@ class UntriagedTest(unittest.TestCase):
             self.assertIn("Each FILTER is an argument of aven list", text)
             self.assertIn("that the queue filters of the run let in", text)
             self.assertIn(
-                "The command refuses a --status, --priority, or --label FILTER", text
+                "The command refuses a --status, --priority, --label, or --epic FILTER",
+                text,
             )
 
 
 # The labels that aven knows in the tests of the queue filters.
 LABELS = ("bug", "docs", "self-improve", "good first")
+# The epics that aven knows in the tests of the queue filters.
+EPICS = ("APP-0101", "APP-0102")
 
 
 def filtered_run(tmp, *flags):
     """Start a run with the given queue filter flags of init.
 
-    aven knows the LABELS. Return the repository, the environment, and
-    the run directory.
+    aven knows the LABELS and the EPICS. Return the repository, the
+    environment, and the run directory.
     """
     repo, env = new_repo(tmp)
     aven_labels(env, *LABELS)
+    for ref in EPICS:
+        aven_shown_task(env, ref, is_epic=True)
     run = Path(tmp, "run")
     ultraclose("init", "--run", str(run), *flags, cwd=repo, env=env)
     return repo, env, run
@@ -3942,10 +3947,22 @@ class QueueFilterTest(unittest.TestCase):
                 {"label": {"only": ["good first"]}},
                 "--label 'good first'",
             ),
+            "several epics": (
+                ["--epic", "APP-0101", "--epic", "APP-0102"],
+                {"epic": {"only": ["APP-0101", "APP-0102"]}},
+                "--epic APP-0101 --epic APP-0102",
+            ),
+            "a skipped epic": (
+                ["--skip-epic", "APP-0101"],
+                {"epic": {"skip": ["APP-0101"]}},
+                "--skip-epic APP-0101",
+            ),
             # The line names the dimensions in the order status, priority,
-            # and label, whatever the order of the flags.
+            # label, and epic, whatever the order of the flags.
             "every dimension": (
                 [
+                    "--epic",
+                    "APP-0101",
                     "--skip-label",
                     "self-improve",
                     "--min-priority",
@@ -3957,8 +3974,10 @@ class QueueFilterTest(unittest.TestCase):
                     "status": {"only": ["todo"]},
                     "priority": {"min": "low"},
                     "label": {"skip": ["self-improve"]},
+                    "epic": {"only": ["APP-0101"]},
                 },
-                "--status todo --min-priority low --skip-label self-improve",
+                "--status todo --min-priority low --skip-label self-improve"
+                " --epic APP-0101",
             ),
         }
         for name, (flags, want, line) in cases.items():
@@ -4010,7 +4029,14 @@ class QueueFilterTest(unittest.TestCase):
                 ["--priority", "high", "--any-label"],
                 {"status": held["status"], "priority": {"only": ["high"]}},
             ),
-            "every --any flag": (["--any-status", "--any-priority", "--any-label"], {}),
+            "every --any flag": (
+                ["--any-status", "--any-priority", "--any-label", "--any-epic"],
+                {},
+            ),
+            "an epic flag": (
+                ["--epic", "APP-0101"],
+                {**held, "epic": {"only": ["APP-0101"]}},
+            ),
         }
         for name, (flags, want) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -4064,11 +4090,26 @@ class QueueFilterTest(unittest.TestCase):
                 ["--label", "bug", "--skip-label", "bug"],
                 "the label filters --label bug --skip-label bug let no task",
             ),
+            "an empty epic": (["--epic", ""], "give the ref of an epic"),
+            "an unknown epic": (["--epic", "NOPE-0001"], "unknown-ref"),
+            "a task that is not an epic": (
+                ["--epic", "APP-0001"],
+                "APP-0001 is not an epic.",
+            ),
+            "a skipped task that is not an epic": (
+                ["--skip-epic", "APP-0001"],
+                "APP-0001 is not an epic.",
+            ),
+            "an epic that the run skips": (
+                ["--epic", "APP-0101", "--skip-epic", "APP-0101"],
+                "the epic filters --epic APP-0101 --skip-epic APP-0101 let no task",
+            ),
         }
         for name, (flags, text) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env = new_repo(tmp)
                 aven_labels(env, "bug", "docs")
+                aven_shown_task(env, "APP-0101", is_epic=True)
                 run = Path(tmp, "run")
                 message = refused("init", "--run", str(run), *flags, cwd=repo, env=env)
                 self.assertIn(text, " ".join(message.split()))
@@ -4084,6 +4125,7 @@ class QueueFilterTest(unittest.TestCase):
             "--any-status": (["--any-status", "--status", "todo"], "status"),
             "--any-priority": (["--min-priority", "low", "--any-priority"], "priority"),
             "--any-label": (["--any-label", "--skip-label", "bug"], "label"),
+            "--any-epic": (["--any-epic", "--epic", "APP-0101"], "epic"),
         }
         for name, (flags, dim) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -4106,7 +4148,22 @@ class QueueFilterTest(unittest.TestCase):
                 "aven knows no label bug. The labels of aven are none", message
             )
 
+    def test_epic_flags_record_the_ref_that_aven_prints(self):
+        # aven also takes a ref in lowercase or without its prefix.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, run = filtered_run(tmp)
+            answers = Path(env["AVEN_ANSWERS"])
+            for ref in ("app-0101", "0101"):
+                shutil.copy(answers / "APP-0101.show.json", answers / f"{ref}.show.json")
+            ultraclose(
+                "config", "--epic", "app-0101", "--epic", "0101", cwd=repo, env=env
+            )
+            self.assertEqual(
+                state_of(run)["config"]["filters"], {"epic": {"only": ["APP-0101"]}}
+            )
+
     def test_untriaged_applies_filters(self):
+        first, second = ({"ref": ref} for ref in EPICS)
         listed = [
             {"ref": "APP-0001", "status": "inbox", "priority": "none"},
             {
@@ -4114,18 +4171,21 @@ class QueueFilterTest(unittest.TestCase):
                 "status": "backlog",
                 "priority": "low",
                 "labels": ["docs"],
+                "epic_parent": None,
             },
             {
                 "ref": "APP-0003",
                 "status": "todo",
                 "priority": "medium",
                 "labels": ["bug"],
+                "epic_parent": first,
             },
             {
                 "ref": "APP-0004",
                 "status": "active",
                 "priority": "high",
                 "labels": ["bug", "self-improve"],
+                "epic_parent": second,
             },
             {
                 "ref": "APP-0005",
@@ -4153,6 +4213,13 @@ class QueueFilterTest(unittest.TestCase):
             "a label and a skipped label": (
                 ["--label", "bug", "--skip-label", "self-improve"],
                 [3],
+            ),
+            "an epic": (["--epic", "APP-0101"], [3]),
+            "several epics": (["--epic", "APP-0101", "--epic", "APP-0102"], [3, 4]),
+            "a skipped epic": (["--skip-epic", "APP-0101"], [1, 2, 4, 5]),
+            "an epic and a skipped label": (
+                ["--epic", "APP-0102", "--skip-label", "self-improve"],
+                [],
             ),
             "every dimension": (
                 [
@@ -4229,6 +4296,7 @@ class QueueFilterTest(unittest.TestCase):
                 ["--label", "bug", "--priority", "high"],
                 "--label or --priority",
             ),
+            "an epic": (["--epic", "APP-0101"], "--epic"),
         }
         for name, (filters, flag) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -4305,6 +4373,24 @@ class QueueFilterTest(unittest.TestCase):
                 "--status todo --priority high --label bug, so it loads no"
                 " task:\nAPP-0001: its status inbox is not todo, and its priority"
                 " low is not high, and it carries no label bug\n",
+            ),
+            "an epic, for a task without one": (
+                ["--epic", "APP-0101"],
+                {"epic_parent": None},
+                "--epic APP-0101, so it loads no task:\nAPP-0001: it is not a child"
+                " of the epic APP-0101\n",
+            ),
+            "two epics, for a child of another epic": (
+                ["--epic", "APP-0101", "--epic", "APP-0102"],
+                {"epic_parent": {"ref": "APP-0103"}},
+                "--epic APP-0101 --epic APP-0102, so it loads no task:\nAPP-0001:"
+                " it is not a child of the epic APP-0101 or APP-0102\n",
+            ),
+            "a skipped epic": (
+                ["--skip-epic", "APP-0101"],
+                {"epic_parent": {"ref": "APP-0101"}},
+                "--skip-epic APP-0101, so it loads no task:\nAPP-0001: the run"
+                " skips the epic APP-0101\n",
             ),
             "two values of each filter": (
                 ["--status", "todo", "--status", "active"]

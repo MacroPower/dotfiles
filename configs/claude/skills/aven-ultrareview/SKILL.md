@@ -1,9 +1,10 @@
 ---
 name: aven-ultrareview
 description: >-
-  Review every open aven task in the current project with parallel agents
-  and adversarial verification, before anyone implements the tasks.
-argument-hint: "[concurrency] [refs] [filters] [models] [pass]"
+  Review every open aven task in the current project, or in the epics that
+  you name, with parallel agents and adversarial verification, before
+  anyone implements the tasks.
+argument-hint: "[concurrency] [refs or epics] [filters] [models] [pass]"
 disable-model-invocation: true
 ---
 
@@ -29,6 +30,7 @@ The arguments set these values:
 | --- | --- | --- |
 | A number | `3` | How many tasks run at the same time. The default is 5. |
 | Task refs | `APP-7KQ9 APP-7KQ0` | The run reviews only these tasks. |
+| The ref of an epic | `APP-7KQ1` | The run reviews only the children of the epic. |
 | A status, a priority, or a label | `only bugs` | One filter per dimension narrows the queue. |
 | A model for a role | `opus-5-5 for the reviewers` | The agents of that role run on the model. |
 | A pass | `a second round` | The run reviews each task again. |
@@ -78,6 +80,9 @@ Run `ultrareview.py status`, and act on what it prints:
   the run is paused, run `ultrareview.py resume` only when the user asked
   to continue the run after the pause, such as when they start this skill
   again.
+
+  The filters and the epics of a run are fixed. When the arguments name
+  others, tell the user, and ask whether to continue the run.
 - **An `ended` line, the error `no run found`, or an error that the run
   belongs to another host:** start a run with `ultrareview.py init`, as
   `setup.md` says.

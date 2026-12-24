@@ -33,6 +33,12 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
    - **Refs:** `--manual`. Such a run holds only the tasks that you add
      with `ultrareview.py add`, whatever their count, their status, and
      the filters.
+   - **The ref of an epic:** `--epic <ref>`, one flag per epic.
+     `aven show <ref>` prints `epic=yes` for an epic. When the arguments
+     describe an epic without its ref, find the ref with
+     `aven list --epics --open --project <key>`. When the arguments name
+     both tasks and epics, use `--manual`, and in step 5 also add each open
+     child that `aven epic list <ref>` prints.
    - **A status, a priority, or a label:** the flag of that name, which
      takes one value. `--status active` reviews the `active` tasks in
      place of the other statuses.

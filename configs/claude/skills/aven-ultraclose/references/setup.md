@@ -54,6 +54,12 @@ what step 2 found:
   | `medium priority and up` | `--min-priority medium` |
   | `the bug and docs tasks` | `--label bug --label docs` |
   | `everything except self-improve` | `--skip-label self-improve` |
+  | `APP-7KQ9`, the ref of an epic | `--epic APP-7KQ9` |
+  | `everything except the epic APP-7KQ9` | `--skip-epic APP-7KQ9` |
+
+  When the arguments describe an epic without its ref, find the ref with
+  `aven list --epics --open --project <key>`. A run with `--epic` also takes
+  each task that someone adds to the epic during the run.
 
 - **Models:** pass `--model <role>=<model>` for each role that the
   arguments name, with the id of the model, such as `claude-opus-5-5` for
@@ -196,6 +202,11 @@ task:
 When `triage` refuses a task because of the filters, its message says
 whether to remove the row, to set the task to noted, or to widen the
 filters. Record each such task in `notes.md`. `untriaged` still lists it.
+
+With `--epic`, `triage` also refuses each child that waits for an open task
+outside the named epics. Do not add the epic of that blocker to the filters
+on your own, because the run then closes every child of that epic. Tell the
+user which child waits for which task.
 
 When `triage` warns about a `--shared` glob that does not match any file, replace a
 misspelled glob with

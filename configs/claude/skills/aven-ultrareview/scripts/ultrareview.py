@@ -19,9 +19,11 @@ notes, and each field that the user decides.
 
 The marker is the metadata key review. Its value counts the reviews that
 the task has passed. A run with --pass N reviews each open task whose
-count is less than N. Each run adds at most one review per task, so each
-approval of a task in one run writes the same count. A task whose latest
-review did not end in an approval loses the marker.
+count is less than N. Filters of the init command narrow the queue by
+status, by priority, by label, and by epic. Each run adds at most one
+review per task, so each approval of a task in one run writes the same
+count. A task whose latest review did not end in an approval loses the
+marker.
 
 The next and relaunch commands write a copy of review-task.js into the
 directory of each task that they start. The copy holds the input of the
@@ -608,7 +610,8 @@ def listed(cfg):
     """The tasks that pass the filters of a run, as `aven list --json` prints them.
 
     aven refuses --open beside --status, so a run with a status filter
-    lists the tasks of that status alone.
+    lists the tasks of that status alone. aven list has no filter for an
+    epic, so the function applies the epic filter itself.
     """
     f = cfg["filters"]
     cmd = ["aven", "list", "--json", "--project", cfg["project"]]
@@ -616,7 +619,11 @@ def listed(cfg):
     for dim in ("priority", "label"):
         if f.get(dim):
             cmd += [f"--{dim}", f[dim]]
-    return json.loads(out(*cmd, cwd=cfg["repo"]))
+    rows = json.loads(out(*cmd, cwd=cfg["repo"]))
+    # A run can continue from a state file that has no epic filter.
+    if epics := f.get("epic"):
+        rows = [t for t in rows if (t.get("epic_parent") or {}).get("ref") in epics]
+    return rows
 
 
 def unheld(st):
@@ -1498,6 +1505,26 @@ def check_label(repo, label):
         die(f"aven does not know the label {label}. `aven label list` prints each label")
 
 
+def epic_refs(repo, refs):
+    """The ref of each epic of the --epic flags, as aven prints it.
+
+    aven also takes a ref in lowercase or without its prefix. The queue
+    compares each ref with the epic that aven prints for a task.
+    """
+    found = []
+    for ref in refs:
+        full = shown(repo, ref)
+        if full is None:
+            die(f"aven does not know the task {ref}")
+        if not full["task"]["is_epic"]:
+            die(
+                f"{full['task']['ref']} is not an epic. `aven list --epics` prints the"
+                " epics of the project"
+            )
+        found.append(full["task"]["ref"])
+    return list(dict.fromkeys(found))
+
+
 def free_dir(want):
     """The directory of a new run.
 
@@ -1528,6 +1555,7 @@ def cmd_init(a):
     check_project(repo, a.project)
     if a.label:
         check_label(repo, a.label)
+    epics = epic_refs(repo, a.epic)
     base = a.base or out("git", "symbolic-ref", "--short", "-q", "HEAD", cwd=repo)
     if not base:
         die("the main checkout has no branch checked out. Pass --base <branch>")
@@ -1543,7 +1571,12 @@ def cmd_init(a):
             "pass": a.passes,
             "rounds": a.rounds,
             "manual": a.manual,
-            "filters": {"status": a.status, "priority": a.priority, "label": a.label},
+            "filters": {
+                "status": a.status,
+                "priority": a.priority,
+                "label": a.label,
+                "epic": epics,
+            },
             "models": role_models({}, a.model),
         },
         "session": session(),
@@ -1580,7 +1613,10 @@ def span(seconds):
 
 
 def filters_text(cfg):
-    flags = [f"--{k} {v}" for k, v in cfg["filters"].items() if v]
+    flags = []
+    for name, value in cfg["filters"].items():
+        values = value if isinstance(value, list) else [value]
+        flags += [f"--{name} {v}" for v in values if v]
     return " ".join(flags) or "none"
 
 
@@ -1696,7 +1732,10 @@ def cmd_add(a):
                     f" this run reviews the project {cfg['project']}"
                 )
             if task["is_epic"]:
-                die(f"{task['ref']} is an epic. The review of each child covers it")
+                die(
+                    f"{task['ref']} is an epic. The review of each child covers it."
+                    f" `aven epic list {task['ref']}` prints the children"
+                )
             if not is_open(full):
                 die(f"{task['ref']} is {task['status']}, so the run does not review it")
             found[task["ref"]] = task
@@ -2914,6 +2953,14 @@ def main():
         "--priority", choices=tuple(PRIORITY), help="review only tasks of this priority"
     )
     s.add_argument("--label", help="review only tasks that carry this label")
+    s.add_argument(
+        "--epic",
+        action="append",
+        default=[],
+        metavar="REF",
+        help="review only the children of this epic. Repeat the flag to review the"
+        " children of several epics",
+    )
     s.add_argument(
         "--model", type=role_model, action="append", metavar="ROLE=MODEL", help=MODEL_HELP
     )

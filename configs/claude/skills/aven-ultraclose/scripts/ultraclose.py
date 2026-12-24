@@ -213,8 +213,8 @@ names a kept worktree.
        [--status STATUS]... [--skip-status STATUS]...
        [--priority PRIORITY]... [--min-priority PRIORITY]
        [--skip-priority PRIORITY]... [--label LABEL]...
-       [--skip-label LABEL]... [--repo NAME=BASE]...
-       [--repo-check NAME=CMD]... [--force]
+       [--skip-label LABEL]... [--epic EPIC]... [--skip-epic EPIC]...
+       [--repo NAME=BASE]... [--repo-check NAME=CMD]... [--force]
   config [--limit N] [--rounds N] [--model ROLE=MODEL]... [--check CMD]
        [--health CMD] [--step-timeout SECONDS] [--shared GLOB]...
        [--unshared GLOB]... [--disk-floor-gb N]
@@ -223,8 +223,8 @@ names a kept worktree.
        [--skip-status STATUS]... [--any-status] [--priority PRIORITY]...
        [--min-priority PRIORITY] [--skip-priority PRIORITY]...
        [--any-priority] [--label LABEL]... [--skip-label LABEL]...
-       [--any-label] [--repo NAME=BASE]... [--repo-check NAME=CMD]...
-       [--no-repo NAME]...
+       [--any-label] [--epic EPIC]... [--skip-epic EPIC]... [--any-epic]
+       [--repo NAME=BASE]... [--repo-check NAME=CMD]... [--no-repo NAME]...
                          change the config of the run, then print it
   triage FILE            add or update tasks from a JSON list
   untriaged [FILTER]...  print the open aven tasks that the run does not hold
@@ -451,10 +451,10 @@ JSON list. The list leaves out every epic. Each row holds the ref, the
 title, and the priority of its task. Add the files of the task to the
 row before you load it with triage.
 
-The queue filters of a run narrow its queue by status, by priority, and
-by label. Init sets them with its filter flags, and the run config keeps
-them, so every later command and session of the run applies them. The
-status command prints them as the flags that set them. Each filter flag
+The queue filters of a run narrow its queue by status, by priority, by
+label, and by epic. Init sets them with its filter flags, and the run
+config keeps them, so every later command and session of the run applies
+them. The status command prints them as the flags that set them. Each filter flag
 takes one value. Each flag except --min-priority adds a value when it
 repeats, and a repeated --min-priority keeps its last value:
 
@@ -462,27 +462,32 @@ repeats, and a repeated --min-priority keeps its last value:
   that carry the value of one of their flags.
 - --skip-status, --skip-priority, and --skip-label leave out each task
   that carries the value of one of their flags.
+- --epic lets in only the children of the epics that its flags name, and
+  --skip-epic leaves those children out. aven gives a task at most one
+  epic, and it does not nest epics.
 - --min-priority lets in only the tasks of its priority or higher. From
   low to high, the priorities are none, low, medium, high, and urgent.
 
 A task joins the queue when it passes every filter. The status flags
 take only the status of an open task, because the queue holds only open
 tasks. Init and config refuse a label that aven does not know, because
-a misspelled --skip-label skips no task. They also refuse the filters of
+a misspelled --skip-label skips no task. For the same reason, they
+refuse an --epic or a --skip-epic ref that names no epic. They record the
+ref of each epic as aven prints it. They also refuse the filters of
 a dimension that let no task in, such as --status todo --skip-status
 todo. The filter flags of one dimension in a config command replace
 every filter of that dimension, and each other dimension keeps its
-filters. The --any-status, --any-priority, and --any-label flags of
-config remove the filters of their dimension.
+filters. The --any-status, --any-priority, --any-label, and --any-epic
+flags of config remove the filters of their dimension.
 
-aven list takes one value of --status, --priority, and --label, and it
-has no filter that leaves a value out. So the untriaged command applies
-the queue filters itself, and it refuses a --status, --priority, or
---label FILTER. The triage command applies the filters to each task that
-the run does not hold yet, such as a task that the run filed during the
-run. It asks aven for the status, the priority, and the labels of each
-such task, and it refuses the whole list when the filters leave out one
-of those tasks. The run keeps each task that it holds, so a later change
+aven list takes one value of --status, --priority, and --label. It has
+no filter that leaves a value out and no filter for an epic. So the
+untriaged command applies the queue filters itself, and it refuses a
+--status, --priority, --label, or --epic FILTER. The triage command
+applies the filters to each task that the run does not hold yet, such as
+a task that the run filed during the run. It asks aven for the status,
+the priority, the labels, and the epic of each such task, and it refuses
+the whole list when the filters leave out one of those tasks. The run keeps each task that it holds, so a later change
 of the filters removes no task from the run.
 
 The next command waits only for the tasks that the run holds. So the
@@ -505,8 +510,8 @@ noted, or let its blocker in with config.
 When init replaces a run that has unfinished tasks, it applies the
 queue filters of the new run to each pending task that the earlier run
 has not started. It asks aven for the status, the priority, the labels,
-and the open blockers of each such task. It leaves such a task in the
-earlier run when the filters leave out the task. It also leaves the
+the epic, and the open blockers of each such task. It leaves such a task
+in the earlier run when the filters leave out the task. It also leaves the
 task when one of its open blockers sits outside the earlier run and the
 filters keep that blocker from the new run, as the triage command judges
 such a blocker. Init prints each task that it leaves with the reasons.
@@ -835,12 +840,13 @@ AVEN_OPEN = ("inbox", "backlog", "todo", "active")
 # The dimensions of the queue filters of a run, each with the values that
 # its flags take. The queue holds only open tasks, so the status flags take
 # only an open status. The priorities run from low to high. The label
-# flags take each label that aven knows, so the label dimension lists no
-# values.
+# flags take each label that aven knows, and the epic flags take the ref of
+# each epic. So those two dimensions list no values.
 FILTERS = {
     "status": AVEN_OPEN,
     "priority": tuple(reversed(PRIORITY)),
     "label": (),
+    "epic": (),
 }
 # Files that match a shared glob hold no lock, so two running tasks may
 # both edit them. The scheduler matches each glob against "/" plus the
@@ -2226,13 +2232,16 @@ def dimension_reasons(dim, f, carried):
     The filters f hold the values of the flags of the dimension: "only"
     for --DIM, "skip" for --skip-DIM, and "min" for --min-priority. The
     carried list holds what the task carries in the dimension: its
-    status, its priority, or each of its labels. The result is empty when
+    status, its priority, each of its labels, or its epic. The list is
+    empty for a task without a label or an epic. The result is empty when
     the filters let the task in.
     """
     found = []
     if f.get("only") and not set(carried) & set(f["only"]):
         if dim == "label":
             found.append(f"it carries no label {' or '.join(f['only'])}")
+        elif dim == "epic":
+            found.append(f"it is not a child of the epic {' or '.join(f['only'])}")
         else:
             found.append(
                 f"its {dim} {' '.join(carried)} is not {' or '.join(f['only'])}"
@@ -2258,6 +2267,7 @@ def left_out(filters, task):
         "status": [task["status"]],
         "priority": [task["priority"]],
         "label": task.get("labels") or [],
+        "epic": [parent["ref"]] if (parent := task.get("epic_parent")) else [],
     }
     return [
         reason
@@ -2308,9 +2318,10 @@ def queue_filters(held, a):
             continue
         if not named:
             continue
-        # A task carries one status and one priority, and any set of
-        # labels. A task with no label, or with one label of --label,
-        # passes the label filters whenever any task does.
+        # A task carries one status and one priority, any set of labels,
+        # and at most one epic. A task with no label, or with one label of
+        # --label, passes the label filters whenever any task does. The
+        # same holds for the epic filters.
         tries = [[v] for v in values] or [[v] for v in named.get("only", [])] or [[]]
         if all(dimension_reasons(dim, named, carried) for carried in tries):
             die(
@@ -2337,6 +2348,28 @@ def check_labels(repo, a):
             f"aven knows no label {' '.join(unknown)}. The labels of aven are"
             f" {' '.join(known) or 'none'}. Name a label that aven knows"
         )
+
+
+def check_epics(repo, a):
+    """End the command when an epic flag names a task that is not an epic.
+
+    The queue filters compare each value with the ref of the epic that aven
+    prints for a task. aven also takes a ref in lowercase or without its
+    prefix. So the function replaces each value of the flags with the ref
+    that aven prints. The command asks aven only when a flag names an
+    epic.
+    """
+    for name in ("epic", "skip_epic"):
+        refs = []
+        for ref in getattr(a, name):
+            task = json.loads(out("aven", "show", ref, "--json", cwd=repo))
+            if not task["is_epic"]:
+                die(
+                    f"{task['ref']} is not an epic. `aven list --epics` prints the"
+                    " epics of the project"
+                )
+            refs.append(task["ref"])
+        setattr(a, name, refs)
 
 
 def stored(run, ref):
@@ -2782,6 +2815,7 @@ def cmd_init(a):
             " to replace it, such as with another target. The config command"
             " keeps the target of the run"
         )
+    check_epics(repo, a)
     filters = queue_filters({}, a)
     check_labels(repo, a)
     base, pr = base_of(a.target)
@@ -2997,6 +3031,7 @@ def cmd_config(a):
     repo = main_checkout()
     run = run_dir(repo)
     check_labels(repo, a)
+    check_epics(repo, a)
     with state(run) as st:
         cfg = st["config"]
         # A run can continue from a state file that has no filters key.
@@ -3073,7 +3108,7 @@ def refusals(repo, filters, outside, judged, skip):
     The chain ends at each ref of skip, such as a task that the run
     holds. At a task of outside, the chain continues through the list
     of the task in outside. The filters also judge the status, the
-    priority, and the labels of each task of the judged refs. The
+    priority, the labels, and the epic of each task of the judged refs. The
     function asks aven for those fields of each judged task and of each
     task on a chain. It also asks aven for the open blockers of each
     task on a chain that is not a task of outside and that the filters
@@ -3146,9 +3181,8 @@ def joining_refusal(repo, st, rows, deps):
     function then judges that blocker as the task of its row, and it
     refuses each task that waits for a refused blocker, because that
     blocker does not join the run. The run keeps each task that it
-    holds, so the function does not judge the status, the priority, or
-    the labels of those tasks again. The result is empty when the
-    function refuses no task.
+    holds, so the function does not apply the filters to those tasks
+    again. The result is empty when the function refuses no task.
     """
     # A run can continue from a state file that has no filters key.
     filters = st["config"].get("filters", {})
@@ -3328,14 +3362,14 @@ def cmd_untriaged(a):
     # after it drops them.
     filters, limit = take_limit(a.filters)
     flags = {f.split("=", 1)[0] for f in filters}
-    # aven list takes one value of --status, --priority, and --label, and
-    # it has no filter that leaves a value out. So the run config holds
-    # the filters of those dimensions, and the command applies them
-    # itself.
+    # aven list takes one value of --status, --priority, and --label. It
+    # has no filter that leaves a value out and no filter for an epic. So
+    # the run config holds the filters of those dimensions, and the
+    # command applies them itself.
     if named := sorted(flags & {f"--{dim}" for dim in FILTERS}):
         die(
             f"untriaged takes no {' or '.join(named)} filter, because the queue"
-            " filters of the run apply to each status, priority, and label."
+            " filters of the run apply to each status, priority, label, and epic."
             f" Set them with config, such as config {named[0]} VALUE, and run"
             " untriaged without them"
         )
@@ -6753,6 +6787,13 @@ def label(text):
     return text
 
 
+def epic(text):
+    """The value of an epic flag of the queue filters."""
+    if not text.strip():
+        raise argparse.ArgumentTypeError("give the ref of an epic")
+    return text
+
+
 def add_filter_flags(s, changes):
     """Add the queue filter flags to the parser of init or of config.
 
@@ -6761,9 +6802,10 @@ def add_filter_flags(s, changes):
     value. With changes, the parser of config also gets the --any flag of
     each dimension, which removes the filters of that dimension.
     """
+    types = {"label": label, "epic": epic}
     for dim, values in FILTERS.items():
         name = dim.upper()
-        kind = {"choices": values} if values else {"type": label}
+        kind = {"choices": values} if values else {"type": types[dim]}
         among = f". {name} is one of {', '.join(values)}" if values else ""
         if dim == "priority":
             among += ", from low to high"
@@ -6772,7 +6814,10 @@ def add_filter_flags(s, changes):
             action="append",
             default=[],
             metavar=name,
-            help=f"the queue holds only the tasks that carry the {dim} of one of"
+            help="the queue holds only the children of the epics of the --epic"
+            " flags. EPIC is the ref of an epic"
+            if dim == "epic"
+            else f"the queue holds only the tasks that carry the {dim} of one of"
             f" the --{dim} flags{among}",
             **kind,
         )
@@ -6788,7 +6833,9 @@ def add_filter_flags(s, changes):
             action="append",
             default=[],
             metavar=name,
-            help=f"the queue leaves out each task that carries {name}",
+            help="the queue leaves out each child of EPIC"
+            if dim == "epic"
+            else f"the queue leaves out each task that carries {name}",
             **kind,
         )
         if changes:
@@ -7069,10 +7116,11 @@ def main():
         description="Print the open aven tasks that the run does not hold and"
         " that the queue filters of the run let in. The run config holds the"
         " queue filters, which the filter flags of init and config set, such as"
-        " --status todo --status inbox, --min-priority medium, or --skip-label"
-        " self-improve. Each FILTER is an argument of aven list, such as"
+        " --status todo --status inbox, --min-priority medium, --skip-label"
+        " self-improve, or --epic APP-7KQ9. Each FILTER is an argument of aven"
+        " list, such as"
         " --project app or --has-metadata review. The command refuses a"
-        " --status, --priority, or --label FILTER, because the queue filters"
+        " --status, --priority, --label, or --epic FILTER, because the queue filters"
         " cover each of those dimensions. Without --project, aven list keeps"
         " to the project that aven infers from the main checkout, and it"
         " covers every project when aven infers none. With --limit N, the"

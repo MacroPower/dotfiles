@@ -1,9 +1,9 @@
 ---
 name: aven-ultraclose
 description: >-
-  Close every open aven task in the current project with parallel worktree
-  agents and adversarial review.
-argument-hint: "[concurrency] [filters] [models] [target]"
+  Close every open aven task in the current project, or in the epics that
+  you name, with parallel worktree agents and adversarial review.
+argument-hint: "[concurrency] [epics] [filters] [models] [target]"
 disable-model-invocation: true
 ---
 
@@ -26,6 +26,7 @@ The arguments set these values:
 | --- | --- | --- |
 | A number | `3` | How many tasks run at the same time. The default is 5. |
 | A target | `on release/v1`, `as pull requests` | Where the tasks land. By default, each task lands as one commit on the default branch. |
+| The ref of an epic | `APP-7KQ9`, `everything except APP-7KQ9` | The run closes only the children of the epic, or it leaves them out. |
 | A status, a priority, or a label | `only bugs`, `medium priority and up` | Filters that narrow the queue. |
 | A model for a role | `opus-5-5 for the reviewers` | The agents of that role run on the model. |
 | Another `aven list` filter | `--has-metadata review` | You pass it to each `untriaged` command. |

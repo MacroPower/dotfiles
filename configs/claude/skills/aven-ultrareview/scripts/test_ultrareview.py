@@ -101,7 +101,9 @@ def find(ref):
 def row(ref):
     t = db["tasks"][ref]
     keys = ("title", "project", "status", "priority", "labels", "deleted", "is_epic")
-    return {"ref": ref, **{k: t[k] for k in keys}}
+    epic = t.get("epic")
+    parent = {"ref": epic, "open": True} if epic else None
+    return {"ref": ref, **{k: t[k] for k in keys}, "epic_parent": parent}
 
 
 OPEN = ("inbox", "backlog", "todo", "active")
@@ -595,6 +597,13 @@ class InitTest(Case):
             "init", "--run", str(self.run), "--project", "app", "--label", "nope"
         ))
 
+    def test_init_refuses_an_epic_flag_without_an_epic(self):
+        self.task("APP-0001")
+        init = ("init", "--run", str(self.run), "--project", "app", "--epic")
+        self.assertIn("APP-0001 is not an epic", self.refused(*init, "APP-0001"))
+        self.assertIn("does not know the task", self.refused(*init, "APP-9999"))
+        self.assertFalse(self.run.exists())
+
     def test_init_refuses_while_the_run_holds_an_unfinished_task(self):
         self.started("APP-0001")
         err = self.refused("init", "--run", str(self.run), "--project", "app")
@@ -649,6 +658,32 @@ class QueueTest(Case):
         self.task("APP-0003", labels=["bug"])
         self.init("--priority", "high", "--label", "bug")
         self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0001"])
+
+    def test_the_epic_filter_takes_only_the_children_of_the_epics(self):
+        for ref in ("APP-0001", "APP-0002", "APP-0003"):
+            self.task(ref, is_epic=True)
+        self.task("APP-0011", epic="APP-0001")
+        self.task("APP-0012", epic="APP-0002")
+        self.task("APP-0013", epic="APP-0003")
+        self.task("APP-0014")
+        self.task("APP-0015", epic="APP-0001", status="done")
+        # aven takes a ref in lowercase, and it prints the ref in uppercase.
+        out = self.init("--epic", "app-0001", "--epic", "APP-0002")
+        self.assertIn("filters: --epic APP-0001 --epic APP-0002\n", out)
+        self.assertEqual(
+            [o["task"]["ref"] for o in self.launch()], ["APP-0011", "APP-0012"]
+        )
+        # A task that joins the epic during the run joins the queue.
+        self.task("APP-0016", epic="APP-0001")
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0016"])
+
+    def test_the_epic_filter_combines_with_the_other_filters(self):
+        self.task("APP-0001", is_epic=True)
+        self.task("APP-0011", epic="APP-0001", labels=["bug"])
+        self.task("APP-0012", epic="APP-0001")
+        self.task("APP-0013", labels=["bug"])
+        self.init("--epic", "APP-0001", "--label", "bug")
+        self.assertEqual([o["task"]["ref"] for o in self.launch()], ["APP-0011"])
 
     def test_pass_2_takes_a_task_that_passed_one_review(self):
         self.task("APP-0001", metadata={"review": "1"})
