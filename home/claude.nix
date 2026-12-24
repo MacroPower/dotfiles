@@ -2005,6 +2005,9 @@ let
   # checkout, and it can write this directory.
   skillRunsDir = "${config.xdg.stateHome}/claude-skill-runs";
 
+  # claude-audit writes the database of past sessions, audit.db, here.
+  auditDir = "${config.xdg.stateHome}/claude-audit";
+
   researchDir =
     if cfg.research.useVault then
       "${config.dotfiles.obsidian.vaultsDir}/${cfg.research.vault}/research"
@@ -2269,6 +2272,7 @@ let
     "~/.local/share/gh"
     "~/.tflint.d"
     skillRunsDir
+    auditDir
 
     # macOS per-user temp. Apple tooling (codesign, security, simctl,
     # Xcode CLT) resolves $TMPDIR via confstr(_CS_DARWIN_USER_TEMP_DIR)
@@ -6455,6 +6459,7 @@ in
         # and in the Dagger dev container
         # (toolchains/dev/scripts/container-init.sh).
         pkgs.claude-json-sync
+        pkgs.claude-audit
       ]
       ++ lib.optionals cfg.clauth.enable [ pkgs.clauth ]
       # The host notes tell agents to start a daemon with it.
@@ -6588,6 +6593,13 @@ in
       # writes into a directory that exists.
       activation.ensureSkillRunsDir = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         run mkdir -p ${lib.escapeShellArg skillRunsDir}
+      '';
+
+      # The sandbox write paths also hold this directory, so it must
+      # exist before the first sandboxed run of claude-audit. The
+      # database in it holds prompts and tool inputs.
+      activation.ensureAuditDir = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run install -d -m 700 ${lib.escapeShellArg auditDir}
       '';
 
       # Each `serve` binds its UDS in this dir on its own machine, and

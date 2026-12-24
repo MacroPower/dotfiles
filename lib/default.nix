@@ -28,6 +28,7 @@ let
     mcp-fetch = final.callPackage paths.mcp-fetch { };
     mcp-http-proxy = final.callPackage paths.mcp-http-proxy { };
     cookie = final.callPackage paths.cookie { };
+    claude-audit = final.callPackage paths.claude-audit { };
     mcp-kubectx = final.callPackage paths.mcp-kubectx { };
     radar = final.callPackage paths.radar { };
     radar-desktop = final.callPackage paths.radar-desktop { };

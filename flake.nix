@@ -332,6 +332,7 @@
                 mcp-fetch = ./tools/mcp-fetch/package.nix;
                 mcp-http-proxy = ./tools/mcp-http-proxy/package.nix;
                 cookie = ./tools/cookie/package.nix;
+                claude-audit = ./tools/claude-audit/package.nix;
                 mcp-kubectx = ./tools/mcp-kubectx/package.nix;
                 radar = ./pkgs/radar.nix;
                 radar-desktop = ./pkgs/radar-desktop.nix;

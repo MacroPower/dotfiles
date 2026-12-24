@@ -3,9 +3,9 @@ version: "3"
 vars:
   # The Go modules under tools/, which hold tests.
   TOOL_MODULES: >-
-    tools/cookie tools/copilot-api-proxy tools/hook-router tools/mcp-destiny
-    tools/mcp-fetch tools/mcp-git tools/mcp-http-proxy tools/mcp-kubectx
-    tools/mcp-opentofu
+    tools/claude-audit tools/cookie tools/copilot-api-proxy tools/hook-router
+    tools/mcp-destiny tools/mcp-fetch tools/mcp-git tools/mcp-http-proxy
+    tools/mcp-kubectx tools/mcp-opentofu
   # The Dagger modules. Their tests are Dagger functions, which
   # `task toolchains:integration` runs.
   DAGGER_MODULES: >-
