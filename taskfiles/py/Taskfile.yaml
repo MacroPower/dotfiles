@@ -17,12 +17,29 @@ vars:
     taskfiles/nix/scripts/test_update_inventory.py
     taskfiles/nix/scripts/test_update_pkgs.py
     taskfiles/prose/test_compare.py
+    taskfiles/py/test_slow_records.py
   # The test files that take about two minutes each. A run executes one
-  # of them only when the skills that it covers changed since its last
-  # pass.
+  # of them only when it has no pass on record for the same sources.
   SLOW_TESTS: >-
     configs/claude/skills/aven-ultraclose/scripts/test_ultraclose.py
     configs/claude/skills/aven-ultrareview/scripts/test_ultrareview.py
+  # The command that prints the hash of the sources of the slow tests. It
+  # covers the name and the content of each file of the skills that the
+  # tests read, and devbox.lock, which pins the tools. It also covers the
+  # name of each other skill, because test_ultraclose.py checks that its
+  # skill names none of them. The paths are relative, so equal sources
+  # have the same hash in every worktree.
+  SLOW_HASH: >-
+    set -o pipefail;
+    {
+    find {{.SKILLS_DIR}} -mindepth 1 -maxdepth 1 -type d ! -name __pycache__
+    | LC_ALL=C sort
+    &&
+    find {{.SKILLS_DIR}}/aven-ultraclose {{.SKILLS_DIR}}/aven-ultrareview
+    {{.SKILLS_DIR}}/track-issue devbox.lock
+    -type f ! -path '*/__pycache__/*' -print0
+    | LC_ALL=C sort -z | xargs -0 sha256sum;
+    } | sha256sum | cut -c1-64
 
 tasks:
   # The test task runs only the files that the variables list. This check
@@ -44,31 +61,39 @@ tasks:
     label: "py:test ({{.FILE}})"
     cmd: python3 {{.FILE}}
 
-  # Task records the checksum of the sources before the commands run, so
-  # a run that is killed leaves a checksum behind. The last command
-  # records the checksum of a pass, and the status check reads that
-  # record. The task is therefore up to date only after a pass.
+  # Each pass leaves an empty file in the cache directory of the user,
+  # named by the test and the hash of the sources. Every worktree of the
+  # host reads these records, so a pass in one worktree counts in each
+  # worktree with the same sources. The task does not set the sources key
+  # of Task. With that key, Task also compares a checksum in the .task
+  # directory, and a fresh worktree does not hold that checksum.
   _test:slow:
     internal: true
     label: "py:test ({{.FILE}})"
     vars:
-      PASSED: ".task/passed/{{base .FILE}}"
-    sources:
-      - "{{.SKILLS_DIR}}/aven-ultraclose/**/*"
-      - "{{.SKILLS_DIR}}/aven-ultrareview/**/*"
-      - "{{.SKILLS_DIR}}/track-issue/**/*"
-      - exclude: "**/__pycache__/**"
-      - devbox.lock
+      HASH:
+        sh: "{{.SLOW_HASH}}"
+      RECORDS: >-
+        $HOME/{{if eq OS "darwin"}}Library/Caches{{else}}.cache{{end}}/dotfiles-checks/{{base .FILE}}
     # The tests skip the cases of the workflow scripts without node, and a
     # run that skips them must not count as a pass.
     preconditions:
       - sh: command -v node
         msg: "node is not on PATH. Run the task through devbox."
     status:
-      - test "$(cat {{.PASSED}} 2>/dev/null)" = "{{.CHECKSUM}}"
+      - test -f "{{.RECORDS}}/{{.HASH}}"
     cmds:
       - python3 {{.FILE}}
-      - mkdir -p .task/passed && echo "{{.CHECKSUM}}" >{{.PASSED}}
+      # When a source changes during the run, the test might have read
+      # both versions, so the task does not record the pass. A record that
+      # the task cannot write does not fail the test.
+      - silent: true
+        cmd: |
+          if [ "$({{.SLOW_HASH}})" != "{{.HASH}}" ]; then
+            echo "{{.FILE}}: the sources changed during the run, so the pass is not recorded" >&2
+          elif ! { mkdir -p "{{.RECORDS}}" && touch "{{.RECORDS}}/{{.HASH}}"; }; then
+            echo "{{.FILE}}: cannot record the pass in {{.RECORDS}}" >&2
+          fi
 
   test:
     desc: Run each Python test file (skips a slow file that passed on the same sources)

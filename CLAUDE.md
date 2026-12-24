@@ -111,7 +111,8 @@ In CI, `.github/workflows/validate.yaml` calls the `ci` Dagger module, which run
 - Add a check as a target that `lint` or `test` depends on. CI and the commit hook then run it without another change.
 - Add a tool that a check runs to `devbox.json` with a pinned version. The CI container has only those tools, Nix, and the base packages of Debian.
 - Write a function of a Dagger module only for work that needs a container. `task check:ci` runs the checks that need Dagger.
-- Do not give a check the `sources` key of Task alone. Task records the checksum of the sources before the commands run, so a killed run counts as a pass. The Go, golangci-lint, and Nix caches already skip finished work. `_test:slow` in `taskfiles/py/Taskfile.yaml` shows how to skip other work, with a record that only a pass writes.
+- Do not give a check the `sources` key of Task. Task records the checksum of the sources before the commands run, so a killed run counts as a pass. It also keeps that checksum in the `.task` directory of the worktree, so a fresh worktree repeats the check.
+- The Go, golangci-lint, and Nix caches already skip finished work. To skip other work, follow `_test:slow` in `taskfiles/py/Taskfile.yaml`. It writes a record only after a pass, under a hash of the sources, and every worktree of the host reads the record. The records lie in `~/Library/Caches/dotfiles-checks` on macOS and in `~/.cache/dotfiles-checks` on Linux.
 - List each new Go module in `taskfiles/go/Taskfile.yaml` and each new Python test file in `taskfiles/py/Taskfile.yaml`. `task check` fails on a module or a test file that the lists leave out.
 
 The commit hook runs `task check:staged`, which runs `task check` on a copy of the staged tree.

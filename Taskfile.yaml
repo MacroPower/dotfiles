@@ -204,14 +204,10 @@ tasks:
     desc: Run every check, local and through Dagger
     deps: [check, check:ci]
 
-  # The commit hook runs this task. The link gives the copy the records
-  # of the slow tests that passed, so the hook does not repeat a test that
-  # passed on the same files.
+  # The commit hook runs this task.
   check:staged:
     desc: Run the local checks on the staged tree
-    cmds:
-      - mkdir -p .task
-      - scripts/staged-tree.sh sh -c 'ln -s "$1" .task && task check' sh "{{.ROOT_DIR}}/.task"
+    cmd: scripts/staged-tree.sh task check
 
   format:
     desc: Apply all auto-fixes (treefmt, and golangci-lint --fix on each Go module)
