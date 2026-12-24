@@ -203,8 +203,13 @@ def refused(*args, cwd, env, script=SCRIPT, timeout=None):
 # as one line. The note command fails while the directory holds the
 # file note.fails. Otherwise it saves the text of its standard input in
 # the notes directory, in a file whose name holds the count of the
-# earlier notes and the ref of the task. Every other command prints one
-# word.
+# earlier notes and the ref of the task. The add command saves the text of
+# its standard input as REF.description, and it prints the ref of the new
+# task. The refs are APP-N001, APP-N002, and so on. The add, epic add,
+# related add, and label create commands add their arguments to the file
+# filing.args, as one line. The epic add and related add commands fail
+# while the directory holds the file epic.fails or related.fails. Every
+# other command prints one word.
 AVEN_STUB = """\
 #!/bin/sh
 case "$1 $2" in
@@ -241,7 +246,7 @@ case "$1 $2" in
     if [ -e "$answer" ]; then
         cat "$answer"
     else
-        printf '{"ref": "%s", "status": "todo", "priority": "none", "labels": [], "is_epic": false}' "$2"
+        printf '{"ref": "%s", "project": "app", "status": "todo", "priority": "none", "labels": [], "deleted": false, "is_epic": false}' "$2"
     fi
     ;;
 "label list")
@@ -272,6 +277,20 @@ case "$1 $2" in
     mkdir -p "$AVEN_ANSWERS/notes"
     cat >"$AVEN_ANSWERS/notes/$(ls "$AVEN_ANSWERS/notes" | wc -l).$2"
     echo stub
+    ;;
+"add "*)
+    n=$(ls "$AVEN_ANSWERS" | grep -c '[.]description$')
+    ref=$(printf 'APP-N%03d' $((n + 1)))
+    cat >"$AVEN_ANSWERS/$ref.description"
+    echo "$*" >>"$AVEN_ANSWERS/filing.args"
+    echo "created $ref ref=${ref#APP-} project=app status=inbox"
+    ;;
+"epic add" | "related add" | "label create")
+    if [ -e "$AVEN_ANSWERS/$1.fails" ]; then
+        echo "Error: the database is locked" >&2
+        exit 1
+    fi
+    echo "$*" >>"$AVEN_ANSWERS/filing.args"
     ;;
 *) echo stub ;;
 esac
@@ -371,7 +390,16 @@ def aven_shown_task(env, ref, **fields):
     The fields default to those of an open task without a label, under
     the names that `aven show --json` prints.
     """
-    task = {"ref": ref, "status": "todo", "priority": "none", "labels": [], **fields}
+    task = {
+        "ref": ref,
+        "project": "app",
+        "status": "todo",
+        "priority": "none",
+        "labels": [],
+        "deleted": False,
+        "is_epic": False,
+        **fields,
+    }
     Path(env["AVEN_ANSWERS"], f"{ref}.show.json").write_text(json.dumps(task))
 
 
@@ -4056,7 +4084,7 @@ class QueueFilterTest(unittest.TestCase):
                 ["--min-priority", "critical"],
                 "invalid choice",
             ),
-            "an empty label": (["--label", ""], "give a label that aven knows"),
+            "an empty label": (["--label", ""], "give the name of a label"),
             "an unknown label": (
                 ["--label", "bug", "--label", "bgu"],
                 "aven knows no label bgu. The labels of aven are bug docs",
@@ -5862,6 +5890,275 @@ class StoppedLaunchTest(unittest.TestCase):
             self.assertIn(self.WAIT, signed_in.stderr)
             reset = finished("next", "--usage-reset", cwd=repo, env=later)
             self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
+
+
+class FileTest(unittest.TestCase):
+    """The file command files the entries of a Workflow result as aven tasks."""
+
+    MISC = "APP-0100"
+    EPIC = "APP-0200"
+    # A title that opens as a flag does, and a description that a shell
+    # would change.
+    FIX = {
+        "title": "--force deletes a file",
+        "type": "fix",
+        "description": "A summary.\n\n## Observed\nIt runs `rm $HOME` \u2026",
+    }
+    FEAT = {"title": "Add a flag", "type": "feat", "description": "Another summary."}
+
+    def reported(self, tmp, *flags, **fields):
+        """A run whose task reported entries, and the output file of its Workflow."""
+        repo, env, _ = running_task(tmp, flags=flags)
+        aven_labels(env, "fix", "feat")
+        aven_listed_tasks(
+            env, {"ref": self.MISC, "title": "Miscellaneous", "is_epic": True}
+        )
+        fields = {"defects": [self.FIX, self.FEAT], "followups": [], **fields}
+        return repo, env, output_file(tmp, status="approved", **fields)
+
+    def filing(self, env):
+        """The arguments of each aven command that files, labels, or links a task."""
+        record = Path(env["AVEN_ANSWERS"], "filing.args")
+        return record.read_text().splitlines() if record.exists() else []
+
+    def fails(self, env, command, on=True):
+        """Make the epic add or the related add command of aven fail, or repair it."""
+        file = Path(env["AVEN_ANSWERS"], f"{command}.fails")
+        file.touch() if on else file.unlink()
+
+    def notes(self, tmp):
+        file = Path(tmp, "run", "notes.md")
+        return file.read_text().splitlines() if file.exists() else []
+
+    def add(self, e):
+        """The aven add command that creates the task of an entry."""
+        flags = f"--project app --label {e['type']} --description-stdin"
+        return f"add {flags} -- {e['title']}"
+
+    def filed(self, ref, e, epic=MISC):
+        """Each aven command of an entry whose task gets the given ref."""
+        return [
+            self.add(e),
+            f"epic add {ref} {epic}",
+            f"related add {ref} {REF}",
+        ]
+
+    def test_files_each_entry_with_its_label_epic_link_and_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            out = ultraclose("file", REF, file, "D1", "d2", cwd=repo, env=env)
+            self.assertEqual(
+                self.filing(env),
+                self.filed("APP-N001", self.FIX) + self.filed("APP-N002", self.FEAT),
+            )
+            text = Path(env["AVEN_ANSWERS"], "APP-N001.description").read_text()
+            self.assertEqual(text, self.FIX["description"])
+            self.assertEqual(
+                out.splitlines(),
+                [
+                    'FILED APP-N001 for D1 type=fix epic=APP-0100 "--force deletes a file".',
+                    'FILED APP-N002 for D2 type=feat epic=APP-0100 "Add a flag".',
+                ],
+            )
+            self.assertEqual(
+                self.notes(tmp),
+                [
+                    '- Filed APP-N001 (fix, epic APP-0100), "--force deletes a file",'
+                    f" for a defect that {REF} reported.",
+                    '- Filed APP-N002 (feat, epic APP-0100), "Add a flag", for a'
+                    f" defect that {REF} reported.",
+                ],
+            )
+
+    def test_creates_a_label_that_aven_does_not_know(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            aven_labels(env, "fix")
+            ultraclose("file", REF, file, "D1", "D2", cwd=repo, env=env)
+            self.assertEqual(self.filing(env)[0], "label create feat")
+            self.assertEqual(sum("label" in c.split()[0] for c in self.filing(env)), 1)
+
+    def test_gives_each_task_the_labels_of_the_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            aven_labels(env, "fix", "feat", "self-improve")
+            ultraclose("config", "--skip-label", "self-improve", cwd=repo, env=env)
+            aven_labels(env, "fix", "feat")
+            for ref in ("APP-N001", "APP-N002"):
+                aven_shown_task(env, ref, labels=["fix", "self-improve"])
+            flags = ["--label", "self-improve", "--label", "fix"]
+            ultraclose("file", REF, file, "D1", "D2", *flags, cwd=repo, env=env)
+            calls = self.filing(env)
+            self.assertEqual(calls[0], "label create self-improve")
+            labels = [c.split(" --description")[0] for c in calls if c.startswith("add")]
+            self.assertEqual(
+                labels,
+                [
+                    "add --project app --label fix --label self-improve",
+                    "add --project app --label feat --label self-improve --label fix",
+                ],
+            )
+            for line in self.notes(tmp):
+                self.assertIn("the run skips the label self-improve", line)
+
+    def test_epic_of_each_entry(self):
+        moved = "APP-0400"
+        # name: (the epic of the reporting task, whether that epic is open,
+        # the flags, the epic of the defect, the epic of the follow-up)
+        cases = {
+            "an open epic": (self.EPIC, True, [], self.MISC, self.EPIC),
+            "a closed epic": (self.EPIC, False, [], self.MISC, self.MISC),
+            "an epic of another project": (moved, True, [], self.MISC, self.MISC),
+            "no epic": (None, False, [], self.MISC, self.MISC),
+            "the flag": (
+                self.EPIC,
+                True,
+                ["--epic", "APP-0300"],
+                "APP-0300",
+                "APP-0300",
+            ),
+        }
+        for name, (epic, is_open, flags, defect_epic, follow_epic) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env, file = self.reported(tmp, followups=[self.FEAT])
+                parent = {"ref": epic, "open": is_open} if epic else None
+                aven_shown_task(env, REF, epic_parent=parent)
+                aven_shown_task(env, "APP-0300", is_epic=True)
+                aven_shown_task(env, moved, is_epic=True, project="x")
+                ultraclose("file", REF, file, "D1", "F1", *flags, cwd=repo, env=env)
+                self.assertEqual(
+                    self.filing(env),
+                    self.filed("APP-N001", self.FIX, defect_epic)
+                    + self.filed("APP-N002", self.FEAT, follow_epic),
+                )
+                self.assertIn("for a follow-up that", self.notes(tmp)[1])
+
+    def test_note_names_the_filters_that_leave_out_the_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp, "--status", "todo")
+            aven_shown_task(env, "APP-N001", status="inbox")
+            out = ultraclose("file", REF, file, "D1", "D2", cwd=repo, env=env)
+            why = (
+                " The queue filters of the run leave it out: its status inbox is"
+                " not todo."
+            )
+            first, second = self.notes(tmp)
+            self.assertTrue(first.endswith(why), first)
+            self.assertNotIn("filters", second)
+            self.assertIn(why, out)
+
+    def test_filters_read_the_epic_that_the_command_gives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            aven_shown_task(env, self.EPIC, is_epic=True)
+            ultraclose("config", "--skip-epic", self.EPIC, cwd=repo, env=env)
+            ultraclose("file", REF, file, "D1", "--epic", self.EPIC, cwd=repo, env=env)
+            self.assertIn(f"the run skips the epic {self.EPIC}", self.notes(tmp)[0])
+
+    def test_second_call_finishes_the_task_of_a_failed_call(self):
+        for command in ("epic", "related"):
+            with self.subTest(command), tempfile.TemporaryDirectory() as tmp:
+                repo, env, file = self.reported(tmp)
+                self.fails(env, command)
+                call = ("file", REF, file, "D1", "D2")
+                message = refused(*call, cwd=repo, env=env)
+                self.assertIn("the database is locked", message)
+                self.assertEqual(self.notes(tmp), [])
+                self.fails(env, command, on=False)
+                if command == "related":
+                    aven_shown_task(env, "APP-N001", epic_parent={"ref": self.MISC})
+                ultraclose(*call, cwd=repo, env=env)
+                self.assertEqual(
+                    self.filing(env),
+                    self.filed("APP-N001", self.FIX) + self.filed("APP-N002", self.FEAT),
+                )
+                self.assertEqual(len(self.notes(tmp)), 2)
+
+    def test_files_no_entry_twice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            ultraclose("file", REF, file, "D1", "D1", cwd=repo, env=env)
+            before = self.filing(env)
+            self.assertEqual(before, self.filed("APP-N001", self.FIX))
+            # The result of a relaunch lists the entry at another place.
+            again = output_file(tmp, defects=[self.FEAT, self.FIX])
+            out = ultraclose("file", REF, again, "D2", cwd=repo, env=env)
+            self.assertEqual(
+                out.strip(), "KEPT APP-N001, which an earlier call filed for D2"
+            )
+            self.assertEqual(self.filing(env), before)
+            ultraclose("file", REF, again, "D1", cwd=repo, env=env)
+            self.assertEqual(
+                self.filing(env), before + self.filed("APP-N002", self.FEAT)
+            )
+
+    def test_files_an_entry_again_after_its_task_was_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            ultraclose("file", REF, file, "D1", cwd=repo, env=env)
+            aven_shown_task(env, "APP-N001", deleted=True)
+            out = ultraclose("file", REF, file, "D1", cwd=repo, env=env)
+            self.assertIn("FILED APP-N002 for D1", out)
+
+    def test_refusals_file_nothing(self):
+        # name: (the arguments after the ref, part of the message)
+        cases = {
+            "an entry past the end": (["D1", "D3"], "its defects list has the length 2"),
+            "an entry of an empty list": (["F1"], "its followups list has the length 0"),
+            "the entry 0": (["D0"], "give D1 for the first entry"),
+            "a bare number": (["1"], "give D1 for the first entry"),
+            "no entry": ([], "ENTRY"),
+            "a task as the epic": (["D1", "--epic", "APP-0001"], "is not an open epic"),
+            "a closed epic": (["D1", "--epic", "APP-0002"], "is not an open epic"),
+            "a deleted epic": (["D1", "--epic", "APP-0003"], "is not an open epic"),
+            "an epic of another project": (
+                ["D1", "--epic", "APP-0004"],
+                "belongs to the project x",
+            ),
+            "an unknown epic": (["D1", "--epic", "NOPE-0001"], "unknown-ref"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            aven_shown_task(env, "APP-0002", is_epic=True, status="done")
+            aven_shown_task(env, "APP-0003", is_epic=True, deleted=True)
+            aven_shown_task(env, "APP-0004", is_epic=True, project="x")
+            for name, (args, part) in cases.items():
+                with self.subTest(name):
+                    self.assertIn(
+                        part, refused("file", REF, file, *args, cwd=repo, env=env)
+                    )
+            with self.subTest("the result of another task"):
+                message = refused("file", "APP-0001", file, "D1", cwd=repo, env=env)
+                self.assertIn("does not hold the result of a Workflow", message)
+            self.assertEqual(self.filing(env), [])
+            self.assertEqual(self.notes(tmp), [])
+
+    def test_a_project_without_an_open_miscellaneous_epic(self):
+        misc = {"ref": self.MISC, "title": "Miscellaneous", "is_epic": True}
+        # name: (the epics of the project, the command that the error gives)
+        cases = {
+            "no epic": ([], "`aven add --project app Miscellaneous --epic`"),
+            "another epic": (
+                [{**misc, "title": "Other"}],
+                "`aven add --project app Miscellaneous --epic`",
+            ),
+            "a deleted epic": (
+                [{**misc, "deleted": True}],
+                "`aven add --project app Miscellaneous --epic`",
+            ),
+            "a closed epic": (
+                [{**misc, "status": "done"}],
+                f"`aven edit {self.MISC} --status inbox`",
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, file = self.reported(tmp)
+            for name, (epics, command) in cases.items():
+                with self.subTest(name):
+                    aven_listed_tasks(env, *epics)
+                    message = refused("file", REF, file, "D1", cwd=repo, env=env)
+                    self.assertIn(command, message)
+                    self.assertEqual(self.filing(env), [])
 
 
 class StoredTextTest(unittest.TestCase):
@@ -13566,6 +13863,12 @@ class WorkflowRulesTest(WorkflowCase):
                         "Conventional Commits subject",
                         item["properties"]["title"]["description"],
                     )
+                    # The file command takes the description as it is, so
+                    # the agent writes the summary that opens it.
+                    self.assertIn(
+                        "opens with a summary",
+                        item["properties"]["description"]["description"],
+                    )
         # The defects of the implementer, the sync agent, the fixer, and the
         # narrowing agent, and the followups of the narrowing agent.
         self.assertEqual(fields, 5)
@@ -14009,14 +14312,10 @@ class WorkflowActionTest(WorkflowCase):
         " Bash call."
     )
     FILE = (
-        "File each entry of followups as an aven task with `aven add`, with its"
-        " type as the label. Add each"
-        " new task to an epic with `aven epic add <new-ref> <epic-ref>`: the"
-        f" epic that the `epic_parent` line of `aven context {REF}` names, or the"
-        " `Miscellaneous` epic of the project when that line is missing. When the"
-        " project has no `Miscellaneous` epic, file it with `aven add --project"
-        ' <key> "Miscellaneous" --epic`. Link each new task with `aven related'
-        f" add <new-ref> {REF}`. Then land the"
+        "File each entry of followups as an aven task: run"
+        f" `ultraclose.py file {REF} <output-file> F1` with the path that the"
+        " <output-file> tag of the notification names. When the command fails,"
+        " repair the cause that its error names, and run it again. Then land the"
         f" task: run `ultraclose.py land {REF} --next` in a background Bash call."
     )
     BOUNDED = (
@@ -14084,6 +14383,30 @@ class WorkflowActionTest(WorkflowCase):
                 },
                 "landable",
                 self.FILE + self.BOUNDED,
+            ),
+            "the change lands with two follow-ups": (
+                {
+                    "agents": {
+                        **first_fix,
+                        "review final": CHANGES,
+                        "narrow": {**NARROWED, "followups": NARROWED["followups"] * 2},
+                    },
+                    "rounds": 1,
+                },
+                "landable",
+                self.FILE.replace(" F1`", " F1 F2`") + self.BOUNDED,
+            ),
+            "the change lands without a follow-up": (
+                {
+                    "agents": {
+                        **first_fix,
+                        "review final": CHANGES,
+                        "narrow": {**NARROWED, "followups": []},
+                    },
+                    "rounds": 1,
+                },
+                "landable",
+                self.LAND + self.BOUNDED,
             ),
             "the implementer finds the task obsolete": (
                 {"agents": {"impl": {**IMPLEMENTED, "status": "obsolete"}}},

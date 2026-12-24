@@ -89,7 +89,7 @@ const NEW_TASK = {
   properties: {
     title: { type: 'string', description: 'Plain sentence-case title without a Conventional Commits type or scope. For the type fix, it names the symptom, such as "Retry loop ignores the context deadline". For every other type, it names the change and opens with a verb, such as "Add a per-request timeout to the HTTP client"' },
     type: { type: 'string', enum: ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'build', 'ci', 'chore'], description: 'Conventional Commits type of the change that closes the task: fix for a defect, feat for a missing capability' },
-    description: { type: 'string', description: 'Markdown with the sections Observed, Expected, Reproduction, and Evidence for the type fix, and with the sections Goal, Current state, Motivation, and References for every other type' },
+    description: { type: 'string', description: 'Markdown that opens with a summary of one to four plain lines before the first heading. For the type fix, the summary names the symptom and where it shows, and the sections Observed, Expected, Reproduction, and Evidence follow. For every other type, the summary names the change and what it enables, and the sections Goal, Current state, Motivation, and References follow' },
   },
   required: ['title', 'type', 'description'],
 }
@@ -537,12 +537,17 @@ const BOUNDED = ' The last review covered only the final fixes, so record the ta
 const sentence = text => text[0].toUpperCase() + text.slice(1)
 const ACTIONS = {
   approved: sentence(LAND),
-  landable: `File each entry of followups as an aven task with \`aven add\`, with its type as the label. Add each new task to an epic with \`aven epic add <new-ref> <epic-ref>\`: the epic that the \`epic_parent\` line of \`aven context ${T.ref}\` names, or the \`Miscellaneous\` epic of the project when that line is missing. When the project has no \`Miscellaneous\` epic, file it with \`aven add --project <key> "Miscellaneous" --epic\`. Link each new task with \`aven related add <new-ref> ${T.ref}\`. Then ${LAND}`,
   obsolete: PRS.length ? `Close the ${PR_TEXT} with mcp__github__update_pull_request when ${PRS.length > 1 ? 'each is' : 'it is'} open, and record ${PR_IT} in notes.md. Then ${CLOSE}` : sentence(CLOSE),
   abandoned: NOTE,
   rejected: NOTE,
   unconverged: NOTE,
 }
+// The action of a landable result. The command names the id of each
+// followup, and `ultraclose.py file` reads the entries from the output
+// file of the Workflow.
+const landableAction = followups => followups.length
+  ? `File each entry of followups as an aven task: run \`ultraclose.py file ${T.ref} <output-file> ${followups.map((_, i) => `F${i + 1}`).join(' ')}\` with the path that the <output-file> tag of the notification names. When the command fails, repair the cause that its error names, and run it again. Then ${LAND}`
+  : ACTIONS.approved
 const RELAUNCH = `ultraclose.py args ${T.ref}`
 // A launch with --final ends with its first round. Its relaunch takes the
 // flag too, because a plain relaunch gives the task each round up to the
@@ -586,7 +591,8 @@ const narrowAction = STOP_CHECK + (MODELS.narrow
 const done = (status, extra) => {
   const result = { ...out, status, ...extra }
   const bounded = result.boundedReview && (status === 'approved' || status === 'landable') ? BOUNDED : ''
-  return { ...result, action: result.action || ACTIONS[status] + bounded }
+  const action = status === 'landable' ? landableAction(result.followups) : ACTIONS[status]
+  return { ...result, action: result.action || action + bounded }
 }
 
 // Quote a text as one word of a shell command.

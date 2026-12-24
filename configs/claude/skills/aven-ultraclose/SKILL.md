@@ -38,7 +38,7 @@ inside the repository.
 
 | Tool | Purpose |
 | --- | --- |
-| `ultraclose.py` | Keeps the run state, picks tasks, creates worktrees, and lands tasks. `--help` lists its commands, and `<command> --help` lists the flags of one. |
+| `ultraclose.py` | Keeps the run state, picks tasks, creates worktrees, lands tasks, and files the defects that agents report. `--help` lists its commands, and `<command> --help` lists the flags of one. |
 | `close-task.js` | A Workflow script that takes one task from implementation through review. |
 
 Both tools print what you do next, so act on their output:
@@ -174,19 +174,48 @@ the result first, so that its landing or its relaunch runs in the
 background while you file:
 
 1. Search the skills that your session lists for each skill that covers
-   filing a task. Load each skill that you find, and file each entry as it
-   says, with its type as the label. When you do not find such a skill,
-   file each entry in the aven project of the repository. Search the open
-   tasks for a duplicate first, because two results can report the same
-   defect.
-2. Link each new task to the task that reported the defect, with
-   `aven related add <new-ref> <ref>`.
-3. Record each new task in `notes.md`.
+   filing a task. Load each skill that you find. Follow it for the project
+   and the extra labels of each entry, and for each duplicate. When you do
+   not find such a skill, every entry belongs to the project of `<ref>`,
+   the task that reported it. Its type is then its only label.
+2. Search the tasks of the project of each entry for a duplicate, because
+   two results can report one defect in different words, and `file` does
+   not compare them. When no skill says how to handle a duplicate, add the
+   new evidence to the open task with `aven note`, and do not file the
+   entry.
+3. File the other entries with
+   `ultraclose.py file <ref> <output-file> D1 D2`. `<output-file>` is the
+   path that the `<output-file>` tag of the notification names. `D1` is the
+   first entry of `defects`.
+
+   The command creates each task with its type as a label. It adds the
+   task to the `Miscellaneous` epic, links it to `<ref>`, and writes its
+   line to `notes.md`. When another open epic covers the defect, pass that
+   epic with `--epic <epic-ref>`.
+
+   Each flag applies to every entry of the call. When the filing skill
+   asks for another label on some entries, file those entries in a call of
+   their own, with a flag such as `--label self-improve`.
+
+   The command files only in the project of `<ref>`. When the filing skill
+   sends an entry to another project, file it with `aven add` as that skill
+   says. Then link it with `aven related add <new-ref> <ref>`, and write
+   its line in `notes.md`.
+4. When the command fails, repair the cause that its error names, and run
+   it again. It finishes the task that it created before the error, and it
+   does not file an entry twice.
 
 Do not wait for the user to ask for these tasks, and do not reproduce a
 defect before you file it. The implementer of the new task confirms the
-fault. File a defect that only the `notes` of a result report in the same
+fault.
+
+The action of a `landable` result gives the `file` command of its
+follow-ups. Choose the project and the labels of each follow-up in the same
 way.
+
+`file` reads only `defects` and `followups`. When only the `notes` of a
+result report a defect, file it with `aven add`, and give it the labels, the
+epic, the link, and the line in `notes.md` yourself.
 
 ## Rules
 
@@ -244,8 +273,9 @@ final report requires, because compaction drops whatever exists only in
 your context. Record:
 
 - Each hand fix, and each landing without a full final review.
-- Each task that you file for a follow-up or a defect, with the task that
-  reported it. Say whether the filters of the run leave it out.
+- Each task that you file without `ultraclose.py file`, with the task that
+  reported it. Say whether the filters of the run leave it out. `file`
+  writes the line of each task that it files.
 - Each task that the filters keep from the run, with the reason that
   `init` or `triage` printed. Also record each task that `init` moved only
   because a moved task waits for it.

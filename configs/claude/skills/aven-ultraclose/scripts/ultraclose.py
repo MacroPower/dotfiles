@@ -107,6 +107,25 @@ recognize every error text of an expired login, as the comment of
 EXPIRED_LOGIN says. A launch with another text counts as the one
 relaunch of the task.
 
+The file command creates one aven task for each entry of a Workflow
+result that the caller names, such as D1 for the first entry of defects
+and F1 for the first entry of followups. It reads the title, the type,
+and the description from the output file of the Workflow, so the caller
+does not copy them. The task takes the type and each --label value as its
+labels, and aven gets each label that it does not know. The command adds
+the task to an epic, links it to the task that reported the entry, and
+writes a line to notes.md. The line also says when the queue filters
+leave out the task.
+
+The command checks the entries and the epic before it creates a task. The
+state then records the ref of each task that the command creates, so a
+second call after a failed aven command finishes that task. A call for an
+entry that has a task files nothing, and a relaunch of the task that
+reported the entry does not change that. When the caller deleted the task
+of an entry, the command files the entry again. The command does not look
+for duplicates, because two results can report one defect in different
+words. The caller compares the entries with the open tasks first.
+
 The directory of a task holds its task file, its commit message, its
 review history, its copy of close-task.js, and the summary and the notes
 of its change. The agents of close-task.js write the summary to
@@ -234,6 +253,9 @@ names a kept worktree.
                          print the Workflow input that relaunches REF
   stopped REF FILE       find a usage limit or an expired login in the output
                          file of a Workflow of REF whose agent returned nothing
+  file REF FILE ENTRY... [--epic EPIC] [--label LABEL]...
+                         file entries of the result in the output file of a
+                         Workflow of REF as aven tasks
   set REF STATE [--flag TEXT] [--note TEXT]
                          set the state of REF, and its aven task with it
   leftover REF [--pr [NAME=]STATE]...
@@ -866,6 +888,11 @@ WORKFLOW = "close-task.js"
 # change, by the key of the resume field that carries each one. The
 # prompts of close-task.js name the same files.
 STORED = {"summary": "summary.txt", "notes": "notes.txt"}
+# The fields of a Workflow result that hold the entries of the file
+# command, by the first letter of the id of an entry.
+ENTRIES = {"D": "defects", "F": "followups"}
+# The epic of each project that holds its standalone tasks.
+MISC = "Miscellaneous"
 # The roles of the agents of close-task.js. The run config can name one
 # model per role, and close-task.js reads the model of each agent under
 # the name of its role.
@@ -1059,18 +1086,29 @@ def git_unlocked(*cmd, cwd):
     )
 
 
-def aven_note(repo, ref, text):
-    """Add a note to the aven task of a ref.
+def aven_text(repo, text, *args):
+    """Run an aven command that reads a text, and return its output.
 
     The function sends the text to aven on standard input, so aven
     reads no part of it as an option.
     """
-    cmd = ["aven", "note", ref, "--stdin"]
+    cmd = ["aven", *args]
     p = subprocess.run(
         cmd, cwd=repo, input=text, capture_output=True, text=True, check=False
     )
     if p.returncode:
         die(f"{shlex.join(cmd)} failed in {repo}:\n{p.stdout}{p.stderr}")
+    return p.stdout
+
+
+def aven_note(repo, ref, text):
+    """Add a note to the aven task of a ref."""
+    aven_text(repo, text, "note", ref, "--stdin")
+
+
+def aven_task(repo, ref):
+    """The aven task of a ref, as `aven show --json` prints it."""
+    return json.loads(out("aven", "show", ref, "--json", cwd=repo))
 
 
 def mount_points(mountinfo="/proc/self/mountinfo"):
@@ -1671,15 +1709,20 @@ def tried(path):
         yield took
 
 
+def save(run, st):
+    """Write state.json. The caller holds the lock that edited() takes."""
+    tmp = run / "state.json.tmp"
+    tmp.write_text(json.dumps(st, indent=1, sort_keys=True) + "\n")
+    tmp.replace(run / "state.json")
+
+
 @contextmanager
 def edited(run):
     """Load state.json under a lock and save it when the block ends."""
     with locked(run / "state.lock"):
         st = json.loads((run / "state.json").read_text())
         yield st
-        tmp = run / "state.json.tmp"
-        tmp.write_text(json.dumps(st, indent=1, sort_keys=True) + "\n")
-        tmp.replace(run / "state.json")
+        save(run, st)
 
 
 @contextmanager
@@ -2347,7 +2390,7 @@ def check_epics(repo, a):
     for name in ("epic", "skip_epic"):
         refs = []
         for ref in getattr(a, name):
-            task = json.loads(out("aven", "show", ref, "--json", cwd=repo))
+            task = aven_task(repo, ref)
             if not task["is_epic"]:
                 die(
                     f"{task['ref']} is not an epic. `aven list --epics` prints the"
@@ -3109,8 +3152,7 @@ def refusals(repo, filters, outside, judged, skip):
 
     def fails(ref):
         if ref not in shown:
-            task = json.loads(out("aven", "show", ref, "--json", cwd=repo))
-            shown[ref] = left_out(filters, task)
+            shown[ref] = left_out(filters, aven_task(repo, ref))
         return shown[ref]
 
     def chain(ref, seen):
@@ -4044,10 +4086,9 @@ def relaunch_step(st):
     )
 
 
-def cmd_stopped(a):
-    repo = main_checkout()
-    run = run_dir(repo)
-    path = Path(a.output_file)
+def workflow_output(file, ref):
+    """The value of the output file of a Workflow of a ref, and its result."""
+    path = Path(file)
     if not path.is_file():
         die(
             f"{path} does not exist. Pass the path that the <output-file> tag of the"
@@ -4058,8 +4099,15 @@ def cmd_stopped(a):
     except ValueError as e:
         die(f"{path} does not hold JSON: {e}")
     res = wrapper.get("result") if isinstance(wrapper, dict) else None
-    if not isinstance(res, dict) or res.get("ref") != a.ref:
-        die(f"{path} does not hold the result of a Workflow of {a.ref}")
+    if not isinstance(res, dict) or res.get("ref") != ref:
+        die(f"{path} does not hold the result of a Workflow of {ref}")
+    return wrapper, res
+
+
+def cmd_stopped(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    wrapper, res = workflow_output(a.output_file, a.ref)
     # Only a result that ends a launch because an agent returned nothing
     # holds the command of a relaunch.
     stop = stop_of(wrapper) if res.get("relaunch") else None
@@ -4085,6 +4133,161 @@ def cmd_stopped(a):
         " relaunch of the task"
     )
     print(f"ACTION {action}")
+
+
+def open_epic(repo, project, ref):
+    """The ref of an open epic of a project, as aven prints it.
+
+    The command ends for every other ref. aven checks the epic only when
+    it links a task, and the new task exists by then.
+    """
+    task = aven_task(repo, ref)
+    if not task["is_epic"] or task["deleted"] or task["status"] not in AVEN_OPEN:
+        die(f"{ref} is not an open epic. Pass the ref of an open epic with --epic")
+    if task["project"] != project:
+        die(
+            f"the epic {task['ref']} belongs to the project {task['project']}, and the"
+            f" command files tasks in the project {project}. Pass an epic of that"
+            " project with --epic"
+        )
+    return task["ref"]
+
+
+def misc_epic(repo, project):
+    """The ref of the open epic that holds the standalone tasks of a project."""
+    rows = json.loads(
+        out("aven", "list", "--epics", "--json", "--project", project, cwd=repo)
+    )
+    named = [t for t in rows if t["title"] == MISC and not t["deleted"]]
+    for t in named:
+        if t["status"] in AVEN_OPEN:
+            return t["ref"]
+    if named:
+        fix = f"Reopen it with `aven edit {named[0]['ref']} --status inbox`"
+    else:
+        fix = f"File it with `aven add --project {project} {MISC} --epic`"
+    die(
+        f"the project {project} has no open {MISC} epic. {fix}, and run the command"
+        " again, or pass --epic with the ref of another epic"
+    )
+
+
+def picked_entries(res, ids, ref):
+    """The entries of a Workflow result that the ids name, by id."""
+    picked = {}
+    for name in ids:
+        field = ENTRIES[name[0]]
+        listed = res.get(field) or []
+        if int(name[1:]) > len(listed):
+            die(
+                f"the result of {ref} has no entry {name}, because its {field} list"
+                f" has the length {len(listed)}. The command filed nothing"
+            )
+        picked[name] = listed[int(name[1:]) - 1]
+    return picked
+
+
+def entry_key(e):
+    """The key under which the state records the task of an entry.
+
+    The same id can name another entry in the result of a later launch,
+    so the key comes from the content of the entry.
+    """
+    text = json.dumps([e["title"], e["type"], e["description"]])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def file_entry(st, run, repo, ref, name, e, project, epic, labels):
+    """Create the task of one entry, add it to its epic, and link it to ref.
+
+    The task gets the given labels in addition to the type of the entry.
+    The function saves the ref of the new task before the next aven
+    command. When a later command fails, the next call continues with
+    that task. aven accepts a link that exists already, so the call can
+    repeat the link. A task that has an epic keeps it.
+    """
+    filed = st["tasks"][ref].setdefault("filed", {})
+    key = entry_key(e)
+    if key not in filed:
+        carried = dict.fromkeys([e["type"], *labels])
+        printed = aven_text(
+            repo,
+            e["description"],
+            *("add", "--project", project),
+            *(word for text in carried for word in ("--label", text)),
+            *("--description-stdin", "--", e["title"]),
+        )
+        made = re.match(r"created (\S+)", printed)
+        if not made:
+            die(f"aven add printed no ref of the task for {name}:\n{printed}")
+        filed[key] = {"ref": made[1], "done": False}
+        save(run, st)
+    new = filed[key]["ref"]
+    task = aven_task(repo, new)
+    if not task.get("epic_parent"):
+        sh("aven", "epic", "add", new, epic, cwd=repo)
+        task["epic_parent"] = {"ref": epic}
+    epic = task["epic_parent"]["ref"]
+    sh("aven", "related", "add", new, ref, cwd=repo)
+    # A run can continue from a state file that has no filters key.
+    why = left_out(st["config"].get("filters", {}), task)
+    skipped = (
+        f" The queue filters of the run leave it out: {', and '.join(why)}."
+        if why
+        else ""
+    )
+    kind = "defect" if name[0] == "D" else "follow-up"
+    title = json.dumps(e["title"], ensure_ascii=False)
+    with open(run / "notes.md", "a") as f:
+        f.write(
+            f"- Filed {new} ({e['type']}, epic {epic}), {title}, for a {kind} that"
+            f" {ref} reported.{skipped}\n"
+        )
+    filed[key]["done"] = True
+    save(run, st)
+    print(f"FILED {new} for {name} type={e['type']} epic={epic} {title}.{skipped}")
+
+
+def cmd_file(a):
+    repo = main_checkout()
+    run = run_dir(repo)
+    _, res = workflow_output(a.output_file, a.ref)
+    picked = picked_entries(res, a.entries, a.ref)
+    with state(run) as st:
+        t = st["tasks"].get(a.ref) or die(f"unknown task {a.ref}")
+        filed = t.get("filed", {})
+        reporter = aven_task(repo, a.ref)
+        project = reporter["project"]
+        chosen = open_epic(repo, project, a.epic) if a.epic else None
+        # A follow-up continues the work of the task that reported it, so it
+        # takes the open epic of that task. aven refuses to link a task to an
+        # epic of another project. The reporting task can be in such an epic,
+        # because aven lets a task move to another project.
+        parent = reporter.get("epic_parent") or {}
+        own = parent["ref"] if parent.get("open") else None
+        if own and aven_task(repo, own)["project"] != project:
+            own = None
+        misc = None
+        plans = []
+        for name, e in picked.items():
+            made = filed.get(entry_key(e))
+            if made and aven_task(repo, made["ref"])["deleted"]:
+                del filed[entry_key(e)]
+                made = None
+            if made and made["done"]:
+                print(f"KEPT {made['ref']}, which an earlier call filed for {name}")
+                continue
+            epic = chosen or (own if name[0] == "F" else None)
+            if not epic:
+                epic = misc = misc or misc_epic(repo, project)
+            plans.append((name, e, epic))
+        if plans:
+            known = json.loads(out("aven", "label", "list", "--json", cwd=repo))
+            needed = {e["type"] for _, e, _ in plans} | set(a.label)
+            for text in sorted(needed - set(known)):
+                sh("aven", "label", "create", text, cwd=repo)
+        for name, e, epic in plans:
+            file_entry(st, run, repo, a.ref, name, e, project, epic, a.label)
 
 
 def waits_for_push(st):
@@ -6742,15 +6945,25 @@ def pr_state(text):
     return (repo_name(name) if sep else ""), found
 
 
+def entry(text):
+    """The id of one entry of a Workflow result, for the file command."""
+    if not re.fullmatch(r"[DdFf][1-9][0-9]*", text):
+        raise argparse.ArgumentTypeError(
+            f"give D1 for the first entry of defects or F1 for the first entry of"
+            f" followups in place of {text!r}"
+        )
+    return text.upper()
+
+
 def label(text):
-    """The value of a label flag of the queue filters."""
+    """The value of a label flag of the queue filters or the file command."""
     if not text.strip():
-        raise argparse.ArgumentTypeError("give a label that aven knows")
+        raise argparse.ArgumentTypeError("give the name of a label")
     return text
 
 
 def epic(text):
-    """The value of an epic flag of the queue filters."""
+    """The value of an epic flag of the queue filters or the file command."""
     if not text.strip():
         raise argparse.ArgumentTypeError("give the ref of an epic")
     return text
@@ -7156,6 +7369,51 @@ def main():
         " notification names",
     )
     s.set_defaults(fn=cmd_stopped)
+
+    s = sub.add_parser(
+        "file",
+        help="file defects and follow-ups of a Workflow result as aven tasks",
+        description="File entries of the defects and the followups of a Workflow"
+        " result as aven tasks. The command creates each task in the project of"
+        " REF with the type of the entry as a label, adds it to an epic, links"
+        " it to REF, and writes a line to notes.md. It does not look for"
+        " duplicates. A second call after an error finishes the task that the"
+        " first call created, and it files no entry twice.",
+    )
+    s.add_argument("ref", metavar="REF", help="the task that reported the entries")
+    s.add_argument(
+        "output_file",
+        metavar="output-file",
+        help="the output file that the <output-file> tag of the Workflow"
+        " notification names",
+    )
+    s.add_argument(
+        "entries",
+        nargs="+",
+        type=entry,
+        metavar="ENTRY",
+        help="D1 for the first entry of defects, or F1 for the first entry of"
+        " followups",
+    )
+    s.add_argument(
+        "--epic",
+        type=epic,
+        metavar="EPIC",
+        help="the open epic of each new task. The default of a follow-up is the"
+        " open epic of REF. The default of a defect, and of a follow-up of a REF"
+        f" without an open epic in its project, is the {MISC} epic of the project",
+    )
+    s.add_argument(
+        "--label",
+        action="append",
+        default=[],
+        type=label,
+        metavar="LABEL",
+        help="a label of each new task in addition to its type. Repeat the flag"
+        " for more labels. The command creates each label that aven does not"
+        " know",
+    )
+    s.set_defaults(fn=cmd_file)
 
     s = sub.add_parser(
         "set",
