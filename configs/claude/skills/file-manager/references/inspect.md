@@ -129,9 +129,12 @@ produces a multi-GB CSV; preflight with `fd --max-depth 1 -t f . src/
 GNU `coreutils` is on PATH on this machine, so `stat -c` works on Darwin
 and Linux alike.
 
-For photos specifically, `photo-cli info -a -i src/ -o inventory.csv -e 2`
-gives a richer CSV (date, coordinates, address). See
-[photo-cli.md](photo-cli.md).
+For photos specifically, this command gives a richer CSV (date,
+coordinates, address). See [photo-cli.md](photo-cli.md).
+
+```bash
+photo-cli info -a -i src/ -o inventory.csv -e 2 -r country city town suburb
+```
 
 If the inventory is already JSON, pipe it through `jq`:
 

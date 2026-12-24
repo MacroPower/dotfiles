@@ -75,7 +75,7 @@ Rationale, edge cases, normalization recipes:
 
 ## Quick Reference
 
-- **Photos / videos with EXIF** ->
+- **Photos with EXIF** ->
   `photo-cli copy`. Always try it before scripting EXIF parsing yourself.
   See [photo-cli.md](references/photo-cli.md).
 - **Find files / inspect a tree** ->
@@ -156,5 +156,5 @@ The pattern for any non-trivial reorganization:
    and -- for destructive ops -- confirm that the trash holds what you
    expect before anything is emptied.
 
-For media, try `photo-cli copy` before writing date / location sorting
+For photos, try `photo-cli copy` before writing date / location sorting
 yourself.

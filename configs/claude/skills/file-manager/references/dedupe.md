@@ -73,8 +73,10 @@ czkawka_cli video -d src/ -m 10485760          # similar videos, >= 10 MiB
 
 ## Recipes
 
-For photo libraries, `photo-cli copy --verify` detects byte-level
-duplicates and emits `sha1.lst`. See [photo-cli.md](photo-cli.md).
+For photo libraries, `photo-cli archive` compares SHA1 hashes and copies
+only one of several byte-identical photos. `photo-cli copy` copies every
+one of them. `archive` also leaves out the companion `.mov` of each photo
+that it skips. See [photo-cli.md](photo-cli.md#settings).
 
 On 1M+ file libraries, segment per top-level subfolder rather than
 running over the whole root --

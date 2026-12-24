@@ -160,15 +160,26 @@ fd -t f . src/ -x bash -c '
 ### photo-cli round-trip
 
 The wrapped `photo-cli` with `--naming-style DateTimeWithSecondsAddress`
-emits `2026-04-28_14-30-00_<address>.jpg` -- timestamp is
+emits `2026-04-28_14-30-00-<address>.jpg` -- timestamp is
 policy-compliant. Lowercase the address slug:
 
 ```bash
-rnr regex -f -t lower '(.*)' '$1' sorted/*
+rnr regex -f -r -t lower '(.*)' '$1' sorted/
 ```
 
+`copy --verify` records each file name in `sorted/sha1.lst`. When that
+file exists, lowercase the names in it too, then check the photos:
+
+```bash
+sed -i -E 's|[^/]*$|\L&|' sorted/sha1.lst
+(cd sorted && sha1sum -c sha1.lst)
+```
+
+The `PhotoNewPath` column of `sorted/photo-cli-report.csv` keeps the names
+from before the rename.
+
 Stock `photo-cli` emits dotted timestamps
-(`2026.04.28_14.30.00_<address>.jpg`); run
+(`2026.04.28_14.30.00-<address>.jpg`); run
 [Fold dotted-separator stems into dashes](#fold-dotted-separator-stems-into-dashes)
 first, then the lowercase pass.
 
