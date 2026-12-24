@@ -21,4 +21,12 @@
 // a render skips subresources that are larger than the byte cap of the
 // renderer, another notice names the cap and the skipped subresources,
 // whether or not the render produced content.
+//
+// The conversion to Markdown can leave out content of a page. A notice
+// then says so, and names the Markdown version that the page links. For
+// a page without that version, the notice suggests the raw input. After
+// a render, it says instead that the raw input returns only the HTML
+// from before JavaScript ran. When the conversion is complete, the
+// notice names only the Markdown version, which keeps the tables that
+// the conversion flattens.
 package fetch

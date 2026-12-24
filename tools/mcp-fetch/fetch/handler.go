@@ -123,13 +123,15 @@ type cachedFetch struct {
 // correct on cache hits.
 //
 // A rendered view also carries the notice about the subresources that
-// its render skipped, so a cache hit repeats the notice.
+// its render skipped, so a cache hit repeats the notice. A converted
+// view carries the notice from [Handler.conversionNotice].
 type cachedContent struct {
-	processed    string
-	origin       string
-	renderNotice string
-	jsShell      bool
-	rendered     bool
+	processed        string
+	origin           string
+	renderNotice     string
+	conversionNotice string
+	jsShell          bool
+	rendered         bool
 }
 
 // Option configures a [Handler] via [New].
@@ -407,8 +409,19 @@ func (h *Handler) Handle(
 
 	processed := cached.processed
 	origin := cached.origin
-	renderNotice := cached.renderNotice
 	jsShell := cached.jsShell
+
+	// notices holds what the render and the conversion left out of the
+	// result.
+	var notices strings.Builder
+
+	if startIndex == 0 {
+		for _, notice := range []string{cached.renderNotice, cached.conversionNotice} {
+			if notice != "" {
+				notices.WriteString("\n\n" + notice)
+			}
+		}
+	}
 
 	filtered := processed
 
@@ -436,13 +449,10 @@ func (h *Handler) Handle(
 			rec.OutputBytes = len(notice)
 			rec.Truncated = 0
 
-			// A skipped script bundle can explain why no line matched.
-			if renderNotice != "" && startIndex == 0 {
-				notice += "\n\n" + renderNotice
-			}
-
+			// A skipped script bundle or content that the conversion
+			// left out can explain why no line matched.
 			return &mcp.CallToolResult{
-				Content: []mcp.Content{&mcp.TextContent{Text: notice}},
+				Content: []mcp.Content{&mcp.TextContent{Text: notice + notices.String()}},
 			}, nil, nil
 		}
 	}
@@ -457,9 +467,7 @@ func (h *Handler) Handle(
 		result += "\n\n<javascript rendering failed; returning non-rendered content>"
 	}
 
-	if renderNotice != "" && startIndex == 0 {
-		result += "\n\n" + renderNotice
-	}
+	result += notices.String()
 
 	if jsShell && !renderJS && startIndex == 0 {
 		result += "\n\n<page appears to require JavaScript; retry with render_js=true to execute it>"
@@ -501,7 +509,9 @@ func (h *Handler) buildContent(
 
 	bodyIsHTML := isHTML(fetched.body, fetched.contentType)
 
-	processed, err := h.processBody(fetched.body, fetched.contentType, input.Raw)
+	processed, conversionNotice, err := h.processBody(
+		fetched.finalURL, fetched.body, fetched.contentType, input.Raw, false,
+	)
 	if err != nil {
 		rec.Outcome = store.OutcomeInternalError
 		rec.Error = err.Error()
@@ -516,15 +526,17 @@ func (h *Handler) buildContent(
 
 	if renderJS && bodyIsHTML {
 		var (
-			rendered string
-			ok       bool
+			rendered       string
+			renderedNotice string
+			ok             bool
 		)
 
-		rendered, renderNotice, ok = h.renderPage(
-			ctx, fetched.finalURL.String(), fetched.body, fetched.contentType,
+		rendered, renderedNotice, renderNotice, ok = h.renderPage(
+			ctx, fetched.finalURL, fetched.body, fetched.contentType,
 		)
 		if ok {
 			processed = rendered
+			conversionNotice = renderedNotice
 			rec.RenderOK = 1
 		} else {
 			renderFailed = true
@@ -532,9 +544,10 @@ func (h *Handler) buildContent(
 	}
 
 	entry := cachedContent{
-		processed: processed,
-		origin:    fetched.finalURL.Scheme + "://" + fetched.finalURL.Host,
-		rendered:  rec.RenderOK == 1,
+		processed:        processed,
+		origin:           fetched.finalURL.Scheme + "://" + fetched.finalURL.Host,
+		conversionNotice: conversionNotice,
+		rendered:         rec.RenderOK == 1,
 	}
 
 	if !input.Raw && (!renderJS || renderFailed) {
@@ -699,35 +712,38 @@ func (h *Handler) doFetch(
 // when the render failed or produced no readable content, in which
 // case the caller degrades to the plain conversion with a notice.
 //
-// The second result is the notice from [Handler.oversizedNotice] about
+// The second result is the notice from [Handler.conversionNotice] about
+// the content that the conversion left out.
+//
+// The third result is the notice from [Handler.oversizedNotice] about
 // the subresources that the render skipped. It applies whether or not
 // the render produced content, because a skipped script bundle is a
 // common cause of an empty render.
 func (h *Handler) renderPage(
 	ctx context.Context,
-	pageURL string,
+	pageURL *url.URL,
 	body []byte,
 	contentType string,
-) (string, string, bool) {
-	rendered, err := h.renderer.Render(ctx, pageURL, render.Seed{
+) (string, string, string, bool) {
+	rendered, err := h.renderer.Render(ctx, pageURL.String(), render.Seed{
 		Body:        body,
 		ContentType: contentType,
 	})
 	notice := h.oversizedNotice(rendered.Oversized)
 
-	var processed string
+	var processed, conversionNotice string
 
 	if err == nil {
-		processed, err = h.processBody(rendered.HTML, contentType, false)
+		processed, conversionNotice, err = h.processBody(pageURL, rendered.HTML, contentType, false, true)
 	}
 
 	if err != nil {
 		h.log.WarnContext(ctx, "render",
-			slog.String("url", pageURL),
+			slog.String("url", pageURL.String()),
 			slog.Any("error", err),
 		)
 
-		return "", notice, false
+		return "", "", notice, false
 	}
 
 	if strings.TrimSpace(processed) == "" {
@@ -736,13 +752,13 @@ func (h *Handler) renderPage(
 		// shell whose bundle failed), a blank page must report as a
 		// failed render, not pin an empty success in the cache.
 		h.log.WarnContext(ctx, "render produced empty content",
-			slog.String("url", pageURL),
+			slog.String("url", pageURL.String()),
 		)
 
-		return "", notice, false
+		return "", "", notice, false
 	}
 
-	return processed, notice, true
+	return processed, conversionNotice, notice, true
 }
 
 // oversizedNotice returns the result notice that names the byte cap
@@ -797,7 +813,16 @@ func isHTML(body []byte, contentType string) bool {
 		bytes.HasPrefix(sniff, []byte("<html"))
 }
 
-func (h *Handler) processBody(body []byte, contentType string, raw bool) (string, error) {
+// processBody returns the body of the page at pageURL as the text of a
+// result, and the notice from [Handler.conversionNotice]. It converts
+// HTML to Markdown when raw is not set. The rendered argument says
+// whether body is the HTML after a JavaScript render.
+func (h *Handler) processBody(
+	pageURL *url.URL,
+	body []byte,
+	contentType string,
+	raw, rendered bool,
+) (string, string, error) {
 	if !isHTML(body, contentType) || raw {
 		var prefix string
 
@@ -805,15 +830,50 @@ func (h *Handler) processBody(body []byte, contentType string, raw bool) (string
 			prefix = "Content-Type: " + contentType + "\n\n"
 		}
 
-		return prefix + string(body), nil
+		return prefix + string(body), "", nil
 	}
 
-	md, err := markdown.Convert(body)
+	doc, err := markdown.Convert(body, pageURL)
 	if err != nil {
-		return "", fmt.Errorf("rendering markdown: %w", err)
+		return "", "", fmt.Errorf("rendering markdown: %w", err)
 	}
 
-	return md, nil
+	return doc.Text, h.conversionNotice(doc, rendered), nil
+}
+
+// conversionNotice returns the result notice that says whether the
+// conversion of a page left out content, and names the Markdown version
+// that the page links. It returns "" when it has neither to report. The
+// notice does not name a URL that the rules deny.
+//
+// For a rendered page, the notice does not suggest a search with raw,
+// because raw returns the HTML from before the render.
+func (h *Handler) conversionNotice(doc markdown.Document, rendered bool) string {
+	var mdURL string
+
+	if doc.MarkdownURL != nil && h.validateURL(doc.MarkdownURL) == nil {
+		mdURL = doc.MarkdownURL.String()
+	}
+
+	switch {
+	case doc.Incomplete && mdURL != "":
+		return fmt.Sprintf(
+			"<the conversion to Markdown left out part of this page; fetch the Markdown version at %s instead>",
+			mdURL,
+		)
+
+	case doc.Incomplete && rendered:
+		return "<the conversion to Markdown left out part of this page; raw=true returns only the HTML from before JavaScript ran>"
+
+	case doc.Incomplete:
+		return "<the conversion to Markdown left out part of this page; retry with raw=true and a pattern to search all of it>"
+
+	case mdURL != "":
+		return fmt.Sprintf("<Markdown version of this page available at %s>", mdURL)
+
+	default:
+		return ""
+	}
 }
 
 func toolError(err error) *mcp.CallToolResult {

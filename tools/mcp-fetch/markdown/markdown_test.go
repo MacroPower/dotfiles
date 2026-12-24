@@ -1,14 +1,26 @@
 package markdown_test
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding/charmap"
 
 	"go.jacobcolvin.com/dotfiles/tools/mcp-fetch/markdown"
 )
+
+// pageURL returns the address of the page that a test converts.
+func pageURL(t *testing.T) *url.URL {
+	t.Helper()
+
+	u, err := url.Parse("https://example.com/docs/guide/")
+	require.NoError(t, err)
+
+	return u
+}
 
 func TestConvert(t *testing.T) {
 	t.Parallel()
@@ -18,10 +30,12 @@ func TestConvert(t *testing.T) {
 <body><article><h1>Hello World</h1><p>This is a test paragraph.</p></article></body>
 </html>`
 
-	got, err := markdown.Convert([]byte(html))
+	got, err := markdown.Convert([]byte(html), pageURL(t))
 	require.NoError(t, err)
-	assert.Contains(t, got, "Hello World")
-	assert.Contains(t, got, "test paragraph")
+	assert.Contains(t, got.Text, "Hello World")
+	assert.Contains(t, got.Text, "test paragraph")
+	assert.False(t, got.Incomplete)
+	assert.Nil(t, got.MarkdownURL)
 }
 
 func TestConvertFragment(t *testing.T) {
@@ -29,9 +43,9 @@ func TestConvertFragment(t *testing.T) {
 
 	// A bare fragment that readability cannot turn into an article still
 	// converts via the whole-document fallback.
-	got, err := markdown.Convert([]byte("<p>just <strong>some</strong> text</p>"))
+	got, err := markdown.Convert([]byte("<p>just <strong>some</strong> text</p>"), pageURL(t))
 	require.NoError(t, err)
-	assert.Contains(t, got, "some")
+	assert.Contains(t, got.Text, "some")
 }
 
 func TestConvertCodeLanguage(t *testing.T) {
@@ -71,12 +85,200 @@ func TestConvertCodeLanguage(t *testing.T) {
 			// paragraphs, and leaves out the footer.
 			paragraph := "<p>" + strings.Repeat("The program assigns a value, and prints it. ", 10) + "</p>"
 
-			got, err := markdown.Convert([]byte("<html><body><main><article>" +
-				strings.Repeat(paragraph, 3) + tc.code + paragraph +
-				"</article></main><footer>Site footer</footer></body></html>"))
+			got, err := markdown.Convert([]byte("<html><body><main><article>"+
+				strings.Repeat(paragraph, 3)+tc.code+paragraph+
+				"</article></main><footer>Site footer</footer></body></html>"), pageURL(t))
 			require.NoError(t, err)
-			assert.NotContains(t, got, "Site footer")
-			assert.Contains(t, got, tc.want)
+			assert.NotContains(t, got.Text, "Site footer")
+			assert.Contains(t, got.Text, tc.want)
+		})
+	}
+}
+
+func TestConvertIncomplete(t *testing.T) {
+	t.Parallel()
+
+	article := strings.Repeat("<p>"+strings.Repeat("The program assigns a value, and prints it. ", 10)+"</p>", 4)
+
+	// Readability drops a list that holds mostly links.
+	links := "<ul>" + strings.Repeat(`<li><a href="/m">A method of the client</a></li>`, 200) + "</ul>"
+
+	tcs := map[string]struct {
+		html string
+		want bool
+	}{
+		"whole article": {
+			html: "<main><article>" + article + "</article></main>",
+		},
+		"tab panel that the page shows": {
+			html: `<main><article>` + article +
+				`<div role="tabpanel"><p>Run the installer, then restart the server.</p></div></article></main>`,
+		},
+		"tab panel that the page hides": {
+			html: `<main><article>` + article +
+				`<div role="tabpanel" hidden><p>Run the installer, then restart the server.</p></div></article></main>`,
+			want: true,
+		},
+		"tab panel chosen as the article": {
+			html: `<main><section><div role="tabpanel"><table><tr><td>Zone WAF Read</td></tr></table></div></section>` +
+				`<section><div role="tabpanel"><table><tbody>` +
+				strings.Repeat("<tr><td>Token</td><td>The program assigns a value, and then prints it.</td></tr>", 40) +
+				"</tbody></table></div></section></main>",
+			want: true,
+		},
+		"short text dropped outside a tab panel": {
+			html: "<main><article>" + article + "<p hidden>Copied to the clipboard.</p></article></main>",
+		},
+		"most of the main element": {
+			html: "<main><article>" + article + "</article><section>" + strings.Repeat(links, 2) + "</section></main>",
+			want: true,
+		},
+		"most of a page without a main element": {
+			html: "<article>" + article + "</article><section>" + links + "</section>",
+			want: true,
+		},
+		"links outside the main element": {
+			html: "<main><article>" + article + "</article></main><section>" + links + "</section>",
+		},
+		"links outside the main role": {
+			html: `<div role="main"><article>` + article + "</article></div><section>" + links + "</section>",
+		},
+		"site navigation": {
+			html: "<nav>" + links + "</nav><article>" + article + "</article>",
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := markdown.Convert([]byte("<html><body>"+tc.html+"</body></html>"), pageURL(t))
+			require.NoError(t, err)
+			assert.Contains(t, got.Text, "The program assigns a value")
+			assert.Equal(t, tc.want, got.Incomplete)
+		})
+	}
+}
+
+func TestConvertEncoding(t *testing.T) {
+	t.Parallel()
+
+	// Each article holds a visible tab panel, so a single text that the
+	// comparison decodes differently from the article marks the page as
+	// incomplete.
+	page := func(head, sentence string) string {
+		return "<html><head>" + head + "</head><body><main><article>" +
+			strings.Repeat("<p>"+strings.Repeat(sentence+" ", 10)+"</p>", 4) +
+			`<div role="tabpanel"><p>` + sentence + "</p></div></article></main></body></html>"
+	}
+
+	const german = "Das Programm pr\u00fcft die Schl\u00fcssel, und l\u00f6scht die \u00e4lteren Eintr\u00e4ge."
+
+	latin1, err := charmap.ISO8859_1.NewEncoder().String(page(`<meta charset="iso-8859-1">`, german))
+	require.NoError(t, err)
+
+	tcs := map[string]struct {
+		html string
+		want string
+	}{
+		"UTF-8": {
+			html: page(`<meta charset="utf-8">`, german),
+			want: german,
+		},
+		"ISO-8859-1": {
+			html: latin1,
+			want: german,
+		},
+		"soft hyphens": {
+			html: page("", "The pro\u00adgram assigns a value, and prints it."),
+			want: "The program assigns a value, and prints it.",
+		},
+		"decomposed accents": {
+			html: page("", "The cafe\u0301 opens at nine, and closes at five."),
+			want: "The caf\u00e9 opens at nine, and closes at five.",
+		},
+		"no detected charset": {
+			html: page("", "1234, \xf94"),
+			want: "1234, \xf94",
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := markdown.Convert([]byte(tc.html), pageURL(t))
+			require.NoError(t, err)
+			assert.Contains(t, got.Text, tc.want)
+			assert.False(t, got.Incomplete)
+		})
+	}
+}
+
+func TestConvertMarkdownURL(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		head string
+		want string
+	}{
+		"absolute": {
+			head: `<link rel="alternate" type="text/markdown" href="https://example.com/a/index.md">`,
+			want: "https://example.com/a/index.md",
+		},
+		"relative": {
+			head: `<link rel="alternate" type="text/markdown" href="index.md">`,
+			want: "https://example.com/docs/guide/index.md",
+		},
+		"relative to the base element": {
+			head: `<base href="/v2/"><link rel="alternate" type="text/markdown" href="index.md">`,
+			want: "https://example.com/v2/index.md",
+		},
+		"relative to a base element with the directory of the page": {
+			head: `<base href="./"><link rel="alternate" type="text/markdown" href="index.md">`,
+			want: "https://example.com/docs/guide/index.md",
+		},
+		"relative to a base element with the parent directory": {
+			head: `<base href="../"><link rel="alternate" type="text/markdown" href="index.md">`,
+			want: "https://example.com/docs/index.md",
+		},
+		"invalid base element": {
+			head: `<base href="http://[::1"><link rel="alternate" type="text/markdown" href="index.md">`,
+			want: "https://example.com/docs/guide/index.md",
+		},
+		"other case and a media type parameter": {
+			head: `<link rel="nofollow Alternate" type="Text/Markdown; charset=utf-8" href="index.md">`,
+			want: "https://example.com/docs/guide/index.md",
+		},
+		"feed": {
+			head: `<link rel="alternate" type="application/rss+xml" href="feed.xml">`,
+		},
+		"other relation": {
+			head: `<link rel="prefetch" type="text/markdown" href="next.md">`,
+		},
+		"invalid address": {
+			head: `<link rel="alternate" type="text/markdown" href="http://[::1">`,
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := markdown.Convert(
+				[]byte("<html><head>"+tc.head+"</head><body><p>Text</p></body></html>"),
+				pageURL(t),
+			)
+			require.NoError(t, err)
+
+			if tc.want == "" {
+				assert.Nil(t, got.MarkdownURL)
+
+				return
+			}
+
+			require.NotNil(t, got.MarkdownURL)
+			assert.Equal(t, tc.want, got.MarkdownURL.String())
 		})
 	}
 }

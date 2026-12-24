@@ -1165,3 +1165,133 @@ func mustWrite(w http.ResponseWriter, data []byte) {
 		panic(fmt.Sprintf("writing response: %v", err))
 	}
 }
+
+// conversionPage returns an HTML page with a long article and a hidden
+// tab panel, which the conversion leaves out when hidden is set. The
+// head holds the given elements.
+func conversionPage(head string, hidden bool) string {
+	attrs := ""
+	if hidden {
+		attrs = " hidden"
+	}
+
+	return "<html><head>" + head + "</head><body><main><article>" +
+		strings.Repeat("<p>"+strings.Repeat("The token holds permissions, and expires. ", 10)+"</p>", 4) +
+		`<div role="tabpanel"` + attrs + "><p>Zone WAF Read grants read access.</p></div>" +
+		"</article></main></body></html>"
+}
+
+func TestConversionNotice(t *testing.T) {
+	t.Parallel()
+
+	const (
+		link       = `<link rel="alternate" type="text/markdown" href="index.md">`
+		deniedLink = `<link rel="alternate" type="text/markdown" href="/denied/index.md">`
+		fileLink   = `<link rel="alternate" type="text/markdown" href="file:///etc/passwd">`
+
+		rawNotice = "<the conversion to Markdown left out part of this page; " +
+			"retry with raw=true and a pattern to search all of it>"
+	)
+
+	tcs := map[string]struct {
+		page  string
+		want  string
+		input fetch.Input
+	}{
+		"incomplete with a Markdown version": {
+			page: conversionPage(link, true),
+			want: "<the conversion to Markdown left out part of this page; " +
+				"fetch the Markdown version at {srv}/docs/index.md instead>",
+		},
+		"incomplete": {
+			page: conversionPage("", true),
+			want: rawNotice,
+		},
+		"incomplete with a denied Markdown version": {
+			page: conversionPage(deniedLink, true),
+			want: rawNotice,
+		},
+		"incomplete with a Markdown version of another scheme": {
+			page: conversionPage(fileLink, true),
+			want: rawNotice,
+		},
+		"incomplete and no line matches": {
+			page:  conversionPage("", true),
+			input: fetch.Input{Pattern: "Zone WAF"},
+			want:  rawNotice,
+		},
+		"incomplete after a render": {
+			page:  conversionPage("", true),
+			input: fetch.Input{RenderJS: true},
+			want: "<the conversion to Markdown left out part of this page; " +
+				"raw=true returns only the HTML from before JavaScript ran>",
+		},
+		"incomplete with a Markdown version after a render": {
+			page:  conversionPage(link, true),
+			input: fetch.Input{RenderJS: true},
+			want: "<the conversion to Markdown left out part of this page; " +
+				"fetch the Markdown version at {srv}/docs/index.md instead>",
+		},
+		"complete with a Markdown version": {
+			page: conversionPage(link, false),
+			want: "<Markdown version of this page available at {srv}/docs/index.md>",
+		},
+		"complete": {
+			page: conversionPage("", false),
+		},
+		"later part of the result": {
+			page:  conversionPage(link, true),
+			input: fetch.Input{StartIndex: 10},
+		},
+		"no line matches in a later part": {
+			page:  conversionPage(link, true),
+			input: fetch.Input{Pattern: "Zone WAF", StartIndex: 10},
+		},
+		"raw": {
+			page:  conversionPage(link, true),
+			input: fetch.Input{Raw: true},
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mux := http.NewServeMux()
+			mux.Handle("/moved", http.RedirectHandler("/docs/", http.StatusFound))
+			mux.HandleFunc("/docs/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				mustWrite(w, []byte(tc.page))
+			})
+
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			h := newTestHandler(t, srv.Client(), fetch.WithRules(mustRules(t,
+				rules.DenyRule{URLMatch: rules.URLMatch{Path: `/denied/.*`}, Reason: "test deny"},
+			)))
+
+			input := tc.input
+			// A relative link resolves against the address after redirects.
+			input.URL = srv.URL + "/moved"
+
+			// The second call reads the content cache.
+			for range 2 {
+				result, _, err := h.Handle(t.Context(), nil, input)
+				require.NoError(t, err)
+
+				text := resultText(t, result)
+
+				if tc.want == "" {
+					assert.NotContains(t, text, "\n\n<the conversion to Markdown")
+					assert.NotContains(t, text, "<Markdown version")
+
+					continue
+				}
+
+				want := strings.ReplaceAll(tc.want, "{srv}", srv.URL)
+				assert.True(t, strings.HasSuffix(text, "\n\n"+want), text)
+			}
+		})
+	}
+}
