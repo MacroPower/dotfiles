@@ -1,14 +1,16 @@
 ---
 name: flake-upgrade
 description: >-
-  Upgrade this repo's Nix flake inputs the right way -- bump the lock, then fan out
-  parallel agents to read each input's upstream changelog, apply the fixes the bump
-  requires (migrate off deprecated, renamed, and removed options), and file worthwhile
-  new features as aven tasks before verifying the flake still evaluates. Use whenever
-  the user asks to update, upgrade, or bump flake inputs or flake.lock (all inputs or a
-  specific one), asks what changed upstream in an input like home-manager or stylix, or
-  asks to bring the dotfiles up to date. Do not just run `nix flake update` on its own
-  for these requests -- that is exactly the blind bump this skill exists to avoid.
+  Upgrade this repo's Nix flake inputs and the packages in pkgs/ the right way -- bump
+  the lock and the packages, then fan out parallel agents to read each upstream
+  changelog, apply the fixes the bump requires (migrate off deprecated, renamed, and
+  removed options), and file worthwhile new features as aven tasks before verifying the
+  flake still evaluates. Use whenever the user asks to update, upgrade, or bump flake
+  inputs or flake.lock (all inputs or a specific one) or a package in pkgs/ like clauth
+  or zed, asks what changed upstream in an input like home-manager or stylix, or asks to
+  bring the dotfiles up to date. Do not just run `nix flake update` or
+  `task nix:pkg:update` on its own for these requests -- that is exactly the blind bump
+  this skill exists to avoid.
 ---
 
 # Flake Upgrade
@@ -16,38 +18,122 @@ description: >-
 Running `nix flake update` on its own moves the lock but leaves the config
 behind. Deprecated options keep evaluating with warnings until they break,
 renamed options fail at the worst time, and new upstream features go unnoticed.
-This workflow bumps the lock, then reads what changed upstream. It applies the
-fixes that the bump requires, and it files each new feature worth adopting as
-an aven task.
+The packages in `pkgs/` pin their own versions, so a lock bump does not move
+them at all. This workflow bumps the lock and those packages, then reads what
+changed upstream. It applies the fixes that the bump requires, and it files
+each new feature worth adopting as an aven task.
 
 The main agent spreads the expensive middle step, changelog reading, across
 parallel read-only agents, so a full update remains fast. Each changed
-input gets one agent, and so does each installed package that a
-package-carrying input moved. The main agent applies all edits itself, and
-research agents never touch the repo. So no two agents make conflicting
-edits, and the main agent keeps the final judgment.
+input gets one agent, and so does each configured package that a
+package-carrying input or `pkgs/` moved. The main agent applies all edits
+itself, and research agents never touch the repo. So no two agents make
+conflicting edits, and the main agent keeps the final judgment.
 
 ## Step 1: Preflight
 
-Confirm `flake.nix` and `flake.lock` are clean in git (`git status --porcelain
-flake.nix flake.lock`). If they are dirty, stop and ask. Otherwise the lock diff
-mixes the user's pending changes with the bump, and reverting becomes destructive.
-Other dirty files are fine. Keeping the lock clean also means the committed
-`flake.lock` at HEAD is the "before" for diffing, so you do not need a snapshot.
+Confirm that the files that Step 2 writes are clean in git:
+
+```bash
+git status --porcelain flake.nix flake.lock pkgs configs/claude/skills/playwright-cli
+```
+
+The last path holds the skill files that `pkgs/playwright-cli-update.sh`
+updates with its package. If the command prints a file, stop and ask. Otherwise
+the diff mixes the user's pending changes with the bump, and reverting becomes
+destructive. Other dirty files are fine. Clean files also mean that HEAD is the
+"before" for diffing, so you do not need a snapshot.
 
 ## Step 2: Bump
+
+The request sets the scope. When it asks for all inputs or for the dotfiles as a
+whole, bump all inputs, then the packages in `pkgs/`, and check the pins of
+`pkgs/comfyui.nix`. When it names single inputs or packages, bump only those.
+
+### Inputs
 
 - All inputs: `nix flake update`
 - Specific inputs: `nix flake update <name> [<name>...]`
 - Inputs whose URL in `flake.nix` carries a `narHash=` pin need
   `task update:pinned -- <name>` instead (it rewrites the pin in `flake.nix` too).
 
-If `git diff --quiet flake.lock` shows nothing changed, report that everything is
-already current and stop.
+### Packages in pkgs/
 
-## Step 3: Diff the lock
+Bump the inputs first, because some update scripts build their package with the
+nixpkgs of `flake.lock`.
 
-Get structured per-input changes:
+- All packages that have an update script: `task nix:pkg:update`. It downloads
+  the release files of each package that is behind, so run it in the background
+  and wait for it before Step 3.
+- Specific packages: `bash pkgs/<name>-update.sh` for each one.
+  `pkgs/radar-update.sh` also updates `radar-desktop`.
+
+Read the whole output. Each script prints the current and the latest version of
+its package, and some print work that they leave to you. For example,
+`pkgs/clauth-update.sh` writes a placeholder `cargoHash`. Run the build of
+Step 7 for that package now, and replace the placeholder with the hash that the
+build reports.
+
+Task stops at the first script that fails and skips the scripts after it. So
+after a failure, fix the cause that the script prints. Then run
+`bash pkgs/<name>-update.sh --force` for the package, and run
+`task nix:pkg:update` again for the rest. Pass `--force` because a script can
+fail after it wrote the new version, and without the flag it then reports the
+package as up to date.
+
+`pkgs/playwright-cli-update.sh` also fails when a local edit of its skill files
+conflicts with the release. Then run it with `--drop-conflicts`, and make the
+edits that it prints again by hand in the updated files.
+
+A release of playwright-cli can also add skill files. A flake reads only the
+files that git tracks, so after the script updates the package, run
+`git add -N configs/claude/skills/playwright-cli`. Without that command, the
+evaluation of Step 7 and a switch leave the new files out.
+
+Some causes are upstream, such as a release that lacks a file that the script
+downloads. When you cannot fix the cause, restore the files of that package
+from HEAD, and run by hand each script that Task skipped. Name the package in
+the Step 8 report with its current and its latest version. Without that entry,
+the user does not learn that the package remains behind.
+
+### Pins of comfyui
+
+`pkgs/comfyui.nix` pins each of its upstream repositories by commit and has no
+update script, so `task nix:pkg:update` neither bumps nor names it. In an
+upgrade of all inputs, read the newest ComfyUI release and the newest commit on
+the default branch of each repository:
+
+```bash
+git ls-remote --refs --tags --sort=-v:refname https://github.com/comfyanonymous/ComfyUI 'v*' | head -n 1
+grep -oP 'sync_repo \Khttps://\S+' pkgs/comfyui.nix | while read -r url; do
+  echo "$url $(git ls-remote "$url" HEAD)"
+done
+```
+
+Compare the release with the one that the comment of `comfyuiRev` names. Each
+`sync_repo` line pairs a repository with its `*Rev` pin, so compare every other
+pin with the commit of its repository. The file says to bump the pins
+deliberately, so change one only when the user asks for comfyui. Name each pin
+that is behind in the Step 8 report, with its current and its latest release or
+commit.
+
+### Nothing changed
+
+If `git status --porcelain flake.lock pkgs` prints nothing, report that the
+bump moved nothing, name each package and each comfyui pin that remains behind,
+and stop.
+
+## Step 3: Diff the versions
+
+List the packages in `pkgs/` that moved, with the old and the new version of
+each:
+
+```bash
+git diff -U0 HEAD -- 'pkgs/*.nix' | grep -E '^(\+\+\+|[-+] *version = )'
+```
+
+Step 4 triages each package in that list as a bumped package. For the lock, get
+structured per-input changes:
 
 ```bash
 task nix:lock-diff
@@ -98,6 +184,11 @@ install, from whichever input provides them, such as nixpkgs, llm-agents, a
 NUR, or `pkgs/`. It also reports the version changes of the declared Homebrew
 casks and brews between the old and the new tap revs.
 
+The inventory leaves out a package that only a generated config file runs, such
+as `claude-powerline` and `mcp-kagi`. So add each package of the Step 3 list
+that pkg-diff does not report. When the lock did not change, the Step 3 list is
+complete, so skip pkg-diff.
+
 `task nix:pkg-diff` runs two full inventory evals, so it takes a couple of
 minutes. Start it in the background first, then spawn Step 5's agents while it
 runs. Start `task nix:build-plan` in the background at the same time. It takes
@@ -128,11 +219,12 @@ Research runs in two waves, and the upgrade is not researched until both have
 run:
 
 - **Wave 1**, from the Step 3 JSON: one agent per research-tier input.
-- **Wave 2**, from `task nix:pkg-diff`: one agent per package promoted in
-  Step 4. Spawn it as soon as pkg-diff finishes, even while wave 1 reports
-  are still arriving. Skipping this wave is the most common way this skill
-  fails. The final report then covers what llm-agents.nix or nixpkgs did to
-  their packaging and says nothing about what Claude Code or neovim changed.
+- **Wave 2**, from `task nix:pkg-diff` and the `pkgs/` list of Step 3: one
+  agent per package promoted in Step 4. Spawn it as soon as pkg-diff finishes,
+  even while wave 1 reports are still arriving. Skipping this wave is the most
+  common way this skill fails. The final report then covers what llm-agents.nix
+  or nixpkgs did to their packaging and says nothing about what Claude Code or
+  neovim changed.
 
 Within a wave, spawn all general-purpose agents in a single message so they run
 concurrently. They inherit the session model by default. Changelog triage
@@ -188,8 +280,9 @@ CARRIED is empty, say so in one line and stop.
 ```
 
 For wave 2, adapt the template to the tool. Name the tool and its own upstream
-repo. In place of the flake input revs, give the old and the new version from
-pkg-diff. Point the agent at that tool's config in this repo (`home/`,
+repo, which `pkgs/<name>.nix` holds for a package in `pkgs/`. In place of the
+flake input revs, give the old and the new version from pkg-diff or from the
+Step 3 list. Point the agent at that tool's config in this repo (`home/`,
 `configs/`) as the usage to judge against.
 
 Never hand a wave 2 agent the carrying input's repo. A commit titled
@@ -308,6 +401,22 @@ without building, which is exactly where removed or renamed options blow up.
 Fix evaluation errors and rerun until clean. Watch stderr for deprecation
 warnings too, because fixing them now is the point of this skill.
 
+The evaluation does not build a package or check its hashes, so build each
+package in `pkgs/` that moved. `<attr>` is its attribute in `localOverlay` of
+`lib/default.nix`, such as `zed-bin` for `pkgs/zed.nix`. `<arch>` is the
+architecture of this machine, `aarch64` or `x86_64`.
+
+```bash
+nix build --no-link --print-out-paths '.#nixosConfigurations.terrarium-<arch>.pkgs.<attr>'
+```
+
+On a Mac, take the package from `darwinConfigurations."<host>".pkgs` instead.
+When the package installs a command-line program that has a version flag, run
+the program with that flag. When a build fails, fix it as part of the bump. For
+example, the binary of a new release can link a library that the package file
+does not list. For a package that this machine cannot build, such as
+`radar-desktop` on Linux, say in the Step 8 report that nothing built it.
+
 If any `.nix` files were edited, run `task format`. Then run `task check`,
 which also lints and tests the repository. The integration tests of the
 Dagger toolchains (`task toolchains:integration`) are slow, so leave them to
@@ -330,9 +439,11 @@ the ones this repo's overlays always cause. The dry run skips paths the local
 store already holds. The flag is therefore complete only on a machine that has
 built neither revision, such as the Lima VM this skill usually runs in.
 
-A new cache miss on anything larger than a script is a finding, not a build
-to wait for. Hydra has not built that derivation for the host's platform, or
-its build failed. Either way the switch compiles it for hours and might fail
+A binary cache never holds a package in `pkgs/`, so a new miss on one is
+expected, whether Step 2 moved it or the new nixpkgs changed its derivation.
+Every other new cache miss on anything larger than a script is a finding, not a
+build to wait for. Hydra has not built that derivation for the host's platform,
+or its build failed. Either way the switch compiles it for hours and might fail
 at the end. Trace it to the installed package with
 `nix why-depends --derivation <system-drv> <miss-drv>`. Then choose one of
 three fixes:
@@ -369,8 +480,11 @@ Summarize the upgrade for the user:
 
 - **Each input**: what changed upstream and what you migrated, with file
   references.
-- **Each wave 2 package**: its own entry under the input that carried it, with
-  the same detail as an input.
+- **Each wave 2 package**: its own entry under the input that carried it or
+  under `pkgs/`, with the same detail as an input.
+- **Each package in `pkgs/` that remains behind upstream**: its current and its
+  latest version, and why Step 2 did not bump it. This includes each pin of
+  `pkgs/comfyui.nix` that is behind.
 - **Each opportunity**, under its input or package: the ref and the title of
   the task that you filed. For an opportunity that an existing task covers,
   give the ref of that task and say whether you added a note to it. For an item
