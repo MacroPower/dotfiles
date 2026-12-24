@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"slices"
@@ -22,14 +23,23 @@ const unsandboxedReason = "unsandboxed session: this command runs outside the Cl
 // askUnsandboxed writes the ask that [handleBash] returns for a command
 // of an unsandboxed session. Under cfg.promptGuard, [writeAsk] turns it
 // into a deny for a Workflow agent.
-func askUnsandboxed(stdout io.Writer, h hook.Input, command string, cfg config, logger *slog.Logger) error {
-	logger.Info(
+func askUnsandboxed(
+	ctx context.Context,
+	stdout io.Writer,
+	h hook.Input,
+	command string,
+	cfg config,
+	logger *slog.Logger,
+) error {
+	rule := ruleMatch{name: "unsandboxed"}
+
+	logger.InfoContext(ctx,
 		"ask",
-		slog.String("rule", "unsandboxed"),
+		slog.String("rule", rule.name),
 		slog.String("command", command),
 	)
 
-	return writeAsk(stdout, h, unsandboxedReason, cfg, logger)
+	return writeAsk(ctx, stdout, h, rule, unsandboxedReason, cfg, logger)
 }
 
 // monitoringOnly reports whether prog holds only plain calls of the

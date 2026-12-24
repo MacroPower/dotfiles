@@ -11,6 +11,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/cmdrules"
+	"go.jacobcolvin.com/dotfiles/tools/hook-router/events"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/git"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/hook"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/kubectx"
@@ -82,9 +83,10 @@ func handleBash(input []byte, stdout io.Writer, cfg config, logger *slog.Logger)
 }
 
 // handleBashCtx is [handleBash] with the context of the message-lint
-// waiver store and of the git commands that [remoteURL] runs for the
-// command rules. Every other check in the handler is in-process and
-// does not need a context.
+// waiver store, of the git commands that [remoteURL] runs for the
+// command rules, and of the event database that [writeToolDecision]
+// writes to. Every other check in the handler is in-process and does
+// not need a context.
 //
 // A command that matches an ask rule gets its ask through [writeAsk].
 // Under cfg.promptGuard, a Workflow agent's command therefore gets a
@@ -127,21 +129,23 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 		)
 
 		if cfg.unsandboxed {
-			return askUnsandboxed(stdout, h, command, cfg, logger)
+			return askUnsandboxed(ctx, stdout, h, command, cfg, logger)
 		}
 
 		return nil
 	}
 
 	if rule, reason, matched := cfg.commandRules.Check(ctx, prog, h.Cwd); matched {
-		decision, ruleKind := "denied", "command-deny"
+		match := commandRuleMatch(rule)
+
+		decision := "denied"
 		if rule.Ask() {
-			decision, ruleKind = "ask", "command-ask"
+			decision = "ask"
 		}
 
 		logger.InfoContext(ctx,
 			decision, //nolint:sloglint // the message names the decision, which is "denied" or "ask"
-			slog.String("rule", ruleKind),
+			slog.String("rule", match.name),
 			slog.String("command", rule.Command),
 			slog.String("args", strings.Join(rule.Args, " ")),
 			slog.String("command_input", command),
@@ -149,10 +153,10 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 		)
 
 		if rule.Ask() {
-			return writeAsk(stdout, h, reason, cfg, logger)
+			return writeAsk(ctx, stdout, h, match, reason, cfg, logger)
 		}
 
-		return writeDecision(stdout, hook.Deny(reason))
+		return writeToolDecision(ctx, stdout, h, denied(match, reason), cfg, logger)
 	}
 
 	// Monitor commands reach this handler too, because the PreToolUse
@@ -170,15 +174,17 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// kubectl get po` would escape), and before searchrewrite/autoAllow
 	// so the deny beats the sandbox auto-allow.
 	if reason, deny := sleepguard.Check(prog, command, background, cfg.sleepGuard); deny {
+		rule := ruleMatch{name: "foreground-sleep"}
+
 		logger.InfoContext(ctx,
 			"denied",
-			slog.String("rule", "foreground-sleep"),
+			slog.String("rule", rule.name),
 			slog.String("command", command),
 			slog.Bool("run_in_background", background),
 			slog.String("reason", reason),
 		)
 
-		return writeDecision(stdout, hook.Deny(reason))
+		return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
 	}
 
 	// Deny rm and rmdir on a target Claude Code cannot prove safe: one
@@ -190,14 +196,16 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// once-per-message waiver.
 	if cfg.rmGuard {
 		if reason, deny := rmguard.Check(prog, command); deny {
+			rule := ruleMatch{name: "rm-unresolvable-target"}
+
 			logger.InfoContext(ctx,
 				"denied",
-				slog.String("rule", "rm-unresolvable-target"),
+				slog.String("rule", rule.name),
 				slog.String("command", command),
 				slog.String("reason", reason),
 			)
 
-			return writeDecision(stdout, hook.Deny(reason))
+			return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
 		}
 	}
 
@@ -208,53 +216,61 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	// through, since a broken linter must never block a commit.
 	subject := slog.String("command", command)
 	if reason, deny := lintMessages(ctx, msglint.Messages(prog), subject, h.SessionID, cfg, logger); deny {
+		rule := ruleMatch{name: "message-lint"}
+
 		logger.InfoContext(ctx,
 			"denied",
-			slog.String("rule", "message-lint"),
+			slog.String("rule", rule.name),
 			slog.String("command", command),
 			slog.String("reason", reason),
 		)
 
-		return writeDecision(stdout, hook.Deny(reason))
+		return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
 	}
 
 	if kubectx.HasKubectl(prog) {
 		if cfg.kubeconfigPath == "" {
 			reason := "No kubeconfig selected. Use mcp__kubectx__select to choose a context first."
 
+			rule := ruleMatch{name: "kubectl-no-kubeconfig"}
+
 			logger.InfoContext(ctx,
 				"denied",
-				slog.String("rule", "kubectl-no-kubeconfig"),
+				slog.String("rule", rule.name),
 				slog.String("command", command),
 				slog.String("reason", reason),
 			)
 
-			return writeDecision(stdout, hook.Deny(reason))
+			return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
 		}
 
 		if reason, overridden := kubectx.KubeconfigOverride(prog); overridden {
+			rule := ruleMatch{name: "kubectl-kubeconfig-override"}
+
 			logger.InfoContext(ctx,
 				"denied",
-				slog.String("rule", "kubectl-kubeconfig-override"),
+				slog.String("rule", rule.name),
 				slog.String("command", command),
 				slog.String("reason", reason),
 			)
 
-			return writeDecision(stdout, hook.Deny(reason))
+			return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
 		}
+
+		rule := ruleMatch{name: "kubectl"}
 
 		logger.InfoContext(ctx,
 			"allow",
-			slog.String("rule", "kubectl"),
+			slog.String("rule", rule.name),
 			slog.String("command", command),
 		)
 
 		if cfg.unsandboxed {
-			return askUnsandboxed(stdout, h, command, cfg, logger)
+			return askUnsandboxed(ctx, stdout, h, command, cfg, logger)
 		}
 
 		if cfg.autoAllow {
-			return writeDecision(stdout, hook.Allow("sandbox auto-allow (kubectl)"))
+			return writeToolDecision(ctx, stdout, h, allowed(rule, "sandbox auto-allow (kubectl)"), cfg, logger)
 		}
 
 		return nil
@@ -274,7 +290,7 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 			return nil
 		}
 
-		return askUnsandboxed(stdout, h, command, cfg, logger)
+		return askUnsandboxed(ctx, stdout, h, command, cfg, logger)
 	}
 
 	// Transparently rewrite grep->rg and find->bfs. A rewrite is only
@@ -295,18 +311,26 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 
 		reason := "Rewrote search command (grep->rg, find->bfs) to skip ignored dirs and limit output."
 
+		rule := ruleMatch{name: "search-rewrite"}
+
 		logger.InfoContext(ctx,
 			"allow",
-			slog.String("rule", "search-rewrite"),
+			slog.String("rule", rule.name),
 			slog.String("command", command),
 			slog.String("rewritten", newCmd),
 		)
 
-		return writeDecision(stdout, hook.AllowWithInput(reason, updated))
+		return writeToolDecision(ctx, stdout, h, toolDecision{
+			doc:    hook.AllowWithInput(reason, updated),
+			rule:   rule,
+			action: events.ActionAllow,
+		}, cfg, logger)
 	}
 
 	if cfg.autoAllow {
-		return writeDecision(stdout, hook.Allow("sandbox auto-allow"))
+		rule := ruleMatch{name: "sandbox-auto-allow"}
+
+		return writeToolDecision(ctx, stdout, h, allowed(rule, "sandbox auto-allow"), cfg, logger)
 	}
 
 	return nil

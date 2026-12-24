@@ -1090,6 +1090,7 @@ let
     text = ''
       exec hook-router \
         --db "${config.xdg.stateHome}/hook-router/state.db" \
+        --events-db "${config.xdg.stateHome}/hook-router/events.db" \
         --log-file "${config.xdg.stateHome}/hook-router/hook-router.log" \
         --log-max-bytes ${
           # hook-router renames the log to hook-router.log.1 when the

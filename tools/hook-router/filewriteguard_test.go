@@ -174,7 +174,7 @@ func TestHandleFileWritePre(t *testing.T) {
 
 			var stdout bytes.Buffer
 
-			require.NoError(t, handleFileWritePre(input, &stdout, tc.cfg, logger))
+			require.NoError(t, handleFileWritePre(t.Context(), input, &stdout, tc.cfg, logger))
 
 			if tc.want == nil {
 				assert.Empty(t, stdout.String())
@@ -202,7 +202,7 @@ func TestHandleFileWritePre(t *testing.T) {
 
 		var stdout bytes.Buffer
 
-		require.NoError(t, handleFileWritePre([]byte("not json"), &stdout, guarded, logger))
+		require.NoError(t, handleFileWritePre(t.Context(), []byte("not json"), &stdout, guarded, logger))
 		assert.Empty(t, stdout.String())
 	})
 }

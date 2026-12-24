@@ -1313,8 +1313,9 @@ func TestMainErrCheckFlags(t *testing.T) {
 			dir := t.TempDir()
 			logFile := filepath.Join(dir, "log", "router.log")
 			dbPath := filepath.Join(dir, "state.db")
+			eventsPath := filepath.Join(dir, "events.db")
 
-			err := mainErr(logFile, "Stop", "", dbPath, tc.flags, true, 1, 3)
+			err := mainErr(logFile, "Stop", "", dbPath, eventsPath, tc.flags, true, 1, 3)
 
 			if tc.err == "" {
 				require.NoError(t, err)
@@ -1328,6 +1329,7 @@ func TestMainErrCheckFlags(t *testing.T) {
 
 			assert.NoDirExists(t, filepath.Dir(logFile))
 			assert.NoFileExists(t, dbPath)
+			assert.NoFileExists(t, eventsPath)
 		})
 	}
 }

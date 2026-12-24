@@ -362,7 +362,7 @@ func TestHandleFileWritePrePromptGuard(t *testing.T) {
 
 			var stdout bytes.Buffer
 
-			require.NoError(t, handleFileWritePre(input, &stdout, cfg, logger))
+			require.NoError(t, handleFileWritePre(t.Context(), input, &stdout, cfg, logger))
 
 			hso := preToolDecision(t, &stdout)
 			assert.Equal(t, "PreToolUse", hso["hookEventName"])
@@ -405,7 +405,7 @@ func TestHandlePermissionRequest(t *testing.T) {
 
 			var stdout bytes.Buffer
 
-			require.NoError(t, handlePermissionRequest(input, &stdout, cfg, logger))
+			require.NoError(t, handlePermissionRequest(t.Context(), input, &stdout, cfg, logger))
 
 			if !tc.deny {
 				assert.Empty(t, stdout.String())
@@ -430,7 +430,10 @@ func TestHandlePermissionRequest(t *testing.T) {
 
 		var stdout bytes.Buffer
 
-		require.NoError(t, handlePermissionRequest([]byte("not json"), &stdout, config{promptGuard: true}, logger))
+		require.NoError(
+			t,
+			handlePermissionRequest(t.Context(), []byte("not json"), &stdout, config{promptGuard: true}, logger),
+		)
 		assert.Empty(t, stdout.String())
 	})
 }

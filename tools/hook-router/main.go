@@ -16,6 +16,7 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/archive"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/cmdrules"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/compact"
+	"go.jacobcolvin.com/dotfiles/tools/hook-router/events"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/formatter"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/hook"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/kubectx"
@@ -131,6 +132,10 @@ import (
 // fails open. mainErr hands the same opener to [parseMCPRules] for the
 // lookup of [recordedPullRequest].
 //
+// openEvents opens the event database for the row of one decision (see
+// [writeToolDecision]). nil turns the recording off, so a bare
+// config{} test literal does not create a database.
+//
 // agentScope limits [run] to payloads from the main conversation or to
 // payloads from a subagent (see [agentScope]). Its zero value handles
 // every payload, so a bare config{} test literal is unaffected.
@@ -150,6 +155,7 @@ import (
 // config{} test literal is a no-op.
 type config struct {
 	openStore      func(context.Context) (*state.Store, error)
+	openEvents     func(context.Context) (*events.DB, error)
 	postImpl       *postimpl.Catalog
 	commandRules   *cmdrules.Engine
 	formatterRules *formatter.Engine
@@ -283,6 +289,11 @@ func main() {
 		"tool name (Bash, ExitPlanMode, EnterPlanMode, AskUserQuestion, or a routing sentinel: MCP, FileWrite, or CreatePullRequest)",
 	)
 	dbPath := flag.String("db", "", "path to SQLite state database")
+	eventsPath := flag.String(
+		"events-db",
+		"",
+		"path to the SQLite database that gets a row for each deny, ask, and allow decision (\"\" turns the recording off)",
+	)
 	postImplSkills := flag.String("post-impl-skills", "", "JSON array of {label, description} entries")
 	commitSkills := flag.String(
 		"commit-skills",
@@ -377,6 +388,7 @@ func main() {
 		*event,
 		*tool,
 		*dbPath,
+		*eventsPath,
 		configFlags{
 			postImplSkills:      *postImplSkills,
 			commitSkills:        *commitSkills,
@@ -424,11 +436,11 @@ func main() {
 //
 // With checkFlags, it parses those flags and returns the error of the
 // first one that does not parse. It then opens neither the log file
-// nor the state database, and it reads no payload. The check therefore
-// runs in the build of the wrapper in home/claude.nix, where none of
-// the three exists.
+// nor a database, and it reads no payload. The check therefore runs in
+// the build of the wrapper in home/claude.nix, where none of them
+// exists.
 func mainErr(
-	logFile, event, tool, dbPath string,
+	logFile, event, tool, dbPath, eventsPath string,
 	flags configFlags,
 	checkFlags bool,
 	logMaxBytes int64,
@@ -457,7 +469,15 @@ func mainErr(
 		}
 	}
 
-	cfg, err := flags.parse(configFromEnv(), openStore, logger)
+	base := configFromEnv()
+
+	if eventsPath != "" {
+		base.openEvents = func(ctx context.Context) (*events.DB, error) {
+			return events.Open(ctx, eventsPath)
+		}
+	}
+
+	cfg, err := flags.parse(base, openStore, logger)
 	if err != nil {
 		return err
 	}
@@ -759,7 +779,7 @@ func run(
 			// Routing sentinel from the Write/Edit/MultiEdit/NotebookEdit
 			// hook matcher. The handler reads the real tool name and
 			// path from the payload.
-			return handleFileWritePre(input, stdout, cfg, logger)
+			return handleFileWritePre(ctx, input, stdout, cfg, logger)
 		case "ExitPlanMode":
 			if store == nil {
 				return nil
@@ -840,7 +860,7 @@ func run(
 		}
 
 	case "PermissionRequest":
-		return handlePermissionRequest(input, stdout, cfg, logger)
+		return handlePermissionRequest(ctx, input, stdout, cfg, logger)
 
 	case "Stop":
 		if store == nil {

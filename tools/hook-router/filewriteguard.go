@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -32,14 +33,20 @@ import (
 // The guard sends the ask through [writeAsk]. Under cfg.promptGuard,
 // a Workflow agent's write therefore gets a deny that carries the
 // reason of the ask.
-func handleFileWritePre(input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
+func handleFileWritePre(
+	ctx context.Context,
+	input []byte,
+	stdout io.Writer,
+	cfg config,
+	logger *slog.Logger,
+) error {
 	if cfg.writeGuardDirs == nil {
 		return nil
 	}
 
 	h, err := hook.ParseInput(input)
 	if err != nil {
-		logger.Info("invalid JSON, falling through", slog.Any("error", err))
+		logger.InfoContext(ctx, "invalid JSON, falling through", slog.Any("error", err))
 
 		return nil
 	}
@@ -62,16 +69,18 @@ func handleFileWritePre(input []byte, stdout io.Writer, cfg config, logger *slog
 		return nil
 	}
 
-	logger.Info(
+	rule := ruleMatch{name: "write-guard"}
+
+	logger.InfoContext(ctx,
 		"ask",
-		slog.String("rule", "write-guard"),
+		slog.String("rule", rule.name),
 		slog.String("tool", h.ToolName),
 		slog.String("mode", h.PermissionMode),
 		slog.String("path", path),
 		slog.String("reason", reason),
 	)
 
-	return writeAsk(stdout, h, reason+" Confirm before writing.", cfg, logger)
+	return writeAsk(ctx, stdout, h, rule, reason+" Confirm before writing.", cfg, logger)
 }
 
 // writeGuardCheck loads the sandbox write policy for a session in cwd

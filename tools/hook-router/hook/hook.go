@@ -27,6 +27,9 @@ const (
 // payloads of its main conversation. So only AgentID tells a subagent
 // from the main conversation. TeammateName is set on TeammateIdle, and
 // Trigger on PreCompact and PostCompact (one of "manual", "auto").
+// ToolUseID is the ID that the transcript gives a tool call. It is set
+// on PreToolUse and PostToolUse, and PermissionRequest does not carry
+// it.
 //
 // The tool_response of a PostToolUse payload has one of two forms.
 // Claude Code sends a JSON object for its own tools, such as Bash, and
@@ -44,6 +47,7 @@ type Input struct {
 	Prompt         string         `json:"prompt"`
 	TeammateName   string         `json:"teammate_name"`
 	ToolName       string         `json:"tool_name"`
+	ToolUseID      string         `json:"tool_use_id"`
 	PermissionMode string         `json:"permission_mode"`
 	Source         string         `json:"source"`
 	SessionID      string         `json:"session_id"`

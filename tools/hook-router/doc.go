@@ -91,6 +91,21 @@
 //
 // Session state is persisted in a SQLite database.
 //
+// With --events-db, the router also writes to a second SQLite
+// database. Each deny, ask, and allow that it returns on a tool call
+// gets a row. The row names the call, the agent that made it, and the
+// rule that decided it. It does not hold the arguments of the call.
+// PostToolUse findings and the blocks of Stop and TeammateIdle do not
+// get a row.
+// The router returns its decision first. When the write fails or
+// another process holds the lock for too long, the router logs the
+// failure and drops the row.
+//
+// This query counts the denies and asks of each rule:
+//
+//	SELECT rule, pattern, action, count(*) FROM decisions
+//	WHERE action != 'allow' GROUP BY 1, 2, 3 ORDER BY 4 DESC;
+//
 // With --log-file, the router appends its log to that file, one JSON
 // record per line. When the file reaches --log-max-bytes, the router
 // renames it to the same path with ".1" appended and starts an empty
@@ -100,11 +115,11 @@
 // With --check-flags, the router parses the flags that configure its
 // handlers and handles no event. It exits with an error that names the
 // first flag whose value does not parse, such as an --mcp-rules
-// pattern that does not compile. It opens neither the log file nor
-// the state database. The wrapper build in home/claude.nix runs this
-// check, because the same value otherwise fails every hook event.
-// Claude Code treats that failure as a hook error that does not block,
-// so each tool call then runs without the guards of the router.
+// pattern that does not compile. It opens neither the log file nor a
+// database. The wrapper build in home/claude.nix runs this check,
+// because the same value otherwise fails every hook event. Claude Code
+// treats that failure as a hook error that does not block, so each
+// tool call then runs without the guards of the router.
 //
 // The binary is thin wiring: event dispatch, flag parsing, and the
 // handlers that connect Claude Code's hook protocol to the underlying
@@ -127,6 +142,7 @@
 //   - msglint: commit message, pull request, and MCP tool argument
 //     linting.
 //   - state: SQLite session state.
+//   - events: the SQLite record of decisions.
 //   - logrotate: rotation of the log file by size.
 //   - kubectx: kubectl gating and session dir lifecycle.
 //   - git: repo queries.

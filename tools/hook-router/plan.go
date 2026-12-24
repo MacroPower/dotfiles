@@ -69,6 +69,17 @@ const planModeBlockReason = "You are in plan mode. Continue working on the plan,
 	" call AskUserQuestion if you need input from the user, or call" +
 	" ExitPlanMode when the plan is ready."
 
+// Rules of the denies that [handleExitPlanModePre] writes.
+var (
+	// planReviewRule denies the first ExitPlanMode call of a plan
+	// cycle.
+	planReviewRule = ruleMatch{name: "plan-review"}
+
+	// planStoreRule denies an ExitPlanMode call when the state store
+	// does not take a write.
+	planStoreRule = ruleMatch{name: "plan-store-unavailable"}
+)
+
 func handleExitPlanModePre(
 	ctx context.Context,
 	input []byte,
@@ -108,13 +119,20 @@ func handleExitPlanModePre(
 			// ExitPlanMode call through without ever invoking plan-reviewer.
 			logger.ErrorContext(ctx, "failed to increment exit plan count", slog.Any("error", err))
 
-			return writeDecision(stdout, hook.Deny("plan-guard store unavailable, please retry"))
+			return writeToolDecision(
+				ctx,
+				stdout,
+				h,
+				denied(planStoreRule, "plan-guard store unavailable, please retry"),
+				cfg,
+				logger,
+			)
 		}
 
 		if count == 1 {
 			logger.InfoContext(ctx, "denied ExitPlanMode (first call)", slog.String("session", h.SessionID))
 
-			return writeDecision(stdout, hook.Deny(planReviewReason(planPath)))
+			return writeToolDecision(ctx, stdout, h, denied(planReviewRule, planReviewReason(planPath)), cfg, logger)
 		}
 	}
 
@@ -136,7 +154,14 @@ func handleExitPlanModePre(
 		// reach count == 3 and re-attempt SetPlanPath.
 		logger.ErrorContext(ctx, "failed to set plan path", slog.Any("error", err))
 
-		return writeDecision(stdout, hook.Deny("plan-guard store unavailable, please retry"))
+		return writeToolDecision(
+			ctx,
+			stdout,
+			h,
+			denied(planStoreRule, "plan-guard store unavailable, please retry"),
+			cfg,
+			logger,
+		)
 	}
 
 	// Fail-open: at worst Stop will keep blocking with the plan-mode

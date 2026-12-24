@@ -88,14 +88,16 @@ func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, 
 		if len(msgs) > 0 {
 			reason, deny := lintMessages(ctx, msgs, slog.String("tool", tool), h.SessionID, cfg, logger)
 			if deny {
+				rule := ruleMatch{name: "message-lint"}
+
 				logger.InfoContext(ctx,
 					"denied",
-					slog.String("rule", "message-lint"),
+					slog.String("rule", rule.name),
 					slog.String("tool", tool),
 					slog.String("reason", reason),
 				)
 
-				return writeDecision(stdout, hook.Deny(reason))
+				return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
 			}
 		}
 	}
@@ -108,23 +110,25 @@ func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, 
 		return writeConditionalDecision(ctx, stdout, h, res, cfg, logger)
 	}
 
+	rule := ruleMatch{name: "mcp-" + decision, pattern: pattern}
+
 	logger.InfoContext(ctx,
 		decision, //nolint:sloglint // the message names the decision of the MCP rules
-		slog.String("rule", "mcp-"+decision),
+		slog.String("rule", rule.name),
 		slog.String("tool", tool),
 		slog.String("pattern", pattern),
 	)
 
 	switch decision {
 	case mcprules.DecisionAllow:
-		return writeDecision(stdout, hook.Allow("mcp allow-list ("+pattern+")"))
+		return writeToolDecision(ctx, stdout, h, allowed(rule, "mcp allow-list ("+pattern+")"), cfg, logger)
 	case mcprules.DecisionAsk:
 		reason := "This MCP tool is on the ask list (" + pattern + "). Confirm before running."
 
-		return writeAsk(stdout, h, reason, cfg, logger)
+		return writeAsk(ctx, stdout, h, rule, reason, cfg, logger)
 
 	default:
-		return writeDecision(stdout, hook.Deny("This MCP tool is denied ("+pattern+")."))
+		return writeToolDecision(ctx, stdout, h, denied(rule, "This MCP tool is denied ("+pattern+")."), cfg, logger)
 	}
 }
 
@@ -143,9 +147,10 @@ func writeConditionalDecision(
 	logger *slog.Logger,
 ) error {
 	tool := h.ToolName
+	rule := ruleMatch{name: "mcp-conditional-" + res.Decision, pattern: res.Conditions}
 
 	attrs := []any{
-		slog.String("rule", "mcp-conditional-"+res.Decision),
+		slog.String("rule", rule.name),
 		slog.String("tool", tool),
 		slog.String("conditions", res.Conditions),
 	}
@@ -153,14 +158,21 @@ func writeConditionalDecision(
 	if res.Decision == mcprules.DecisionAllow {
 		logger.InfoContext(ctx, "allow", attrs...)
 
-		return writeDecision(stdout, hook.Allow("mcp conditional rule ("+res.Conditions+")"))
+		return writeToolDecision(
+			ctx,
+			stdout,
+			h,
+			allowed(rule, "mcp conditional rule ("+res.Conditions+")"),
+			cfg,
+			logger,
+		)
 	}
 
 	logger.InfoContext(ctx, "ask", attrs...)
 
 	reason := "This call needs confirmation. " + tool + " runs without a prompt when " + res.Conditions + "."
 
-	return writeAsk(stdout, h, reason, cfg, logger)
+	return writeAsk(ctx, stdout, h, rule, reason, cfg, logger)
 }
 
 // parseMCPRules builds the ruleset of [handleMCP] from the --mcp-rules
