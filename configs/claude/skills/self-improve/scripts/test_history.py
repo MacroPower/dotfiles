@@ -1,8 +1,8 @@
 """Tests for history.py, the script of the self-improve history mode.
 
-The tests create the database with the schema of claude-audit, which
-they read from the Go source of its store package. So a change to that
-schema that breaks a query of history.py fails a test.
+The tests create the databases with the schemas of claude-audit and
+hook-router, which they read from the Go source of each tool. So a change
+to a schema that breaks a query of history.py fails a test.
 
 Run with: python3 test_history.py. `task py:test` runs them.
 """
@@ -16,14 +16,22 @@ import sqlite3
 import string
 import tempfile
 import unittest
+import unittest.mock
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import history
 
 REPO = Path(__file__).resolve().parents[5]
-STORE = REPO / "tools" / "claude-audit" / "store" / "store.go"
-SCHEMA = re.search(r"const schema = `(.*?)`", STORE.read_text(), re.S)[1]
+
+
+def schema_of(source):
+    """Return the schema in a Go source file under tools/."""
+    return re.search(r"const schema = `(.*?)`", (REPO / "tools" / source).read_text(), re.S)[1]
+
+
+SCHEMA = schema_of("claude-audit/store/store.go")
+EVENTS_SCHEMA = schema_of("hook-router/events/events.go")
 
 REJECTED = "The user doesn't want to proceed with this tool use."
 
@@ -178,13 +186,17 @@ class PositiveTest(unittest.TestCase):
 
 
 class DatabaseTestCase(unittest.TestCase):
-    """Give each test an empty audit database and a projects directory."""
+    """Give each test an empty audit database and a projects directory.
+
+    The event database exists only after a test calls create_events.
+    """
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.path = self.dir / "audit.db"
+        self.events_path = self.dir / "events.db"
         self.db = sqlite3.connect(self.path, autocommit=True)
         self.addCleanup(self.db.close)
         self.db.executescript(SCHEMA)
@@ -200,13 +212,14 @@ class DatabaseTestCase(unittest.TestCase):
         kind=None,
         source=None,
         agent=None,
+        seconds=1,
     ):
         self.count += 1
         ref = f"toolu_{self.count}"
         self.db.execute(
             "INSERT INTO tool_calls (tool_use_id, session_id, project, agent_id, started_at,"
             " tool, input, seconds, is_error, error, denial_kind, permission_source)"
-            " VALUES (?, ?, '-repo', ?, ?, ?, ?, 1, ?, ?, ?, ?)",
+            " VALUES (?, ?, '-repo', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 ref,
                 session,
@@ -214,6 +227,7 @@ class DatabaseTestCase(unittest.TestCase):
                 at or ago(hours=1),
                 tool,
                 json.dumps({"command": f"input of {ref}"}),
+                seconds,
                 error is not None,
                 error,
                 kind,
@@ -230,10 +244,33 @@ class DatabaseTestCase(unittest.TestCase):
             (f"p{self.count}", session, at, text),
         )
 
+    def create_events(self):
+        """Create the event database in the journal mode of hook-router."""
+        self.events = sqlite3.connect(self.events_path, autocommit=True)
+        self.addCleanup(self.events.close)
+        self.events.execute("PRAGMA journal_mode = WAL")
+        self.events.executescript(EVENTS_SCHEMA)
+
+    def decision(self, ref, rule, pattern="", action="deny"):
+        self.events.execute(
+            "INSERT INTO decisions (session_id, agent_id, tool_use_id, tool, rule, pattern, action)"
+            " VALUES ('s1', '', ?, 'Bash', ?, ?, ?)",
+            (ref, rule, pattern, action),
+        )
+
+    def run_time(self, ref, duration_ms):
+        self.events.execute(
+            "INSERT INTO tool_calls (session_id, agent_id, tool_use_id, tool, duration_ms, result)"
+            " VALUES ('s1', '', ?, 'Bash', ?, 'success')",
+            (ref, duration_ms),
+        )
+
     def run_history(self, *args):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            history.main(["--db", str(self.path), *args])
+            history.main(
+                ["--db", str(self.path), "--events-db", str(self.events_path), *args]
+            )
         return out.getvalue()
 
 
@@ -330,6 +367,136 @@ class GroupsTest(DatabaseTestCase):
         self.assertRegex(
             self.run_history("groups"),
             r"\n1\. sessions: 2, calls: 2, .*\n   This command requires approval\n",
+        )
+
+
+class RulesTest(DatabaseTestCase):
+    """The rules line of a group names the hook-router rules."""
+
+    def test_denials(self):
+        self.create_events()
+        denied = [
+            self.call(f"Denied by rule {n}.", session=f"s{n}", kind="permission-rule")
+            for n in range(1, 5)
+        ]
+        self.decision(denied[0], "command-deny", "gh api")
+        self.decision(denied[1], "command-deny", "gh api")
+        self.decision(denied[2], "message-lint")
+        # A PermissionRequest event does not carry the ID of its call.
+        self.decision("", "unattended-prompt")
+        self.assertRegex(
+            self.run_history("groups"),
+            r"\n1\. sessions: 4, calls: 4, .*\n"
+            r"   Denied by rule <n>\.\n"
+            r"   rules: command-deny \(gh api\) 2, message-lint 1\n"
+            r"   - toolu_4 ",
+        )
+
+    def test_two_decisions(self):
+        """A call with two decisions still counts as one call."""
+        self.create_events()
+        for session in ("s1", "s2"):
+            ref = self.call("Denied.", session=session, kind="permission-rule")
+            self.decision(ref, "message-lint")
+            self.decision(ref, "message-lint")
+        got = self.run_history("groups")
+        self.assertIn("sessions: 2, calls: 2, ", got)
+        self.assertIn("   rules: message-lint 2\n", got)
+
+    def test_denial_without_a_kind(self):
+        """A deny rule names a denial that the transcript does not mark."""
+        self.create_events()
+        for session in ("s1", "s2"):
+            ref = self.call("Denied.", session=session)
+            self.decision(ref, "message-lint")
+            self.decision(ref, "mcp-ask", action="ask")
+        self.assertRegex(self.run_history("groups"), r"\n   rules: .*\bmessage-lint\b")
+
+    def test_ask(self):
+        """An ask is behind an error only when the call was not approved."""
+        self.create_events()
+        for session in ("s1", "s2"):
+            ref = self.call(
+                "needs approval", session=session, kind="user-rejected", source="config"
+            )
+            self.decision(ref, "command-ask", "git push", action="ask")
+            ref = self.call("HTTP error: status 404", session=session)
+            self.decision(ref, "mcp-ask", action="ask")
+            # A deny rule of the settings stops a call that a hook allowed.
+            ref = self.call("denied by settings", session=session, kind="permission-rule")
+            self.decision(ref, "sandbox-auto-allow", action="allow")
+        got = self.run_history("groups")
+        self.assertIn("   needs approval\n   rules: command-ask (git push) 2\n", got)
+        self.assertEqual(got.count("rules:"), 1, got)
+
+    def test_without_events(self):
+        for session in ("s1", "s2"):
+            self.call("Denied.", session=session, kind="permission-rule")
+        got = self.run_history("groups")
+        self.assertIn("sessions: 2, calls: 2, ", got)
+        self.assertNotIn("rules:", got)
+        self.assertFalse(self.events_path.exists())
+
+
+class SlowTest(DatabaseTestCase):
+    def lists(self, *args):
+        """Return the time and the ID of each call in the two lists."""
+        exact, bounds = self.run_history("slow", *args).split("\nUpper bounds")
+        return [re.findall(r"^- (.*s) (toolu_\d+) ", text, re.M) for text in (exact, bounds)]
+
+    def test_run_time(self):
+        """The run time of hook-router replaces the time to the result."""
+        self.create_events()
+        waited = self.call(seconds=900)
+        self.run_time(waited, 1500)
+        slow = self.call(seconds=700)
+        self.run_time(slow, 90_250)
+        # A call with two run times is one entry, with the longer time.
+        self.run_time(slow, 70_000)
+        without_result = self.call(seconds=None)
+        self.run_time(without_result, 120_000)
+        without_duration = self.call(seconds=300)
+        self.run_time(without_duration, None)
+        not_recorded = self.call("Exit code 1", seconds=400)
+        self.assertEqual(
+            self.lists(),
+            [
+                [("120.0s", without_result), ("90.2s", slow)],
+                [("at most 400.0s", not_recorded), ("at most 300.0s", without_duration)],
+            ],
+        )
+
+    def test_without_events(self):
+        ref = self.call(seconds=75)
+        self.assertEqual(self.lists(), [[], [("at most 75.0s", ref)]])
+
+    def test_calls_that_did_not_run(self):
+        for kind in ("permission-rule", "user-rejected", "cancelled"):
+            self.call("denied", kind=kind, seconds=500)
+        for tool in ("AskUserQuestion", "ExitPlanMode"):
+            self.call(tool=tool, seconds=500)
+        interrupted = self.call("[Stopped]", kind="interrupted", seconds=500)
+        self.assertEqual(self.lists(), [[], [("at most 500.0s", interrupted)]])
+
+    def test_options(self):
+        self.create_events()
+        for seconds in (59, 60, 70, 80):
+            self.call(seconds=seconds)
+            self.run_time(self.call(seconds=999), seconds * 1000)
+        self.call(seconds=500, at=ago(days=31))
+        self.assertEqual([len(calls) for calls in self.lists()], [3, 3])
+        self.assertEqual([len(calls) for calls in self.lists("--min-seconds", "80")], [1, 1])
+        self.assertEqual([len(calls) for calls in self.lists("--since", "5w")], [3, 4])
+        got = self.run_history("slow", "--limit", "1")
+        self.assertEqual(re.findall(r"^- (.*?s) ", got, re.M), ["80.0s", "at most 80.0s"])
+        self.assertEqual(got.count("Calls not shown: 2\n"), 2)
+
+    def test_line(self):
+        ref = self.call(seconds=75, tool="Bash", session="s7")
+        self.assertIn(
+            f"- at most 75.0s {ref} {ago(hours=1)[:10]} session: s7 Bash"
+            f' {{"command": "input of {ref}"}}\n',
+            self.run_history("slow"),
         )
 
 
@@ -474,13 +641,55 @@ class DatabaseTest(DatabaseTestCase):
     def test_not_a_database(self):
         self.path = self.dir / "text.db"
         self.path.write_text("This text is not a database.\n" * 100)
-        with self.assertRaisesRegex(SystemExit, "reading .*: file is not a database"):
+        with self.assertRaisesRegex(SystemExit, r"reading .*text\.db: file is not a database"):
+            self.run_history("groups")
+        self.create_events()
+        with self.assertRaisesRegex(SystemExit, r"reading .*text\.db: file is not a database"):
             self.run_history("groups")
 
+    def test_events_not_a_database(self):
+        self.events_path.write_text("This text is not a database.\n" * 100)
+        with self.assertRaisesRegex(SystemExit, r"reading .*events\.db: file is not a database"):
+            self.run_history("groups")
+
+    def test_events_without_tables(self):
+        self.events_path.touch()
+        with self.assertRaisesRegex(SystemExit, r"reading .*events\.db: no such table"):
+            self.run_history("groups")
+
+    def test_events_not_open_elsewhere(self):
+        """The script reads the event database after its last writer closed it."""
+        self.create_events()
+        self.run_time(self.call(), 90_000)
+        self.events.close()
+        self.assertIn("- 90.0s toolu_1 ", self.run_history("slow"))
+
     def test_path_with_reserved_characters(self):
-        self.db.execute("VACUUM INTO ?", (str(self.dir / "a?b#c%20.db"),))
+        self.create_events()
+        self.run_time(self.call(), 90_000)
+        for name, db in (("a?b#c%20.db", self.db), ("d?e#f%20.db", self.events)):
+            db.execute("VACUUM INTO ?", (str(self.dir / name),))
         self.path = self.dir / "a?b#c%20.db"
-        self.assertIn("in 0 sessions", self.run_history("groups"))
+        self.events_path = self.dir / "d?e#f%20.db"
+        self.assertIn("- 90.0s toolu_1 ", self.run_history("slow"))
+
+    def test_default_paths(self):
+        """Without flags, the script reads both databases of XDG_STATE_HOME."""
+        self.create_events()
+        self.run_time(self.call(), 90_000)
+        for name, db in (
+            ("claude-audit/audit.db", self.db),
+            ("hook-router/events.db", self.events),
+        ):
+            (self.dir / name).parent.mkdir()
+            db.execute("VACUUM INTO ?", (str(self.dir / name),))
+        out = io.StringIO()
+        with (
+            unittest.mock.patch.dict("os.environ", XDG_STATE_HOME=str(self.dir)),
+            contextlib.redirect_stdout(out),
+        ):
+            history.main(["slow"])
+        self.assertIn("- 90.0s toolu_1 ", out.getvalue())
 
 
 if __name__ == "__main__":

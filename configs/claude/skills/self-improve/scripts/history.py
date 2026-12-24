@@ -3,13 +3,19 @@
 
 The script reads audit.db, the database that the claude-audit command
 writes. Run claude-audit first, so that the database holds the latest
-sessions. The script does not change the database.
+sessions. The script also reads events.db, in which hook-router records
+its decisions and the run time of each call. The groups and slow
+commands join the two databases on the ID of the call. Without
+events.db, or for a call that it does not hold, they use audit.db
+alone. The script does not change either database.
 
 The groups command groups the errors and the denials of a period by
 their message. The group that most sessions hold comes first. Messages
 that differ only in values such as a path, a number, or a quoted command
-share one group. The command leaves out these calls and counts them in
-its last lines:
+share one group. The rules line of a group counts the hook-router rules
+that denied its calls, or that asked for an approval that a call did not
+get. A rule is missing when events.db does not link it to the call. The
+command leaves out these calls and counts them in its last lines:
 
 - Bash commands that exited nonzero without a line that names a
   problem. Many of those exits are normal, such as a search without a
@@ -25,8 +31,16 @@ the user rejected or interrupted. For each one, it prints the prompt
 before the call and the first prompt after it. It does not find a
 correction that the user typed after a turn finished.
 
+The slow command lists the calls whose time is at least --min-seconds,
+the longest first. The time is the run time from events.db, which does
+not include the wait for an approval. When events.db does not hold a run
+time, the time is the one from the call to its result, which includes
+that wait. A separate list holds those calls, and marks each time as an
+upper bound with "at most". The command leaves out the calls that did
+not run, and the tools that wait for an answer of the user.
+
 The excerpt command prints the part of a transcript around one call.
-The other two commands print the ID of each call that they list.
+Every other command prints the ID of each call that it lists.
 """
 
 import argparse
@@ -56,6 +70,31 @@ STOPPED = f"({REJECTED} OR ifnull(denial_kind, '') IN ('interrupted', 'cancelled
 # call of a subagent does not count, because the agent that started the
 # subagent can stop it too.
 CORRECTED = f"({REJECTED} OR (denial_kind = 'interrupted' AND NOT subagent))"
+# The calls that ran. Claude Code can interrupt a call that runs, and
+# every other kind of denial stops the call before it starts. The time of
+# the two tools is the time that the user takes to answer.
+RAN = (
+    "(ifnull(denial_kind, 'interrupted') = 'interrupted'"
+    " AND tool NOT IN ('AskUserQuestion', 'ExitPlanMode'))"
+)
+# The views of events.db, with at most one row for each call. The rules of
+# a call are the ones that denied it or asked for an approval.
+EVENT_VIEWS = """
+CREATE TEMP VIEW call_rules AS
+SELECT tool_use_id, max(action = 'deny') AS denied,
+    group_concat(DISTINCT rule || iif(pattern = '', '', ' (' || pattern || ')')) AS rules
+FROM events.decisions WHERE action IN ('deny', 'ask') GROUP BY tool_use_id;
+CREATE TEMP VIEW run_times AS
+SELECT tool_use_id, max(duration_ms) / 1000.0 AS run_seconds
+FROM events.tool_calls GROUP BY tool_use_id;
+"""
+# The same views without events.db.
+EMPTY_VIEWS = """
+CREATE TEMP VIEW call_rules AS
+SELECT NULL AS tool_use_id, NULL AS denied, NULL AS rules WHERE false;
+CREATE TEMP VIEW run_times AS
+SELECT NULL AS tool_use_id, NULL AS run_seconds WHERE false;
+"""
 # The length of the message of a group. Two messages that differ only
 # after it share a group.
 MESSAGE = 200
@@ -135,17 +174,38 @@ def start_of(since):
     return (datetime.now(UTC) - since).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def default_db():
-    state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(state) / "claude-audit" / "audit.db"
+def state_dir():
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+
+
+def read_only(path):
+    """Return the URI that opens a database without write access."""
+    return f"{path.resolve().as_uri()}?mode=ro"
 
 
 def connect(path):
     if not path.is_file():
         fail(f"{path} does not exist. Run claude-audit to create it.")
-    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    db = sqlite3.connect(read_only(path), uri=True)
     db.row_factory = sqlite3.Row
     return db
+
+
+def attach_events(db, path):
+    """Create the views of events.db, which are empty without that file."""
+    # A fault in audit.db raises an error here, so that the handler below
+    # does not name events.db for it.
+    db.execute("SELECT 1 FROM main.sqlite_schema LIMIT 1")
+    if not path.is_file():
+        db.executescript(EMPTY_VIEWS)
+        return
+    try:
+        db.execute("ATTACH DATABASE ? AS events", (read_only(path),))
+        db.executescript(EVENT_VIEWS)
+        # SQLite looks for the tables of a view only when a query reads it.
+        db.execute("SELECT 1 FROM call_rules, run_times LIMIT 0")
+    except sqlite3.Error as err:
+        fail(f"reading {path}: {err}")
 
 
 def cut(text, length):
@@ -185,6 +245,7 @@ class Group:
     message: str
     calls: int = 0
     tools: Counter = field(default_factory=Counter)
+    rules: Counter = field(default_factory=Counter)
     # The latest call of each session, with the latest session last.
     sessions: dict = field(default_factory=dict)
     first: str = ""
@@ -193,6 +254,8 @@ class Group:
     def add(self, call):
         self.calls += 1
         self.tools[call["tool"]] += 1
+        if call["rules"]:
+            self.rules[call["rules"]] += 1
         self.sessions.pop(call["session_id"], None)
         self.sessions[call["session_id"]] = call
         self.first = self.first or call["started_at"]
@@ -205,8 +268,12 @@ def group_calls(db, start):
     Returns the groups, with the group of the most sessions first, and
     the number of errors that do not name a problem.
     """
+    # An ask rule is behind the error of a call only when the call did not
+    # get the approval. An approved call can fail for any other reason.
     calls = db.execute(
-        f"SELECT * FROM tool_calls WHERE is_error AND started_at >= ? AND NOT {STOPPED}"
+        "SELECT calls.*, iif(denied OR denial_kind IS NOT NULL, rules, NULL) AS rules"
+        " FROM main.tool_calls AS calls LEFT JOIN call_rules USING (tool_use_id)"
+        f" WHERE is_error AND started_at >= ? AND NOT {STOPPED}"
         " ORDER BY started_at, tool_use_id",
         (start,),
     )
@@ -223,6 +290,10 @@ def group_calls(db, start):
     return ranked, unnamed
 
 
+def counts(counter):
+    return ", ".join(f"{name} {count}" for name, count in counter.most_common(5))
+
+
 def print_groups(args, db):
     start = start_of(args.since)
     groups, unnamed = group_calls(db, start)
@@ -233,12 +304,13 @@ def print_groups(args, db):
     ).fetchone()[0]
     print(f"Errors and denials since {start[:10]}, in {sessions} sessions with tool calls.")
     for number, group in enumerate(shown, 1):
-        tools = ", ".join(f"{tool} {count}" for tool, count in group.tools.most_common(5))
         print(
             f"\n{number}. sessions: {len(group.sessions)}, calls: {group.calls},"
-            f" first: {group.first[:10]}, last: {group.last[:10]}, tools: {tools}"
+            f" first: {group.first[:10]}, last: {group.last[:10]}, tools: {counts(group.tools)}"
         )
         print(f"   {group.message}")
+        if group.rules:
+            print(f"   rules: {counts(group.rules)}")
         for call in list(group.sessions.values())[: -args.examples - 1 : -1]:
             print(f"   - {call['tool_use_id']} {cut(call['input'], INPUT)}")
     print(f"\nRecurring groups not shown: {len(recurring) - len(shown)}")
@@ -309,6 +381,41 @@ def print_corrections(args, db):
             print(f"   after, {after['timestamp'][:19]}: {cut(after['prompt'], PROMPT)}")
     print(f"\nEntries not shown: {max(0, len(entries) - args.limit)}")
     print(f"Stopped calls without a later prompt: {silent}")
+
+
+def slow_calls(db, start, seconds):
+    """Return the calls since start whose time is at least seconds.
+
+    The longest call comes first. Its time is exact when events.db holds
+    the run time, and an upper bound otherwise.
+    """
+    return db.execute(
+        "SELECT calls.*, run_seconds IS NOT NULL AS exact, ifnull(run_seconds, seconds) AS time"
+        " FROM main.tool_calls AS calls LEFT JOIN run_times USING (tool_use_id)"
+        f" WHERE {RAN} AND started_at >= ? AND ifnull(run_seconds, seconds) >= ?"
+        " ORDER BY time DESC, tool_use_id",
+        (start, seconds),
+    ).fetchall()
+
+
+def print_slow(args, db):
+    start = start_of(args.since)
+    calls = slow_calls(db, start, args.min_seconds)
+    print(f"Calls since {start[:10]} with a time of at least {args.min_seconds}s.")
+    # One approval can wait for hours, so a joint list would show the
+    # longest waits instead of the longest runs.
+    for exact, title, mark in (
+        (True, "Exact run times", ""),
+        (False, "Upper bounds, which include the wait for an approval", "at most "),
+    ):
+        listed = [call for call in calls if call["exact"] == exact]
+        print(f"\n{title}:")
+        for call in listed[: args.limit]:
+            print(
+                f"- {mark}{call['time']:.1f}s {call['tool_use_id']} {call['started_at'][:10]}"
+                f" session: {call['session_id']} {call['tool']} {cut(call['input'], INPUT)}"
+            )
+        print(f"Calls not shown: {max(0, len(listed) - args.limit)}")
 
 
 def transcript_of(projects, call):
@@ -396,8 +503,15 @@ def parse(argv):
     parser.add_argument(
         "--db",
         type=Path,
-        default=default_db(),
+        default=state_dir() / "claude-audit" / "audit.db",
         help="path of the database (default: $XDG_STATE_HOME/claude-audit/audit.db)",
+    )
+    parser.add_argument(
+        "--events-db",
+        type=Path,
+        default=state_dir() / "hook-router" / "events.db",
+        help="path of the hook-router database, which can be missing"
+        " (default: $XDG_STATE_HOME/hook-router/events.db)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -428,6 +542,15 @@ def parse(argv):
     corrections.add_argument("--limit", type=positive, default=40, help="entries to print")
     corrections.set_defaults(run=print_corrections)
 
+    slow = commands.add_parser(
+        "slow", parents=[of_period], help="list the calls that took the longest time"
+    )
+    slow.add_argument("--limit", type=positive, default=20, help="calls per list")
+    slow.add_argument(
+        "--min-seconds", type=positive, default=60, help="time that a call needs"
+    )
+    slow.set_defaults(run=print_slow)
+
     excerpt = commands.add_parser("excerpt", help="print the transcript around one call")
     excerpt.add_argument("tool_use_id")
     excerpt.add_argument(
@@ -447,6 +570,7 @@ def main(argv=None):
     args = parse(argv)
     try:
         with closing(connect(args.db)) as db:
+            attach_events(db, args.events_db)
             args.run(args, db)
     except sqlite3.Error as err:
         fail(f"reading {args.db}: {err}")
