@@ -24,17 +24,17 @@ class CheckPkgUpdateTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.write("pkgs/foo.nix", "{ }\n")
         self.write("pkgs/foo-update.sh", "#!/bin/sh\n")
-        self.write_task("      - bash pkgs/foo-update.sh\n")
+        self.write_task("        - pkgs/foo-update.sh\n")
 
     def write(self, path: str, text: str) -> None:
         file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
 
-    def write_task(self, cmds: str, name: str = "pkg:update") -> None:
+    def write_task(self, entries: str, name: str = "pkg:update") -> None:
         self.write(
             "taskfiles/nix/Taskfile.yaml",
-            f'version: "3"\ntasks:\n  {name}:\n    cmds:\n{cmds}',
+            f'version: "3"\ntasks:\n  {name}:\n    vars:\n      SCRIPTS:\n{entries}',
         )
 
     def run_script(self) -> subprocess.CompletedProcess:
@@ -57,34 +57,34 @@ class CheckPkgUpdateTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stderr, "")
 
-    def test_reports_a_script_without_a_command(self) -> None:
+    def test_reports_a_script_without_an_entry(self) -> None:
         self.write("pkgs/bar.nix", "{ }\n")
         self.write("pkgs/bar-update.sh", "#!/bin/sh\n")
         self.assert_faults("the pkg:update task does not run pkgs/bar-update.sh")
 
-    def test_reports_a_command_without_a_script(self) -> None:
-        self.write_task("      - bash pkgs/foo-update.sh\n      - bash pkgs/gone-update.sh\n")
+    def test_reports_an_entry_without_a_script(self) -> None:
+        self.write_task("        - pkgs/foo-update.sh\n        - pkgs/gone-update.sh\n")
         self.assert_faults(
             "the pkg:update task runs pkgs/gone-update.sh, which the repository does not hold"
         )
 
     def test_reports_an_entry_of_another_form(self) -> None:
         for entry, shown in (
-            ("cmd: bash pkgs/foo-update.sh", "{'cmd': 'bash pkgs/foo-update.sh'}"),
+            ("cmd: pkgs/foo-update.sh", "{'cmd': 'pkgs/foo-update.sh'}"),
             ("./pkgs/foo-update.sh", "'./pkgs/foo-update.sh'"),
-            ("bash pkgs/foo-update.sh --force", "'bash pkgs/foo-update.sh --force'"),
+            ("pkgs/foo-update.sh --force", "'pkgs/foo-update.sh --force'"),
         ):
             with self.subTest(entry=entry):
-                self.write_task(f"      - bash pkgs/foo-update.sh\n      - {entry}\n")
+                self.write_task(f"        - pkgs/foo-update.sh\n        - {entry}\n")
                 self.assert_faults(
                     f"the pkg:update task holds the entry {shown}, "
-                    "want a string of the form `bash pkgs/<name>-update.sh`"
+                    "want a string of the form `pkgs/<name>-update.sh`"
                 )
 
     def test_reports_a_missing_task(self) -> None:
-        self.write_task("      - bash pkgs/foo-update.sh\n", name="other")
+        self.write_task("        - pkgs/foo-update.sh\n", name="other")
         self.assert_faults(
-            "taskfiles/nix/Taskfile.yaml does not define the pkg:update task with a cmds list"
+            "taskfiles/nix/Taskfile.yaml does not define the pkg:update task with a SCRIPTS list"
         )
 
     def test_reports_the_missing_package_file_of_a_script(self) -> None:

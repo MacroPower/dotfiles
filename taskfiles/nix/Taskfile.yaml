@@ -80,24 +80,27 @@ tasks:
     cmds:
       - python3 {{.TASKFILE_DIR}}/scripts/check-pkg-update.py
 
-  # The task spells out one command for each update script, which is a
-  # file that matches pkgs/*-update.sh. `task lint` runs pkg:update:check,
-  # which compares these commands with the scripts. Write each command as
-  # `bash pkgs/<name>-update.sh`, because the check fails on an entry of
-  # another form.
+  # SCRIPTS lists each update script, which is a file that matches
+  # pkgs/*-update.sh. `task lint` runs pkg:update:check, which compares
+  # the list with the scripts. update-pkgs.sh runs every script of the
+  # list. A command per script does not work here, because Task stops at
+  # the first command that fails.
   pkg:update:
     desc: Update custom package derivations in pkgs/
+    vars:
+      SCRIPTS:
+        - pkgs/aven-update.sh
+        - pkgs/chief-update.sh
+        - pkgs/clauth-update.sh
+        - pkgs/displayplacer-update.sh
+        - pkgs/otel-tui-update.sh
+        - pkgs/zed-update.sh
+        - pkgs/photo-cli-update.sh
+        - pkgs/radar-update.sh
+        - pkgs/helm-schema-update.sh
+        - pkgs/claude-powerline-update.sh
+        - pkgs/playwright-cli-update.sh
+        - pkgs/marksman-bin-update.sh
+        - pkgs/mcp-kagi-update.sh
     cmds:
-      - bash pkgs/aven-update.sh
-      - bash pkgs/chief-update.sh
-      - bash pkgs/clauth-update.sh
-      - bash pkgs/displayplacer-update.sh
-      - bash pkgs/otel-tui-update.sh
-      - bash pkgs/zed-update.sh
-      - bash pkgs/photo-cli-update.sh
-      - bash pkgs/radar-update.sh
-      - bash pkgs/helm-schema-update.sh
-      - bash pkgs/claude-powerline-update.sh
-      - bash pkgs/playwright-cli-update.sh
-      - bash pkgs/marksman-bin-update.sh
-      - bash pkgs/mcp-kagi-update.sh
+      - bash {{.TASKFILE_DIR}}/scripts/update-pkgs.sh {{join " " .SCRIPTS}}

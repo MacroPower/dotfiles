@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Updates pkgs/radar.nix and pkgs/radar-desktop.nix to the latest
-# release of radar. pkgs/radar-update-test.sh tests this script.
+# Updates pkgs/radar.nix to the latest release of radar, and
+# pkgs/radar-desktop.nix to the newest release that holds the desktop
+# archive. The script prints a warning when the latest release does not
+# hold that archive. pkgs/radar-update-test.sh tests this script.
 set -euo pipefail
 
 FORCE=false
@@ -36,9 +38,35 @@ currentVersion=$(grep -Po '(?<=version = ")[^"]+' "$PKG_FILE")
 currentDesktopVersion=$(grep -Po '(?<=version = ")[^"]+' "$DESKTOP_PKG_FILE")
 latestVersion=$(gh release view --repo "$REPO" --json tagName -q '.tagName | ltrimstr("v")')
 
+# Find the newest release that holds the desktop archive. The search
+# starts at the latest release and continues back to the version that
+# radar-desktop.nix holds. When the latest release is earlier than that
+# version, such as after upstream withdraws a release, the search
+# selects an earlier version. It reads the asset list of each release,
+# because a failed download does not tell a missing archive from a
+# network error.
+releases=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases \
+  --json tagName -q '.[].tagName | ltrimstr("v")')
+candidates=$(printf '%s\n' "$latestVersion" "$currentDesktopVersion" "$releases" |
+  sort -rVu | sed -n "/^$latestVersion\$/,\$p")
+latestDesktopVersion=$currentDesktopVersion
+for version in $candidates; do
+  if [[ $version == "$currentDesktopVersion" ]]; then
+    break
+  fi
+  assets=$(gh release view "v$version" --repo "$REPO" --json assets -q '.assets[].name')
+  if grep -qxF "radar-desktop_v${version}_darwin_universal.zip" <<<"$assets"; then
+    latestDesktopVersion=$version
+    break
+  fi
+done
+
 echo "radar: current=$currentVersion latest=$latestVersion"
-echo "radar-desktop: current=$currentDesktopVersion latest=$latestVersion"
-if [[ $currentVersion == "$latestVersion" && $currentDesktopVersion == "$latestVersion" && $FORCE == false ]]; then
+echo "radar-desktop: current=$currentDesktopVersion latest=$latestDesktopVersion"
+if [[ $latestDesktopVersion != "$latestVersion" ]]; then
+  echo "WARNING: radar $latestVersion does not hold the desktop archive, so the script uses $latestDesktopVersion for radar-desktop" >&2
+fi
+if [[ $currentVersion == "$latestVersion" && $currentDesktopVersion == "$latestDesktopVersion" && $FORCE == false ]]; then
   echo "radar and radar-desktop are up-to-date"
   exit 0
 fi
@@ -74,14 +102,15 @@ done
 replace "$newPkgFile" "version = \"$currentVersion\"" "version = \"$latestVersion\""
 
 # Update radar-desktop package
-desktopUrl="https://github.com/$REPO/releases/download/v${latestVersion}/radar-desktop_v${latestVersion}_darwin_universal.zip"
+desktopUrl="https://github.com/$REPO/releases/download/v${latestDesktopVersion}/radar-desktop_v${latestDesktopVersion}_darwin_universal.zip"
 newDesktopHash=$(nix store prefetch-file --json "$desktopUrl" | jq -r '.hash')
 currentDesktopHash=$(grep -Po '(?<=hash = ")[^"]+' "$newDesktopPkgFile")
 replace "$newDesktopPkgFile" "$currentDesktopHash" "$newDesktopHash"
-replace "$newDesktopPkgFile" "version = \"$currentDesktopVersion\"" "version = \"$latestVersion\""
+replace "$newDesktopPkgFile" "version = \"$currentDesktopVersion\"" "version = \"$latestDesktopVersion\""
 echo "  radar-desktop: $currentDesktopHash -> $newDesktopHash"
 
 # Put both copies in place
 cp "$newPkgFile" "$PKG_FILE"
 cp "$newDesktopPkgFile" "$DESKTOP_PKG_FILE"
-echo "radar and radar-desktop updated to $latestVersion"
+echo "radar updated to $latestVersion"
+echo "radar-desktop updated to $latestDesktopVersion"

@@ -14,6 +14,7 @@ vars:
     taskfiles/nix/scripts/test_flake_pkg_diff.py
     taskfiles/nix/scripts/test_inventory.py
     taskfiles/nix/scripts/test_update_inventory.py
+    taskfiles/nix/scripts/test_update_pkgs.py
     taskfiles/prose/test_compare.py
   # The test files that take about two minutes each. A run executes one
   # of them only when the skills that it covers changed since its last

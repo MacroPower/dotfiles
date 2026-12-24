@@ -66,7 +66,10 @@ nixpkgs of `flake.lock`.
   the release files of each package that is behind, so run it in the background
   and wait for it before Step 3.
 - Specific packages: `bash pkgs/<name>-update.sh` for each one.
-  `pkgs/radar-update.sh` also updates `radar-desktop`.
+  `pkgs/radar-update.sh` also updates `radar-desktop`. When the latest radar
+  release does not hold the desktop archive, the script prints a warning and
+  uses the newest release that holds it. Name `radar-desktop` in the Step 8
+  report then, because it remains behind upstream.
 
 Read the whole output. Each script prints the current and the latest version of
 its package, and some print work that they leave to you. For example,
@@ -74,12 +77,11 @@ its package, and some print work that they leave to you. For example,
 Step 7 for that package now, and replace the placeholder with the hash that the
 build reports.
 
-Task stops at the first script that fails and skips the scripts after it. So
-after a failure, fix the cause that the script prints. Then run
-`bash pkgs/<name>-update.sh --force` for the package, and run
-`task nix:pkg:update` again for the rest. Pass `--force` because a script can
-fail after it wrote the new version, and without the flag it then reports the
-package as up to date.
+When a script fails, the task runs the remaining scripts. Then it exits with an
+error, and its last lines name each script that failed. For each of them, fix the
+cause that the script prints, then run `bash pkgs/<name>-update.sh --force`.
+Pass `--force` because a script can fail after it wrote the new version, and
+without the flag it then reports the package as up to date.
 
 `pkgs/playwright-cli-update.sh` also fails when a local edit of its skill files
 conflicts with the release. Then run it with `--drop-conflicts`, and make the
@@ -92,9 +94,9 @@ evaluation of Step 7 and a switch leave the new files out.
 
 Some causes are upstream, such as a release that lacks a file that the script
 downloads. When you cannot fix the cause, restore the files of that package
-from HEAD, and run by hand each script that Task skipped. Name the package in
-the Step 8 report with its current and its latest version. Without that entry,
-the user does not learn that the package remains behind.
+from HEAD. Name the package in the Step 8 report with its current and its latest
+version. Without that entry, the user does not learn that the package remains
+behind.
 
 ### Pins of comfyui
 
