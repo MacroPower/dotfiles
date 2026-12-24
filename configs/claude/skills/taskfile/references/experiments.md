@@ -1,9 +1,6 @@
 <!--
-Generated from https://taskfile.dev/llms-full.txt
-Fetched: 2026-04-19
-Content SHA256: 2a8a8f994bc74f3949010436972f8ae951013a6920c76f01fe1eeb73838c78f0
-Sections included:
-  - /docs/experiments.md
+Pages of the Task docs in this file:
+  - experiments/index.md
 -->
 
 ## Experiments

@@ -7,7 +7,7 @@ description: >-
 
 # presenterm Reference
 
-[presenterm](https://github.com/mfontanini/presenterm) renders slideshows in the terminal from a single markdown file. Slides are separated by `<!-- end_slide -->` comments, and HTML-comment "commands" control pauses, layouts, and styling that plain markdown can't express. This skill is a snapshot of the official docs (mdbook at <https://mfontanini.github.io/presenterm/>) as of v0.16.1.
+[presenterm](https://github.com/mfontanini/presenterm) renders slideshows in the terminal from a single markdown file. Slides are separated by `<!-- end_slide -->` comments, and HTML-comment "commands" control pauses, layouts, and styling that plain markdown can't express. This skill is a snapshot of the official docs (mdbook at <https://mfontanini.github.io/presenterm/>).
 
 ## Quick Reference
 

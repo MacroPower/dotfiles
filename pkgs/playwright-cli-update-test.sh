@@ -20,6 +20,10 @@ export REPO=$work/repo
 # The path of the skill directory from the root of the repository.
 SKILL=configs/claude/skills/playwright-cli
 
+# The path of the manifest of the vendored skills from the root of the
+# repository.
+MANIFEST=configs/claude/vendored-skills.json
+
 # The commit of the release in the package file.
 OLD_REV=$(grep -Po '(?<=rev = ")[^"]+' "$SRC/playwright-cli.nix")
 
@@ -121,6 +125,24 @@ mkdir -p merged/references
 skill_md 'the local description' 'run the package with npx' 'snapshot' >merged/SKILL.md
 cp skill/references/edited.md skill/references/local.md merged/references/
 cp "$NEW_SKILL/references/changed.md" "$NEW_SKILL/references/added.md" merged/references/
+
+# manifest REV prints a manifest that gives the commit REV for
+# playwright-cli. The other entry must not change.
+manifest() {
+  cat <<EOF
+{
+  "git-surgeon": {
+    "path": "skills/git-surgeon",
+    "revision": "$OLD_REV"
+  },
+  "playwright-cli": {
+    "path": "skills/playwright-cli",
+    "revision": "$1",
+    "updateScript": "pkgs/playwright-cli-update.sh"
+  }
+}
+EOF
+}
 
 # git stands in for `git -C DIR rev-parse --show-toplevel`. It prints
 # the directory in REPO.
@@ -227,13 +249,15 @@ fail() {
 
 # fresh puts a copy of the script and of the package file in pkgs/ of
 # the directory in REPO. It puts a copy of `skill` in the skill
-# directory.
+# directory, and it writes a manifest that gives the commit of the
+# package file.
 fresh() {
   rm -rf repo
   mkdir -p repo/pkgs "repo/$SKILL"
   cp "$SRC/playwright-cli-update.sh" "$SRC/playwright-cli.nix" repo/pkgs/
   chmod u+w repo/pkgs/*
   cp -r skill/. "repo/$SKILL/"
+  manifest "$OLD_REV" >"repo/$MANIFEST"
 }
 
 # update runs the script as the pkg:update task runs it, with the
@@ -331,7 +355,8 @@ refuses 'the skill directory holds no SKILL.md'
 # hold the version, the commit, and both hashes of the release. The
 # skill directory must hold the skill files of the release with the
 # local edits, and no other file. The script must name the files whose
-# local edits it kept. The script must not write the package file in
+# local edits it kept. The playwright-cli entry of the manifest must
+# hold the commit of the release. The script must not write the package file in
 # pkgs/ before the build ends, so the file at SNAPSHOT must equal the
 # first package file.
 fresh
@@ -344,6 +369,8 @@ update || fail 'the script failed on a release whose downloads and build succeed
   fail 'the script changed a line of the package file that holds no version, no commit, and no hash'
 merged ||
   fail 'the skill directory does not hold the skill files of the latest release with the local edits and no other file'
+manifest "$REV" | cmp -s - "repo/$MANIFEST" ||
+  fail 'the manifest does not hold the commit of the latest release in only the playwright-cli entry'
 for line in 'kept the local edits of SKILL.md' 'kept the local edits of references/edited.md' \
   'kept the local file references/local.md' 'kept the removal of references/unwanted.md'; do
   grep -qFx "  $line" out || fail "the script did not print that it $line"
@@ -388,10 +415,10 @@ if grep -q 'playwright-cli is up-to-date' out; then
 fi
 updated || fail 'the script did not write the hash to a package file that holds lib.fakeHash'
 
-# A run that stops while it copies the merged skill files or the new
-# package file next to its destination. The script must change no file.
+# A run that stops while it copies the merged skill files, the
+# manifest, or the new package file next to its destination. The script must change no file.
 # Without --force, the next run must then finish the update.
-for copy in "$SKILL.new" pkgs/playwright-cli.nix.new; do
+for copy in "$SKILL.new" "$MANIFEST.new" pkgs/playwright-cli.nix.new; do
   fresh
   FAIL_CP=$copy refuses "the copy to $copy failed"
   update || fail "the script failed in the run after a failed copy to $copy"

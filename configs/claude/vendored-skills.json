@@ -1,0 +1,66 @@
+{
+  "frontend-design": {
+    "repo": "https://github.com/anthropics/skills",
+    "path": "skills/frontend-design",
+    "revision": "41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f"
+  },
+  "git-surgeon": {
+    "repo": "https://github.com/raine/git-surgeon",
+    "path": "skills/git-surgeon",
+    "revision": "64a283a8d0d3307e330539db1911ca1cdce6a3e9",
+    "package": "git-surgeon"
+  },
+  "playwright-cli": {
+    "repo": "https://github.com/microsoft/playwright-cli",
+    "path": "skills/playwright-cli",
+    "revision": "3a1bafc8b4e973c72d0364eb5b427d1ce0aa8317",
+    "updateScript": "pkgs/playwright-cli-update.sh"
+  },
+  "presenterm": {
+    "repo": "https://github.com/mfontanini/presenterm",
+    "path": "docs/src",
+    "revision": "ef7825617737b0679932a9d8ce9459128372ddfe",
+    "package": "presenterm"
+  },
+  "skill-creator": {
+    "repo": "https://github.com/anthropics/claude-plugins-official",
+    "path": "plugins/skill-creator/skills/skill-creator",
+    "revision": "2a40fd2e7c52207aa903bd33fc4c65716126966e"
+  },
+  "taskfile": {
+    "repo": "https://github.com/go-task/task",
+    "path": "website/src/docs",
+    "revision": "d61d92dfdf270ed49f36cebd90654f9f7df493d4",
+    "package": "go-task"
+  },
+  "wm-coordinator": {
+    "repo": "https://github.com/raine/workmux",
+    "path": "skills/coordinator",
+    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "package": "workmux-bin"
+  },
+  "wm-merge": {
+    "repo": "https://github.com/raine/workmux",
+    "path": "skills/merge",
+    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "package": "workmux-bin"
+  },
+  "wm-rebase": {
+    "repo": "https://github.com/raine/workmux",
+    "path": "skills/rebase",
+    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "package": "workmux-bin"
+  },
+  "wm-workmux": {
+    "repo": "https://github.com/raine/workmux",
+    "path": "skills/workmux",
+    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "package": "workmux-bin"
+  },
+  "worktree": {
+    "repo": "https://github.com/raine/workmux",
+    "path": "skills/worktree",
+    "revision": "e501ba23dc4fcdfe0885c84f4cba41f5ce935dd3",
+    "package": "workmux-bin"
+  }
+}

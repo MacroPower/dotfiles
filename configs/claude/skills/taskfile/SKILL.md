@@ -6,7 +6,7 @@ description: >-
 
 # Taskfile Task Runner Reference
 
-[Task](https://taskfile.dev/) (package name `go-task`) is a YAML-based task runner, usually invoked as `task`. A project describes its tasks in `Taskfile.yml` (or `Taskfile.yaml`, `Taskfile.dist.yml`) at schema `version: '3'`. This skill is a snapshot of the official docs at <https://taskfile.dev/llms-full.txt>.
+[Task](https://taskfile.dev/) (package name `go-task`) is a YAML-based task runner, usually invoked as `task`. A project describes its tasks in `Taskfile.yml` (or `Taskfile.yaml`, `Taskfile.dist.yml`) at schema `version: '3'`. This skill is a snapshot of the official docs at <https://taskfile.dev/docs/>.
 
 ## Quick Reference
 

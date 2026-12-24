@@ -6,6 +6,7 @@ vars:
   TESTS: >-
     configs/claude/skills/self-improve/scripts/test_history.py
     configs/claude/skills/test_commit_context.py
+    configs/claude/test_vendored_skills.py
     scripts/test_claude_command_scope.py
     scripts/test_dagger_engine_ready.py
     scripts/test_staged_tree.py

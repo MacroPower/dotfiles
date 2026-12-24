@@ -1,14 +1,16 @@
 ---
 name: flake-upgrade
 description: >-
-  Upgrade this repo's Nix flake inputs and the packages in pkgs/ the right way -- bump
-  the lock and the packages, then fan out parallel agents to read each upstream
-  changelog, apply the fixes the bump requires (migrate off deprecated, renamed, and
-  removed options), and file worthwhile new features as aven tasks before verifying the
-  flake still evaluates. Use whenever the user asks to update, upgrade, or bump flake
-  inputs or flake.lock (all inputs or a specific one) or a package in pkgs/ like clauth
-  or zed, asks what changed upstream in an input like home-manager or stylix, or asks to
-  bring the dotfiles up to date. Do not just run `nix flake update` or
+  Upgrade this repo's Nix flake inputs, the packages in pkgs/, and the vendored Claude
+  skills the right way -- bump the lock and the packages, then fan out parallel agents to
+  read each upstream changelog, apply the fixes the bump requires (migrate off
+  deprecated, renamed, and removed options), file worthwhile new features as aven tasks,
+  and port upstream changes into the vendored skills before verifying the flake still
+  evaluates. Use whenever the user asks to update, upgrade, or bump flake inputs or
+  flake.lock (all inputs or a specific one) or a package in pkgs/ like clauth or zed,
+  asks to update or sync a vendored skill like frontend-design or taskfile, asks what
+  changed upstream in an input like home-manager or stylix, or asks to bring the dotfiles
+  up to date. Do not just run `nix flake update` or
   `task nix:pkg:update` on its own for these requests -- that is exactly the blind bump
   this skill exists to avoid.
 ---
@@ -21,7 +23,9 @@ renamed options fail at the worst time, and new upstream features go unnoticed.
 The packages in `pkgs/` pin their own versions, so a lock bump does not move
 them at all. This workflow bumps the lock and those packages, then reads what
 changed upstream. It applies the fixes that the bump requires, and it files
-each new feature worth adopting as an aven task.
+each new feature worth adopting as an aven task. It also ports upstream changes
+into the vendored skills, which otherwise document commands that the installed
+tools no longer have.
 
 The main agent spreads the expensive middle step, changelog reading, across
 parallel read-only agents, so a full update remains fast. Each changed
@@ -32,23 +36,26 @@ conflicting edits, and the main agent keeps the final judgment.
 
 ## Step 1: Preflight
 
-Confirm that the files that Step 2 writes are clean in git:
+Confirm that the files that Step 2 and Step 7 write are clean in git:
 
 ```bash
-git status --porcelain flake.nix flake.lock pkgs configs/claude/skills/playwright-cli
+git status --porcelain flake.nix flake.lock pkgs configs/claude/vendored-skills.json \
+  $(jq -r 'keys[] | "configs/claude/skills/" + .' configs/claude/vendored-skills.json)
 ```
 
-The last path holds the skill files that `pkgs/playwright-cli-update.sh`
-updates with its package. If the command prints a file, stop and ask. Otherwise
-the diff mixes the user's pending changes with the bump, and reverting becomes
-destructive. Other dirty files are fine. Clean files also mean that HEAD is the
-"before" for diffing, so you do not need a snapshot.
+The `jq` command prints the directory of each vendored skill. If `git status`
+prints a file, stop and ask. Otherwise the diff mixes the user's pending changes
+with the bump, and reverting becomes destructive. Other dirty files are fine.
+Clean files also mean that HEAD is the "before" for diffing, so you do not need
+a snapshot.
 
 ## Step 2: Bump
 
 The request sets the scope. When it asks for all inputs or for the dotfiles as a
 whole, bump all inputs, then the packages in `pkgs/`, and check the pins of
 `pkgs/comfyui.nix`. When it names single inputs or packages, bump only those.
+For a request that names only vendored skills, bump nothing and continue at
+Step 7.
 
 ### Inputs
 
@@ -68,13 +75,13 @@ nixpkgs of `flake.lock`.
 - Specific packages: `bash pkgs/<name>-update.sh` for each one.
   `pkgs/radar-update.sh` also updates `radar-desktop`. When the latest radar
   release does not hold the desktop archive, the script prints a warning and
-  uses the newest release that holds it. Name `radar-desktop` in the Step 8
+  uses the newest release that holds it. Name `radar-desktop` in the Step 9
   report then, because it remains behind upstream.
 
 Read the whole output. Each script prints the current and the latest version of
 its package, and some print work that they leave to you. For example,
 `pkgs/clauth-update.sh` writes a placeholder `cargoHash`. Run the build of
-Step 7 for that package now, and replace the placeholder with the hash that the
+Step 8 for that package now, and replace the placeholder with the hash that the
 build reports.
 
 When a script fails, the task runs the remaining scripts. Then it exits with an
@@ -90,11 +97,11 @@ edits that it prints again by hand in the updated files.
 A release of playwright-cli can also add skill files. A flake reads only the
 files that git tracks, so after the script updates the package, run
 `git add -N configs/claude/skills/playwright-cli`. Without that command, the
-evaluation of Step 7 and a switch leave the new files out.
+evaluation of Step 8 and a switch leave the new files out.
 
 Some causes are upstream, such as a release that lacks a file that the script
 downloads. When you cannot fix the cause, restore the files of that package
-from HEAD. Name the package in the Step 8 report with its current and its latest
+from HEAD. Name the package in the Step 9 report with its current and its latest
 version. Without that entry, the user does not learn that the package remains
 behind.
 
@@ -116,14 +123,14 @@ Compare the release with the one that the comment of `comfyuiRev` names. Each
 `sync_repo` line pairs a repository with its `*Rev` pin, so compare every other
 pin with the commit of its repository. The file says to bump the pins
 deliberately, so change one only when the user asks for comfyui. Name each pin
-that is behind in the Step 8 report, with its current and its latest release or
+that is behind in the Step 9 report, with its current and its latest release or
 commit.
 
 ### Nothing changed
 
-If `git status --porcelain flake.lock pkgs` prints nothing, report that the
-bump moved nothing, name each package and each comfyui pin that remains behind,
-and stop.
+If `git status --porcelain flake.lock pkgs` prints nothing, the bump moved
+nothing. A vendored skill can still be behind its upstream, so skip Steps 3 to 6
+and continue at Step 7.
 
 ## Step 3: Diff the versions
 
@@ -194,7 +201,7 @@ complete, so skip pkg-diff.
 `task nix:pkg-diff` runs two full inventory evals, so it takes a couple of
 minutes. Start it in the background first, then spawn Step 5's agents while it
 runs. Start `task nix:build-plan` in the background at the same time. It takes
-longer still, and Step 7 reads its output.
+longer still, and Step 8 reads its output.
 
 Triage its output package by package:
 
@@ -212,7 +219,7 @@ Triage its output package by package:
   config here beyond a bare package entry or a lone `enable = true`. Fold their
   bumps into the final report as a one-line version summary.
 - Remaining nixpkgs breakage (evaluation failures, removed attributes) still
-  surfaces in Step 7, and only then is it worth researching the specific
+  surfaces in Step 8, and only then is it worth researching the specific
   failure (search NixOS/nixpkgs PRs and issues, or use the nixos MCP tools).
 
 ## Step 5: Fan out research agents
@@ -329,7 +336,7 @@ instruction, and this step is that instruction.
 
 Before you file an item, grep the file:line that its report cites, as for a
 REQUIRED fix. Leave out an item whose cited usage does not exist, and name it
-in the Step 8 report. When two reports name the same opportunity, file it one
+in the Step 9 report. When two reports name the same opportunity, file it one
 time with the detail of both.
 
 Then search for a task that already covers the item, because a repeated
@@ -379,7 +386,7 @@ It names the change and opens with a verb, such as
 `Adopt sync.mode from atuin`. It keeps the upstream spelling of the option or
 feature name, so the search of a later upgrade finds the task. Leave the
 status and the priority at their defaults for the user to triage. Keep the ref
-that `aven add` prints for the Step 8 report.
+that `aven add` prints for the Step 9 report.
 
 The `feat` label names the Conventional Commits type of the change. When
 `aven add` fails with `unknown-label`, create the label with
@@ -392,7 +399,120 @@ to the `Miscellaneous` epic of the `dotfiles` project, with
 says how to find each epic, and how to file the `Miscellaneous` epic when the
 project has none.
 
-## Step 7: Verify
+## Step 7: Sync the vendored skills
+
+`configs/claude/vendored-skills.json` lists each skill in
+`configs/claude/skills/` that has an upstream. The section Vendored Skills of
+`configs/claude/CLAUDE.md` describes the fields of an entry. The main agent
+ports the upstream changes by hand, because most copies hold local edits.
+
+The request sets the scope, as in Step 2:
+
+- All inputs or the dotfiles as a whole: every entry.
+- Single inputs or packages: each entry whose `package` they moved.
+- Vendored skills by name: the entries of those skills.
+
+Leave out an entry that has an `updateScript`, because `task nix:pkg:update`
+runs that script in Step 2. When the request names that skill, run the script as
+Step 2 describes. When the script moves the package, continue at Step 3, not
+here.
+
+### Upstream changes
+
+Clone each `repo` with `mcp__git__git_clone`. `<clone>` is the path of the
+checkout that its result names. The `package` field sets the target commit:
+
+- With `package`: the tag `v<version>` of the version that the flake installs
+  after the bump. Upstream might have a later release, but the skill must
+  describe the installed tool. Read the version with this command, where
+  `<arch>` is the architecture of this machine, `aarch64` or `x86_64`:
+
+  ```bash
+  nix eval --raw '.#nixosConfigurations.terrarium-<arch>.pkgs.<package>.version'
+  ```
+
+- Without `package`: the newest commit of the default branch that changes the
+  path. Read it with `git -C <clone> log -1 --format=%H -- <path>`.
+
+Then read what changed between the synced revision and the target:
+
+```bash
+git -C <clone> log --oneline <revision>..<target> -- <path>
+git -C <clone> diff <revision> <target> -- <path>
+```
+
+When the diff is empty, the skill is up to date, so do not change its entry. When
+the diff deletes every file, upstream moved or removed the path. Find the new
+path in `git -C <clone> ls-tree -r --name-only <target>`, then read the diff
+again with `--find-renames` and with both paths after the `--`. When the path
+has no successor, change nothing and name the skill in the Step 9 report.
+
+### Local edits
+
+Before you edit a skill, list its local edits. They are the differences between
+its copy and the upstream files at the synced revision:
+
+```bash
+mkdir -p <scratchpad>/<skill>
+git -C <clone> archive <revision>:<path> | tar -x -C <scratchpad>/<skill>
+git diff --no-index <scratchpad>/<skill> configs/claude/skills/<skill>
+```
+
+Load the `prose` skill, then port the upstream diff into the copy:
+
+- Port each upstream change that is true for the installed tool and for this
+  repo. Add each file that upstream added, and delete each file that it
+  removed.
+- Keep every local edit, such as the short `description`, the `name`, and the
+  commands that depend on the sandbox. When an upstream change contradicts a
+  local edit, keep the local edit and name the conflict in the Step 9 report.
+- Check each command and each flag that you port against the `--help` output of
+  the installed tool. After a bump, the tool on `PATH` is still the version
+  before it, so build the package as Step 8 shows and run the result.
+- Set `revision` in the entry to the target commit, even when no change of the
+  diff fits this repo. The next upgrade then does not read the same diff again.
+  When upstream moved the path, set `path` to the new one.
+- Run `git add -N configs/claude/skills/<skill>` when you add a file, because a
+  flake reads only the files that git tracks.
+
+### Doc snapshots
+
+The `taskfile` and `presenterm` skills hold upstream docs, not an upstream
+skill. Their `path` names the source of the docs site. Each file in their
+`references/` directories joins or shortens pages of that source, so the command
+that lists the local edits does not help here. Read the upstream diff, find the
+file that covers each changed page, and refresh the passages that changed.
+
+When upstream adds a page on a feature of the installed release, add the page to
+the reference file on the closest topic, or to a file of its own. Do the same
+when an experiment becomes a standard feature. When you leave out an added page,
+name it in the Step 9 report.
+
+The two skills leave out some pages on purpose:
+
+- **taskfile**: the comment at the top of each reference file lists its pages,
+  relative to `path`. Update the list when you add a page to the file, and when
+  upstream splits or renames a page. The skill leaves out the pages on
+  installation, first steps, editor integrations, the package API, single
+  experiments, and deprecations. It leaves out the FAQ, the style guide, and the
+  pages on the Task project, such as the changelog. It also leaves out all
+  material on versions 1 and 2 of the schema. `SKILL.md` summarizes the
+  reference files, so update it with them.
+- **presenterm**: the table in `SKILL.md` names the topics of each reference
+  file. Leave out the pages on installation and on the internals of presenterm.
+
+### Next step
+
+- When the bump moved an input or a package, run all of Step 8.
+- When the bump moved nothing and this step changed a skill, run `task check` in
+  place of Step 8, then continue at Step 9.
+- When neither the bump nor this step changed a file, report that everything is
+  current. Name each package and each comfyui pin that remains behind, and stop.
+
+Known limit: these cases do not cover a bump that moved nothing and a sync that
+changed only `configs/claude/vendored-skills.json`.
+
+## Step 8: Verify
 
 ```bash
 nix flake check --no-build --all-systems
@@ -417,7 +537,7 @@ When the package installs a command-line program that has a version flag, run
 the program with that flag. When a build fails, fix it as part of the bump. For
 example, the binary of a new release can link a library that the package file
 does not list. For a package that this machine cannot build, such as
-`radar-desktop` on Linux, say in the Step 8 report that nothing built it.
+`radar-desktop` on Linux, say in the Step 9 report that nothing built it.
 
 If any `.nix` files were edited, run `task format`. Then run `task check`,
 which also lints and tests the repository. The integration tests of the
@@ -476,7 +596,7 @@ the version diff shows nothing. While there, check
 the overlays whose comments state a removal condition ("drop when nixpkgs
 ships X") against the new nixpkgs, whether or not they drifted.
 
-## Step 8: Report
+## Step 9: Report
 
 Summarize the upgrade for the user:
 
@@ -491,6 +611,10 @@ Summarize the upgrade for the user:
   the task that you filed. For an opportunity that an existing task covers,
   give the ref of that task and say whether you added a note to it. For an item
   that you left out, say what its report cited and what you found.
+- **Each vendored skill that you changed**: the range that you ported from
+  upstream, what you left out, and each upstream change that contradicts a
+  local edit. This includes playwright-cli when Step 2 updated its files. Name
+  each skill that you did not sync, and say why.
 - **The build plan**: each new cache miss and each overlay drift entry, with
   the decision taken on it.
 - **Pure maintenance**: one line for each input and each package whose range

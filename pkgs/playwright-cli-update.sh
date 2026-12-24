@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Updates pkgs/playwright-cli.nix and the skill files in
 # configs/claude/skills/playwright-cli to the latest release of
-# playwright-cli. pkgs/playwright-cli-update-test.sh tests this script.
+# playwright-cli. It also writes the commit of that release to the
+# playwright-cli entry of configs/claude/vendored-skills.json.
+# pkgs/playwright-cli-update-test.sh tests this script.
 #
 # The skill directory holds the skill files of the release in the
 # package file, and you may edit those files in place. The script takes
@@ -38,6 +40,7 @@ DIRNAME=$(dirname "$0")
 REPO_ROOT=$(git -C "$DIRNAME" rev-parse --show-toplevel)
 PKG_FILE="$DIRNAME/playwright-cli.nix"
 SKILL_DIR="$REPO_ROOT/configs/claude/skills/playwright-cli"
+MANIFEST="$REPO_ROOT/configs/claude/vendored-skills.json"
 
 # 1. Get current and latest versions + the gitHead SHA of each.
 currentVersion=$(grep -Po '(?<=version = ")[^"]+' "$PKG_FILE")
@@ -63,15 +66,15 @@ if [[ $fakeHash == true ]]; then
 fi
 
 # Edit a copy of the package file, and merge the skill files next to
-# that copy. The script puts both in place only after every download,
+# that copy. The script puts them in place only after every download,
 # the merge, the build, and every edit succeeded. A run that fails
-# before that step leaves the package file and the skill directory
-# unchanged. realpath makes the path of the copy absolute, because the
-# Nix expression of the build imports the copy by that path. The trap
-# also removes the two copies that step 7 makes next to the package
-# file and the skill directory.
+# before that step leaves the package file, the skill directory, and the
+# manifest unchanged. realpath makes the path of the copy absolute,
+# because the Nix expression of the build imports the copy by that path.
+# The trap also removes the copies that step 7 makes next to the package
+# file, the skill directory, and the manifest.
 workDir=$(realpath "$(mktemp -d)")
-trap 'rm -rf "$workDir" "$SKILL_DIR.new" "$PKG_FILE.new"' EXIT
+trap 'rm -rf "$workDir" "$SKILL_DIR.new" "$MANIFEST.new" "$PKG_FILE.new"' EXIT
 newPkgFile="$workDir/playwright-cli.nix"
 cp "$PKG_FILE" "$newPkgFile"
 
@@ -236,24 +239,29 @@ fi
 sed -i "s|npmDepsHash = lib.fakeHash;|npmDepsHash = \"$newDepsHash\";|" "$newPkgFile"
 echo "  npmDepsHash: $newDepsHash"
 
-# 7. Put the skill files in place, then the package file. The script
-#    first copies the merged tree and the package file next to their
-#    destinations. A copy that fails leaves both destinations unchanged.
-#    The script then renames each copy to its destination. A rename
-#    moves a whole file or a whole directory, so the skill directory
-#    never holds the files of two releases. Step 3 of the next run
-#    compares that directory with the files of one release.
+# 7. Put the skill files in place, then the manifest, then the package
+#    file. The script first copies the merged tree and the two files
+#    next to their destinations. A copy that fails leaves every
+#    destination unchanged. The script then renames each copy to its
+#    destination. A rename moves a whole file or a whole directory, so
+#    the skill directory never holds the files of two releases. Step 3
+#    of the next run compares that directory with the files of one
+#    release.
 #
 #    The package file comes last because the check in step 1 reads only
 #    that file. A run that stops in this step leaves the package file
 #    unchanged. The next run then repeats every update that did not need
 #    --force.
+newManifest="$workDir/vendored-skills.json"
+jq --arg rev "$latestRev" '.["playwright-cli"].revision = $rev' "$MANIFEST" >"$newManifest"
 rm -rf "$SKILL_DIR.new" "$SKILL_DIR.old"
 cp -r "$mergedDir" "$SKILL_DIR.new"
+cp "$newManifest" "$MANIFEST.new"
 cp "$newPkgFile" "$PKG_FILE.new"
 mv "$SKILL_DIR" "$SKILL_DIR.old"
 mv "$SKILL_DIR.new" "$SKILL_DIR"
 rm -rf "$SKILL_DIR.old"
+mv "$MANIFEST.new" "$MANIFEST"
 mv "$PKG_FILE.new" "$PKG_FILE"
 
 echo "playwright-cli updated to $latestVersion"

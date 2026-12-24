@@ -10,7 +10,6 @@ disable-model-invocation: true
 # Create Skill
 
 **Source:** $ARGUMENTS
-**Date:** !`date '+%Y-%m-%d %H:%M'`
 
 You are an orchestrator. You turn a single repo or docsite URL into a fully-formed
 Claude Code skill: a `SKILL.md` plus a populated `references/` folder. You dispatch
@@ -236,7 +235,7 @@ description: <confirmed description from Step 4>
 # <Title>
 
 <1-2 sentence intro with a link to the source.> This skill is a snapshot of
-<source URL or repo> as of <date>.
+<source URL or repo>.
 
 ## Quick Reference
 
@@ -269,7 +268,7 @@ canonical schemas, full CLI flag tables, and short runnable code examples inline
 push longer code blocks, exhaustive enumerations, and rarely-touched detail to
 the references file.
 
-## Step 9: Register the skill in home-manager
+## Step 9: Register the skill
 
 Edit `$DOTFILES/home/claude.nix`. Add a new line to the `skills` attrset in
 alphabetical position:
@@ -281,6 +280,25 @@ alphabetical position:
 This is the step that makes `task switch` actually surface the new skill. Without
 it, the file exists on disk but is never symlinked into `~/.claude/skills`.
 
+When the source is a GitHub repository, or a docsite built from one, also add an
+entry for `<NEW_NAME>` to `$DOTFILES/configs/claude/vendored-skills.json` in
+alphabetical position. The `flake-upgrade` skill syncs only the skills in that
+list. The section Vendored Skills of `$DOTFILES/configs/claude/CLAUDE.md`
+describes the fields:
+
+- `repo`: the `https://github.com/<owner>/<repo>` URL.
+- `path`: the path of the docs in that repository, such as `docs` or `README.md`.
+- `revision`: the full SHA of the commit that you read. For a repo, run
+  `git -C "$REPO_ROOT" rev-parse HEAD`. For a docsite, clone its repository, and
+  take the commit of the release that the site documents. When the site does not
+  name a release, take the newest commit of the default branch.
+- `package`: the attribute in `pkgs` of the documented tool. Add it only when
+  the dotfiles install that tool and upstream tags its releases as `v<version>`.
+
+Then name the skill in the section Doc snapshots of
+`$DOTFILES/.claude/skills/flake-upgrade/SKILL.md`, with the pages that it leaves
+out on purpose.
+
 ## Step 10: Verify and report
 
 Verify the skill's own output before reporting success.
@@ -291,6 +309,10 @@ Verify the skill's own output before reporting success.
 2. Every `references/<slug>.md` referenced from the SKILL.md's Quick Reference
    table exists on disk. This catches slug drift between Step 5 and Step 8.
 3. `$DOTFILES/home/claude.nix` now contains a line for `<NEW_NAME>`.
+4. When Step 9 calls for an entry in `vendored-skills.json`, the list holds one
+   for `<NEW_NAME>`, `git -C <clone> cat-file -e <revision>:<path>` succeeds in
+   the clone of its repository, and
+   `python3 "$DOTFILES/configs/claude/test_vendored_skills.py"` passes.
 
 Then report to the user:
 
