@@ -49,6 +49,11 @@ const (
 	// does not lose the row.
 	recordTimeout = 5 * time.Second
 
+	// renderContentType is the content type of the page that a render
+	// takes and of the HTML that it returns. The browser reads every
+	// page as UTF-8, whatever charset the page declares.
+	renderContentType = "text/html; charset=utf-8"
+
 	// maxListedOversized caps how many subresource URLs the notice
 	// about oversized subresources lists. The notice counts the rest.
 	maxListedOversized = 3
@@ -707,10 +712,11 @@ func (h *Handler) doFetch(
 	return body, contentType, resp.StatusCode, finalURL, nil
 }
 
-// renderPage runs the JavaScript render for pageURL (the final URL
-// after redirects) and converts the resulting DOM. It reports ok=false
-// when the render failed or produced no readable content, in which
-// case the caller degrades to the plain conversion with a notice.
+// renderPage decodes body to UTF-8, runs the JavaScript render for
+// pageURL (the final URL after redirects), and converts the resulting
+// DOM. It reports ok=false when the render failed or produced no
+// readable content, in which case the caller degrades to the plain
+// conversion with a notice.
 //
 // The second result is the notice from [Handler.conversionNotice] about
 // the content that the conversion left out.
@@ -725,16 +731,26 @@ func (h *Handler) renderPage(
 	body []byte,
 	contentType string,
 ) (string, string, string, bool) {
+	page, err := markdown.Decode(body, contentType)
+	if err != nil {
+		h.log.WarnContext(ctx, "decoding page to render",
+			slog.String("url", pageURL.String()),
+			slog.Any("error", err),
+		)
+
+		return "", "", "", false
+	}
+
 	rendered, err := h.renderer.Render(ctx, pageURL.String(), render.Seed{
-		Body:        body,
-		ContentType: contentType,
+		Body:        page,
+		ContentType: renderContentType,
 	})
 	notice := h.oversizedNotice(rendered.Oversized)
 
 	var processed, conversionNotice string
 
 	if err == nil {
-		processed, conversionNotice, err = h.processBody(pageURL, rendered.HTML, contentType, false, true)
+		processed, conversionNotice, err = h.processBody(pageURL, rendered.HTML, renderContentType, false, true)
 	}
 
 	if err != nil {
@@ -833,7 +849,7 @@ func (h *Handler) processBody(
 		return prefix + string(body), "", nil
 	}
 
-	doc, err := markdown.Convert(body, pageURL)
+	doc, err := markdown.Convert(body, contentType, pageURL)
 	if err != nil {
 		return "", "", fmt.Errorf("rendering markdown: %w", err)
 	}

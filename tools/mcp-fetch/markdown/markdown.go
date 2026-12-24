@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/go-shiori/dom"
 	"golang.org/x/net/html"
+	"golang.org/x/text/unicode/norm"
 
 	readability "codeberg.org/readeck/go-readability/v2"
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
@@ -34,13 +34,16 @@ type Document struct {
 // isolate the main article. It converts the whole document when
 // extraction yields nothing usable.
 //
+// The contentType argument is the Content-Type header of the page, or
+// "". Convert passes it to [Decode] to find the charset of body.
+//
 // The fence of a code block names the language of the block when the pre
 // or code element has a class such as language-js or lang-js.
 //
 // Extraction can leave out content, such as a hidden tab panel. Convert
 // does not restore it, and sets the Incomplete field of the result.
-func Convert(body []byte, pageURL *url.URL) (Document, error) {
-	doc, err := parse(body)
+func Convert(body []byte, contentType string, pageURL *url.URL) (Document, error) {
+	doc, err := parse(body, contentType)
 	if err != nil {
 		return Document{}, fmt.Errorf("parsing HTML: %w", err)
 	}
@@ -52,10 +55,8 @@ func Convert(body []byte, pageURL *url.URL) (Document, error) {
 	// which readability removes by default.
 	parser.KeepClasses = true
 
-	// The extraction and lacksContent must read the same decoded tree,
-	// because lacksContent compares the exact texts of the page and the
-	// article. A second parse can decode the page differently.
-	// ParseDocument extracts from a clone, so doc keeps its content.
+	// ParseDocument extracts from a clone, so doc keeps its content for
+	// lacksContent and for the conversion of the whole document.
 	article, err := parser.ParseDocument(doc, nil)
 	if err == nil && article.Node != nil {
 		// The converter splits a class only at spaces, so another
@@ -82,29 +83,49 @@ func Convert(body []byte, pageURL *url.URL) (Document, error) {
 		}
 	}
 
-	md, err := htmltomarkdown.ConvertString(string(body))
+	md, err := htmltomarkdown.ConvertNode(doc)
 	if err != nil {
 		return Document{}, fmt.Errorf("converting HTML to Markdown: %w", err)
 	}
 
-	result.Text = md
+	result.Text = string(md)
 
 	return result, nil
 }
 
-// parse returns the tree of an HTML document. It detects the charset of
-// body and decodes the text to UTF-8 without soft hyphens. When the
-// detection does not find a charset, the tree keeps the bytes of body.
-func parse(body []byte) (*html.Node, error) {
-	doc, err := dom.Parse(bytes.NewReader(body))
-	if err == nil {
-		return doc, nil
+// parse returns the tree of an HTML document. It decodes body with
+// [Decode]. In the text nodes and in the alt and title attributes, it
+// removes the soft hyphens and composes each accent with its letter. The
+// other attributes keep their values, because a URL with a composed
+// accent names another path.
+func parse(body []byte, contentType string) (*html.Node, error) {
+	decoded, err := Decode(body, contentType)
+	if err != nil {
+		return nil, err
 	}
 
-	doc, err = html.Parse(bytes.NewReader(body))
+	doc, err := html.Parse(bytes.NewReader(decoded))
 	if err != nil {
-		return nil, fmt.Errorf("without a detected charset: %w", err)
+		return nil, fmt.Errorf("building tree: %w", err)
+	}
+
+	for n := range doc.Descendants() {
+		if n.Type == html.TextNode {
+			n.Data = normalize(n.Data)
+		}
+
+		for i, a := range n.Attr {
+			if a.Key == "alt" || a.Key == "title" {
+				n.Attr[i].Val = normalize(a.Val)
+			}
+		}
 	}
 
 	return doc, nil
+}
+
+// normalize returns text without soft hyphens and with each accent
+// composed with its letter.
+func normalize(text string) string {
+	return norm.NFC.String(strings.ReplaceAll(text, "\u00ad", ""))
 }

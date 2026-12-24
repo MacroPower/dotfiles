@@ -107,6 +107,33 @@ func TestHandleRenderJS(t *testing.T) {
 	assert.Equal(t, 0, rows[1].CacheHit)
 }
 
+func TestHandleRenderJSCharset(t *testing.T) {
+	t.Parallel()
+
+	// The script adds text that windows-1252 cannot encode, so the
+	// rendered page is not in the charset that the header and the meta
+	// element name.
+	page := "<html><head><meta charset=\"windows-1252\"></head><body><p>pr\xfcft</p>" +
+		`<script>var p = document.createElement("p"); p.textContent = "\u0434\u0430"; document.body.appendChild(p);</script>` +
+		"</body></html>"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=windows-1252")
+		mustWrite(w, []byte(page))
+	}))
+	t.Cleanup(srv.Close)
+
+	h := newTestHandler(t, srv.Client())
+
+	result, _, err := h.Handle(t.Context(), nil, fetch.Input{URL: srv.URL, RenderJS: true})
+	require.NoError(t, err)
+
+	text := resultText(t, result)
+	assert.NotContains(t, text, renderFallbackNotice)
+	assert.Contains(t, text, "pr\u00fcft")
+	assert.Contains(t, text, "\u0434\u0430")
+}
+
 func TestHandleRenderJSFallback(t *testing.T) {
 	t.Parallel()
 

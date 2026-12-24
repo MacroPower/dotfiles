@@ -30,7 +30,7 @@ func TestConvert(t *testing.T) {
 <body><article><h1>Hello World</h1><p>This is a test paragraph.</p></article></body>
 </html>`
 
-	got, err := markdown.Convert([]byte(html), pageURL(t))
+	got, err := markdown.Convert([]byte(html), "", pageURL(t))
 	require.NoError(t, err)
 	assert.Contains(t, got.Text, "Hello World")
 	assert.Contains(t, got.Text, "test paragraph")
@@ -43,7 +43,7 @@ func TestConvertFragment(t *testing.T) {
 
 	// A bare fragment that readability cannot turn into an article still
 	// converts via the whole-document fallback.
-	got, err := markdown.Convert([]byte("<p>just <strong>some</strong> text</p>"), pageURL(t))
+	got, err := markdown.Convert([]byte("<p>just <strong>some</strong> text</p>"), "", pageURL(t))
 	require.NoError(t, err)
 	assert.Contains(t, got.Text, "some")
 }
@@ -87,7 +87,7 @@ func TestConvertCodeLanguage(t *testing.T) {
 
 			got, err := markdown.Convert([]byte("<html><body><main><article>"+
 				strings.Repeat(paragraph, 3)+tc.code+paragraph+
-				"</article></main><footer>Site footer</footer></body></html>"), pageURL(t))
+				"</article></main><footer>Site footer</footer></body></html>"), "", pageURL(t))
 			require.NoError(t, err)
 			assert.NotContains(t, got.Text, "Site footer")
 			assert.Contains(t, got.Text, tc.want)
@@ -152,7 +152,7 @@ func TestConvertIncomplete(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := markdown.Convert([]byte("<html><body>"+tc.html+"</body></html>"), pageURL(t))
+			got, err := markdown.Convert([]byte("<html><body>"+tc.html+"</body></html>"), "", pageURL(t))
 			require.NoError(t, err)
 			assert.Contains(t, got.Text, "The program assigns a value")
 			assert.Equal(t, tc.want, got.Incomplete)
@@ -199,7 +199,7 @@ func TestConvertEncoding(t *testing.T) {
 		},
 		"no detected charset": {
 			html: page("", "1234, \xf94"),
-			want: "1234, \xf94",
+			want: "1234, \u00f94",
 		},
 	}
 
@@ -207,10 +207,79 @@ func TestConvertEncoding(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := markdown.Convert([]byte(tc.html), pageURL(t))
+			got, err := markdown.Convert([]byte(tc.html), "", pageURL(t))
 			require.NoError(t, err)
 			assert.Contains(t, got.Text, tc.want)
 			assert.False(t, got.Incomplete)
+		})
+	}
+}
+
+func TestConvertCharset(t *testing.T) {
+	t.Parallel()
+
+	tcs := map[string]struct {
+		body        string
+		contentType string
+		want        string
+	}{
+		"meta element": {
+			body: "<head><meta charset=\"windows-1252\"></head><p>pr\xfcft</p>",
+			want: "pr\u00fcft",
+		},
+		"header": {
+			body:        "<p>\xe4\xe0</p>",
+			contentType: "text/html; charset=windows-1251",
+			want:        "\u0434\u0430",
+		},
+		"whole document": {
+			body: "<head><meta charset=\"iso-8859-1\"></head><img src=\"/a.png\" alt=\"Eintr\xe4ge\">",
+			want: "![Eintr\u00e4ge](/a.png)",
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := markdown.Convert([]byte("<html>"+tc.body+"</html>"), tc.contentType, pageURL(t))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Text)
+		})
+	}
+}
+
+func TestConvertDecomposedAccents(t *testing.T) {
+	t.Parallel()
+
+	// The text comes out composed and without soft hyphens. A URL names
+	// another path when it changes, so the links keep the original.
+	const sentence = "<p>The guide names every place, and links <a href=\"/cafe\u0301.html\">cafe\u0301</a> too.</p>"
+
+	tcs := map[string]struct {
+		body string
+		want string
+	}{
+		"article": {
+			body: "<article>" + strings.Repeat(sentence, 10) + "</article>",
+			want: "links [caf\u00e9](/cafe%CC%81.html) too.",
+		},
+		"whole document": {
+			// The extraction does not find an article in a page without
+			// text.
+			body: "<a href=\"/cafe\u0301.html\">" +
+				"<img src=\"/e\u0301\u00ad.png\" alt=\"e\u0301 pro\u00adgram\" title=\"e\u0301\"></a>",
+			want: "[![\u00e9 program](/e%CC%81%C2%AD.png \"\u00e9\")](/cafe%CC%81.html)",
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := markdown.Convert([]byte("<html><body>"+tc.body+"</body></html>"), "", pageURL(t))
+			require.NoError(t, err)
+			assert.Contains(t, got.Text, tc.want)
 		})
 	}
 }
@@ -267,6 +336,7 @@ func TestConvertMarkdownURL(t *testing.T) {
 
 			got, err := markdown.Convert(
 				[]byte("<html><head>"+tc.head+"</head><body><p>Text</p></body></html>"),
+				"",
 				pageURL(t),
 			)
 			require.NoError(t, err)

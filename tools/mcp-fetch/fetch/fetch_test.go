@@ -121,6 +121,23 @@ func TestHandle(t *testing.T) {
 	}
 }
 
+func TestHandleCharset(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=windows-1251")
+		// The text is too short for a guess of its charset.
+		mustWrite(w, []byte("<html><body><p>\xe4\xe0</p></body></html>"))
+	}))
+	t.Cleanup(srv.Close)
+
+	h := newTestHandler(t, srv.Client())
+
+	result, _, err := h.Handle(t.Context(), nil, fetch.Input{URL: srv.URL})
+	require.NoError(t, err)
+	assert.Equal(t, "\u0434\u0430", resultText(t, result))
+}
+
 func TestHandleGrep(t *testing.T) {
 	t.Parallel()
 
