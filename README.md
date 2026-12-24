@@ -246,7 +246,7 @@
 | [termshark](https://termshark.io/)                                 | 2.4.0    | Terminal UI for wireshark-cli, inspired by Wireshark                                                           | MIT               |
 | [vlc-bin-arm64](https://www.videolan.org/vlc/)                     | 3.0.23   | Cross-platform media player and streaming server; precompiled binary for MacOS, repacked from official website | LGPL-2.1-or-later |
 | [wireshark-qt](https://www.wireshark.org)                          | 4.6.10   | Powerful network protocol analyzer                                                                             | GPL-2.0-or-later  |
-| [zed-editor](https://zed.dev)                                      | 1.5.3    | High-performance multiplayer code editor                                                                       | GPL-3.0           |
+| [zed-editor](https://zed.dev)                                      | 1.33.0   | High-performance multiplayer code editor                                                                       | GPL-3.0           |
 
 ### Linux
 

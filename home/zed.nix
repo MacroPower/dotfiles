@@ -78,6 +78,9 @@ in
       userSettings = {
         languages = {
           Nix = {
+            # Zed 1.10 and later format only some languages on save by
+            # default, and Nix is not one of them.
+            format_on_save = "on";
             language_servers = [
               "nixd"
               "!nil"
@@ -123,7 +126,9 @@ in
         };
         # Disable auto-updates (managed by Nix)
         auto_update = false;
-        base_keymap = "VSCode";
+        # The keymap that Zed releases before 1.14.2 name "VSCode". Later
+        # releases load more bindings of VS Code under that name.
+        base_keymap = "Zed";
         vim_mode = false;
         icon_theme = "Material Icon Theme";
         theme = "One Dark Pro";
