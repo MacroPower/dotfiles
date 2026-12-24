@@ -19,6 +19,10 @@
 # - The reverseGeocode option of address in
 #   dotfiles.photo-cli.commandDefaults does not accept the same providers
 #   as `photo-cli address`.
+# - The hasPaidLicense that another module sets in
+#   dotfiles.photo-cli.commandDefaults does not turn off the rate limit of
+#   LocationIq in copy or archive, or a `-h false` on the command line does
+#   not override it.
 # - Without a path on the command line, archive or list does not use the
 #   ArchivePath and the ArchiveDatabasePath that another module sets in
 #   dotfiles.photo-cli.settings.
@@ -76,6 +80,12 @@ let
     commandDefaults = {
       copy.expectedDayRange = 1;
       archive.expectedDayRange = 1;
+    };
+  };
+  paid = wrapperWith {
+    commandDefaults = {
+      copy.hasPaidLicense = true;
+      archive.hasPaidLicense = true;
     };
   };
   # Every value that the enum option `name` of a verb in
@@ -197,6 +207,30 @@ pkgs.runCommand "photo-cli" { } ''
     cat log >&2
     fail=1
   fi
+
+  # Looks for the text $2 in the output of the wrapper that sets
+  # hasPaidLicense. The other arguments are the verb and its flags. The
+  # photos have no coordinates, so photo-cli prints the rate limit of
+  # LocationIq but does not send a request.
+  expect_rate_limit() {
+    local name=$1 want=$2 verb=$3 dir
+    shift 3
+    dir=$(mktemp -d)
+    LocationIqApiKey=fake ${paid} "$verb" -i photos -o "$dir" -e LocationIq -r country "$@" \
+      > log 2>&1 || true
+    if ! grep -qF "$want" log; then
+      printf '%s: photo-cli %s does not print "%s"\n' "$name" "$verb" "$want" >&2
+      cat log >&2
+      fail=1
+    fi
+  }
+
+  paid_text='As option `HasPaidLicense` selected'
+  free_text="As no option 'HasPaidLicence' selected"
+  expect_rate_limit "paid license of the module" "$paid_text" "''${copy[@]}"
+  expect_rate_limit "paid license of the module" "$paid_text" archive
+  expect_rate_limit "paid license of the command line" "$free_text" "''${copy[@]}" -h false
+  expect_rate_limit "paid license of the command line" "$free_text" archive -h false
 
   # Archives the photos and lists them with the wrapper that sets the
   # archive paths. $2 is the archive folder and $3 is the database that

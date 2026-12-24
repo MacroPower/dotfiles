@@ -242,10 +242,12 @@ let
       kind = "list";
       type = lib.types.listOf lib.types.str;
     };
+    # photo-cli declares this flag as `bool?`, so CommandLineParser
+    # requires a value after it. The flags of kind "bool" are plain `bool`
+    # switches, which do not take a value.
     hasPaidLicense = mkFlag {
       long = "has-paid-license";
       short = "h";
-      kind = "bool";
       type = lib.types.bool;
     };
     language = mkFlag {
