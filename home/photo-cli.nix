@@ -273,6 +273,9 @@ let
   # - Run-specific paths/IDs: --input, --output, --album-name,
   #   --update-album. They vary per invocation so a "default" is
   #   meaningless.
+  # - The archive location: --custom-database-path, and the --output of
+  #   archive. `settings.ArchiveDatabasePath` and `settings.ArchivePath`
+  #   hold the defaults.
   # - The API-key flags, whose values come from `geocoder.*` and sops.
   #   One binding path per knob.
   verbSpecs = {
@@ -601,6 +604,10 @@ in
         `dotfiles.photo-cli.commandDefaults.<verb>.expectedDayRange` for
         the `copy` and `archive` verbs instead.
 
+        The `mcp` verb reads its settings only from `appsettings.json`,
+        so no option here applies to it. Pass `--input` and
+        `--custom-database-path` to `photo-cli mcp` instead.
+
         API keys for reverse geocoders are NOT configured here; enable
         them under `dotfiles.photo-cli.geocoder.*` and provide values via
         sops.
@@ -668,6 +675,24 @@ in
             Separator between a filename and its disambiguating
             sequence number when multiple photos would otherwise land
             at the same path. Constructor default: "-".
+          '';
+
+          ArchivePath = settingOpt lib.types.str ''
+            Default archive folder of the `archive` and `list` verbs,
+            which `--output` of `archive` and `--input` of `list`
+            override. Write an absolute path, because photo-cli does not
+            expand `~` and resolves a relative path against the current
+            directory. Constructor default: null, so `archive` requires
+            `--output` and `list` reads the current directory.
+          '';
+
+          ArchiveDatabasePath = settingOpt lib.types.str ''
+            Default path of the SQLite database file of the `archive`
+            and `list` verbs, which `--custom-database-path` overrides.
+            Write an absolute path, as for `ArchivePath`. photo-cli uses
+            this database for every archive folder, including one that
+            `--output` or `--input` names. Constructor default: null, so
+            photo-cli uses `photo-cli.sqlite3` in the archive folder.
           '';
 
           ArchivePhotoTakenDateHashSeparator = settingOpt lib.types.str ''
@@ -809,6 +834,11 @@ in
           - Run-specific paths/IDs (`--input`, `--output`,
             `--album-name`, `--update-album`). These vary per run, so
             "default" makes no sense -- pass them on each invocation.
+          - The archive location. Set the default of
+            `--custom-database-path` in
+            `dotfiles.photo-cli.settings.ArchiveDatabasePath`, and the
+            default of the `--output` of `archive` in
+            `dotfiles.photo-cli.settings.ArchivePath`.
           - API-key flags. Provide values via
             `dotfiles.photo-cli.geocoder.*` and sops.
 

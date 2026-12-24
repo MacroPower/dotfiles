@@ -1,7 +1,7 @@
 # Builds the flake check `photo-cli`, which runs the photo-cli wrapper of
 # home/photo-cli.nix. `photo-cli settings` prints the value that photo-cli
-# uses for each setting. The check also runs the copy and archive verbs on
-# two photos that span 92 days. It fails in each of these cases:
+# uses for each setting. The check also runs the copy, archive, and list
+# verbs on two photos that span 92 days. It fails in each of these cases:
 #
 # - The date formats or the supported extensions that home/photo-cli.nix
 #   sets do not reach photo-cli.
@@ -13,6 +13,11 @@
 # - The expectedDayRange that another module sets in
 #   dotfiles.photo-cli.commandDefaults does not stop copy or archive with
 #   exit code 35, or a `-w` on the command line does not override it.
+# - Without a path on the command line, archive or list does not use the
+#   ArchivePath and the ArchiveDatabasePath that another module sets in
+#   dotfiles.photo-cli.settings.
+# - The `-o` and `-j` of archive, or the `-i` and `-j` of list, do not
+#   override these paths.
 {
   pkgs,
   lib,
@@ -64,6 +69,14 @@ let
     commandDefaults = {
       copy.expectedDayRange = 1;
       archive.expectedDayRange = 1;
+    };
+  };
+  # The paths are relative, because the build directory is not known at
+  # evaluation.
+  archived = wrapperWith {
+    settings = {
+      ArchivePath = "archive";
+      ArchiveDatabasePath = "database/photos.sqlite3";
     };
   };
 in
@@ -147,6 +160,38 @@ pkgs.runCommand "photo-cli" { } ''
   expect_exit "day range of the module" ${ranged} 35 archive
   expect_exit "day range of the command line" ${ranged} 0 "''${copy[@]}" -w 92
   expect_exit "day range of the command line" ${ranged} 0 archive -w 92
+
+  # Archives the photos and lists them with the wrapper that sets the
+  # archive paths. $2 is the archive folder and $3 is the database that
+  # the verbs must use. $4 holds the flags of archive and $5 the flags of
+  # list.
+  expect_archive() {
+    local name=$1 dir=$2 database=$3 archive_flags list_flags got want
+    read -ra archive_flags <<< "$4"
+    read -ra list_flags <<< "$5"
+    rm -rf archive database other
+    ${archived} archive -i photos "''${archive_flags[@]}" > log 2>&1 || cat log >&2
+    got=$(find archive database other -name '*.sqlite3' 2>/dev/null || true)
+    if [ "$got" != "$database" ]; then
+      printf '%s: photo-cli archive writes the database %s, want %s\n' "$name" "$got" "$database" >&2
+      fail=1
+    fi
+    # photo-cli breaks lines at 80 columns, so join the lines again.
+    got=$(${archived} list -t PhotosByDateRange -s 2024-01-01 -r "''${list_flags[@]}" 2>&1 | tr -d '\n') || true
+    for date in 2024-01-01 2024-04-02; do
+      want=$(find "$dir" -name "$date*.jpg")
+      if [ -z "$want" ] || [[ $got != *"$want"* ]]; then
+        printf '%s: photo-cli list prints\n%s\nwithout the photo of %s in %s\n' \
+          "$name" "$got" "$date" "$dir" >&2
+        fail=1
+      fi
+    done
+  }
+
+  expect_archive "archive paths of the module" archive database/photos.sqlite3 "" ""
+  expect_archive "archive paths of the command line" other/archive other/database/photos.sqlite3 \
+    "-o other/archive -j other/database/photos.sqlite3" \
+    "-i other/archive -j other/database/photos.sqlite3"
 
   [ "$fail" = 0 ]
   touch "$out"
