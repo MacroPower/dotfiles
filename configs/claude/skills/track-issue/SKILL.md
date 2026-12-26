@@ -71,11 +71,14 @@ split in its description.
 
 ## Duplicates
 
-Search first with `aven search --project <key> "<terms>"`. If an open task
-matches, add the new evidence with `aven note <ref>` instead of filing. If a
-done task matches, file a new task and link the two with
-`aven related add <new-ref> <old-ref>`. If a canceled task matches, do not
-refile, and mention its ref.
+Search first with `aven search --limit 10 --project <key> "<terms>"`. The
+command prints the best matches first. Raise the limit only when a close
+match is at the end of the list.
+
+If an open task matches, add the new evidence with `aven note <ref>`
+instead of filing. If a done task matches, file a new task and link the two
+with `aven related add <new-ref> <old-ref>`. If a canceled task matches, do
+not refile, and mention its ref.
 
 ## Filing
 

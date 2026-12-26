@@ -345,8 +345,11 @@ name alone. The search returns only the tasks that hold every term of the
 query.
 
 ```bash
-aven search --project dotfiles "<option or feature name>"
+aven search --limit 10 --project dotfiles "<option or feature name>"
 ```
+
+The command prints the best matches first. Raise the limit only when a close
+match is at the end of the list.
 
 The results include done and canceled tasks, and each result prints its
 `status`. A task covers the item when it names the same upstream change. The

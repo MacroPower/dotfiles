@@ -53,7 +53,8 @@ echo "aven updated to $latestVersion"
 # home/claude.nix replaces. For a project with no open tasks, they fail
 # when `prime` leaves out the Open Issues heading or the `Project:`
 # line. They also fail when `list --epics` or `epic add` changes the
-# output that the track-issue skill reads.
+# output that the track-issue skill reads, or when `search --limit` does
+# not keep the best matches.
 echo "  building tests..."
 # shellcheck disable=SC2016 # Nix, not the shell, expands the expression.
 (cd "$DIRNAME/.." && nix build --no-link --impure --expr '((builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.callPackage ./pkgs/aven.nix { }).tests')

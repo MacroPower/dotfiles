@@ -305,6 +305,12 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # The track-issue skill finds the epic of a task with `list --epics`.
   # `list --epics --open` must leave out a done epic, and `list --epics`
   # must print it. After `epic add`, `epic list` must print the child.
+  #
+  # The track-issue, flake-upgrade, and aven-ultrareview skills search for
+  # duplicates with a small `search --limit`. So `search` must print the
+  # best matches first, and `--limit` must keep them. The test adds a
+  # weaker match before and after the best one, so an order by age fails
+  # the test in either direction.
   passthru.tests.task-conventions =
     runCommand "aven-task-conventions-test" { nativeBuildInputs = [ finalAttrs.finalPackage ]; }
       ''
@@ -338,6 +344,16 @@ stdenvNoCC.mkDerivation (finalAttrs: {
         aven epic add "$task" "$open"
         [[ $(aven epic list "$open") == *'plain task'* ]] ||
           fail '`epic list` does not print the child that `epic add` added'
+
+        aven add 'older match' --description 'The commit hook prints a warning.'
+        aven add 'commit hook fails'
+        aven add 'newer match' --description 'The commit hook prints a warning.'
+        found=$(aven search 'commit hook')
+        [[ $found == *'older match'* && $found == *'newer match'* ]] ||
+          fail '`search` does not match the description of a task'
+        found=$(aven search --limit 1 'commit hook')
+        [[ $found == *'commit hook fails'* && $found != *'older match'* && $found != *'newer match'* ]] ||
+          fail '`search --limit` does not keep the best match'
         touch $out
       '';
 
