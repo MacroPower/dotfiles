@@ -36,6 +36,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with to
 
 `task go:lint` runs `golangci-lint run` with the root `.golangci.yaml` in each Go module that `taskfiles/go/Taskfile.yaml` lists, and `task go:test` runs the tests of each Go module under `tools/`. The commit hook runs both tasks, so a lint finding or a failing test in a Go tool stops the commit. Both tasks also fail when a directory under `tools/` holds a `go.mod` file and `TOOL_MODULES` in that Taskfile leaves the directory out. So add the directory of each new Go tool to `TOOL_MODULES`.
 
+`task go:format` applies the fixes of `golangci-lint` except those of `govet`. The fix of its `fieldalignment` check deletes the comments of the struct fields that it reorders. When `task go:lint` reports `fieldalignment`, reorder the fields by hand, and move each comment with its field. When you run `golangci-lint run --fix` by hand, also pass `--disable govet`.
+
 ### Rust Conventions
 
 - Document each public item with a `///` doc comment. Open the root file of each crate, `main.rs` or `lib.rs`, with a `//!` comment that describes the crate.

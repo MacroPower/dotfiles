@@ -210,7 +210,7 @@ tasks:
     cmd: scripts/staged-tree.sh task check
 
   format:
-    desc: Apply all auto-fixes (treefmt, and golangci-lint --fix on each Go module)
+    desc: Apply all auto-fixes (treefmt, and golangci-lint --fix without govet on each Go module)
     cmds:
       - task: go:format
       - task: nix:format

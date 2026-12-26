@@ -43,10 +43,14 @@ tasks:
     label: "go:lint ({{.MODULE}})"
     cmd: cd {{.MODULE}} && golangci-lint run
 
+  # The fix of the fieldalignment check of govet reorders the fields of a
+  # struct and deletes their comments. The --fix flag cannot leave out one
+  # check, so the task runs without govet. The lint task reports each
+  # misaligned struct.
   _format:
     internal: true
     label: "go:format ({{.MODULE}})"
-    cmd: cd {{.MODULE}} && golangci-lint run --fix
+    cmd: cd {{.MODULE}} && golangci-lint run --fix --disable govet
 
   _tidy:
     internal: true
@@ -72,7 +76,7 @@ tasks:
         vars: { MODULE: "{{.ITEM}}" }
 
   format:
-    desc: Apply the fixes of golangci-lint to each Go module
+    desc: Apply the fixes of golangci-lint, except those of govet, to each Go module
     deps: [_check-modules]
     cmds:
       - for: { var: GO_MODULES }
