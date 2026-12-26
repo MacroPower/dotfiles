@@ -5,8 +5,8 @@ export const meta = {
     { title: 'Implement', detail: 'one implementer, in the task worktree' },
     { title: 'Sync', detail: 'merge the base branch into a branch that no longer lands' },
     { title: 'Review', detail: 'a fresh adversarial reviewer per round' },
-    { title: 'Fix', detail: 'a fresh fixer answers each finding' },
-    { title: 'Final', detail: 'at the cap or after a round of minor findings: exact fixes, one bounded review, then narrow the claims' },
+    { title: 'Fix', detail: 'a fresh fixer answers each finding and merges the base branch' },
+    { title: 'Final', detail: 'at the cap or after a round of minor findings: exact fixes and a merge of the base branch, one bounded review, then narrow the claims' },
   ],
 }
 
@@ -166,9 +166,10 @@ const FIX_SCHEMA = {
         required: ['finding', 'action', 'detail'],
       },
     },
-    gave_up: { type: 'boolean', description: 'true when the findings show that the task cannot land without massive scope creep or significant regressions' },
+    gave_up: { type: 'boolean', description: `true when the findings or the commits that ${base} gained show that the task cannot land without massive scope creep or significant regressions, or when those commits make the task obsolete` },
     summary: { type: 'string', description: 'What the whole change does as you leave it, in a few sentences' },
     notes: { type: 'string', description: 'For gave_up: why the task cannot land, and what a later attempt must know. Otherwise the caveats of the whole change as you leave it, or empty.' },
+    merge: { type: 'string', description: `The ID of each merge commit that brought ${base} into the branch, with what the merge required: each conflict and each adaptation. Empty when the report that the steps of the prompt ask for is empty.` },
     defects: defectsField('you found in this round, left unfixed, and do not see in the defects so far'),
     withdrawn_defects: {
       type: 'array',
@@ -176,7 +177,7 @@ const FIX_SCHEMA = {
       items: { type: 'integer', description: '1-based index in the defects so far' },
     },
   },
-  required: ['responses', 'gave_up', 'summary', 'notes', 'defects', 'withdrawn_defects'],
+  required: ['responses', 'gave_up', 'summary', 'notes', 'merge', 'defects', 'withdrawn_defects'],
 }
 
 const SYNC_SCHEMA = {
@@ -251,7 +252,9 @@ Ground rules:
 // relaunch after an interrupted run still starts from them. Each agent
 // takes storeStep right before it commits the work in progress, the way
 // it writes msg.txt before that commit. So an agent that stops after its
-// commit leaves text that describes the commit.
+// commit leaves text that describes the commit. A fixer that merges the
+// base branch first commits its fixes and the merge without a change to
+// the two files, and its last commit takes the step.
 const storeStep = `Store the summary in ${SUMMARY} and the notes in ${NOTES}.`
 const storedRule = `
 Stored summary and notes: a relaunch of this task starts from the summary in ${SUMMARY} and the notes in ${NOTES}. Write both files in the step right before you commit the work in progress, so that the files describe each commit that you leave. Before you return, write both files again when your summary or notes changed after that commit, or when you return a result without that commit. Overwrite each file, so that it holds only the text that you return, and write an empty file for empty notes.`
@@ -355,7 +358,8 @@ Verdict:
 // The afresh flag adds the sentence that asks for a new review of the
 // whole diff. Each full review after the first round sets the flag.
 // boundedNote limits the bounded review of a bounded cycle to the last
-// fixes, so that review leaves the flag unset.
+// fixes and the merge of the base branch that came with them, so that
+// review leaves the flag unset.
 const historyNote = (rebutted, afresh) => `
 Earlier review rounds already happened, and ${HISTORY} records each finding with the fixer's answer. Read it. Verify each claimed fix in the code. Do not raise a rebutted finding again unless the rebuttal is wrong, and then say why.${afresh ? ' Then review the whole diff afresh, because fixes introduce new faults.' : ''}
 ${rebutted.length ? 'Rebuttals so far:\n' + rebutted.join('\n') : ''}
@@ -365,15 +369,39 @@ const listFindings = findings => findings
   .map((f, i) => `${i + 1}. [${f.severity}] ${f.location}\n   Problem: ${f.problem}\n   Evidence: ${f.evidence}\n   Fix: ${f.fix}`)
   .join('\n')
 
+// The faults that a merge of the base branch causes.
+const MERGE_FAULTS = `lost or duplicated hunks, code of this task that ignores what ${base} gained, and docs that are false beside the new commits`
+
+// What the reviewer after a fixer learns about the merge of that fixer.
+// The argument is the merge field of the result of the fixer. The note is
+// empty when the fixer did not report a merge.
+const mergeNote = merge => merge ? `
+The fixer of the last round also merged ${base} into the branch. Its report: ${merge}
+Review that merge for these faults: ${MERGE_FAULTS}. In the worktree that holds the merge commit, \`git show --remerge-diff <commit>\` shows how the fixer resolved each conflict, and \`git log --stat <commit>^1..<commit>^2\` lists the commits that the branch gained.
+` : ''
+
 // The scope of the bounded review of a bounded cycle: the findings of
-// the last round and their exact fixes. The review steps of reviewPrompt
-// follow this note in the prompt, and they describe a review of the
-// whole change. So the note limits what the reviewer checks in those
-// steps, and what the reviewer reports.
-const boundedNote = open => `
-This review is narrow. A fixer applied only the exact fixes of the findings below. Do not review the whole diff again. In the review steps, check only these findings and what their fixes changed. Report a finding only when it is one of these findings and it is still open, or when one of these fixes introduced it.
+// the last round, their exact fixes, and the merge of the base branch
+// when the fixer made one. The review steps of reviewPrompt follow this
+// note in the prompt, and they describe a review of the whole change. So
+// the note limits what the reviewer checks in those steps, and what the
+// reviewer reports. The bounded review covers the merge, because the
+// reviewer of the last round read the branch before the fixer merged.
+const boundedNote = (open, merge) => `
+This review is narrow. A fixer applied only the exact fixes of the findings below${merge ? `, and it merged ${base} into the branch` : ''}. Do not review the whole diff again. In the review steps, check only these findings and what their fixes${merge ? ' and the merge' : ''} changed. Report a finding only when it is one of these findings and it is still open, or when one of these fixes${merge ? ' or the merge' : ''} introduced it.
 ${listFindings(open)}
-`
+${mergeNote(merge)}`
+
+// The steps that merge the base branch into the branch of the task and
+// adapt the change to it, for the prompts of a fixer and the sync agent.
+const mergeStep = `Merge ${base} into the branch: \`cd ${T.wt} && git merge --no-verify -m "Merge ${base}" ${base}\`. Keep the \`-m\` option, because the default message of a merge names the branch of this task. Resolve each conflict so that both changes keep their intent. Before you resolve a conflicted file, read the commits of ${base} that changed it (\`git log -p HEAD..${base} -- path\`). Finish the merge with \`git commit --no-verify --no-edit\`.${OTHERS.map(o => ` Merge ${o.base} into the branch of ${o.wt} in the same way: \`cd ${o.wt} && git merge --no-verify -m "Merge ${o.base}" ${o.base}\`.`).join('')}`
+const adaptStep = `Adapt the code, tests, and docs of this task to the interfaces and the behavior that ${base} has. Never revert or weaken what ${base} gained. Check that the docs of this task are still true beside the new commits.`
+
+// The merge commits that the section of the sync agent and the section of
+// a fixer in history.md must name. A fixer also reads the names there. A
+// merge without a name comes from an attempt that stopped, so the fixer
+// adapts the change to that merge and reports it.
+const baseMerges = SEVERAL ? 'each merge commit that brought a base branch into a branch of the task' : `each merge commit that brought ${base} into the branch`
 
 // The summary and the notes that the result carries so far, for the
 // prompt of an agent that changes the work and returns both revised.
@@ -407,19 +435,23 @@ Steps:
 1. Read the task file and \`cd ${T.wt} && git diff ${base}...HEAD\`${OTHER_DIFFS}, so that you know the change.
 2. Check each finding against the code. Fix each finding that is right, with a test where the finding shows a behavior gap. Rebut a finding only when you can prove it wrong, and give that proof in the response detail.${exact ? `
    Keep this pass minimal. Apply only the exact fix of each finding. Do not refactor, and do not widen the change.` : ''}
-3. Make the full check pass in the worktree.
-4. ${SEVERAL ? 'Update the message of each repository so that it describes the whole diff of that repository against its base branch.' : `Update ${MSG} so that it describes the whole diff against ${base}.`}
-5. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Round ${round}\`. List each finding by its number, its severity in brackets, and its location, as the list of findings above starts it, such as \`1. [minor] a.py:1\`. Follow it with the problem and your answer: fixed or rebutted, and the detail.
-6. Write summary and notes that describe the whole change as you leave it, not this round alone. Start from the summary and the notes so far, and check each of their statements against the worktree and the findings. Keep each statement that still holds. Correct each statement that a finding or a fix made false, and remove each caveat that a fix resolved. Add each caveat that this round found. When the summary so far is "none", write it from the diff. ${storeStep}
-7. Commit the work in progress.
-8. Return one response per finding.
-9. Return the summary and the notes that you stored.
-10. Check each defect so far against the worktree and the findings. Return in withdrawn_defects the number of each defect that this change fixes, and of each defect that you can prove is not a fault. The result keeps every defect that you do not withdraw, so do not return it again in defects.
+3. Find the commits of ${base} that the branch lacks with \`cd ${T.wt} && git log --stat HEAD..${base}\`${OTHERS.map(o => `, and the commits of ${o.base} with \`cd ${o.wt} && git log --stat HEAD..${o.base}\``).join('')}. When you find none, skip the merge. Otherwise, commit your fixes first, so that the worktree is clean. ${mergeStep}
+   An earlier attempt at this assignment might have made a merge and then stopped before step 4. So also find ${baseMerges} and that no \`## Sync\` section and no section of an earlier round in ${HISTORY} names. \`git log --stat <commit>^1..<commit>^2\` lists the commits that such a merge brought. Take step 4 for your merge and for each merge that you find here. When you have neither, continue with step 5.
+4. ${adaptStep}
+5. Make the full check pass in the worktree.
+6. ${SEVERAL ? 'Update the message of each repository so that it describes the whole diff of that repository against its base branch.' : `Update ${MSG} so that it describes the whole diff against ${base}.`}
+7. Write the report on the merge for the merge field: the ID of the merge commit, each conflict, and each adaptation. Also cover each merge of an earlier attempt that you found in step 3. Leave the report empty when you have neither.
+8. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Round ${round}\`. List each finding by its number, its severity in brackets, and its location, as the list of findings above starts it, such as \`1. [minor] a.py:1\`. Follow it with the problem and your answer: fixed or rebutted, and the detail. After the findings, add the report on the merge, unless it is empty.
+9. Write summary and notes that describe the whole change as you leave it, not this round alone. Start from the summary and the notes so far, and check each of their statements against the worktree and the findings. Keep each statement that still holds. Correct each statement that a finding or a fix made false, and remove each caveat that a fix resolved. Do the same for the merge. Add each caveat that this round found. When the summary so far is "none", write it from the diff. ${storeStep}
+10. Commit the work in progress.
+11. Return one response per finding.
+12. Return the report on the merge, the summary, and the notes that you stored.
+13. Check each defect so far against the worktree and the findings. Return in withdrawn_defects the number of each defect that this change fixes, and of each defect that you can prove is not a fault. The result keeps every defect that you do not withdraw, so do not return it again in defects.
 ${commitRule}
 ${storedRule}
 ${defectsRule}
 
-If the findings show that the task cannot land without massive scope creep or significant regressions, set gave_up to true and explain in notes instead of forcing the task through.`
+If the findings or the commits that ${base} gained show that the task cannot land without massive scope creep or significant regressions, or if those commits make the task obsolete, set gave_up to true and explain in notes instead of forcing the task through.`
 
 const syncPrompt = (reason, current) => `You bring one finished change up to date with ${base}. A different agent implemented task ${T.ref}: "${T.title}" on a branch cut from an older ${base}, and adversarial review accepted it. ${base} has gained commits from other tasks, and the branch stopped landing.
 
@@ -431,14 +463,15 @@ ${SEVERAL ? `The current messages are in ${MESSAGES}, one file per repository.` 
 ${summaryNote(current)}
 Steps:
 1. Read the task file and \`cd ${T.wt} && git diff ${base}...HEAD\`${OTHER_DIFFS}, so that you know the change. Read \`git log --stat HEAD..${base}\`, so that you know what ${base} gained.
-2. Merge ${base} into the branch: \`cd ${T.wt} && git merge --no-verify -m "Merge ${base}" ${base}\`. Keep the \`-m\` option, because the default message of a merge names the branch of this task. Resolve each conflict so that both changes keep their intent. Before you resolve a conflicted file, read the commits of ${base} that changed it (\`git log -p HEAD..${base} -- path\`). Finish the merge with \`git commit --no-verify --no-edit\`.${OTHERS.map(o => ` Merge ${o.base} into the branch of ${o.wt} in the same way: \`cd ${o.wt} && git merge --no-verify -m "Merge ${o.base}" ${o.base}\`.`).join('')}
-3. Adapt the code, tests, and docs of this task to the interfaces and the behavior that ${base} has. Never revert or weaken what ${base} gained. Check that the docs of this task are still true beside the new commits.
+2. ${mergeStep}
+3. ${adaptStep}
 4. Make the full check pass in the worktree.
 5. ${SEVERAL ? 'Update the message of each repository only where the merge changed what the diff of that repository against its base branch does.' : `Update ${MSG} only where the merge changed what the diff against ${base} does.`}
-6. Write summary and notes that describe the whole change as you leave it, not the merge alone. Start from the summary and the notes so far, and check each of their statements against the worktree. Keep each statement that still holds. Correct each statement that the merge made false, and remove each caveat that the merge resolved. Add each caveat that the merge brought. When the summary so far is "none", write it from the diff. ${storeStep}
-7. Commit the work in progress.
-8. Return in report what the merge required: each conflict and each adaptation.
-9. Return the summary and the notes that you stored.
+6. Append a section to ${HISTORY}, creating the file if it does not exist. Head it \`## Sync\`. Give the ID of ${baseMerges}, and what the merge required: each conflict and each adaptation.
+7. Write summary and notes that describe the whole change as you leave it, not the merge alone. Start from the summary and the notes so far, and check each of their statements against the worktree. Keep each statement that still holds. Correct each statement that the merge made false, and remove each caveat that the merge resolved. Add each caveat that the merge brought. When the summary so far is "none", write it from the diff. ${storeStep}
+8. Commit the work in progress.
+9. Return in report what the merge required: each conflict and each adaptation.
+10. Return the summary and the notes that you stored.
 ${commitRule}
 ${storedRule}
 ${defectsRule}
@@ -531,9 +564,10 @@ const PR_IT = PRS.length > 1 ? 'them' : 'it'
 const noteAfter = lead => `${lead}: run \`${NOTE_COMMAND}\`. The command adds the note to the aven task, with each branch of the task and the work clone that holds it, sets the aven task to todo, and keeps the branch. Describe the findings in the note, and do not count the review rounds there. Do not force the task through.${PRS.length ? ` Leave the ${PR_TEXT} open for the user, and record ${PR_IT} in notes.md.` : ''}`
 const NOTE = noteAfter('Note the task')
 const CLOSE = `close the task: run \`ultraclose.py set ${T.ref} closed --note '<the evidence>'\` with the evidence that the notes give. The command adds the note to the aven task and sets the aven task to done.`
-// A review that covered only the final fixes. The orchestrator reports
-// each task that landed after such a review.
-const BOUNDED = ' The last review covered only the final fixes, so record the task in notes.md.'
+// A review that covered only the final fixes and the merge of the base
+// branch that came with them. The orchestrator reports each task that
+// landed after such a review.
+const BOUNDED = ' The last review covered only the final fixes and any merge of the base branch that came with them, so record the task in notes.md.'
 const sentence = text => text[0].toUpperCase() + text.slice(1)
 const ACTIONS = {
   approved: sentence(LAND),
@@ -617,7 +651,7 @@ if (RESUME && RESUME.sync) {
   extra = `
 This change passed adversarial review on an older ${base}. ${base} then gained commits from other tasks, and the branch stopped landing: ${RESUME.sync}
 A sync agent merged ${base} into the branch and adapted the change. Its report: ${sync.report}
-Review the whole diff against ${base} again. Give the merge the most attention: lost or duplicated hunks, code of this task that ignores what ${base} gained, and docs that are false beside the new commits.
+Review the whole diff against ${base} again. Give the merge the most attention: ${MERGE_FAULTS}.
 `
 } else if (!RESUME) {
   const impl = await attempt(implPrompt, { role: 'implementer', label: `impl ${T.ref}`, phase: 'Implement', schema: IMPL_SCHEMA })
@@ -636,13 +670,15 @@ const settles = findings => findings.every(f => f.severity === 'minor' && !f.reg
 // The bounded review before the cap that becomes the review of the next
 // round, in place of a new reviewer call.
 let carried = null
+// The merge field of the last fixer, for the review that follows it.
+let merge = ''
 for (let round = FIRST; ; round++) {
   out.rounds = round
   let rev = carried
   carried = null
   if (!rev) {
     const history = round > 1 ? historyNote(rebutted, true) : ''
-    rev = await attempt(reviewPrompt(round, out.summary, extra + history), { role: 'reviewer', label: `review ${T.ref} r${round}`, phase: 'Review', schema: REVIEW_SCHEMA })
+    rev = await attempt(reviewPrompt(round, out.summary, extra + history + mergeNote(merge)), { role: 'reviewer', label: `review ${T.ref} r${round}`, phase: 'Review', schema: REVIEW_SCHEMA })
     if (!rev) return failed('reviewer', `the reviewer of round ${round} returned nothing`, `${RELAUNCH}${FINAL}`)
   }
   if (rev.verdict === 'reject') return done('rejected', { notes: rev.reject_reason, findings: rev.findings })
@@ -657,6 +693,7 @@ for (let round = FIRST; ; round++) {
   if (!fix) return failed('fixer', `the fixer of round ${round} returned nothing`, `${RELAUNCH}${FINAL}`, { findings: rev.findings })
   out.summary = fix.summary
   out.notes = fix.notes
+  merge = fix.merge
   out.defects = out.defects.filter((_, i) => !fix.withdrawn_defects.includes(i + 1)).concat(fix.defects)
   if (fix.gave_up) return done('abandoned', { findings: rev.findings })
   rev.findings.forEach((f, i) => {
@@ -665,16 +702,16 @@ for (let round = FIRST; ; round++) {
   })
   if (!bounded) continue
 
-  // The bounded cycle: one bounded review of the exact fixes, then land
-  // or note. The bounded cycle at the cap is the final cycle, and there
-  // the task lands when no open finding is a regression. Before the cap,
-  // the task lands only when every open finding is minor and none is a
-  // regression. Every other result before the cap becomes the review of
-  // the next round.
+  // The bounded cycle: one bounded review of the exact fixes and of the
+  // merge of the base branch that came with them, then land or note. The
+  // bounded cycle at the cap is the final cycle, and there the task lands
+  // when no open finding is a regression. Before the cap, the task lands
+  // only when every open finding is minor and none is a regression. Every
+  // other result before the cap becomes the review of the next round.
   log(capped ? `${T.ref}: reached the cap at round ${round}` : `${T.ref}: round ${round} has only minor findings`)
   out.rounds = round + 1
   out.boundedReview = true
-  const fin = await attempt(reviewPrompt(round + 1, out.summary, boundedNote(rev.findings) + historyNote(rebutted, false)), { role: 'reviewer', label: capped ? `review ${T.ref} final` : `review ${T.ref} r${round} bounded`, phase: 'Final', schema: REVIEW_SCHEMA })
+  const fin = await attempt(reviewPrompt(round + 1, out.summary, boundedNote(rev.findings, merge) + historyNote(rebutted, false)), { role: 'reviewer', label: capped ? `review ${T.ref} final` : `review ${T.ref} r${round} bounded`, phase: 'Final', schema: REVIEW_SCHEMA })
   if (!fin && capped) return done('unconverged', { notes: 'the final reviewer returned nothing, so the findings of the last round stand unverified', findings: rev.findings, relaunch: `${RELAUNCH}${FINAL}`, action: STOP_CHECK + NOTE })
   if (fin && fin.verdict !== 'reject' && fin.findings.length === 0) return done('approved')
   const landable = fin && fin.verdict !== 'reject' && fin.improves_base && (capped ? !fin.findings.some(f => f.regression) : settles(fin.findings))

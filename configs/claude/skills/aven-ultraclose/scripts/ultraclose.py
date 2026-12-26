@@ -157,7 +157,9 @@ the branches of a repository first sets the base branch of its work
 clone to the base branch of its main checkout. It also sets the URL of
 the origin remote of the work clone to the URL of the origin remote of
 the main checkout. A landing that commits fetches the task branch from
-the work clone into the main checkout, and the commit runs there.
+the work clone into the main checkout, and the commit runs there. The
+landing then sets the base branch of the work clone again, because each
+fixer of a running task merges that branch into its task branch.
 
 A run ends when no task is pending, inflight, approved, or proposed.
 Each run takes a directory of its own. When the directory of init --run
@@ -643,6 +645,12 @@ and a second run of the git command fails. So the line for that failure
 says that git no longer lists the worktree, and the caller deletes the
 directory.
 
+A landing that commits also sets the base branch of the work clone. When
+that git command fails, the landing prints it the same way. The caller
+repairs nothing, because the next args or land command sets the branch
+again. So the ACTION line does not name the failure, and the failure does
+not change the exit status.
+
 A landing that proposes a pull request ends with the git command that
 removes the worktree. The task branch has its name by then. So when that
 command fails, the landing prints it the same way above the RESULT line,
@@ -684,11 +692,11 @@ the cause of the result where the run shows it:
   change to commit, says when an earlier landing of the task left that
   commit on the base branch, such as a landing that a signal ended. The
   set command then sets the task to landed.
-- A landing whose git command or aven command failed at its end gives
-  the repair of each failed command, in the order of the output. The
-  repair says what the command left, which is the worktree, the
-  directory of the worktree, the branch, or the open aven task, and it
-  gives the command that the caller runs.
+- A landing that failed to remove a worktree, to delete the branch, or
+  to close the aven task gives the repair of each failed command, in the
+  order of the output. The repair says what the command left, which is
+  the worktree, the directory of the worktree, the branch, or the open
+  aven task, and it gives the command that the caller runs.
 - A landing that finds no worktree says whether the branch of the task
   still exists.
 - A landing that finds no change to commit says whether the task branch
@@ -1342,6 +1350,18 @@ def work_dir(main):
     return Path(runs_top(), RECORDS, WORK, repo_key(main))
 
 
+def base_fetch(main, base):
+    """The git command that sets the base branch of a work clone.
+
+    The command runs in the work clone. It sets the branch BASE there to
+    the branch BASE of the main checkout.
+    """
+    return (
+        "git", "fetch", "-q", "--no-tags", "--no-write-fetch-head", main,
+        f"+refs/heads/{base}:refs/heads/{base}",
+    )
+
+
 # The work clones that this command has synced, by the path of the clone
 # and the name of the base branch.
 SYNCED = set()
@@ -1399,10 +1419,7 @@ def clone(main, base):
         sh("git", "remote", "remove", "origin", cwd=path, check=False)
     elif sh("git", "remote", "set-url", "origin", url.stdout.strip(), cwd=path, check=False).returncode:
         sh("git", "remote", "add", "origin", url.stdout.strip(), cwd=path)
-    sh(
-        "git", "fetch", "-q", "--no-tags", "--no-write-fetch-head", main,
-        f"+refs/heads/{base}:refs/heads/{base}", cwd=path,
-    )
+    sh(*base_fetch(main, base), cwd=path)
     SYNCED.add((str(path), base))
     return str(path)
 
@@ -6390,6 +6407,17 @@ def cmd_land(a):
         }
         with state(run) as st:
             st["tasks"][ref]["state"] = "landed"
+            # The fixers of the running tasks merge the base branch of the
+            # work clone, so that branch must hold the commit. The lock of
+            # the state keeps the fetch apart from the sync of another
+            # command that changes the run.
+            passed(
+                *base_fetch(repo, base),
+                left=lambda: f"{landed}, but the {base} branch of the work clone"
+                " lacks its commit. The next args or land command of"
+                " ultraclose.py updates that branch.",
+                cwd=places[0]["repo"],
+            )
         commit = out("git", "log", "-1", "--format=%h %s", cwd=repo)
         if dirty:
             # The task landed, so the run does not count this landing

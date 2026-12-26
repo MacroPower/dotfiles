@@ -157,6 +157,10 @@ a task is ready. Landings queue on a lock. The command merges the base
 branch into the worktree, runs the check, and lands the task on the target
 of the run. Then it runs `next`.
 
+Each fixer also merges the base branch into its worktree, and the review
+after the fixer covers that merge. So do not merge the base branch into a
+worktree by hand.
+
 Start each landing with `run_in_background`, never with a trailing `&` in
 a foreground Bash call. Some hosts stop each process of a foreground call
 when its shell exits, and the landing then leaves its squash in the main

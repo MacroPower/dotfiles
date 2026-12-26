@@ -7930,6 +7930,47 @@ class LandTest(LandCase):
             # After the caller removes the cause, it can delete the directory.
             shutil.rmtree(wt)
 
+    def test_landing_updates_base_branch_of_work_clone(self):
+        # The fixer of a running task merges the base branch of the work
+        # clone, and no other command might run before that merge.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp)
+            status, lines = self.land(repo, env)
+            self.assertEqual(status, 0, lines)
+            landed = git("rev-parse", "main", cwd=repo, env=env)
+            self.assertEqual(
+                git("rev-parse", "main", cwd=work_clone(repo), env=env), landed
+            )
+
+    def test_lands_task_whose_work_clone_git_does_not_update(self):
+        # The lock file of the branch stops git only when the branch
+        # moves, so the sync at the start of the landing passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp)
+            clone = work_clone(repo)
+            lock = clone / "refs" / "heads" / "main.lock"
+            lock.touch()
+            status, lines = self.land(repo, env)
+            self.assertEqual(status, 0, lines)
+            reports, rest = self.failed_commands(lines)
+            [(command, error, left)] = reports
+            self.assertTrue(command.startswith("git fetch -q"), command)
+            self.assertIn("main.lock", error)
+            self.assertEqual(
+                left,
+                "The task landed, but the main branch of the work clone lacks its"
+                " commit. The next args or land command of ultraclose.py updates"
+                " that branch.",
+            )
+            self.assertEqual(self.after_result(rest), [])
+            self.assertEqual(self.task_states(tmp), {REF: "landed"})
+            # The next command that starts a task updates the branch.
+            lock.unlink()
+            self.add_other(tmp, repo, env)
+            self.assertEqual(self.next_refs(repo, env), [self.OTHER])
+            landed = git("rev-parse", "main", cwd=repo, env=env)
+            self.assertEqual(git("rev-parse", "main", cwd=clone, env=env), landed)
+
     def test_next_reports_leftover_work_after_landing(self):
         # An earlier run left the branch of the second task. The landing
         # passes, and its next starts no task.
@@ -13973,16 +14014,18 @@ NARROWED = {
 }
 
 
-def fixed(n, gave_up=False, withdrawn=()):
+def fixed(n, gave_up=False, withdrawn=(), merge=""):
     """The result of fixer n, which reports one defect of its own.
 
     The withdrawn argument holds the numbers of the defects so far that
-    the fixer withdraws.
+    the fixer withdraws. The merge argument holds the report on the merge
+    of the base branch, or an empty text for a fixer without a merge.
     """
     return {
         "responses": [{"finding": 1, "action": "fixed", "detail": "d"}],
         "gave_up": gave_up,
         **described(f"fixer {n}"),
+        "merge": merge,
         "defects": [defect(f"fixer {n}")],
         "withdrawn_defects": list(withdrawn),
     }
@@ -14216,16 +14259,13 @@ class WorkflowRulesTest(WorkflowCase):
                 for sentence in rule:
                     self.assertIn(sentence, call["prompt"])
 
-    def test_sync_agent_keeps_branch_name_out_of_merge_commit(self):
+    def test_merging_agents_keep_branch_name_out_of_merge_commit(self):
         # The default message of a merge names the task branch, whose
         # name holds the task ref. A pull request publishes the commit.
-        _, calls = self.run_workflow(
-            {"sync": SYNCED, "review r2": APPROVE}, resume=SYNC
-        )
-        self.assertIn(
-            '`cd /repo/wt && git merge --no-verify -m "Merge main" main`',
-            calls["sync"]["prompt"],
-        )
+        merge = '`cd /repo/wt && git merge --no-verify -m "Merge main" main`'
+        for label, call in self.every_agent().items():
+            with self.subTest(label):
+                self.assertEqual(merge in call["prompt"], label in ("sync", "fix r1"))
 
     def test_every_agent_learns_its_branch_and_how_the_change_lands(self):
         commits = "into one commit on main later, and that commit takes the message"
@@ -14585,7 +14625,8 @@ class WorkflowActionTest(WorkflowCase):
         f" task: run `ultraclose.py land {REF} --next` in a background Bash call."
     )
     BOUNDED = (
-        " The last review covered only the final fixes, so record the task in notes.md."
+        " The last review covered only the final fixes and any merge of the base"
+        " branch that came with them, so record the task in notes.md."
     )
     CLOSE = (
         f"lose the task: run `ultraclose.py set {REF} closed --note '<the"
@@ -14931,7 +14972,8 @@ class WorkflowActionTest(WorkflowCase):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env, first = running_task(tmp, flags=("--rounds", "5"))
                 history = Path(first["task"]["dir"], "history.md")
-                history.write_text("## Round 1\n\n## Round 2\n")
+                # The section of a sync agent is not a round.
+                history.write_text("## Round 1\n\n## Sync\n\n## Round 2\n")
                 launch = json.loads(ultraclose("args", REF, *flags, cwd=repo, env=env))
                 result, _ = self.run_workflow(agents, args=launch)
                 if recorded:
@@ -14999,6 +15041,159 @@ class WorkflowHistoryTest(WorkflowCase):
         # changed from round to round.
         self.assertIn("its severity in brackets", prompt)
         self.assertIn("such as `1. [minor] a.py:1`", prompt)
+
+
+class WorkflowMergeTest(WorkflowCase):
+    """The merge of the base branch that a fixer makes, and its review."""
+
+    MERGE = "0123abcd merged main with a conflict in a.py"
+    # The start of the note on the merge, up to the report.
+    NOTE = (
+        "The fixer of the last round also merged main into the branch. Its"
+        f" report: {MERGE}\n"
+    )
+    # What only the scope of a bounded review with a merge holds.
+    SCOPE = (
+        "check only these findings and what their fixes and the merge changed.",
+        "or when one of these fixes or the merge introduced it.",
+    )
+
+    def test_fixers_merge_base_branch_before_full_check(self):
+        # name: the first review, which starts a full round or a bounded
+        # cycle
+        cases = {"a full round": CHANGES, "a bounded cycle": MINOR_ONLY}
+        for name, review in cases.items():
+            with self.subTest(name):
+                bounded = review is MINOR_ONLY
+                _, calls = self.run_workflow(
+                    {
+                        "impl": IMPLEMENTED,
+                        "review r1": review,
+                        "fix r1": fixed(1),
+                        "review r1 bounded" if bounded else "review r2": APPROVE,
+                    }
+                )
+                call = calls["fix r1"]
+                self.assertIn("merge", call["schema"]["required"])
+                # The fixer merges only commits that the branch lacks. It
+                # merges after the fixes, so the merge misses fewer commits,
+                # and before the check, so the check covers the merge.
+                steps = [
+                    "Fix each finding that is right",
+                    "`cd /repo/wt && git log --stat HEAD..main`",
+                    "When you find none, skip the merge. Otherwise, commit your"
+                    " fixes first",
+                    "git merge --no-verify",
+                    # After an attempt that stops at a clean merge, the branch
+                    # holds every commit of main and the worktree is clean.
+                    # So the retry looks for the merge itself, and adapts
+                    # the change to it.
+                    "So also find each merge commit that brought main into the"
+                    " branch and that no `## Sync` section and no section of an earlier"
+                    f" round in /run/tasks/{REF}/history.md names.",
+                    "Take step 4 for your merge and for each merge that you find"
+                    " here. When you have neither, continue with step 5.",
+                    "\n4. Adapt the code, tests, and docs of this task",
+                    "\n5. Make the full check pass",
+                    "\n7. Write the report on the merge",
+                    "Also cover each merge of an earlier attempt that you found",
+                    "\n8. Append a section to",
+                    "add the report on the merge",
+                ]
+                found = [call["prompt"].find(step) for step in steps]
+                self.assertNotIn(-1, found)
+                self.assertEqual(found, sorted(found))
+                # No other sentence lets the fixer skip the adaptation.
+                self.assertEqual(call["prompt"].count("continue with step 5"), 1)
+
+    def test_sync_agent_names_its_merge_for_later_fixers(self):
+        # A fixer reports each merge that history.md does not name. The full
+        # review after the sync covers the merge of the sync agent, so that
+        # agent names the merge there.
+        _, calls = self.run_workflow(
+            {"sync": SYNCED, "review r2": APPROVE}, resume=SYNC
+        )
+        prompt = calls["sync"]["prompt"]
+        steps = [
+            "\n4. Make the full check pass",
+            f"\n6. Append a section to /run/tasks/{REF}/history.md, creating the"
+            " file if it does not exist. Head it `## Sync`. Give the ID of each"
+            " merge commit that brought main into the branch,",
+            "\n8. Commit the work in progress.",
+        ]
+        found = [prompt.find(step) for step in steps]
+        self.assertNotIn(-1, found)
+        self.assertEqual(found, sorted(found))
+
+    def test_only_review_after_merge_learns_of_it(self):
+        merged = fixed(1, merge=self.MERGE)
+        # name: (the agents, the rounds, the label of each review that
+        # covers the merge: whether that review is bounded)
+        cases = {
+            "a full review": (
+                {
+                    "impl": IMPLEMENTED,
+                    "review r1": CHANGES,
+                    "fix r1": merged,
+                    "review r2": CHANGES,
+                    "fix r2": fixed(2),
+                    "review r3": APPROVE,
+                },
+                6,
+                {"review r2": False},
+            ),
+            "a bounded review before the cap": (
+                {
+                    "impl": IMPLEMENTED,
+                    "review r1": MINOR_ONLY,
+                    "fix r1": merged,
+                    "review r1 bounded": CHANGES,
+                    "fix r2": fixed(2),
+                    "review r3": APPROVE,
+                },
+                6,
+                {"review r1 bounded": True},
+            ),
+            "a final review": (
+                {
+                    "impl": IMPLEMENTED,
+                    "review r1": CHANGES,
+                    "fix r1": merged,
+                    "review final": APPROVE,
+                },
+                1,
+                {"review final": True},
+            ),
+            # The full review takes the place of the bounded one, so it
+            # covers the merge.
+            "a bounded reviewer that returns nothing": (
+                {
+                    "impl": IMPLEMENTED,
+                    "review r1": MINOR_ONLY,
+                    "fix r1": merged,
+                    "review r1 bounded": None,
+                    "review r1 bounded retry": None,
+                    "review r2": APPROVE,
+                },
+                6,
+                {
+                    "review r1 bounded": True,
+                    "review r1 bounded retry": True,
+                    "review r2": False,
+                },
+            ),
+        }
+        for name, (agents, rounds, covers) in cases.items():
+            _, calls = self.run_workflow(agents, rounds=rounds)
+            for label, call in calls.items():
+                with self.subTest(f"{name}, {label}"):
+                    prompt = call["prompt"]
+                    self.assertEqual(self.NOTE in prompt, label in covers)
+                    self.assertEqual(
+                        "git show --remerge-diff <commit>" in prompt, label in covers
+                    )
+                    for text in self.SCOPE:
+                        self.assertEqual(text in prompt, covers.get(label, False))
 
 
 class WorkflowRoundCapTest(WorkflowCase):
@@ -15944,7 +16139,17 @@ class WorkflowOtherRepoTest(WorkflowCase):
                 if label not in ("impl", "narrow"):
                     self.assertIn(diff, prompt)
         merge = f'`cd {wt} && git merge --no-verify -m "Merge dev" dev`'
-        self.assertIn(merge, calls["sync"]["prompt"])
+        for label in ("sync", "fix r1"):
+            self.assertIn(merge, calls[label]["prompt"])
+        self.assertIn(
+            f"`cd {wt} && git log --stat HEAD..dev`", calls["fix r1"]["prompt"]
+        )
+        # The base branches of the repositories can have different names.
+        merges = (
+            "each merge commit that brought a base branch into a branch of the task"
+        )
+        for label in ("sync", "fix r1"):
+            self.assertIn(merges, calls[label]["prompt"])
         self.assertIn("merges after the pull requests of the other", calls["impl"]["prompt"])
         # The commit of the task branch in the other repository is on no
         # remote, so no pin can name it before its pull request merges.

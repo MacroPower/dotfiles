@@ -58,6 +58,11 @@ with a locked worktree. The task still lands or is proposed, the output
 gives the error, and the `ACTION` line gives the repair. The command then
 exits with a failure status, although its result is `OK` or `PR`.
 
+A failed `git fetch` that updates the base branch of the work clone is the
+exception. It does not need a repair, because the next `args` or `land`
+command updates that branch. So the `ACTION` line does not name it, and it
+does not change the exit status.
+
 ## Refused landings
 
 `ultraclose.py land` takes only an inflight or an approved task. For a task
