@@ -4552,6 +4552,23 @@ in
             search = "mcp__github__search_code / search_issues / search_pull_requests / search_repositories";
           };
 
+          # Text that the deny reason of a ghRedirectGroups leaf adds
+          # after the MCP tool. A Monitor script or a background Bash
+          # call cannot call an MCP tool, so the reason of each command
+          # that such a script polls names commands that work there.
+          # Mirrored by ghCIWaitHint and ghHeadWaitHint in
+          # `tools/hook-router/{helpers,cmdrules/cmdrules}_test.go`, so
+          # update all together.
+          ghCIWaitHint = "To wait for CI in a script, run `gh run watch <run-id> --exit-status --interval 30 >/dev/null` or `gh pr checks <number> --watch --interval 30 >/dev/null`, and read the result from the exit code. Exit code 0 means that CI passed, but `gh pr checks` also exits 0 when a check was canceled. On any other code, read stderr first, because gh also fails on its own errors, such as when a pull request has no checks yet. Without the redirect, both print the full status at each refresh. Get the run ID from mcp__github__actions_list (list_workflow_runs).";
+          ghHeadWaitHint = "To wait for a new head commit in a script, poll `git ls-remote https://github.com/<owner>/<repo> refs/pull/<number>/head`.";
+          ghRedirectHints = {
+            pr.view = "${ghCIWaitHint} ${ghHeadWaitHint}";
+            run = {
+              view = ghCIWaitHint;
+              list = ghCIWaitHint;
+            };
+          };
+
           # gh write subcommands whose mutation a github MCP write tool
           # covers. A deny rule at the hook level redirects each one to
           # the MCP tool named in the value. Each call of that tool
@@ -5015,7 +5032,9 @@ in
                     group
                     leaf
                   ];
-                  reason = "Read via ${tool} instead of the gh CLI.";
+                  reason =
+                    "Read via ${tool} instead of the gh CLI."
+                    + lib.optionalString (ghRedirectHints ? ${group}.${leaf}) " ${ghRedirectHints.${group}.${leaf}}";
                 }) leaves
               ) ghRedirectGroups
             )
@@ -5118,6 +5137,7 @@ in
             items = [
               "Use `mcp__github__*` and `mcp__git__*` tools for reading GitHub data (issues, PRs, releases, Actions runs and job logs, security alerts, discussions, projects, code search, etc.)"
               "The `gh` CLI is available for functions the `mcp__github__*` tools do not serve. A hook redirects the `gh` subcommands that have an MCP equivalent. Note that `gh api` is always denied."
+              "To wait for CI, run `gh run watch <run-id> --exit-status --interval 30 >/dev/null` or `gh pr checks <number> --watch --interval 30 >/dev/null` with `run_in_background: true`, and read the result from the exit code. Exit code 0 means that CI passed, but `gh pr checks` also exits 0 when a check was canceled. On any other code, read stderr first, because gh also fails on its own errors, such as when a pull request has no checks yet. Without the redirect, both print the full status at each refresh. Get the run ID from `mcp__github__actions_list`, and read the job logs with `mcp__github__get_job_logs`. Do not poll `api.github.com` with `curl`, because anonymous requests soon reach its rate limit."
               "`mcp__github__create_pull_request` runs without a prompt when `draft` is true, `head` is a branch named `<type>/<name>`, and the call sets no `reviewers`. `<type>` is one of ${conventionalBranchTypeList}. Every other call prompts, so open each pull request as a draft from a branch of that form, such as `fix/retry-timeout`. On a pull request that an agent opened with this tool from this host, `mcp__github__update_pull_request` runs without a prompt when it sets only `title`, `body`, `state`, or `draft: true`, and `mcp__github__update_pull_request_branch` runs without a prompt. An edit that sets `draft: false`, `reviewers`, `base`, or `maintainer_can_modify` prompts, and so does every edit to another pull request."
             ];
           };

@@ -32,6 +32,8 @@ const (
 	ghFallbackAskReason      = "This gh subcommand is not on the read-only allowlist. Confirm before running; prefer mcp__github__* tools for reads."
 	ghAPIDeniedReason        = "`gh api` reaches api.github.com, which is denied. Clone with mcp__git__git_clone to read repository files locally, or use the mcp__github__* tools for issues, PRs, releases, and search."
 	ghRepoViewTool           = "mcp__git__git_clone (the README) or mcp__github__search_repositories (repository metadata)"
+	ghCIWaitHint             = "To wait for CI in a script, run `gh run watch <run-id> --exit-status --interval 30 >/dev/null` or `gh pr checks <number> --watch --interval 30 >/dev/null`, and read the result from the exit code. Exit code 0 means that CI passed, but `gh pr checks` also exits 0 when a check was canceled. On any other code, read stderr first, because gh also fails on its own errors, such as when a pull request has no checks yet. Without the redirect, both print the full status at each refresh. Get the run ID from mcp__github__actions_list (list_workflow_runs)."
+	ghHeadWaitHint           = "To wait for a new head commit in a script, poll `git ls-remote https://github.com/<owner>/<repo> refs/pull/<number>/head`."
 )
 
 // canonicalRules mirrors the rules wired into home/claude.nix for the
@@ -145,6 +147,12 @@ func ghRedirectReason(tool string) string {
 	return "Read via " + tool + " instead of the gh CLI."
 }
 
+// ghHintedRedirectReason mirrors the reason of a gh read subcommand
+// that ghRedirectHints in home/claude.nix gives a hint.
+func ghHintedRedirectReason(tool, hint string) string {
+	return ghRedirectReason(tool) + " " + hint
+}
+
 // ghRedirectRules mirrors the gh redirect deny-rule bundle in
 // home/claude.nix, including the blanket `gh api` deny that leads it.
 // Matches the same-named fixture in the cmdrules package tests.
@@ -154,6 +162,14 @@ func ghRedirectRules() *cmdrules.Engine {
 			Command: "gh",
 			Args:    args,
 			Reason:  ghRedirectReason(tool),
+		}
+	}
+
+	hinted := func(tool, hint string, args ...string) cmdrules.Rule {
+		return cmdrules.Rule{
+			Command: "gh",
+			Args:    args,
+			Reason:  ghHintedRedirectReason(tool, hint),
 		}
 	}
 
@@ -174,7 +190,7 @@ func ghRedirectRules() *cmdrules.Engine {
 		redirect("mcp__github__issue_read", "issue", "view"),
 		redirect("mcp__github__list_issues", "issue", "list"),
 		redirect("mcp__github__list_label", "label", "list"),
-		redirect("mcp__github__pull_request_read", "pr", "view"),
+		hinted("mcp__github__pull_request_read", ghCIWaitHint+" "+ghHeadWaitHint, "pr", "view"),
 		redirect("mcp__github__list_pull_requests", "pr", "list"),
 		redirect("mcp__github__projects_get (get_project)", "project", "view"),
 		redirect("mcp__github__projects_list (list_projects)", "project", "list"),
@@ -185,8 +201,13 @@ func ghRedirectRules() *cmdrules.Engine {
 		redirect("mcp__github__repository_ruleset_read (get)", "ruleset", "view"),
 		redirect("mcp__github__repository_ruleset_read (list)", "ruleset", "list"),
 		redirect("mcp__github__repository_ruleset_read (get_rules_for_branch)", "ruleset", "check"),
-		redirect("mcp__github__actions_get (get_workflow_run) / mcp__github__get_job_logs for logs", "run", "view"),
-		redirect("mcp__github__actions_list (list_workflow_runs)", "run", "list"),
+		hinted(
+			"mcp__github__actions_get (get_workflow_run) / mcp__github__get_job_logs for logs",
+			ghCIWaitHint,
+			"run",
+			"view",
+		),
+		hinted("mcp__github__actions_list (list_workflow_runs)", ghCIWaitHint, "run", "list"),
 		redirect("mcp__github__actions_get (get_workflow)", "workflow", "view"),
 		redirect("mcp__github__actions_list (list_workflows)", "workflow", "list"),
 		redirect("mcp__github__search_code / search_issues / search_pull_requests / search_repositories", "search"),

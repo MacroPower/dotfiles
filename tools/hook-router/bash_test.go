@@ -393,8 +393,59 @@ func TestHandleBashAutoAllow(t *testing.T) {
 		hso, ok := result["hookSpecificOutput"].(map[string]any)
 		require.True(t, ok)
 		assert.Equal(t, "deny", hso["permissionDecision"])
-		assert.Equal(t, ghRedirectReason("mcp__github__pull_request_read"), hso["permissionDecisionReason"])
+		assert.Equal(t,
+			ghHintedRedirectReason("mcp__github__pull_request_read", ghCIWaitHint+" "+ghHeadWaitHint),
+			hso["permissionDecisionReason"])
 	})
+
+	t.Run("Monitor, redirect match: deny names the commands that wait in a script", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := config{
+			commandRules: ghRules(),
+			autoAllow:    true,
+		}
+
+		var stdout bytes.Buffer
+
+		err := handleBash(
+			toolInput(t, "Monitor", "until gh run view 1 --json status; do sleep 30; done", nil),
+			&stdout, cfg, logger,
+		)
+		require.NoError(t, err)
+
+		hso := preToolDecision(t, &stdout)
+		assert.Equal(t, "deny", hso["permissionDecision"])
+		assert.Contains(
+			t,
+			hso["permissionDecisionReason"],
+			"gh run watch <run-id> --exit-status --interval 30 >/dev/null",
+		)
+		assert.Contains(t, hso["permissionDecisionReason"], "gh pr checks <number> --watch --interval 30 >/dev/null")
+	})
+
+	for _, command := range []string{
+		"gh run watch 1 --exit-status --interval 30 >/dev/null",
+		"gh pr checks 1 --watch --interval 30 >/dev/null",
+		"git ls-remote https://github.com/owner/repo refs/pull/1/head",
+	} {
+		t.Run("Monitor, command that the redirect reasons name: allowed: "+command, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config{
+				commandRules: cmdrules.New(append(canonicalRules().Rules(), ghRules().Rules()...)),
+				autoAllow:    true,
+			}
+
+			var stdout bytes.Buffer
+
+			err := handleBash(toolInput(t, "Monitor", command, nil), &stdout, cfg, logger)
+			require.NoError(t, err)
+
+			hso := preToolDecision(t, &stdout)
+			assert.Equal(t, "allow", hso["permissionDecision"])
+		})
+	}
 
 	t.Run("autoAllow=true, gh api: deny emitted instead of auto-allow", func(t *testing.T) {
 		t.Parallel()
