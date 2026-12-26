@@ -80,6 +80,49 @@ Keep the project's pin style. A digest- or SHA-pinned reference remains pinned
 that way, with the new value and an updated version comment. If nothing changed
 afterwards, report that everything is current and stop.
 
+### Devbox
+
+Devbox looks up each versioned package in nixpkgs. To see which version a
+`devbox.json` can pin, evaluate `nixpkgs-unstable`. `<attr>` is the name after
+`#` in the `resolved` field of the package in `devbox.lock`:
+
+```bash
+nix eval --raw 'github:NixOS/nixpkgs/nixpkgs-unstable#<attr>.version'
+```
+
+Some packages have an attribute for each release series, such as `python313` and
+`nodejs_24`. Such an attribute shows only the newest release of its series. The
+attribute without a series, such as `python3` or `nodejs`, shows the default
+series of nixpkgs, which might not be the newest. To find a newer series, list
+the attributes of the package, then evaluate the version of each newer one:
+
+```bash
+nix eval --json 'github:NixOS/nixpkgs/nixpkgs-unstable#legacyPackages.x86_64-linux' \
+  --apply 'pkgs: builtins.filter (n: builtins.match "python3[0-9]*" n != null) (builtins.attrNames pkgs)'
+```
+
+Skip a series whose version is a pre-release.
+
+Do not query `search.devbox.sh` or NixHub, which the `nix_versions` tool reads.
+Their data can be months old, so they report that a version does not exist
+although `devbox update` resolves it.
+
+Change the pin in `devbox.json`, then let Devbox write the lock:
+
+```bash
+devbox update --no-install [pkg]
+```
+
+Without a package name, the command updates every package. To preview a bump,
+copy `devbox.json` and `devbox.lock` to a scratch directory, and run the command
+there with `-c <scratch directory>`. Read the resolved versions from the diff of
+`devbox.lock`.
+
+Never edit `devbox.lock` by hand or with a script. The lock holds store paths
+for each system, and you can test only the paths of your own system. When the
+command fails with `package not found`, pin the newest version that nixpkgs has,
+and name the newer upstream release in the report.
+
 ## Step 4: Diff
 
 Produce an old-to-new table of every changed dependency, with direct
