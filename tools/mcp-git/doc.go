@@ -473,6 +473,10 @@
 // timeout_seconds or a depth. git does not resume the download, so a
 // retry starts it from the beginning.
 //
+// The download of a new clone can also exceed --timeout. git then
+// deletes the new clone. The error tells the caller to pass a larger
+// timeout_seconds, or a depth when the call has none.
+//
 // A call with a depth does not shorten the history of a checkout. All
 // checkouts of a shallow clone share one shallow file, which lists the
 // commits where the history ends. git fetch --depth also ends the
@@ -579,7 +583,10 @@
 //     subdirectories of this path (repeatable; if omitted, all paths
 //     are allowed)
 //   - --allow-insecure: permit unencrypted URL schemes (http, git)
-//   - --timeout: max duration for a single git operation (0 disables)
+//   - --timeout: timeout of a single tool call (default 10m, and 0
+//     disables). The timeout_seconds input of a call overrides it. A
+//     wait for the flock of another call can extend the call past the
+//     timeout.
 //
 // The server resolves the symbolic links of each --allow-dir when it
 // starts, and it resolves the links of each path that it checks. An

@@ -1685,6 +1685,89 @@ func TestRestoreHistory(t *testing.T) {
 	}
 }
 
+// cloneTimeoutText calls [handler.handleClone] with input, ends the
+// call after git starts to download objects, and returns the text of
+// the result. input.URL must name a repository that holds an object
+// that the clone at input.Dest lacks.
+//
+// The hook replaces git pack-objects on the side of the remote. It
+// holds the download until the test removes the hold file, and then it
+// fails.
+func cloneTimeoutText(t *testing.T, h *handler, input CloneInput) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	hold := filepath.Join(dir, "hold")
+	started := filepath.Join(dir, "started")
+
+	require.NoError(t, os.WriteFile(hold, nil, 0o644))
+
+	hook := writeHookIn(t, dir, "pack-objects",
+		"#!/bin/sh\n: > '"+started+"'\nwhile [ -e '"+hold+"' ]; do sleep 0.05; done\nexit 1\n")
+	setGlobalConfig(t, "[uploadpack]\n\tpackObjectsHook = "+hook+"\n")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan *mcp.CallToolResult, 1)
+
+	go func() {
+		result, _, err := h.handleClone(ctx, nil, input)
+		assert.NoError(t, err)
+
+		done <- result
+	}()
+
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(started)
+
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond, "the download must reach the hook")
+
+	cancel()
+	require.NoError(t, os.Remove(hold))
+
+	result := <-done
+	require.True(t, result.IsError)
+
+	text := resultText(t, result)
+	require.Contains(t, text, ErrTimeout.Error())
+
+	return text
+}
+
+// A retry with the same inputs can exceed the same timeout. The error
+// of a new clone must therefore name the inputs that let a retry
+// succeed. It must not name the depth to a caller that already passed
+// one.
+func TestHandleCloneNewCloneTimeout(t *testing.T) { //nolint:paralleltest // t.Setenv
+	const remedy = "Pass a larger timeout_seconds"
+
+	tcs := map[string]struct {
+		depth int
+		want  string
+	}{
+		"without a depth": {want: remedy + ", or pass a depth to fetch less history"},
+		"with a depth":    {depth: 1, want: remedy},
+	}
+
+	for name, tc := range tcs { //nolint:paralleltest // setGlobalConfig calls t.Setenv.
+		t.Run(name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "cloned")
+
+			text := cloneTimeoutText(t, &handler{allowFileURLs: true}, CloneInput{
+				URL:   "file://" + initBareRepo(t),
+				Dest:  dest,
+				Depth: tc.depth,
+			})
+
+			assert.True(t, strings.HasPrefix(text, ErrClone.Error()), text)
+			assert.True(t, strings.HasSuffix(text, ". "+tc.want), text)
+			assert.NoDirExists(t, dest)
+		})
+	}
+}
+
 // The caller does not know that another call made the clone shallow. A
 // timeout while git fetches the full history must therefore name the
 // cause and the remedy. The text is wrong for every other timeout.
@@ -1718,46 +1801,8 @@ func TestHandleCloneUnshallowTimeout(t *testing.T) { //nolint:paralleltest // t.
 				"commit-tree", "-p", "HEAD", "-m", "next", "HEAD^{tree}")
 			runGitCmds(t, [][]string{{"git", "-C", bare, "update-ref", "HEAD", commit}})
 
-			// The hook replaces git pack-objects on the side of the
-			// remote. It holds the fetch until the test removes the hold
-			// file, and then it fails.
-			dir := t.TempDir()
-			hold := filepath.Join(dir, "hold")
-			started := filepath.Join(dir, "started")
-
-			require.NoError(t, os.WriteFile(hold, nil, 0o644))
-
-			hook := writeHookIn(t, dir, "pack-objects",
-				"#!/bin/sh\n: > '"+started+"'\nwhile [ -e '"+hold+"' ]; do sleep 0.05; done\nexit 1\n")
-			setGlobalConfig(t, "[uploadpack]\n\tpackObjectsHook = "+hook+"\n")
-
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-
 			input.Depth = tc.depth
-			done := make(chan *mcp.CallToolResult, 1)
-
-			go func() {
-				result, _, err := h.handleClone(ctx, nil, input)
-				assert.NoError(t, err)
-
-				done <- result
-			}()
-
-			require.Eventually(t, func() bool {
-				_, err := os.Stat(started)
-
-				return err == nil
-			}, 30*time.Second, 10*time.Millisecond, "the fetch must reach the hook")
-
-			cancel()
-			require.NoError(t, os.Remove(hold))
-
-			result := <-done
-			require.True(t, result.IsError)
-
-			text := resultText(t, result)
-			require.Contains(t, text, ErrTimeout.Error())
+			text := cloneTimeoutText(t, h, input)
 
 			if tc.wantHint {
 				assert.Contains(t, text, hint)

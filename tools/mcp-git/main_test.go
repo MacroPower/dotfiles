@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1230,5 +1232,45 @@ func TestResolveAllowDirsEmpty(t *testing.T) {
 			require.ErrorIs(t, err, ErrEmptyAllowDir)
 			require.Nil(t, got)
 		})
+	}
+}
+
+// A struct tag holds a constant string, so the compiler does not tie
+// the description of an input to [defaultTimeout].
+func TestToolSchemasGiveDefaultTimeout(t *testing.T) {
+	t.Parallel()
+
+	serverSide, clientSide := mcp.NewInMemoryTransports()
+
+	_, err := newServer(&handler{}).Connect(t.Context(), serverSide, nil)
+	require.NoError(t, err)
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: version}, nil)
+
+	session, err := client.Connect(t.Context(), clientSide, nil)
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, session.Close()) }()
+
+	list, err := session.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, list.Tools)
+
+	want := fmt.Sprintf("in seconds. 0 means the server default, which is %.0f ", defaultTimeout.Seconds())
+
+	for _, tool := range list.Tools {
+		schema, err := json.Marshal(tool.InputSchema)
+		require.NoError(t, err)
+
+		var input struct {
+			Properties struct {
+				TimeoutSeconds struct {
+					Description string `json:"description"`
+				} `json:"timeout_seconds"`
+			} `json:"properties"`
+		}
+
+		require.NoError(t, json.Unmarshal(schema, &input))
+		assert.Contains(t, input.Properties.TimeoutSeconds.Description, want, tool.Name)
 	}
 }

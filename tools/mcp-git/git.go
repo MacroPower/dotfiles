@@ -217,7 +217,7 @@ var (
 type handler struct {
 	token         string        // GitHub personal access token for HTTPS auth
 	allowDirs     []string      // repository and destination paths must resolve under one of these
-	timeout       time.Duration // timeout bounds each git invocation; 0 disables.
+	timeout       time.Duration // timeout bounds each tool call; 0 disables.
 	allowInsecure bool          // permit http:// and git:// URLs
 	allowFileURLs bool          // testing only: permit file:// and local path URLs
 }
@@ -1438,7 +1438,7 @@ func remoteResult(action, out string) *mcp.CallToolResult {
 }
 
 // effectiveTimeout returns the timeout to apply for a single
-// git invocation. A non-zero perCallSecs overrides h.timeout;
+// tool call. A non-zero perCallSecs overrides h.timeout;
 // otherwise h.timeout is used (and 0 disables the bound).
 func (h *handler) effectiveTimeout(perCallSecs int) time.Duration {
 	if perCallSecs > 0 {

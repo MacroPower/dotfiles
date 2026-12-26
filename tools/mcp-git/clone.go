@@ -105,7 +105,7 @@ type CloneInput struct {
 	Ref            string   `json:"ref,omitzero"             jsonschema:"Branch or tag to check out (alias for branch)"`
 	SparsePaths    []string `json:"sparse_paths,omitzero"    jsonschema:"Paths for sparse checkout (implies sparse)"`
 	Depth          int      `json:"depth,omitzero"           jsonschema:"Number of commits of history to fetch into a new or shallow clone (default: the full history, which also makes a shallow clone full). A depth does not remove history that an existing clone holds."`
-	TimeoutSeconds int      `json:"timeout_seconds,omitzero" jsonschema:"Override the default per-operation timeout in seconds; 0 means use the server default"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitzero" jsonschema:"Timeout of this call in seconds. 0 means the server default, which is 600 unless the server runs with another --timeout. A call that waits for another call on the same repository can take longer"`
 	SingleBranch   bool     `json:"single_branch,omitzero"   jsonschema:"Clone only the specified branch; applies to a new clone"`
 	Sparse         bool     `json:"sparse,omitzero"          jsonschema:"Enable sparse checkout (only root files unless sparse_paths is set)"`
 }
@@ -1020,6 +1020,10 @@ func asideNote(aside string) string {
 //
 // The command also takes the options of [handler.credentialArgs],
 // which authenticate a clone from GitHub over https.
+//
+// When the clone exceeds the timeout, git deletes what it downloaded,
+// so a retry with the same inputs can exceed it again. The error
+// therefore names the inputs that let a retry succeed.
 func (h *handler) runClone(ctx context.Context, input CloneInput) error {
 	hooks, err := readUserHooks(ctx)
 	if err != nil {
@@ -1029,6 +1033,15 @@ func (h *handler) runClone(ctx context.Context, input CloneInput) error {
 	opts := slices.Concat(h.credentialArgs(), guardOptions(), hookOptions(hooks))
 
 	_, err = h.runGit(ctx, slices.Concat(opts, buildCloneArgs(input))...)
+	if errors.Is(err, ErrTimeout) {
+		remedy := "Pass a larger timeout_seconds"
+		if input.Depth == 0 {
+			remedy += ", or pass a depth to fetch less history"
+		}
+
+		return fmt.Errorf("%w: %w. %s", ErrClone, err, remedy)
+	}
+
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrClone, err)
 	}

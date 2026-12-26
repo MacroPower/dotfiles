@@ -21,7 +21,7 @@ type FetchInput struct {
 
 	// TimeoutSeconds overrides the server default for this call.
 	// Zero means use the default; per-call disable is not supported.
-	TimeoutSeconds int `json:"timeout_seconds,omitzero" jsonschema:"Override the default per-operation timeout in seconds; 0 means use the server default"`
+	TimeoutSeconds int `json:"timeout_seconds,omitzero" jsonschema:"Timeout of this call in seconds. 0 means the server default, which is 600 unless the server runs with another --timeout. A call that waits for another call on the same repository can take longer"`
 }
 
 func (h *handler) handleFetch(

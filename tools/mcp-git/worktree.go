@@ -69,7 +69,7 @@ type WorktreeAddInput struct {
 	// TimeoutSeconds overrides the server default for this call.
 	// Zero means the server default, and a call cannot disable the
 	// timeout.
-	TimeoutSeconds int `json:"timeout_seconds,omitzero" jsonschema:"Override the default per-operation timeout in seconds; 0 means use the server default"`
+	TimeoutSeconds int `json:"timeout_seconds,omitzero" jsonschema:"Timeout of this call in seconds. 0 means the server default, which is 600 unless the server runs with another --timeout. A call that waits for another call on the same repository can take longer"`
 
 	CreateBranch bool `json:"create_branch,omitzero" jsonschema:"Create branch at start, or at the HEAD of repo when start is empty. Fails when the branch exists"`
 
@@ -89,7 +89,7 @@ type WorktreeRemoveInput struct {
 	// TimeoutSeconds overrides the server default for this call.
 	// Zero means the server default, and a call cannot disable the
 	// timeout.
-	TimeoutSeconds int `json:"timeout_seconds,omitzero" jsonschema:"Override the default per-operation timeout in seconds; 0 means use the server default"`
+	TimeoutSeconds int `json:"timeout_seconds,omitzero" jsonschema:"Timeout of this call in seconds. 0 means the server default, which is 600 unless the server runs with another --timeout. A call that waits for another call on the same repository can take longer"`
 }
 
 // worktreeOp describes one git worktree subcommand.

@@ -15,6 +15,12 @@ import (
 
 const version = "0.2.0"
 
+// defaultTimeout is the default of the --timeout flag. A git_clone
+// call without a depth downloads the full history, and that download
+// can take several minutes for a mid-sized repository. The description
+// of each timeout_seconds input gives this value in seconds.
+const defaultTimeout = 10 * time.Minute
+
 // ErrEmptyAllowDir reports an --allow-dir flag with an empty value.
 var ErrEmptyAllowDir = errors.New("--allow-dir must not be empty")
 
@@ -98,8 +104,8 @@ func main() {
 	)
 
 	timeout := flag.Duration(
-		"timeout", time.Minute,
-		"max duration for a single git operation (0 disables)",
+		"timeout", defaultTimeout,
+		"timeout of a single tool call (0 disables)",
 	)
 
 	flag.Parse()
@@ -117,6 +123,21 @@ func main() {
 		token:         os.Getenv("GH_TOKEN"),
 	}
 
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+
+	err = newServer(h).Run(ctx, &mcp.StdioTransport{})
+
+	cancel()
+
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// newServer returns an MCP server that serves every tool with the
+// handlers of h.
+func newServer(h *handler) *mcp.Server {
 	srv := mcp.NewServer(
 		&mcp.Implementation{Name: "mcp-git", Version: version},
 		nil,
@@ -152,14 +173,5 @@ func main() {
 		Description: "Remove a linked worktree of an existing local repo. The path must name a directory directly inside .worktrees/ or .claude/worktrees/ of the main checkout, and a relative path starts at the main checkout. Refuses a path with a .. segment or a symbolic link below the main checkout. Fails when the worktree holds changes or untracked files, unless force is set. Never deletes a branch. Skips every hook of the repository, and the result names each post-index-change hook that it skipped. Refuses a repo whose own git config sets a credential helper, an http key, the uploadpack, receivepack, or proxy key of a remote, a filter, a merge driver, a signing program, a git-lfs command, lfs.storage, or a conditional include (includeIf). Also reads the config of the worktree that it removes.",
 	}, h.handleWorktreeRemove)
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-
-	err = srv.Run(ctx, &mcp.StdioTransport{})
-
-	cancel()
-
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
-		os.Exit(1)
-	}
+	return srv
 }
