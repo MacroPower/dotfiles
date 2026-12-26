@@ -10,14 +10,15 @@ allowed-tools:
   - Bash(git rev-parse:*)
   - mcp__git__git_push
   - Bash(git commit:*)
+  - Bash(${CLAUDE_SKILL_DIR}/../commit/scripts/show_diff.py:*)
   - mcp__github__create_pull_request
 ---
 
 ## Context
 
 - Current git status: !`git status`
-- Staged changes: !`git diff --cached`
-- Unstaged changes: !`git diff`
+- Staged changes: !`${CLAUDE_SKILL_DIR}/../commit/scripts/show_diff.py --cached`
+- Unstaged changes: !`${CLAUDE_SKILL_DIR}/../commit/scripts/show_diff.py`
 - Current branch: !`git branch --show-current`
 - Recent commits: !`git log --oneline -10 2>/dev/null || true`
 - Remotes: !`git remote -v`

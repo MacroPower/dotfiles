@@ -12,6 +12,10 @@ moves branch.<n>.workmux-base from .git/config into
 $GIT_COMMON_DIR/workmux-config, so the base-branch lookup below reads that
 file instead of upstream's plain `git config`. -->
 
+<!-- Local deviation from upstream: show_diff.py of the commit skill prints the
+git diff below in place of upstream's plain `git diff HEAD`, because it limits
+the size of the diff. -->
+
 **Arguments:** `$ARGUMENTS`
 
 Check the arguments for flags:
@@ -38,7 +42,7 @@ The commit subject must be 70 characters or less. The description must wrap at 7
 ### Context
 
 - Current git status: !`git status`
-- Current git diff (staged and unstaged changes): !`git diff HEAD`
+- Current git diff (staged and unstaged changes): !`${CLAUDE_SKILL_DIR}/../commit/scripts/show_diff.py HEAD`
 - Current branch: !`git branch --show-current`
 - Recent commits: !`git log --oneline -10`
 

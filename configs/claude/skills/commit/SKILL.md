@@ -5,13 +5,14 @@ allowed-tools:
   - Bash(git add:*)
   - Bash(git status:*)
   - Bash(git commit:*)
+  - Bash(${CLAUDE_SKILL_DIR}/scripts/show_diff.py:*)
 ---
 
 ## Context
 
 - Current git status: !`git status`
-- Staged changes: !`git diff --cached`
-- Unstaged changes: !`git diff`
+- Staged changes: !`${CLAUDE_SKILL_DIR}/scripts/show_diff.py --cached`
+- Unstaged changes: !`${CLAUDE_SKILL_DIR}/scripts/show_diff.py`
 - Current branch: !`git branch --show-current`
 - Recent commits: !`git log --oneline -10 2>/dev/null || true`
 
