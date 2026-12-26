@@ -206,7 +206,7 @@ func TestAcquireLock(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "repo")
 	lockPath := dest + ".lock"
 
-	cleanup, err := acquireLock(dest)
+	cleanup, err := acquireLock(t.Context(), dest)
 	require.NoError(t, err)
 
 	_, statErr := os.Stat(lockPath)
@@ -227,11 +227,11 @@ type lockCall struct {
 // startAcquireLock calls [acquireLock] for path in a new goroutine.
 // The channel that it returns carries the result of the call when the
 // call returns.
-func startAcquireLock(path string) <-chan lockCall {
+func startAcquireLock(ctx context.Context, path string) <-chan lockCall {
 	done := make(chan lockCall, 1)
 
 	go func() {
-		release, err := acquireLock(path)
+		release, err := acquireLock(ctx, path)
 
 		done <- lockCall{release: release, err: err}
 	}()
@@ -241,7 +241,7 @@ func startAcquireLock(path string) <-chan lockCall {
 
 // requireLockWait fails the test when the call of done returns before
 // the wait ends. The wait also gives the call the time to open the
-// lock file and to block in flock.
+// lock file and to find the lock taken.
 func requireLockWait(t *testing.T, done <-chan lockCall, msg string) {
 	t.Helper()
 
@@ -280,17 +280,17 @@ func TestAcquireLockAfterWaitingCall(t *testing.T) {
 
 	dest := filepath.Join(t.TempDir(), "repo")
 
-	releaseFirst, err := acquireLock(dest)
+	releaseFirst, err := acquireLock(t.Context(), dest)
 	require.NoError(t, err)
 
-	second := startAcquireLock(dest)
+	second := startAcquireLock(t.Context(), dest)
 	requireLockWait(t, second, "the second call takes the lock that the first call holds")
 
 	releaseFirst()
 
 	releaseSecond := requireLock(t, second, "the second call does not take the lock that the first call released")
 
-	third := startAcquireLock(dest)
+	third := startAcquireLock(t.Context(), dest)
 	requireLockWait(t, third, "the third call takes the lock that the second call holds")
 
 	releaseSecond()
@@ -300,6 +300,163 @@ func TestAcquireLockAfterWaitingCall(t *testing.T) {
 
 	_, statErr := os.Stat(dest + ".lock")
 	require.ErrorIs(t, statErr, os.ErrNotExist, "the last call should remove the lock file")
+}
+
+// A call whose timeout expires while it waits must return, although the
+// holder keeps the lock. It must also leave the lock file to the
+// holder, because a later call locks a new file when the path names
+// none.
+func TestAcquireLockTimeout(t *testing.T) {
+	t.Parallel()
+
+	dest := filepath.Join(t.TempDir(), "repo")
+
+	release, err := acquireLock(t.Context(), dest)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	select {
+	case call := <-startAcquireLock(ctx, dest):
+		require.ErrorIs(t, call.err, ErrTimeout)
+		require.ErrorIs(t, call.err, ErrLocked)
+		require.ErrorIs(t, call.err, context.DeadlineExceeded)
+		require.ErrorContains(t, call.err, dest+".lock")
+
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "the call does not return when its timeout expires")
+	}
+
+	require.FileExists(t, dest+".lock")
+
+	next := startAcquireLock(t.Context(), dest)
+	requireLockWait(t, next, "the next call takes the lock that the first call holds")
+
+	release()
+
+	releaseNext := requireLock(t, next, "the next call does not take the lock that the first call released")
+	releaseNext()
+}
+
+// Each tool must return when its timeout_seconds expires while another
+// call holds the lock of the repository. The error must say that
+// another call holds the lock.
+func TestToolTimeoutDuringLockWait(t *testing.T) {
+	t.Parallel()
+
+	// git_fetch and git_worktree_add start git before they take the
+	// lock, so their timeout must exceed the time of that command.
+	tcs := map[string]struct {
+		lock func(work string) string
+		call func(ctx context.Context, h *handler, work string) (*mcp.CallToolResult, any, error)
+	}{
+		"git_clone": {
+			lock: func(work string) string { return work },
+			call: func(ctx context.Context, h *handler, work string) (*mcp.CallToolResult, any, error) {
+				return h.handleClone(ctx, nil, CloneInput{URL: "file:///unused", Dest: work, TimeoutSeconds: 1})
+			},
+		},
+		"git_fetch": {
+			lock: func(work string) string { return filepath.Join(work, ".git", "mcp-git") },
+			call: func(ctx context.Context, h *handler, work string) (*mcp.CallToolResult, any, error) {
+				return h.handleFetch(ctx, nil, FetchInput{Repo: work, TimeoutSeconds: 5})
+			},
+		},
+		"git_worktree_add": {
+			lock: func(work string) string { return filepath.Join(work, ".git", "mcp-git") },
+			call: func(ctx context.Context, h *handler, work string) (*mcp.CallToolResult, any, error) {
+				return h.handleWorktreeAdd(ctx, nil, WorktreeAddInput{
+					Repo: work, Path: ".worktrees/new", Start: "HEAD", TimeoutSeconds: 5,
+				})
+			},
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, work := initRepos(t, true, false)
+
+			release, err := acquireLock(t.Context(), tc.lock(work))
+			require.NoError(t, err)
+
+			defer release()
+
+			done := make(chan *mcp.CallToolResult, 1)
+
+			go func() {
+				result, _, err := tc.call(t.Context(), &handler{allowFileURLs: true}, work)
+				assert.NoError(t, err)
+
+				done <- result
+			}()
+
+			select {
+			case result := <-done:
+				require.True(t, result.IsError)
+
+				text := resultText(t, result)
+				assert.Contains(t, text, ErrTimeout.Error())
+				assert.Contains(t, text, ErrLocked.Error())
+
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "the call does not return when its timeout expires")
+			}
+		})
+	}
+}
+
+// Each step of git_clone that takes the lock of the common git
+// directory must stop the wait when the timeout of the call expires.
+// The steps take the lock before they start git.
+func TestCheckoutStepsTimeoutDuringLockWait(t *testing.T) {
+	t.Parallel()
+
+	const commit = "HEAD"
+
+	h := &handler{}
+
+	tcs := map[string]func(ctx context.Context, root, commonDir string) error{
+		"prune": h.pruneCheckouts,
+		"check sparse paths": func(ctx context.Context, root, commonDir string) error {
+			return h.checkSparseDirs(ctx, root, commonDir, commit, []string{"src"})
+		},
+		"populate": func(ctx context.Context, root, commonDir string) error {
+			return h.populateCheckout(ctx, CloneInput{}, commonDir, root)
+		},
+		"move": func(ctx context.Context, root, commonDir string) error {
+			return h.moveCheckout(ctx, CloneInput{}, commonDir, root, commit)
+		},
+	}
+
+	for name, step := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+
+			release, err := acquireLock(t.Context(), filepath.Join(root, "mcp-git"))
+			require.NoError(t, err)
+
+			defer release()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel()
+
+			done := make(chan error, 1)
+
+			go func() { done <- step(ctx, root, root) }()
+
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, ErrLocked)
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "the step does not return when the timeout expires")
+			}
+		})
+	}
 }
 
 // Calls for one path hold the lock one at a time. The calls open the
@@ -324,7 +481,7 @@ func TestAcquireLockExcludesOverlappingCalls(t *testing.T) {
 	for i := range callers {
 		wg.Go(func() {
 			for range rounds {
-				release, err := acquireLock(dest)
+				release, err := acquireLock(t.Context(), dest)
 				if err != nil {
 					errs[i] = err
 
@@ -777,8 +934,10 @@ func TestHandleCloneDestSpelling(t *testing.T) {
 			// the call locks.
 			require.NoError(t, os.Mkdir(lockPath, 0o755))
 
-			_, _, err := h.handleClone(t.Context(), nil, input)
-			require.ErrorContains(t, err, "creating lock file: open "+lockPath+":")
+			result, _, err := h.handleClone(t.Context(), nil, input)
+			require.NoError(t, err)
+			require.True(t, result.IsError)
+			assert.Contains(t, resultText(t, result), "creating lock file: open "+lockPath+":")
 
 			require.NoError(t, os.Remove(lockPath))
 

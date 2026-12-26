@@ -105,7 +105,7 @@ type CloneInput struct {
 	Ref            string   `json:"ref,omitzero"             jsonschema:"Branch or tag to check out (alias for branch)"`
 	SparsePaths    []string `json:"sparse_paths,omitzero"    jsonschema:"Paths for sparse checkout (implies sparse)"`
 	Depth          int      `json:"depth,omitzero"           jsonschema:"Number of commits of history to fetch into a new or shallow clone (default: the full history, which also makes a shallow clone full). A depth does not remove history that an existing clone holds."`
-	TimeoutSeconds int      `json:"timeout_seconds,omitzero" jsonschema:"Timeout of this call in seconds. 0 means the server default, which is 600 unless the server runs with another --timeout. A call that waits for another call on the same repository can take longer"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitzero" jsonschema:"Timeout of this call in seconds. 0 means the server default, which is 600 unless the server runs with another --timeout. The timeout includes the wait for another call on the same repository"`
 	SingleBranch   bool     `json:"single_branch,omitzero"   jsonschema:"Clone only the specified branch; applies to a new clone"`
 	Sparse         bool     `json:"sparse,omitzero"          jsonschema:"Enable sparse checkout (only root files unless sparse_paths is set)"`
 }
@@ -193,9 +193,9 @@ func (h *handler) handleClone(
 		return nil, nil, fmt.Errorf("creating parent directory: %w", err)
 	}
 
-	cleanup, err := acquireLock(input.Dest)
+	cleanup, err := acquireLock(ctx, input.Dest)
 	if err != nil {
-		return nil, nil, err
+		return toolError(err), nil, nil
 	}
 	defer cleanup()
 

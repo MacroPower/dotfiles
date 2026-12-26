@@ -426,7 +426,7 @@ func readBoundary(path string, parented map[string]struct{}) (string, bool, erro
 // pruneCheckouts runs git worktree prune in the main checkout root of
 // the clone whose common git directory is commonDir.
 func (h *handler) pruneCheckouts(ctx context.Context, root, commonDir string) error {
-	cleanup, err := acquireLock(filepath.Join(commonDir, "mcp-git"))
+	cleanup, err := acquireLock(ctx, filepath.Join(commonDir, "mcp-git"))
 	if err != nil {
 		return err
 	}
@@ -462,7 +462,7 @@ func (h *handler) checkSparseDirs(ctx context.Context, root, commonDir, commit s
 		return nil
 	}
 
-	cleanup, err := acquireLock(filepath.Join(commonDir, "mcp-git"))
+	cleanup, err := acquireLock(ctx, filepath.Join(commonDir, "mcp-git"))
 	if err != nil {
 		return err
 	}
@@ -545,7 +545,7 @@ func (h *handler) addCheckout(ctx context.Context, input CloneInput, commonDir, 
 // a new worktree. A call that does not name a sparse input therefore
 // turns the sparse checkout off, so that the checkout holds every file.
 func (h *handler) populateCheckout(ctx context.Context, input CloneInput, commonDir, target string) error {
-	cleanup, err := acquireLock(filepath.Join(commonDir, "mcp-git"))
+	cleanup, err := acquireLock(ctx, filepath.Join(commonDir, "mcp-git"))
 	if err != nil {
 		return err
 	}
@@ -586,7 +586,7 @@ func (h *handler) populateCheckout(ctx context.Context, input CloneInput, common
 // then runs there with the git config of the submodule. git checkout
 // runs quietly for the same reason.
 func (h *handler) moveCheckout(ctx context.Context, input CloneInput, commonDir, target, commit string) error {
-	cleanup, err := acquireLock(filepath.Join(commonDir, "mcp-git"))
+	cleanup, err := acquireLock(ctx, filepath.Join(commonDir, "mcp-git"))
 	if err != nil {
 		return err
 	}

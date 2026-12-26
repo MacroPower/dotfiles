@@ -42,6 +42,10 @@ const (
 	// after the SIGTERM of [terminate].
 	terminateGrace = 5 * time.Second
 
+	// lockPollInterval is how long [flock] sleeps between two tries to
+	// take a lock that another call holds.
+	lockPollInterval = 50 * time.Millisecond
+
 	// hookSwitchEnv names the environment variable that holds the
 	// value false. The --config-env option of git reads the value of
 	// a config key from an environment variable, and it accepts a key
@@ -110,6 +114,10 @@ var (
 	// ErrTimeout is returned when a git operation exceeds the
 	// configured timeout.
 	ErrTimeout = errors.New("git operation timed out")
+
+	// ErrLocked is returned when a call exceeds its timeout while it
+	// waits for a lock that another call holds.
+	ErrLocked = errors.New("another call holds the lock of the repository")
 
 	// ErrMissingRepo is returned when the repo field is empty.
 	ErrMissingRepo = errors.New("repo is required")
@@ -342,7 +350,7 @@ func (h *handler) runRemote(ctx context.Context, op remoteOp) (string, error) {
 		}
 	}
 
-	cleanup, err := acquireLock(filepath.Join(paths.commonDir, "mcp-git"))
+	cleanup, err := acquireLock(ctx, filepath.Join(paths.commonDir, "mcp-git"))
 	if err != nil {
 		return "", err
 	}
@@ -1723,7 +1731,11 @@ func resolveExistingPrefix(path string) string {
 // call creates a new file at the path and locks the new file.
 // acquireLock therefore compares the file that it locked with the file
 // at the path, and it opens the path again when they differ.
-func acquireLock(path string) (func(), error) {
+//
+// The wait ends when ctx expires. acquireLock then returns an error
+// that wraps [ErrTimeout] and [ErrLocked] and names the lock file, and
+// it does not remove that file, which belongs to the holder.
+func acquireLock(ctx context.Context, path string) (func(), error) {
 	lockPath := path + ".lock"
 
 	for {
@@ -1732,12 +1744,11 @@ func acquireLock(path string) (func(), error) {
 			return nil, fmt.Errorf("creating lock file: %w", err)
 		}
 
-		//nolint:gosec // G115: Fd fits in int on all supported platforms.
-		err = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX)
+		err = flock(ctx, lockFile)
 		if err != nil {
 			closeLockFile(lockFile)
 
-			return nil, fmt.Errorf("acquiring lock: %w", err)
+			return nil, err
 		}
 
 		current, err := namesFile(lockPath, lockFile)
@@ -1752,6 +1763,29 @@ func acquireLock(path string) (func(), error) {
 		}
 
 		closeLockFile(lockFile)
+	}
+}
+
+// flock takes an exclusive flock on lockFile. A blocking flock does not
+// return when ctx expires, so flock tries without blocking every
+// [lockPollInterval] until the lock is free or ctx expires.
+func flock(ctx context.Context, lockFile *os.File) error {
+	for {
+		//nolint:gosec // G115: Fd fits in int on all supported platforms.
+		err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			return fmt.Errorf("acquiring lock: %w", err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w: %s: %w", ErrTimeout, ErrLocked, lockFile.Name(), ctx.Err())
+		case <-time.After(lockPollInterval):
+		}
 	}
 }
 

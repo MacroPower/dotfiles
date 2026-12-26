@@ -584,9 +584,8 @@
 //     are allowed)
 //   - --allow-insecure: permit unencrypted URL schemes (http, git)
 //   - --timeout: timeout of a single tool call (default 10m, and 0
-//     disables). The timeout_seconds input of a call overrides it. A
-//     wait for the flock of another call can extend the call past the
-//     timeout.
+//     disables). The timeout_seconds input of a call overrides it.
+//     The timeout includes the wait for the flock of another call.
 //
 // The server resolves the symbolic links of each --allow-dir when it
 // starts, and it resolves the links of each path that it checks. An
@@ -625,11 +624,16 @@
 // later calls on the repository fail. The server kills git when it
 // still runs after a grace period.
 //
-// The flock acquired before the main git invocation is not
-// context-aware, so a repository contended by another caller can
-// extend the wall-clock duration past --timeout. The deadline then
-// expires during the flock wait, and the next git invocation aborts
-// immediately after flock returns.
+// When --timeout expires during the wait for a flock, the call returns
+// an error that says that another call holds the lock of the
+// repository. The error names the lock file.
+//
+// After a failure, git_pull aborts a rebase that did not finish, and
+// git_clone removes a new checkout that it could not fill. Each of
+// these cleanups has a deadline of its own, which is 30 seconds. A
+// cleanup after a timeout therefore extends the call past --timeout.
+// The deadline of the removal includes the wait for the flock on
+// mcp-git.lock.
 //
 // # Environment
 //
