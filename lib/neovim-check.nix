@@ -1,5 +1,5 @@
-# This function builds a check of the Neovim config of a home-manager
-# configuration. The check fails in each of these cases:
+# Builds the flake check `neovim-headless`, which tests the Neovim config
+# of the terrarium VM. The check fails in each of these cases:
 #
 # - A run of nvim with no UI attached loads the kitty backend of image.nvim
 #   or loads diagram.nvim, or prints to stdout or stderr.

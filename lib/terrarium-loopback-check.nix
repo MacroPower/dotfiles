@@ -1,6 +1,12 @@
 # Builds the flake check `terrarium-loopback`. `tables` holds
 # networking.nftables.tables of the terrarium VM.
 #
+# The daemon redirects each TCP connection of a non-root process to
+# Envoy, except that it redirects a connection to port 53 to its DNS
+# proxy. The `terrarium-loopback` table of hosts/nixos/terrarium.nix
+# sends a connection to any other port of a loopback address straight
+# to the server instead.
+#
 # The check loads the tables into a new network namespace and runs
 # terrarium-loopback-probe.py there. The probe fails in each of these
 # cases:

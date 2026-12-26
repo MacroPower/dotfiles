@@ -1,13 +1,18 @@
 # Builds the flake check `workmux-status`. `home` is the home-manager
 # configuration of the terrarium VM.
 #
+# The workmux-status hooks of home/claude.nix show in the tmux window
+# whether Claude Code is working or waits for the user.
+#
 # The check runs the workmux-status hooks of the Claude Code settings of
 # `home` in a tmux pane, and reads the status that workmux sets on the
 # window. It fails in each of these cases:
 #
-# - An event that the check runs does not have a workmux-status hook.
-# - The hook of Notification does not replace the working status that
-#   the hook of UserPromptSubmit sets.
+# - UserPromptSubmit, Notification, PostToolUse, or PostToolUseFailure
+#   does not have a workmux-status hook. The evaluation of the check
+#   fails.
+# - The hook of UserPromptSubmit does not set a status, or the hook of
+#   Notification does not replace that status.
 # - After the hook of PostToolUse or of PostToolUseFailure, the window
 #   does not show the working status. The turn continues after a call
 #   that fails, so the window must not ask for attention. The check runs

@@ -21,6 +21,12 @@
 # does not count as a network outage. The RUN_ONLINE_PROBE_URL variable
 # replaces the URL of the probe, so that the tests in passthru.tests
 # do not depend on the network of the build.
+#
+# The flake check `run-online` of flake.nix fails when run-online fails
+# its tests. The evaluation of the check fails when a step in the list of
+# the check does not run its command through run-online. Add each
+# activation step of terrarium that fetches from the network to that
+# list.
 { pkgs }:
 let
   runOnline = pkgs.writeShellApplication {

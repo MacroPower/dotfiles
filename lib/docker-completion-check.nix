@@ -1,8 +1,9 @@
 # Builds the flake check `docker-completion`. `host` is the NixOS
-# configuration of nixos-orbstack, whose `docker` command runs nerdctl
-# through sudo. The package of that command generates the completions of
-# docker from the completion files of nerdctl, so a nixpkgs bump that
-# renames one of these files stops the build of the host.
+# configuration of nixos-orbstack, whose `docker` command is a wrapper
+# of hosts/nixos/orbstack.nix that runs nerdctl through sudo. The
+# package of that command generates the completions of docker from the
+# completion files of nerdctl, so a nixpkgs bump that renames one of
+# these files stops the build of the host.
 #
 # The check fails when the package does not build, or when bash or fish
 # does not complete `docker ru` to `docker run`.

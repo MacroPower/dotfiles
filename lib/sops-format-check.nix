@@ -7,8 +7,9 @@
 # it.
 #
 # The check runs `task secrets:sync` and then `task secrets:edit` with
-# a throwaway key and the .sops.yaml of the repository. It fails when
-# prettier changes the file that either task writes.
+# a throwaway key, fake secrets, and the .sops.yaml of the repository.
+# It fails when either task fails, writes a wrong value, or writes a file
+# that prettier changes.
 { pkgs, prettier }:
 let
   # Runs the command after `nix shell nixpkgs#<package> --command`. The

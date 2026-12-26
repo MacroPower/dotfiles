@@ -3,8 +3,9 @@
 # is the one of the terrarium VM. Every Mac runs the same terrarium
 # image. So each server of `servers` must run on every Mac and reach the
 # sessions of the guest at one loopback URL, even on a Mac whose own
-# sessions leave the server off. The check reads that URL from the
-# server entry of the guest:
+# sessions leave the server off. The `hostProxy` entry of a server in
+# home/claude.nix configures that path, and flake.nix sets `servers`. The
+# check reads the URL from the server entry of the guest:
 #
 # - The guest renders the server as an `http` server, with no command
 #   and no secret.
@@ -21,8 +22,8 @@
 #   range of ports, because Lima reads its rules only when the VM
 #   starts. A rule for one port does not cover the port of a server that
 #   a `task switch` adds while the VM runs.
-# - Each Mac that runs a gmail proxy installs its sign-in command, and
-#   the guest does not install it.
+# - Each Mac that runs a gmail proxy installs its sign-in command,
+#   gmail-mcp-login, and the guest does not install it.
 #
 # Evaluation fails with a list of the broken conditions when any of them
 # does not hold.

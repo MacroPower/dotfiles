@@ -257,6 +257,8 @@ in
   options.dotfiles.btrix = {
     enable = lib.mkEnableOption "btrix (browsertrix-crawler) docker wrapper";
 
+    # The flake check btrix does not test the image. The header of
+    # lib/btrix-check.nix says how to test a new tag.
     image = lib.mkOption {
       type = lib.types.str;
       default = "webrecorder/browsertrix-crawler:1.15.6";

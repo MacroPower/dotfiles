@@ -3,9 +3,10 @@
 # is the one of the terrarium VM.
 #
 # The claude wrapper of home/claude.nix passes `--settings` with
-# sandbox.enabled and sandbox.autoAllowBashIfSandboxed, so that the
-# .claude/settings.local.json of a checkout cannot change either key.
-# The check fails in each of these cases:
+# sandbox.enabled and sandbox.autoAllowBashIfSandboxed. The Macs and the
+# VM share the .claude/settings.local.json of a checkout. Without the
+# flag, that file can turn the sandbox of either host on or off. The
+# check fails in each of these cases:
 #
 # - The build command of the wrapper of a Mac does not pass both keys
 #   with the values of the user settings of that Mac. Evaluation fails

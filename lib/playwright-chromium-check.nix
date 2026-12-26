@@ -2,11 +2,15 @@
 # configuration of every host that the build system can run, by name. The
 # Chromium that Playwright downloads is a prebuilt binary, so on NixOS it
 # starts through nix-ld and gets its shared libraries from
-# programs.nix-ld.libraries.
+# programs.nix-ld.libraries. hosts/nixos/terrarium.nix and
+# hosts/nixos/orbstack.nix take that list from chromiumLibraries of
+# pkgs/playwright-cli.nix, and the playwright-cli wrapper uses the same
+# list.
 #
 # The build cannot download a browser, so the check takes the archives that
-# the Playwright of nixpkgs pins, before nixpkgs patches them. It fails
-# when `chrome` or `chrome-headless-shell` does not render a page with the
+# the Playwright of nixpkgs pins, before nixpkgs patches them. Their
+# revision can differ from the one of playwright-cli. The check fails when
+# `chrome` or `chrome-headless-shell` does not render a page with the
 # loader and the libraries of each host that installs playwright-cli.
 {
   pkgs,

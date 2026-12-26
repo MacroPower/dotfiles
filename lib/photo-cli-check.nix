@@ -1,8 +1,13 @@
 # Builds the flake check `photo-cli`, which runs the photo-cli wrapper of
-# home/photo-cli.nix. `photo-cli settings` prints the value that photo-cli
-# uses for each setting. The check also runs the copy, archive, and list
-# verbs on two photos that span 92 days, and the address verb on one of
-# them. It fails in each of these cases:
+# home/photo-cli.nix. The wrapper passes dotfiles.photo-cli.settings to
+# photo-cli as environment variables. The appsettings.json that photo-cli
+# bundles overrides these variables, so pkgs/photo-cli.nix deletes the
+# file.
+#
+# `photo-cli settings` prints the value that photo-cli uses for each
+# setting. The check also runs the copy, archive, and list verbs on two
+# photos that span 92 days, and the address verb on one of them. It fails
+# in each of these cases:
 #
 # - The date formats or the supported extensions that home/photo-cli.nix
 #   sets do not reach photo-cli.

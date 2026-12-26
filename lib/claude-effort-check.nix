@@ -1,6 +1,10 @@
 # Builds the flake check `claude-effort`. `home` is the home-manager
 # configuration of the terrarium VM.
 #
+# In the user settings, Claude Code ignores a top-level effortLevel for
+# Opus 5.5, Sonnet 5.5, and later versions. So home/claude.nix sets the
+# effort level of each model in modelSettings.
+#
 # The check runs the claude wrapper of `home` with the effort and
 # auto-compact settings of `home` as the user settings. `/effort status`
 # and `/autocompact` print what Claude Code resolves for a model, and

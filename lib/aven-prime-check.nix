@@ -4,10 +4,12 @@
 # The check runs the claude-aven-prime hook of the Claude Code settings
 # of `home`. The hook prints the open tasks of a project when a session
 # starts. Claude Code saves a hook output of more than 10,000 characters
-# to a file and shows the session only a preview. The check fails in
-# each of these cases:
+# to a file and shows the session only a preview. So the hook cuts each
+# section of the task list and names the command that lists every task
+# of the section. The check fails in each of these cases:
 #
-# - SessionStart does not have a claude-aven-prime hook.
+# - SessionStart does not have a claude-aven-prime hook. The evaluation
+#   of the check fails.
 # - The hook prints more than 10,000 bytes for a project with many open
 #   tasks.
 # - For that project, the hook does not print a task of each section, or

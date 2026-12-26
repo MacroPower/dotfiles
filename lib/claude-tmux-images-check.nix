@@ -1,12 +1,13 @@
 # Builds the flake check `claude-tmux-images`. `home` is the
 # home-manager configuration of the terrarium VM.
 #
-# In the workmux VM, the claude wrapper of `home` puts a `tmux` shim on
-# PATH. The shim answers the queries that Claude Code sends to tmux
-# before it draws images. The check runs the wrapper in tmux with the
-# tmux.conf of `home`, inside a pseudo-terminal that answers as Ghostty
-# does. claude-tmux-images-probe.py sends a prompt with an image. The
-# check fails in each of these cases:
+# In the workmux VM, tmux runs on the Mac, so the claude wrapper of
+# `home` puts a `tmux` shim on PATH. The shim answers the queries that
+# Claude Code sends to tmux before it draws images. The check runs the
+# wrapper in tmux with the tmux.conf of `home`, inside a
+# pseudo-terminal that answers as Ghostty does.
+# claude-tmux-images-probe.py sends a prompt with an image. The check
+# fails in each of these cases:
 #
 # - The image data does not reach the outer terminal. A bump of Claude
 #   Code can change the queries. Compare them with guestTmuxShim in

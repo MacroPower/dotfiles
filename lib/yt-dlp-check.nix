@@ -1,11 +1,12 @@
 # Builds the flake check `yt-dlp`. `homes` holds the home-manager
 # configuration of every host, by name.
 #
-# The web-archive skill of Claude Code saves video and audio with yt-dlp
-# and relies on the defaults of configs/yt-dlp/config, such as the
-# output path. The evaluation of the check fails when a host that loads
-# the skill does not install yt-dlp or does not write that config. The
-# error names each such host.
+# The web-archive skill of Claude Code saves video and audio with
+# yt-dlp and relies on the defaults of configs/yt-dlp/config, such as
+# the output path. So home/claude.nix imports home/yt-dlp.nix, which
+# installs both. The evaluation of the check fails when a host that
+# loads the skill does not install yt-dlp or does not write that
+# config. The error names each such host.
 #
 # `guest` is the home-manager configuration of terrarium. The check runs
 # yt-dlp with the config of that host. The build cannot reach YouTube,

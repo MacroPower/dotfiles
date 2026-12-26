@@ -5,7 +5,10 @@
 #
 # The build cannot reach a Docker daemon. So the check runs the wrapper
 # of home/btrix.nix with a test docker, which writes a small WACZ in
-# place of the crawler. The check fails in each of these cases:
+# place of the crawler. The check does not test the image of the
+# crawler. After you change the image tag, also run
+# `btrix page https://example.com/` from the new build on a host with
+# Docker. The check fails in each of these cases:
 #
 # - `btrix page` or `btrix site` does not move the WACZ to
 #   <archivesDir>/<host>/<date>-<slug>.wacz, or does not print that path.

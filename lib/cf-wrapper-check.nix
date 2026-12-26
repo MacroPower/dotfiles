@@ -2,6 +2,10 @@
 # configuration of every macOS host, by name, and `linuxHomes` holds the
 # one of every Linux host. `guest` is the one of the terrarium VM.
 #
+# home/cloudflare.nix installs cf, the Cloudflare CLI, on the Macs only.
+# Its wrapper reads the write token and the account ID from sops for each
+# command.
+#
 # The evaluation of the check fails in each of these cases:
 #
 # - A Mac does not install cf, or the guest installs it.
@@ -9,6 +13,7 @@
 #   writes the token to a file on that host.
 # - The env_passthrough of the workmux config of a Mac holds a
 #   Cloudflare variable, or the workmux wrapper of a Mac names one.
+#   env_passthrough sends each of its variables into the VM.
 # - The sandbox of Claude Code on a Mac does not unset a variable that
 #   the cf wrapper reads from sops.
 #

@@ -2,12 +2,14 @@
 # the terrarium VM, `macs` holds the home-manager configuration of every
 # macOS host, by name, and `guest` is the one of the terrarium VM.
 #
-# Lix writes the string context of a string in the flake eval cache with
-# a space between its elements, but splits it on a semicolon when it
-# reads it. So a repeated nix eval of a string that refers to more than
-# one store path fails with "store path ... contains illegal character
-# ' '". home/claude.nix sets NIX_CONFIG in the env of Claude Code, so
-# that the nix commands of Claude Code do not read the cache.
+# Lix 2.95.4 and 2.96.0 write the string context of a string in the
+# flake eval cache with a space between its elements, but split it on a
+# semicolon when they read it. So a repeated nix eval of a string that
+# refers to more than one store path, such as the text of a generated
+# config file, fails with
+# "store path ... contains illegal character ' '". home/claude.nix sets
+# NIX_CONFIG to `eval-cache = false` in the env of Claude Code, so that
+# the nix commands of Claude Code do not read the cache.
 #
 # The check evaluates such a string twice with that NIX_CONFIG, and
 # then twice without it. It fails in each of these cases:

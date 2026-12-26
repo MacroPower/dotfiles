@@ -1,14 +1,16 @@
 # Builds the flake check `tmux-k9s-copy`. `tmuxConf` is the tmux.conf
 # of terrarium, and `k9sSettings` holds programs.k9s.settings of a Mac,
-# which turn on the mouse in k9s.
+# which turn on the mouse in k9s. By default, tmux hands each drag in a
+# pane with mouse reporting to the app. The MouseDrag1Pane binding of
+# home/tmux.nix starts a copy-mode selection in a k9s pane instead.
 #
 # The check runs k9s in a tmux server that loads `tmuxConf`, attaches
 # a client in a pseudo-terminal, and runs tmux-k9s-copy-probe.py. The
 # probe fails in each of these cases:
 #
 # - k9s does not turn on mouse reporting.
-# - A click and the k9s copy key do not write the name of the clicked
-#   row to the outer terminal as OSC 52.
+# - A click on a row and the k9s copy key `c` do not write the name of
+#   that row to the outer terminal as OSC 52.
 # - A drag across a row in k9s does not start a copy-mode selection, or
 #   the release does not write the row text to the outer terminal as
 #   OSC 52. The probe drags in k9s started by the nix wrapper, and in

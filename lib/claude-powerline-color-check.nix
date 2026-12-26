@@ -1,6 +1,12 @@
 # Builds the flake check `claude-powerline-color`. `home` is the
 # home-manager configuration of the terrarium VM.
 #
+# The context segment takes its critical color from criticalThreshold in
+# home/claude.nix. Claude Code compacts a conversation before it reaches
+# autoCompactWindow, so the threshold must lie before that point. The
+# weekly segment takes its color from the distance between the usage and
+# an even spend, because home/claude.nix sets its colorBy to pace.
+#
 # The check runs the status line command of `home` with the
 # claude-powerline config of `home`. It renders the context segment for
 # a model with a window of 1M tokens. It fails in each of these cases:

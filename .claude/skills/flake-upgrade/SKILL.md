@@ -543,9 +543,9 @@ does not list. For a package that this machine cannot build, such as
 
 When the bump moved Claude Code or tmux, build the check of image thumbnails in
 the workmux VM on a Linux system. The check depends on the queries that Claude
-Code sends to tmux, and Anthropic does not document them. The entry of
-`lib/claude-tmux-images-check.nix` in `CLAUDE.md` lists the causes of a failure.
-On a Mac, say in the Step 9 report that nothing built the check.
+Code sends to tmux, and Anthropic does not document them. The header comment of
+`lib/claude-tmux-images-check.nix` lists the causes of a failure. On a Mac,
+say in the Step 9 report that nothing built the check.
 
 ```bash
 nix build --no-link '.#checks.<arch>-linux.claude-tmux-images'
