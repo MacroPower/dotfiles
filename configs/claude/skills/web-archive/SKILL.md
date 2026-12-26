@@ -19,7 +19,8 @@ cannot run `btrix`, follow [Hosts without btrix](#hosts-without-btrix).
 | --- | --- | --- |
 | Web page (static, JS-rendered, logged-in) | `btrix page <url>` | `<slug>.wacz` |
 | Web site / docs section (full crawl) | `btrix site <url> -- --pageLimit N` | `<slug>.wacz` |
-| Video, audio, podcast feed | `yt-dlp <url>` | `<slug>.mkv` / `<slug>.opus` |
+| Video | `yt-dlp <url>` | `<slug>.mkv` |
+| Audio, podcast feed | `yt-dlp` with the flags of [Audio extraction](references/yt-dlp.md#audio-extraction) | `<slug>.opus` |
 | Multi-step interactive capture browsertrix cannot script | `/playwright-cli` | PDF / HTML / PNG |
 
 URL-pattern heuristics, plus when to escalate from a single page to a

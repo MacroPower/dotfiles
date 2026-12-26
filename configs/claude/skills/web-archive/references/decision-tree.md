@@ -12,7 +12,7 @@ names `browsertrix-crawler` or `btrix`.
 | --- | --- | --- |
 | Anything that renders as a web page | `browsertrix-crawler` | Static HTML, JS-rendered SPAs, infinite-scroll feeds, logged-in dashboards. The crawler runs a real Chromium, so JS execution and dynamic content are free. |
 | Video host (`youtube.com`, `youtu.be`, `vimeo.com`, `twitch.tv`, `bilibili.com`, `*.m3u8`) | `yt-dlp` | WACZ is the wrong container for raw media -- use yt-dlp's native muxing. |
-| Audio host or podcast feed (`*.mp3`, `*.opus`, `*.m4a`, `anchor.fm`, `soundcloud.com`, RSS audio enclosures) | `yt-dlp` | Same reasoning. |
+| Audio host or podcast feed (`*.mp3`, `*.opus`, `*.m4a`, `anchor.fm`, `soundcloud.com`, RSS audio enclosures) | `yt-dlp` with the flags of [Audio extraction](yt-dlp.md#audio-extraction) | Same reasoning. Without these flags, yt-dlp saves the audio as mkv. |
 | Raw `*.pdf` link | `browsertrix-crawler` | The crawler captures the PDF byte-for-byte inside the WARC. Replay shows the original PDF. Also download the file with `curl` when the user wants a standalone copy. |
 | Capture that requires multi-step interaction browsertrix cannot script | `/playwright-cli` handoff | See [playwright-handoff.md](playwright-handoff.md). |
 

@@ -8,7 +8,7 @@ YouTube, and adds the translations of each manual track.
 
 The server answers each request for an automatic subtitle track or a
 translation with HTTP 429. TEST_VIDEO names the video file that the
-server sends.
+server sends, and TEST_THUMBNAIL names the JPEG thumbnail of the video.
 """
 
 import http.server
@@ -20,6 +20,7 @@ import urllib.parse
 from yt_dlp.extractor.youtube import YoutubeIE, _video
 
 VIDEO = pathlib.Path(os.environ["TEST_VIDEO"]).read_bytes()
+THUMBNAIL = pathlib.Path(os.environ["TEST_THUMBNAIL"]).read_bytes()
 SUBTITLE = b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n"
 
 
@@ -29,6 +30,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(url.query)
         if url.path == "/video.mp4":
             status, body = 200, VIDEO
+        elif url.path == "/thumbnail.jpg":
+            status, body = 200, THUMBNAIL
         elif "kind" in query or "tlang" in query:
             status, body = 429, b""
         else:
@@ -88,5 +91,17 @@ FORMAT = {
     "acodec": "mp4a",
 }
 
+
+
+real_extract = YoutubeIE._real_extract
+
+
+def extract_with_thumbnail(self, url):
+    # The extractor adds thumbnails of i.ytimg.com, which need the internet.
+    thumbnails = [{"url": f"{BASE}/thumbnail.jpg"}]
+    return {**real_extract(self, url), "thumbnails": thumbnails}
+
+
+YoutubeIE._real_extract = extract_with_thumbnail
 YoutubeIE._initial_extract = lambda *args: (None, {}, {}, False, [PLAYER_RESPONSE], {})
 YoutubeIE._list_formats = lambda *args: ({}, "not_live", [FORMAT], {})

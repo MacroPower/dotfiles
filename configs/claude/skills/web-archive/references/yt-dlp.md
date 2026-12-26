@@ -43,13 +43,37 @@ single format spec or a `bv*+ba` combination (best video, best audio).
 ## Audio extraction
 
 ```bash
-yt-dlp -x --audio-format opus <url>
+yt-dlp -x --audio-format opus --remux-video 'mkv>mkv' --no-embed-subs \
+  --ppa 'Metadata+ffmpeg_o:-map -0:v' <url>
 ```
 
 `-x` (alias `--extract-audio`) demuxes audio and converts to
 `--audio-format` (`opus`, `m4a`, `mp3`, `flac`, `wav`, `vorbis`,
 `aac`, `best`). `opus` is the smallest modern lossy choice; `m4a` is
-the friendliest for Apple devices.
+the friendliest for Apple devices. yt-dlp saves `vorbis` as `.ogg` and
+`aac` as `.m4a`.
+
+Pass these two flags with every audio format, because the global
+config breaks audio files without them:
+
+- `--remux-video 'mkv>mkv'` replaces the `--remux-video mkv` of the
+  config, which wraps the extracted audio in an mkv file. The rule
+  applies only to mkv files, so yt-dlp does not remux the audio.
+- `--no-embed-subs` prevents an error with `m4a`, `aac`, and `best`,
+  because yt-dlp cannot add metadata to an `.m4a` file with embedded
+  subtitles. yt-dlp saves the subtitles as `.vtt` files beside the audio.
+
+Pass `--ppa 'Metadata+ffmpeg_o:-map -0:v'` only when yt-dlp saves an
+`.opus` or a `.flac` file, which `best` can also do. The flag removes
+the cover of the earlier run before yt-dlp embeds the cover again.
+Without the flag, a second run on the same `.opus` file exits 1 and
+leaves an empty `.temp.opus` file, and a second run on the same `.flac`
+file adds a second copy of the cover. With other formats, leave the flag
+out. It also deletes a cover that the site embedded in the audio file,
+and yt-dlp adds a cover only when the site offers a thumbnail.
+
+With `--audio-format wav`, also pass `--no-embed-thumbnail`, because
+yt-dlp cannot embed a thumbnail in a `.wav` file and exits 1.
 
 ## Playlists, channels, podcast feeds
 
@@ -68,7 +92,8 @@ yt-dlp --playlist-end 10 \
   <channel-url>
 
 # Podcast RSS feed (audio)
-yt-dlp -x --audio-format opus \
+yt-dlp -x --audio-format opus --remux-video 'mkv>mkv' --no-embed-subs \
+  --ppa 'Metadata+ffmpeg_o:-map -0:v' \
   -o "$DOTFILES_ARCHIVES_DIR/%(webpage_url_domain)s/%(playlist_title)s/%(upload_date>%Y-%m-%d)s-%(title)s.%(ext)s" \
   <rss-url>
 ```

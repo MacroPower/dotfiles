@@ -13,6 +13,12 @@
 # ordering handles the fallback chain for everything else.
 -S "res,fps,hdr:12,vcodec:av01,acodec:opus"
 --merge-output-format mkv
+
+# With -x, this option also remuxes the extracted audio to mkv. The audio
+# commands of the web-archive skill turn that off. Keep a single format here.
+# With a list of rules, such as opus>opus/mkv, yt-dlp does not find the mkv
+# file that an earlier run made from a single mp4 file. It then downloads the
+# video again and replaces the mkv file.
 --remux-video mkv
 
 # Workaround for yt-dlp#14697: HLS-sourced YouTube mp4 fragments arrive with

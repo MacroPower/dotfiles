@@ -90,7 +90,7 @@ The header comment of `lib/<name>-check.nix` says what the check tests and lists
 - **`terrarium-loopback`**: The nftables tables of `hosts/nixos/terrarium.nix`.
 - **`tmux-k9s-copy`**: The mouse bindings of `home/tmux.nix`, or the mouse setting of `home/k9s.nix`.
 - **`workmux-status`**: The `workmux-status` hooks or the `workmux-status` script of `home/claude.nix`, or workmux.
-- **`yt-dlp`**: `home/yt-dlp.nix`, `configs/yt-dlp/config`, the imports or the web-archive skill of `home/claude.nix`, or yt-dlp.
+- **`yt-dlp`**: `home/yt-dlp.nix`, `configs/yt-dlp/config`, the audio commands of `configs/claude/skills/web-archive/references/yt-dlp.md`, the imports or the web-archive skill of `home/claude.nix`, or yt-dlp.
 
 ## Home Modules
 

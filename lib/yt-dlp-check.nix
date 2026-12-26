@@ -17,6 +17,11 @@
 #   en-de-DE, or does not request each original English track.
 # - yt-dlp does not save the video, or does not embed the other subtitle
 #   tracks, when a subtitle track fails with HTTP 429.
+# - An audio command of the skill does not save an opus file, or does not
+#   save an m4a file when m4a replaces opus in the command. The check runs
+#   each `yt-dlp -x` command of references/yt-dlp.md.
+# - A second run of an audio command in the same directory fails, leaves
+#   another file beside the audio, or saves audio without a cover.
 {
   pkgs,
   lib,
@@ -58,12 +63,16 @@ pkgs.runCommand "yt-dlp-check"
     export TEST_VIDEO=$TMPDIR/source.mp4
     ffmpeg -loglevel error -f lavfi -i testsrc=d=1 -f lavfi -i sine=d=1 \
       -c:v mpeg4 -c:a aac "$TEST_VIDEO"
+    export TEST_THUMBNAIL=$TMPDIR/thumbnail.jpg
+    ffmpeg -loglevel error -i "$TEST_VIDEO" -frames:v 1 -update 1 "$TEST_THUMBNAIL"
 
-    # The thumbnail and SponsorBlock need the internet.
-    timeout 300 yt-dlp --plugin-dirs ${plugins} \
-      --no-embed-thumbnail --no-sponsorblock \
-      -o "$TMPDIR/video.%(ext)s" \
-      'https://www.youtube.com/watch?v=BaW_jenozKc' 2>&1 | tee log \
+    # SponsorBlock needs the internet.
+    yt-dlp() {
+      timeout 300 yt-dlp --plugin-dirs ${plugins} --no-sponsorblock "$@"
+    }
+    url='https://www.youtube.com/watch?v=BaW_jenozKc'
+
+    yt-dlp -o "$TMPDIR/video.%(ext)s" "$url" 2>&1 | tee log \
       || fail "yt-dlp fails when a subtitle track fails"
 
     got=$(sed -n 's/.*Downloading subtitles: //p' log | sed 's/, /\n/g' | sort | xargs)
@@ -76,6 +85,27 @@ pkgs.runCommand "yt-dlp-check"
     subtitles=$(ffprobe -v error -select_streams s -show_entries stream_tags=title \
       -of default=nokey=1:noprint_wrappers=1 video.mkv)
     [ "$subtitles" = en-US ] || fail "the video embeds the subtitles $subtitles, want en-US"
+
+    # Join the lines of each command, and take the commands for audio.
+    sed -e ':a' -e '/\\$/{N;s/\\\n//;ba}' ${../configs/claude/skills/web-archive/references/yt-dlp.md} \
+      | grep '^yt-dlp -x .*--audio-format opus .*<[a-z-]*url>$' > audio-commands \
+      || fail "the web-archive skill has no audio command"
+    while read -r command <&3; do
+      for format in opus m4a; do
+        rm -rf audio
+        run=''${command/--audio-format opus/--audio-format $format}
+        run="''${run%<*} -o '$TMPDIR/audio/audio.%(ext)s' '$url'"
+        want="audio.en-US.vtt audio.$format"
+        for attempt in 1 2; do
+          eval "$run" || fail "run $attempt of the audio command fails: $run"
+          got=$(cd audio && echo *)
+          [ "$got" = "$want" ] || fail "run $attempt of the audio command saves $got, want $want: $run"
+        done
+        cover=$(ffprobe -v error -select_streams v -show_entries stream=codec_name \
+          -of default=nokey=1:noprint_wrappers=1 "audio/audio.$format")
+        [ "$cover" = mjpeg ] || fail "the audio command does not keep the cover: $run"
+      done
+    done 3< audio-commands
 
     touch "$out"
   ''
