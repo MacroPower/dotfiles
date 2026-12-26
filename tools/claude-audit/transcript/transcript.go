@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // MaxText is the number of characters that a [Call] keeps of its input
@@ -59,7 +60,11 @@ type Result struct {
 	DenialKind string
 
 	Permission Permission
-	IsError    bool
+
+	// Chars is the number of characters in the text of the result, before
+	// any cut. An image or another block without text does not count.
+	Chars   int
+	IsError bool
 }
 
 // Permission says how Claude Code decided whether a call runs. Its
@@ -301,15 +306,17 @@ func (r *Records) addMessage(origin Origin, l *line) error {
 	for i := range message.Content {
 		b := &message.Content[i]
 		if b.Type == blockToolResult {
+			text := b.Content.text()
 			result := Result{
 				Origin:     origin,
 				ToolUseID:  b.ToolUseID,
 				DenialKind: l.ToolDenialKind,
 				Permission: l.PermissionDecision,
+				Chars:      utf8.RuneCountInString(text),
 				IsError:    b.IsError,
 			}
 			if b.IsError {
-				result.Error = truncate(b.Content.text())
+				result.Error = truncate(text)
 			}
 
 			r.Results = append(r.Results, result)

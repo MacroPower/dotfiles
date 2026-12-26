@@ -126,6 +126,18 @@ func (f fixture) query(t *testing.T, query string) []string {
 	return queryDB(t, f.db, query)
 }
 
+// exec runs a statement on the database.
+func (f fixture) exec(t *testing.T, statement string) {
+	t.Helper()
+
+	db, err := sql.Open("sqlite", "file:"+f.db)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(t.Context(), statement)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+}
+
 func queryDB(t *testing.T, path, query string) []string {
 	t.Helper()
 
@@ -187,9 +199,9 @@ func TestLoadTables(t *testing.T) {
 	assert.Equal(t, stats{files: 3, lines: 7}, f.load(t))
 
 	assert.Equal(t, []string{
-		`t1|s1|-repo|<nil>|0|2026-12-01T10:00:01.000Z|Bash|{"n":1}|12.25|1|no|user-rejected|reject|hook|hook`,
-		`t2|s1|-repo|a1|1|2026-12-01T10:00:02.000Z|Read|{"n":1}|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>`,
-		`t3|s1|-repo|a2|1|2026-12-01T10:00:03.000Z|Read|{"n":1}|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>`,
+		`t1|s1|-repo|<nil>|0|2026-12-01T10:00:01.000Z|Bash|{"n":1}|12.25|1|no|user-rejected|reject|hook|hook|2`,
+		`t2|s1|-repo|a1|1|2026-12-01T10:00:02.000Z|Read|{"n":1}|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>`,
+		`t3|s1|-repo|a2|1|2026-12-01T10:00:03.000Z|Read|{"n":1}|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>|<nil>`,
 	}, f.query(t, allCalls))
 	assert.Equal(t,
 		[]string{"p1|s1|-repo|2026-12-01T10:00:00.000Z|fix it"},
@@ -217,6 +229,30 @@ func TestLoadReadsOnlyNewLines(t *testing.T) {
 	f.append(t, mainTranscript, resultLine("", "no", 3))
 	assert.Equal(t, stats{files: 1, lines: 1}, f.load(t))
 	assert.Equal(t, []string{"t1|2|1|no"}, f.query(t, `SELECT tool_use_id, seconds, is_error, error FROM tool_calls`))
+}
+
+// TestLoadAddsSizes loads into a database without the column
+// result_chars. The run fills in the size of a call that an earlier run
+// loaded, and it keeps the row of a transcript that no longer exists.
+func TestLoadAddsSizes(t *testing.T) {
+	t.Parallel()
+
+	const deleted = "-repo/s2.jsonl"
+
+	f := newFixture(t)
+	f.append(t, mainTranscript, callLine("", "Bash", "t1", 1), resultLine("", "no", 3))
+	f.append(t, deleted, callLine("", "Bash", "t2", 1))
+	f.load(t)
+	f.exec(t, `ALTER TABLE tool_calls DROP COLUMN result_chars`)
+	require.NoError(t, os.Remove(filepath.Join(f.projects, deleted)))
+
+	const sizes = `SELECT tool_use_id, seconds, result_chars FROM tool_calls ORDER BY 1`
+
+	assert.Equal(t, stats{files: 1, lines: 2}, f.load(t))
+	assert.Equal(t, []string{"t1|2|2", "t2|<nil>|<nil>"}, f.query(t, sizes))
+
+	// Later runs read only new lines again.
+	assert.Equal(t, stats{}, f.load(t))
 }
 
 func TestLoadUnfinishedLine(t *testing.T) {
@@ -304,7 +340,7 @@ func TestLoadForkedSubagent(t *testing.T) {
 		return []string{callLine(agent, "Agent", "t1", 1), hookLine(agent), resultLine(agent, "real", 9)}
 	}
 	fork := func(agent string) []string {
-		return []string{callLine(agent, "Agent", "t1", 1), hookLine(agent), resultLine(agent, "copy", 2)}
+		return []string{callLine(agent, "Agent", "t1", 1), hookLine(agent), resultLine(agent, "a copy", 2)}
 	}
 
 	tests := map[string]struct {
@@ -385,8 +421,8 @@ func TestLoadForkedSubagent(t *testing.T) {
 			f.load(t)
 
 			assert.Equal(t,
-				[]string{"t1|" + tc.agent + "|8|real"},
-				f.query(t, `SELECT tool_use_id, agent_id, seconds, error FROM tool_calls`),
+				[]string{"t1|" + tc.agent + "|8|real|4"},
+				f.query(t, `SELECT tool_use_id, agent_id, seconds, error, result_chars FROM tool_calls`),
 			)
 			assert.Equal(t,
 				[]string{"h1|" + tc.agent},

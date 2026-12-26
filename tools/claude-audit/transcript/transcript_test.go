@@ -57,30 +57,37 @@ func TestRecordsAdd(t *testing.T) {
 				"permissionDecision":{"decision":"accept","source":"config","reasonType":"mode"},
 				"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"output"}]}}`,
 			want: transcript.Records{Results: []transcript.Result{{
-				Origin: origin, ToolUseID: "t1",
+				Origin: origin, ToolUseID: "t1", Chars: 6,
 				Permission: transcript.Permission{Decision: "accept", Source: "config", ReasonType: "mode"},
 			}}},
 		},
 		"denied result": {
 			line: `{"type":"user","toolDenialKind":"permission-rule",` + common + `,
 				"message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"denied"}]}}`,
-			want: transcript.Records{Results: []transcript.Result{{
-				Origin: origin, ToolUseID: "t1", IsError: true, Error: "denied", DenialKind: "permission-rule",
-			}}},
+			want: transcript.Records{Results: []transcript.Result{
+				{
+					Origin:     origin,
+					ToolUseID:  "t1",
+					IsError:    true,
+					Error:      "denied",
+					Chars:      6,
+					DenialKind: "permission-rule",
+				},
+			}},
 		},
 		"error in blocks": {
 			line: `{"type":"user",` + common + `,"message":{"content":[
 				{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[
 					{"type":"text","text":"one"},{"type":"image"},{"type":"text","text":"two"}]}]}}`,
 			want: transcript.Records{Results: []transcript.Result{{
-				Origin: origin, ToolUseID: "t1", IsError: true, Error: "one\ntwo",
+				Origin: origin, ToolUseID: "t1", IsError: true, Error: "one\ntwo", Chars: 7,
 			}}},
 		},
 		"long error": {
 			line: `{"type":"user",` + common + `,"message":{"content":[
 				{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"` + long + `"}]}}`,
 			want: transcript.Records{Results: []transcript.Result{{
-				Origin: origin, ToolUseID: "t1", IsError: true, Error: cut,
+				Origin: origin, ToolUseID: "t1", IsError: true, Error: cut, Chars: transcript.MaxText + 1,
 			}}},
 		},
 		"typed prompt": {

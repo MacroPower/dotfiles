@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     denial_kind            TEXT,
     permission_decision    TEXT,
     permission_source      TEXT,
-    permission_reason_type TEXT
+    permission_reason_type TEXT,
+    result_chars           INTEGER
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS prompts (
@@ -90,6 +91,21 @@ UPDATE tool_calls SET
     permission_source = nullif(?, ''),
     permission_reason_type = nullif(?, '')
 WHERE tool_use_id = ? AND agent_id IS nullif(?, '') AND is_error IS NULL`
+
+	// A row that a run wrote before the column existed holds a result
+	// without its size, so the size does not depend on is_error.
+	updateSize = `
+UPDATE tool_calls SET result_chars = ?
+WHERE tool_use_id = ? AND agent_id IS nullif(?, '') AND result_chars IS NULL`
+
+	hasSize = `
+SELECT count(*) FROM pragma_table_info('tool_calls') WHERE name = 'result_chars'`
+
+	// Without the read positions, the next run reads every transcript
+	// again and fills in the sizes.
+	addSize = `
+ALTER TABLE tool_calls ADD COLUMN result_chars INTEGER;
+DELETE FROM files;`
 
 	insertPrompt = `
 INSERT INTO prompts (uuid, session_id, project, timestamp, prompt)
@@ -162,7 +178,49 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("creating the schema: %w", err)
 	}
 
+	err = migrate(ctx, db)
+	if err != nil {
+		//nolint:errcheck // The migration error is the one to report.
+		_ = db.Close()
+
+		return nil, err
+	}
+
 	return &Store{db: db}, nil
+}
+
+// migrate adds the column result_chars to a database that lacks it.
+func migrate(ctx context.Context, db *sql.DB) error {
+	// The transaction takes the write lock first, so that two runs cannot
+	// both add the column.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning the migration: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // Rollback does nothing after a commit.
+
+	var columns int
+
+	err = tx.QueryRowContext(ctx, hasSize).Scan(&columns)
+	if err != nil {
+		return fmt.Errorf("reading the columns: %w", err)
+	}
+
+	if columns > 0 {
+		return nil
+	}
+
+	_, err = tx.ExecContext(ctx, addSize)
+	if err != nil {
+		return fmt.Errorf("adding a column: %w", err)
+	}
+
+	err = tx.Commit()
+	if err != nil {
+		return fmt.Errorf("committing the migration: %w", err)
+	}
+
+	return nil
 }
 
 // Close closes the database.
@@ -247,6 +305,13 @@ func writeBatch(ctx context.Context, tx *sql.Tx, b *Batch) error {
 	})
 	if err != nil {
 		return fmt.Errorf("writing tool results: %w", err)
+	}
+
+	err = execAll(ctx, tx, updateSize, b.Records.Results, func(r *transcript.Result) []any {
+		return []any{r.Chars, r.ToolUseID, r.AgentID}
+	})
+	if err != nil {
+		return fmt.Errorf("writing the sizes of tool results: %w", err)
 	}
 
 	err = execAll(ctx, tx, insertPrompt, b.Records.Prompts, func(p *transcript.Prompt) []any {
