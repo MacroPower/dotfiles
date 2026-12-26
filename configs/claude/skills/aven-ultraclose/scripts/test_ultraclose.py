@@ -14720,6 +14720,35 @@ class WorkflowActionTest(WorkflowCase):
                     f"ultraclose.py args {REF}" if self.CHECK in action else None,
                 )
 
+    def test_result_starts_with_action_status_and_ref(self):
+        # The notification of a Workflow shows only the first 8000
+        # characters of its result.
+        long = {**IMPLEMENTED, "summary": "s" * 9000, "notes": "n" * 9000}
+        # name: (run_workflow arguments, status)
+        cases = {
+            "a result with the action of its status": (
+                {"agents": {"impl": long, "review r1": APPROVE}},
+                "approved",
+            ),
+            "a result with fields and an action of its own": (
+                {
+                    "agents": {
+                        "impl": long,
+                        "review r1": CHANGES,
+                        "fix r1": None,
+                        "fix r1 retry": None,
+                    }
+                },
+                "error",
+            ),
+        }
+        for name, (kwargs, status) in cases.items():
+            with self.subTest(name):
+                result, _ = self.run_workflow(**kwargs)
+                self.assertGreater(len(result["summary"]), 8000)
+                self.assertEqual(list(result)[:3], ["action", "status", "ref"])
+                self.assertEqual((result["status"], result["ref"]), (status, REF))
+
     def test_action_names_pull_request_of_task(self):
         # The relaunch of a proposed task works on the branch of its pull
         # request.

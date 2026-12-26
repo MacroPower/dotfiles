@@ -503,7 +503,7 @@ const attempt = async (prompt, { role, ...opts }) => {
 // landable result, the narrowing agent receives the list and adds its
 // defects last. No agent copies the list, so no entry changes on the way
 // to the orchestrator. Every result carries the list, whatever its status.
-const out = { ref: T.ref, title: T.title, rounds: 0, summary: RESUME ? RESUME.summary : '', notes: RESUME ? RESUME.notes : '', defects: [], findings: [], followups: [], boundedReview: false }
+const out = { title: T.title, rounds: 0, summary: RESUME ? RESUME.summary : '', notes: RESUME ? RESUME.notes : '', defects: [], findings: [], followups: [], boundedReview: false }
 
 // What the orchestrator does with a result. Each result carries its
 // action in the action field, with the `ultraclose.py` command that the
@@ -588,11 +588,14 @@ const narrowAction = STOP_CHECK + (MODELS.narrow
   ? `${modelCheck('narrow')}When the model was wrong, relaunch the task after you correct it: run \`${RELAUNCH} --final\`, and do not note the task. ${noteAfter('When the model is right, do not relaunch the task, and note it instead')}`
   : NOTE)
 
-const done = (status, extra) => {
-  const result = { ...out, status, ...extra }
+// End the launch. The completion notification shows only the first 8000
+// characters of the value that a script returns. So the action, the
+// status, and the ref come first, before the texts of any length.
+const done = (status, { action, ...extra } = {}) => {
+  const result = { status, ref: T.ref, ...out, ...extra }
   const bounded = result.boundedReview && (status === 'approved' || status === 'landable') ? BOUNDED : ''
-  const action = status === 'landable' ? landableAction(result.followups) : ACTIONS[status]
-  return { ...result, action: result.action || action + bounded }
+  const standard = status === 'landable' ? landableAction(result.followups) : ACTIONS[status]
+  return { action: action || standard + bounded, ...result }
 }
 
 // Quote a text as one word of a shell command.

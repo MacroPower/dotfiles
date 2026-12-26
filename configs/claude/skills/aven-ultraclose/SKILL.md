@@ -112,6 +112,12 @@ the run. Repeat until the run ends:
    `action` field of the result gives. File its `defects` in the same turn,
    as the Defects section says.
 
+   A notification shows only the first 8000 characters of a result. The
+   `<result>` of a longer one ends with `(truncated <n> chars, full result
+   in <output-file>)`, and it can lack fields such as `defects` and
+   `followups`. Read the whole result with `jq .result <output-file>`
+   before you act on it.
+
 When `next` or a landing prints an empty list, triage the tasks that
 `ultraclose.py untriaged --project <key>` lists, as `setup.md` says. Then
 run `next` again when the triage added a task. When the `ACTION` line after
