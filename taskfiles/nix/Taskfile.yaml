@@ -63,6 +63,14 @@ tasks:
             echo "flake-check: cannot record the pass in {{.RECORDS}}" >&2
           fi
 
+  # Agents run this task in place of flake-check, which holds every host
+  # in memory at the same time. flake_hosts.py records each result under
+  # the key of flake-check-key.sh, in another directory than flake-check.
+  hosts:
+    desc: Print the derivation of each host, or of the named hosts, and mark the hosts that differ from a git rev (default merge base with master)
+    cmds:
+      - python3 {{.TASKFILE_DIR}}/scripts/flake_hosts.py {{if .CLI_FORCE}}--force {{end}}{{.CLI_ARGS}}
+
   # The activation needs a container, so this task runs in Dagger.
   build:home:
     desc: Build and activate each home-manager configuration for the platform of the Dagger engine

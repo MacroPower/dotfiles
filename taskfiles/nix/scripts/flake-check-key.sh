@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Prints the key under which `task nix:flake-check` records a pass.
+# Prints the key under which `task nix:flake-check` records a pass and
+# `task nix:hosts` records the derivations of the hosts.
 #
-# The key is a hash of the git tree that the flake in the current
-# directory evaluates and of the Nix version. Equal trees have the same
-# key in every worktree and in every copy of the staged tree.
+# usage: flake-check-key.sh [<commit>]
+#
+# The key is a hash of the Nix version and of a git tree. With a commit,
+# the tree is the one of that commit. Otherwise it is the tree that the
+# flake in the current directory evaluates. Equal trees have the same key
+# in every worktree and in every copy of the staged tree.
 #
 # The script prints nothing when it does not know the tree, such as in
 # the source that CI mounts without a git repository.
@@ -30,7 +34,9 @@ worktree_tree() (
     git write-tree --missing-ok
 )
 
-if [[ -e .git ]]; then
+if (($# > 0)); then
+  tree=$(git rev-parse --verify "$1^{tree}")
+elif [[ -e .git ]]; then
   # Without a key, the check still runs. So an index that git cannot read
   # for a moment does not fail the check.
   if ! tree=$(worktree_tree); then

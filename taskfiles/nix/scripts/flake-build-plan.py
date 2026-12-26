@@ -57,12 +57,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-# Each host kind with the attribute that holds its system derivation.
-HOST_KINDS = [
-    ("darwinConfigurations", "config.system.build.toplevel"),
-    ("nixosConfigurations", "config.system.build.toplevel"),
-    ("homeConfigurations", "activationPackage"),
-]
+from flake_hosts import HOST_KINDS, resolve
 
 STORE_PATH_RE = re.compile(r"^\s+(/nix/store/\S+)")
 NAME_RE = re.compile(r"^/nix/store/[a-z0-9]{32}-(.+?)(\.drv)?$")
@@ -82,25 +77,6 @@ def pname(name: str) -> str:
     """Strip the version the way lib.getName does, so a bump of a recurring
     local build does not read as a new cache miss."""
     return VERSION_SUFFIX_RE.sub("", name)
-
-
-def resolve(flake_ref: str) -> str:
-    """Fetch a flake reference once and return its source tree in the store.
-
-    Every later evaluation reads that copy, so git sees one fetch per revision
-    instead of one per host. On the virtiofs mount inside the Lima VM, git
-    sometimes reads an empty index (DTF-HHGG), which makes Nix report a tree
-    without flake.nix. That failure is transient, so the fetch gets one retry.
-    Evaluating a store copy leaves `self.rev` unset, which only blanks
-    `system.configurationRevision`.
-    """
-    for attempt in range(2):
-        proc = subprocess.run(["nix", "flake", "metadata", "--json", flake_ref], capture_output=True, text=True)
-        if proc.returncode == 0:
-            return json.loads(proc.stdout)["path"]
-        if attempt or "does not contain a '/flake.nix' file" not in proc.stderr:
-            raise subprocess.CalledProcessError(proc.returncode, proc.args, proc.stdout, proc.stderr)
-    raise AssertionError("unreachable")
 
 
 def list_hosts(flake_ref: str, filters: list[str]) -> list[tuple[str, str, str]]:
