@@ -22,8 +22,11 @@ yt-dlp <url>
 
 ## Format overrides
 
-The global config selects max resolution via `-S` sort. To cap or
-pin, pass `-f` (which bypasses the sort entirely):
+The `-S` sort of the global config ranks the formats by resolution,
+frame rate, HDR, and codec. To cap the resolution or to pin a format,
+pass `-f`. The sort still ranks the formats that a selector such as
+`bv*[height<=1080]+ba/b` matches. So a cap keeps the codec preference of
+the config, and it does not need a codec filter:
 
 ```bash
 # Cap at 1080p
@@ -190,9 +193,6 @@ yt-dlp -o "$DOTFILES_ARCHIVES_DIR/%(webpage_url_domain)s/%(upload_date>%Y-%m-%d)
 - The default `-o` uses `%(upload_date>%Y-%m-%d)s`. Videos with no
   upload date (rare on YouTube, common on Vimeo / Twitter) produce
   `NA-<title>.<ext>`. Override `-o` if you want a different fallback.
-- Passing any `-f` bypasses the global config's `-S` sort -- if you
-  want a cap *plus* the config's codec preference, you need a richer
-  `-f` expression instead.
 - A `youtube:` value of `--extractor-args` replaces the one of the global
   config. To keep the translated subtitles out, add `skip=translated_subs`
   to yours, such as
