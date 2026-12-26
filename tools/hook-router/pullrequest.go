@@ -53,7 +53,7 @@ func handlePostCreatePullRequest(
 		return nil
 	}
 
-	pr, ok := openedPullRequest(h.ToolInput, h.ToolContent)
+	pr, ok := openedPullRequest(h)
 	if !ok {
 		logger.InfoContext(ctx, "no pull request in the tool result", slog.String("tool", h.ToolName))
 
@@ -80,40 +80,77 @@ func handlePostCreatePullRequest(
 }
 
 // openedPullRequest reads the pull request that a create_pull_request
-// call opened. The `owner` and `repo` arguments in input name the
+// call opened. The `owner` and `repo` arguments of the call name the
 // repository, the way they do in a later call that edits the pull
-// request. The content blocks of the result supply the number. The
-// GitHub MCP server answers with one text block that holds a JSON
-// object. The `url` member of that object is the web address of the
-// pull request, and the address ends in the number. The function
-// reports false when input names no repository and when no block
-// holds such an address.
-func openedPullRequest(input map[string]any, content []hook.ContentBlock) (state.PullRequest, bool) {
-	owner, ok := input["owner"].(string)
+// request. The result of the call supplies the number. The function
+// reports false when the arguments do not name a repository, or when the
+// result does not hold the web address of a pull request.
+func openedPullRequest(h hook.Input) (state.PullRequest, bool) {
+	owner, ok := h.ToolInput["owner"].(string)
 	if !ok || owner == "" {
 		return state.PullRequest{}, false
 	}
 
-	repo, ok := input["repo"].(string)
+	repo, ok := h.ToolInput["repo"].(string)
 	if !ok || repo == "" {
 		return state.PullRequest{}, false
 	}
 
-	for _, block := range content {
-		if block.Type != "text" {
+	for _, text := range resultTexts(h) {
+		number, ok := pullRequestNumber(text)
+		if ok {
+			return state.PullRequest{Owner: owner, Repo: repo, Number: number}, true
+		}
+	}
+
+	return state.PullRequest{}, false
+}
+
+// resultTexts returns the texts of an MCP tool result. Claude Code
+// sends a result that has structured content as one string. It also
+// sends a string for a result that it saved to a file. It sends every
+// other result as a list of content blocks (see [hook.Input]). The
+// function returns that string, or the text of each text block.
+func resultTexts(h hook.Input) []string {
+	var text string
+
+	err := json.Unmarshal(h.RawToolResponse, &text)
+	if err == nil {
+		return []string{text}
+	}
+
+	var texts []string
+
+	for _, block := range h.ToolContent {
+		if block.Type == "text" {
+			texts = append(texts, block.Text)
+		}
+	}
+
+	return texts
+}
+
+// pullRequestNumber reads the number of a pull request from text, the
+// JSON object of a create_pull_request result. The GitHub MCP server
+// puts the web address of the pull request in the `html_url` member of
+// structured content and in the `url` member of a text block. The
+// function accepts either member in either form of the result. It
+// reports false when neither member holds such an address.
+func pullRequestNumber(text string) (int, bool) {
+	var result map[string]any
+
+	err := json.Unmarshal([]byte(text), &result)
+	if err != nil {
+		return 0, false
+	}
+
+	for _, key := range []string{"html_url", "url"} {
+		address, ok := result[key].(string)
+		if !ok {
 			continue
 		}
 
-		var result struct {
-			URL string `json:"url"`
-		}
-
-		err := json.Unmarshal([]byte(block.Text), &result)
-		if err != nil {
-			continue
-		}
-
-		m := pullRequestURL.FindStringSubmatch(result.URL)
+		m := pullRequestURL.FindStringSubmatch(address)
 		if m == nil {
 			continue
 		}
@@ -123,8 +160,8 @@ func openedPullRequest(input map[string]any, content []hook.ContentBlock) (state
 			continue
 		}
 
-		return state.PullRequest{Owner: owner, Repo: repo, Number: number}, true
+		return number, true
 	}
 
-	return state.PullRequest{}, false
+	return 0, false
 }

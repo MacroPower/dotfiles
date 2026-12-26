@@ -53,6 +53,27 @@ const createdPullRequestPayload = `{
 	"mcp_server": {"name": "github", "source": "dynamic"}
 }`
 
+// structuredPullRequestPayload is the PostToolUse payload of a
+// mcp__github__create_pull_request call whose result has structured
+// content. Claude Code then sends the JSON of that content as a string.
+// The string has the members that the hosted GitHub MCP server returned
+// to Claude Code 2.1.358.
+const structuredPullRequestPayload = `{
+	"session_id": "3c1d4c0e-5a0b-4a4e-9d0f-0c5a4f0f6f11",
+	"cwd": "/work",
+	"hook_event_name": "PostToolUse",
+	"tool_name": "mcp__github__create_pull_request",
+	"tool_input": {
+		"owner": "MacroPower",
+		"repo": "terrarium",
+		"title": "feat: persist the proxy CA",
+		"head": "feat/proxy-ca-trust",
+		"base": "main",
+		"draft": true
+	},
+	"tool_response": "{\"html_url\":\"https://github.com/MacroPower/terrarium/pull/45\",\"id\":\"6068926831\"}"
+}`
+
 // failedPullRequestPayload is the PostToolUseFailure payload that
 // Claude Code 2.1.319 sent for a mcp__github__create_pull_request call
 // whose result was an error. The call ran against a stand-in for the
@@ -180,8 +201,11 @@ func TestOpenedPullRequest(t *testing.T) {
 	cases := map[string]struct {
 		input   map[string]any
 		content []hook.ContentBlock
-		want    state.PullRequest
-		ok      bool
+		// raw is the JSON of the tool_response in a case whose
+		// tool_response is not a list of content blocks.
+		raw  string
+		want state.PullRequest
+		ok   bool
 	}{
 		"result of the GitHub MCP server": {
 			input: map[string]any{"owner": "MacroPower", "repo": "terrarium"},
@@ -220,6 +244,48 @@ func TestOpenedPullRequest(t *testing.T) {
 			content: opened,
 			want:    state.PullRequest{Owner: "octo-org", Repo: "gadgets", Number: 12},
 			ok:      true,
+		},
+		"structured content": {
+			input: widgets,
+			raw:   `"{\"html_url\":\"https://github.com/octo-org/widgets/pull/12\",\"id\":\"1\"}"`,
+			want:  state.PullRequest{Owner: "octo-org", Repo: "widgets", Number: 12},
+			ok:    true,
+		},
+		"structured content with the address in url": {
+			input: widgets,
+			raw:   `"{\"url\":\"https://github.com/octo-org/widgets/pull/12\"}"`,
+			want:  state.PullRequest{Owner: "octo-org", Repo: "widgets", Number: 12},
+			ok:    true,
+		},
+		"text block with the address in html_url": {
+			input:   widgets,
+			content: []hook.ContentBlock{text(`{"html_url":"https://github.com/octo-org/widgets/pull/12"}`)},
+			want:    state.PullRequest{Owner: "octo-org", Repo: "widgets", Number: 12},
+			ok:      true,
+		},
+		"address of the API in html_url and web address in url": {
+			input: widgets,
+			content: []hook.ContentBlock{
+				text(`{"html_url":"https://api.github.com/repos/octo-org/widgets/pulls/12",` +
+					`"url":"https://github.com/octo-org/widgets/pull/12"}`),
+			},
+			want: state.PullRequest{Owner: "octo-org", Repo: "widgets", Number: 12},
+			ok:   true,
+		},
+		"structured content with no address": {
+			input: widgets,
+			raw:   `"{\"id\":\"1\"}"`,
+		},
+		"structured content of a call that names no repository": {
+			raw: `"{\"html_url\":\"https://github.com/octo-org/widgets/pull/12\"}"`,
+		},
+		"string that is not JSON": {
+			input: widgets,
+			raw:   `"https://github.com/octo-org/widgets/pull/12"`,
+		},
+		"null result": {
+			input: widgets,
+			raw:   `null`,
 		},
 		"no input": {
 			content: opened,
@@ -317,7 +383,11 @@ func TestOpenedPullRequest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := openedPullRequest(tc.input, tc.content)
+			got, ok := openedPullRequest(hook.Input{
+				ToolInput:       tc.input,
+				ToolContent:     tc.content,
+				RawToolResponse: json.RawMessage(tc.raw),
+			})
 			assert.Equal(t, tc.ok, ok)
 			assert.Equal(t, tc.want, got)
 		})
@@ -339,6 +409,10 @@ func TestHandlePostCreatePullRequest(t *testing.T) {
 			input: createdPullRequestPayload,
 			want:  []string{"MacroPower/terrarium#44 b96237cb-e49b-4a7c-830f-ad91c5d141cb"},
 		},
+		"call that succeeded with structured content": {
+			input: structuredPullRequestPayload,
+			want:  []string{"MacroPower/terrarium#45 3c1d4c0e-5a0b-4a4e-9d0f-0c5a4f0f6f11"},
+		},
 		"call that failed": {
 			input: failedPullRequestPayload,
 		},
@@ -350,7 +424,7 @@ func TestHandlePostCreatePullRequest(t *testing.T) {
 			input: `{"session_id": "s1", "tool_input": {"owner": "octo-org", "repo": "widgets"},` +
 				` "tool_response": {"url": "https://github.com/octo-org/widgets/pull/12"}}`,
 		},
-		"result that is a string": {
+		"result that is a string without JSON": {
 			input: `{"session_id": "s1", "tool_input": {"owner": "octo-org", "repo": "widgets"},` +
 				` "tool_response": "https://github.com/octo-org/widgets/pull/12"}`,
 		},
