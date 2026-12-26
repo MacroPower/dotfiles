@@ -214,6 +214,11 @@
                     inherit home;
                   };
 
+                  claude-tmux-images = import ./lib/claude-tmux-images-check.nix {
+                    inherit (host) pkgs;
+                    inherit home;
+                  };
+
                   claude-powerline-color = import ./lib/claude-powerline-color-check.nix {
                     inherit (host) pkgs;
                     inherit lib home;

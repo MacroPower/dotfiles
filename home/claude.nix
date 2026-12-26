@@ -619,8 +619,8 @@ let
     text = ''
       status=$1
       dedupe=''${2:-}
-      # Host panes carry TMUX_PANE. A sandboxed agent in the Lima guest
-      # does not, but each one gets its own WM_RPC_PORT.
+      # Host panes carry TMUX_PANE. In the Lima guest, guestTmuxEnv sets
+      # it from WM_RPC_PORT, which differs for each agent.
       key=''${TMUX_PANE:-''${WM_RPC_PORT:-}}
       # Outside a workmux pane, workmux has no window to update and exits
       # 1. Claude Code shows each failure of an async hook, so the script
@@ -1893,6 +1893,43 @@ let
   # flag and hook-router's auto-allow remain off.
   unsandboxedFlags = ''if [ -n "''${DOTFILES_CLAUDE_UNSANDBOXED-}" ]; then set -- --settings ${lib.escapeShellArg (sandboxPin false)} "$@"; else set -- --allow-dangerously-skip-permissions "$@"; fi'';
 
+  # A `tmux` that lets Claude Code draw images in the workmux VM. The tmux
+  # server runs on the Mac there, so the guest has neither TMUX nor a tmux
+  # server that answers. Claude Code asks tmux at startup whether it passes
+  # images through and which terminal it runs in. It wraps image data for
+  # tmux only after that answer, and tmux drops data without the wrapper.
+  # CLAUDE_CODE_FORCE_TERMINAL_IMAGES does not add the wrapper.
+  #
+  # The shim answers the two queries with the tmux settings of
+  # home/tmux.nix and with Ghostty, the terminal of the Macs. It passes
+  # every other command to tmux. The flake check `claude-tmux-images` fails
+  # when Claude Code changes the queries.
+  guestTmux = ",workmux,0";
+  guestTmuxShim = pkgs.writeShellScriptBin "tmux" ''
+    if [ "''${TMUX-}" = ${lib.escapeShellArg guestTmux} ]; then
+      case "$*" in
+        # termtype, allow-passthrough, focus-events, pane_top, pane_left,
+        # status, status-position, window_bigger, client_control_mode
+        "display-message -p "*"#{client_termtype}"*"#{allow-passthrough}"*)
+          printf 'ghostty\tall\t1\t0\t0\ton\tbottom\t0\t0\n'
+          exit
+          ;;
+        "show -gv focus-events")
+          echo on
+          exit
+          ;;
+      esac
+    fi
+    exec ${lib.getExe config.programs.tmux.package} "$@"
+  '';
+
+  # The wrapper command that puts guestTmuxShim on PATH in the workmux VM.
+  # tmux ignores a TMUX value that starts with a comma, so a tmux command
+  # in the guest uses the default socket. workmux-status names its state
+  # file after TMUX_PANE, so the pane ID holds the RPC port, which differs
+  # for each agent.
+  guestTmuxEnv = ''if [ -n "''${WM_SANDBOX_GUEST-}" ] && [ -z "''${TMUX-}" ]; then export TMUX=${lib.escapeShellArg guestTmux} TMUX_PANE="%''${WM_RPC_PORT:-0}" PATH="${guestTmuxShim}/bin:$PATH"; fi'';
+
   # Wrap claude with its invocation-time env so vars survive boundaries that
   # do not propagate the shell env (lima VMs, ssh without SendEnv, etc.).
   #
@@ -1912,9 +1949,10 @@ let
   # claude-<uid>.
   #
   # CLAUDE_CODE_IMAGE_THUMBNAILS turns on image thumbnails in the
-  # fullscreen transcript. Without it, Claude Code shows them only in a
-  # terminal that it detects as supported. `--set-default` lets the shell
-  # turn them off with CLAUDE_CODE_IMAGE_THUMBNAILS=0.
+  # fullscreen transcript. Claude Code still draws them only in a terminal
+  # that it detects as supported. `--set-default` lets the shell turn them
+  # off with CLAUDE_CODE_IMAGE_THUMBNAILS=0. The comment on guestTmuxShim
+  # describes the detection in the workmux VM.
   claudeWrapped = pkgs.symlinkJoin {
     name = "claude-code-wrapped";
     paths = [ pkgs.llm-agents.claude-code ];
@@ -1941,6 +1979,7 @@ let
         --set PLUGIN_UNIX_SOCKET_DIR "${config.home.homeDirectory}/.terraform.versions" \
         --add-flag --settings \
         --add-flag ${lib.escapeShellArg (sandboxPin sandboxEnabled)} \
+        ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--run ${lib.escapeShellArg guestTmuxEnv}"} \
         ${lib.optionalString skipPerms "--set IS_SANDBOX 1"} \
         ${lib.optionalString skipPerms "--add-flags --allow-dangerously-skip-permissions"} \
         ${lib.optionalString (

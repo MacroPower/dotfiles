@@ -538,6 +538,16 @@ example, the binary of a new release can link a library that the package file
 does not list. For a package that this machine cannot build, such as
 `radar-desktop` on Linux, say in the Step 9 report that nothing built it.
 
+When the bump moved Claude Code or tmux, build the check of image thumbnails in
+the workmux VM on a Linux system. The check depends on the queries that Claude
+Code sends to tmux, and Anthropic does not document them. The entry of
+`lib/claude-tmux-images-check.nix` in `CLAUDE.md` lists the causes of a failure.
+On a Mac, say in the Step 9 report that nothing built the check.
+
+```bash
+nix build --no-link '.#checks.<arch>-linux.claude-tmux-images'
+```
+
 If any `.nix` files were edited, run `task format`. Then run `task check`,
 which also lints and tests the repository. The integration tests of the
 Dagger toolchains (`task toolchains:integration`) are slow, so leave them to
