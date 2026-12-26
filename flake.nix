@@ -250,6 +250,19 @@
                     guest = home;
                   };
 
+                  yt-dlp = import ./lib/yt-dlp-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib;
+                    homes =
+                      lib.mapAttrs (
+                        _: darwin: darwin.config.home-manager.users.${darwin.config.system.primaryUser}
+                      ) self.darwinConfigurations
+                      // lib.mapAttrs (
+                        _: nixos: nixos.config.home-manager.users.${nixos.config.dotfiles.system.username}
+                      ) self.nixosConfigurations
+                      // lib.mapAttrs (_: home: home.config) self.homeConfigurations;
+                  };
+
                   # Every Mac runs the same terrarium image, so the check
                   # reads the proxies and the Lima defaults of every Mac,
                   # also of a Mac that leaves the gmail tool bundle off.

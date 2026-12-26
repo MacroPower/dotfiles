@@ -2641,6 +2641,7 @@ in
 {
   imports = [
     ./playwright.nix
+    ./yt-dlp.nix
     hostProxyModule
   ];
 

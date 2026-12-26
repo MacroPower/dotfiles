@@ -71,7 +71,6 @@
         ../../home/obsidian.nix
         ../../home/comfyui.nix
         ../../home/digikam.nix
-        ../../home/yt-dlp.nix
       ];
       dotfiles = {
         git = {
@@ -97,7 +96,6 @@
           };
         };
         comfyui.enable = true;
-        ytdlp.enable = true;
       };
     };
 }

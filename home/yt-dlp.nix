@@ -1,23 +1,16 @@
+# yt-dlp with video-archive defaults. home/claude.nix imports this
+# module, because its web-archive skill saves video and audio with
+# yt-dlp and depends on these defaults.
 {
   pkgs,
-  lib,
   config,
   ...
 }:
 
-let
-  cfg = config.dotfiles.ytdlp;
-in
 {
-  options.dotfiles.ytdlp = {
-    enable = lib.mkEnableOption "yt-dlp with video-archive defaults";
-  };
+  home.packages = [ pkgs.yt-dlp ];
 
-  config = lib.mkIf cfg.enable {
-    home.packages = [ pkgs.yt-dlp ];
-
-    xdg.configFile."yt-dlp/config".source = pkgs.replaceVars ../configs/yt-dlp/config {
-      inherit (config.dotfiles) archivesDir;
-    };
+  xdg.configFile."yt-dlp/config".source = pkgs.replaceVars ../configs/yt-dlp/config {
+    inherit (config.dotfiles) archivesDir;
   };
 }

@@ -721,7 +721,6 @@ in
         ../../home/kubernetes.nix
         ../../home/claude.nix
         ../../home/tmux.nix
-        ../../home/yt-dlp.nix
       ];
       dotfiles = {
         # workmux mounts the repos directory of the macOS host into this
@@ -859,7 +858,6 @@ in
           '';
         };
         btrix.enable = true;
-        ytdlp.enable = true;
       };
       # Inner tmux uses C-a so it doesn't collide with the macOS-host
       # tmux's C-b prefix when SSHed in from a nested session.
