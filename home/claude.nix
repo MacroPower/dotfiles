@@ -1194,6 +1194,7 @@ let
         ${lib.optionalString autoAllowEnabled "--auto-allow"} \
         ${lib.optionalString cfg.skipPlanReview "--skip-plan-review"} \
         ${lib.optionalString cfg.rmGuard "--rm-guard"} \
+        ${lib.optionalString cfg.pkillGuard "--pkill-guard"} \
         ${lib.optionalString cfg.promptGuard "--prompt-guard"} \
         ${lib.optionalString sandboxEnabled "--write-guard"} \
         "$@"
@@ -3362,6 +3363,22 @@ in
         background has no such limit. This module turns auto mode off.
 
         See tools/hook-router/rmguard for the matching rules.
+      '';
+    };
+
+    pkillGuard = mkOption {
+      type = types.bool;
+      default = pkgs.stdenv.hostPlatform.isLinux;
+      defaultText = lib.literalExpression "pkgs.stdenv.hostPlatform.isLinux";
+      description = ''
+        Whether hook-router denies a `pkill -f` on PreToolUse:Bash whose
+        pattern matches the text of its own command. Claude Code runs
+        each command as `bash -c '<whole command>'`, so such a call also
+        signals its own shell, and the rest of the command does not run.
+        The deny names the ways to stop only the process. The pkill of
+        macOS leaves out its own ancestors, so the guard is off there.
+
+        See tools/hook-router/pkillguard for the matching rules.
       '';
     };
 
@@ -6699,7 +6716,7 @@ in
         - Never wait by sleeping; a foreground poll loop breaks this rule even when each sleep is short.
       ''
       + lib.optionalString cfg.sleepGuard.enable ''
-        - A hook denies foreground waiting: a filler command that only passes time (`sleep 6`, `sleep 1; echo waiting`) at any duration, a `sleep` over ${toString cfg.sleepGuard.maxSeconds}s even inside real work, and a `sleep` whose duration it cannot read (`sleep $VAR`). Short sleeps belong only in a settle step inside a command doing real work (`kill "$pid"; sleep 1; pgrep -f server`).
+        - A hook denies foreground waiting: a filler command that only passes time (`sleep 6`, `sleep 1; echo waiting`) at any duration, a `sleep` over ${toString cfg.sleepGuard.maxSeconds}s even inside real work, and a `sleep` whose duration it cannot read (`sleep $VAR`). Short sleeps belong only in a settle step inside a command doing real work (`kill "$pid"; sleep 1; ps -p "$pid"`).
         - Do not bide time with no-op filler (`true`, `jobs`, bare `echo`) while a background task runs. In the main conversation, end the turn instead, because the completion notification arrives on its own and idle turns only delay it.
       ''
       # Claude Code 2.1.358 tells a subagent that a background command
@@ -6716,6 +6733,9 @@ in
       ''
       + lib.optionalString cfg.rmGuard ''
         - A hook denies `rm` and `rmdir` on a target Claude Code cannot check before the command runs, because Claude Code forces a permission prompt on it in every permission mode. Give `rm` literal paths. Guard a leading variable with `:?` (`rm -rf "''${DIR:?}/''${name:?}"`). Do not remove the output of a command substitution (`rm -rf $(...)`); run it first and remove the paths it prints. Do not `cd` before a relative glob (`cd build && rm -rf ./*`). Do not put a trailing `/*` under `~`, `..`, a variable, or another glob (`rm -rf ~/x/*`, `rm -rf build/*/*`).
+      ''
+      + lib.optionalString cfg.pkillGuard ''
+        - A hook denies `pkill -f <pattern>` when the pattern matches the text of its own command, because the signal also ends the shell that runs the command. Save the PID instead (`cmd & p=$!; ...; kill "$p"`), or add `-A` to leave out that shell (`pkill -A -f <pattern>`). `pgrep -f` also lists that shell, so write `pgrep -A -f <pattern>`.
       ''
       + ''
 

@@ -11,10 +11,12 @@
 //     `tail -f` piped to `grep -m`. It never checks a
 //     run_in_background call for either. With --rm-guard, it denies
 //     an rm or rmdir whose target Claude Code stops on a permission
-//     prompt. It lints the commit message or pull request text a `git
-//     commit` or `gh pr create` carries through --message-lint-config
-//     and denies with the findings. It rewrites read-only grep and
-//     find into rg and bfs, and rewrites kubectl with KUBECONFIG.
+//     prompt. With --pkill-guard, it denies a `pkill -f` whose
+//     pattern matches the shell that runs the command. It lints the
+//     commit message or pull request text a `git commit` or `gh pr
+//     create` carries through --message-lint-config and denies with the
+//     findings. It rewrites read-only grep and find into rg and bfs,
+//     and rewrites kubectl with KUBECONFIG.
 //     When the DOTFILES_CLAUDE_UNSANDBOXED environment variable is
 //     not empty, it ignores --auto-allow. It then asks before each
 //     command that its deny checks pass, except a plain monitoring
@@ -249,6 +251,7 @@
 //   - searchrewrite: rewriting grep into rg and find into bfs.
 //   - sleepguard: the guard for foreground waits, such as a long sleep.
 //   - rmguard: the unresolvable rm target guard.
+//   - pkillguard: the guard for a `pkill -f` that ends its own shell.
 //   - writeguard: the sandbox write boundary for file tools.
 //   - promptguard: the tool calls whose prompt no one answers.
 //   - msglint: commit message, pull request, and MCP tool argument

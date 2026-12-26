@@ -119,6 +119,11 @@ import (
 // rmguard package). When false the handler skips the check, so a
 // bare config{} test literal is a no-op.
 //
+// pkillGuard, when true, makes [handleBash] deny a `pkill -f` whose
+// pattern matches the shell that runs the command (see the pkillguard
+// package). When false the handler skips the check, so a bare config{}
+// test literal is a no-op.
+//
 // messageLint configures the [handleBash] commit-message and
 // pull-request lint and the [handleMCP] tool-argument lint (see the
 // msglint package). Its zero value is a disabled linter, so a bare
@@ -181,6 +186,7 @@ type config struct {
 	autoAllow      bool
 	unsandboxed    bool
 	rmGuard        bool
+	pkillGuard     bool
 	skipPlanReview bool
 	promptGuard    bool
 }
@@ -381,6 +387,11 @@ func main() {
 		false,
 		"deny a PreToolUse:Bash rm or rmdir whose target Claude Code would stop on a permission prompt (variable-leading or statically unresolvable)",
 	)
+	pkillGuard := flag.Bool(
+		"pkill-guard",
+		false,
+		"deny a PreToolUse:Bash pkill -f whose pattern matches the command line of the shell that runs the command (use only where pkill does not leave out its ancestors, such as the pkill of procps)",
+	)
 	agentScope := flag.String(
 		"agent-scope",
 		"",
@@ -430,6 +441,7 @@ func main() {
 			autoAllow:           *autoAllow,
 			skipPlanReview:      *skipPlanReview,
 			rmGuard:             *rmGuard,
+			pkillGuard:          *pkillGuard,
 			writeGuard:          *writeGuard,
 			promptGuard:         *promptGuard,
 		},
@@ -602,6 +614,7 @@ type configFlags struct {
 	autoAllow           bool
 	skipPlanReview      bool
 	rmGuard             bool
+	pkillGuard          bool
 	writeGuard          bool
 	promptGuard         bool
 }
@@ -731,6 +744,7 @@ func (f configFlags) parse(
 	cfg.messageLint = messageLint
 	cfg.autoAllow = f.autoAllow && !cfg.unsandboxed
 	cfg.rmGuard = f.rmGuard
+	cfg.pkillGuard = f.pkillGuard
 
 	if f.writeGuard {
 		cfg.writeGuardDirs = func(cwd string) (writeguard.Dirs, error) {

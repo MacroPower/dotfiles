@@ -29,7 +29,7 @@
 // content is sleeps and no-op filler (`echo`, `printf`, `true`, `:`,
 // `jobs`, `wait`) is denied at any duration as a filler wait. The
 // ceiling then only governs sleeps embedded in real work -- the settle
-// idiom `kill "$pid"; sleep 1; pgrep -f server` remains allowed, a
+// idiom `kill "$pid"; sleep 1; ps -p "$pid"` remains allowed, a
 // bare `sleep 6` does not.
 //
 // The guard also denies a `tail -f` piped to a `grep` with -m or -q.

@@ -156,7 +156,7 @@ func Check(prog *syntax.File, command string, background bool, cfg Config) (stri
 // real work around it. Commands in [trivial] do not count as real work,
 // so `sleep 6`, `sleep 1; echo waiting`, and `while true; do sleep 5;
 // done` all read as filler, while a settle inside real work (`kill
-// "$pid"; sleep 1; pgrep -f server`) does not. Sleeps that pass no time
+// "$pid"; sleep 1; ps -p "$pid"`) does not. Sleeps that pass no time
 // (`sleep 0`, `sleep --help`) are ignored, and unreadable durations are
 // not considered here because the duration walk already denies them.
 func fillerSleep(prog *syntax.File) (*syntax.CallExpr, bool) {
@@ -393,7 +393,7 @@ func guidance() string {
 		"- Get one notification per event (log lines, file changes, CI steps): use the Monitor tool. It is deferred, so load it first with ToolSearch(\"select:Monitor\").\n" +
 		"- Waiting on several things: start all of them first, then handle their completion notifications as they arrive. Do not spawn one, wait for it, then spawn the next -- that serializes work that could have run at once.\n" +
 		"\n" +
-		"A short sleep is allowed only as a settle step inside a command that does real work (e.g. `kill \"$pid\"; sleep 1; pgrep -f server`), never as the whole command."
+		"A short sleep is allowed only as a settle step inside a command that does real work (e.g. `kill \"$pid\"; sleep 1; ps -p \"$pid\"`), never as the whole command."
 }
 
 // formatSeconds renders a duration without a spurious exponent or

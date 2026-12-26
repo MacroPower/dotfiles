@@ -21,6 +21,7 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/cmdrules"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/compact"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/msglint"
+	"go.jacobcolvin.com/dotfiles/tools/hook-router/pkillguard"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/rmguard"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/searchrewrite"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/sleepguard"
@@ -1067,6 +1068,83 @@ func TestHandleBashRmGuard(t *testing.T) {
 			reason, ok := hso["permissionDecisionReason"].(string)
 			require.True(t, ok)
 			assert.Equal(t, tc.wantRmReason, strings.HasPrefix(reason, rmguard.ReasonPrefix))
+		})
+	}
+}
+
+func TestHandleBashPkillGuard(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+
+	cases := map[string]struct {
+		command        string
+		kubeconfigPath string
+		disabled       bool
+		background     bool
+		autoAllow      bool
+		wantDeny       bool
+	}{
+		"self-matching pattern is denied": {
+			command:  "pkill -f scratch/srv; echo after",
+			wantDeny: true,
+		},
+		"disabled guard falls through": {
+			command:  "pkill -f scratch/srv; echo after",
+			disabled: true,
+		},
+		"ignored ancestors fall through": {
+			command: "pkill -A -f scratch/srv; echo after",
+		},
+		"run_in_background is not exempt": {
+			command:    "pkill -f scratch/srv; ./scratch/srv",
+			background: true,
+			wantDeny:   true,
+		},
+		"deny beats sandbox auto-allow": {
+			command:   "pkill -f scratch/srv",
+			autoAllow: true,
+			wantDeny:  true,
+		},
+		"guard runs before the early-returning kubectx branch": {
+			command:        "pkill -f scratch/srv; kubectl get po",
+			kubeconfigPath: "/tmp/kubeconfig",
+			wantDeny:       true,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config{
+				pkillGuard:     !tc.disabled,
+				autoAllow:      tc.autoAllow,
+				kubeconfigPath: tc.kubeconfigPath,
+			}
+
+			extra := map[string]any{}
+			if tc.background {
+				extra["run_in_background"] = true
+			}
+
+			var stdout bytes.Buffer
+
+			err := handleBash(bashInput(t, tc.command, extra), &stdout, cfg, logger)
+			require.NoError(t, err)
+
+			if !tc.wantDeny {
+				assert.Empty(t, stdout.Bytes())
+
+				return
+			}
+
+			hso := preToolDecision(t, &stdout)
+			assert.Equal(t, "deny", hso["permissionDecision"])
+
+			reason, ok := hso["permissionDecisionReason"].(string)
+			require.True(t, ok)
+			assert.True(t, strings.HasPrefix(reason, pkillguard.ReasonPrefix))
 		})
 	}
 }

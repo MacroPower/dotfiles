@@ -38,10 +38,10 @@ func TestCheck(t *testing.T) {
 		background bool
 		deny       bool
 	}{
-		"under ceiling inside real work": {command: "kill 123; sleep 5; pgrep -f server"},
-		"at ceiling inside real work":    {command: "kill 123; sleep 10; pgrep -f server"},
+		"under ceiling inside real work": {command: "kill 123; sleep 5; ps -p 123"},
+		"at ceiling inside real work":    {command: "kill 123; sleep 10; ps -p 123"},
 		"over ceiling":                   {command: "sleep 11", deny: true},
-		"over ceiling inside real work":  {command: "kill 123; sleep 11; pgrep -f server", deny: true},
+		"over ceiling inside real work":  {command: "kill 123; sleep 11; ps -p 123", deny: true},
 		"classic wait then command":      {command: "sleep 300; echo done", deny: true},
 		"sequenced with and":             {command: "sleep 300 && foo", deny: true},
 		"minute suffix":                  {command: "sleep 5m", deny: true},

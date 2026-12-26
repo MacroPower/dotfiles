@@ -17,6 +17,7 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/hook"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/kubectx"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/msglint"
+	"go.jacobcolvin.com/dotfiles/tools/hook-router/pkillguard"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/rmguard"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/searchrewrite"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/sleepguard"
@@ -143,6 +144,25 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	if cfg.rmGuard {
 		if reason, deny := rmguard.Check(prog, command); deny {
 			rule := ruleMatch{name: "rm-unresolvable-target"}
+
+			logger.InfoContext(ctx,
+				"denied",
+				slog.String("rule", rule.name),
+				slog.String("command", command),
+				slog.String("reason", reason),
+			)
+
+			return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
+		}
+	}
+
+	// Deny a `pkill -f` that also signals the shell that runs it. The
+	// shell of a background call ends the same way, so background does
+	// not matter here. Runs before the message lint for the same reason
+	// as the rm guard.
+	if cfg.pkillGuard {
+		if reason, deny := pkillguard.Check(prog, command); deny {
+			rule := ruleMatch{name: "pkill-self-match"}
 
 			logger.InfoContext(ctx,
 				"denied",

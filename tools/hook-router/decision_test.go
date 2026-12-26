@@ -169,6 +169,10 @@ func TestRunRecordsDecisions(t *testing.T) {
 			cfg: config{rmGuard: true}, tool: "Bash", name: "Bash", input: command(`rm -rf "$DIR"/*`),
 			want: &events.Decision{Rule: "rm-unresolvable-target", Action: events.ActionDeny},
 		},
+		"pkill guard": {
+			cfg: config{pkillGuard: true}, tool: "Bash", name: "Bash", input: command("pkill -f scratch/srv"),
+			want: &events.Decision{Rule: "pkill-self-match", Action: events.ActionDeny},
+		},
 		"message lint of a commit": {
 			cfg: config{messageLint: lint}, tool: "Bash", name: "Bash", input: command(`git commit -m "x"`),
 			want: &events.Decision{Rule: "message-lint", Action: events.ActionDeny},
