@@ -5777,6 +5777,15 @@ in
         ];
       };
 
+      send-user-file = {
+        # The description of SendUserFile names a side panel and a phone, but
+        # not the terminal. claudeWrapped turns on the thumbnails that the
+        # terminal shows. Not every session has the tool.
+        instructions.items = [
+          "To show the user an image, such as screenshots from before and after a visual change, call `SendUserFile` with the path of each PNG. Do so without a request when an image helps. Claude Code draws a thumbnail of each image in the terminal transcript, and the user clicks it to view it full screen, so do not crop or enlarge images. `playwright-cli screenshot --filename=<path>` takes a screenshot of a web page. `SendUserFile` is deferred, so load it with `ToolSearch(\"select:SendUserFile\")`. Not every session has the tool. In a session without it, give the user the path of the image."
+        ];
+      };
+
       claude-ai-integrations = {
         # On a claude.ai subscription login, Claude Code connects to each
         # connector on the claude.ai account. These rules keep the model
