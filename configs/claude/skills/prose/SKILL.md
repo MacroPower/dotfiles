@@ -21,10 +21,12 @@ The Write and Edit hook skips every file under the temporary directory
 of Claude Code, because most files there are throwaway scripts and
 notes. The directory holds the session scratchpad, and the path of the
 scratchpad names it as `claude-<uid>`, such as `/tmp/claude-1000`. Run
-`prose-lint <file>` by hand on a draft there that a person reads, such
-as the description of an aven task or the body of a pull request. Run
-it by hand as well on a file that you write through Bash, because the
-hook lints only after a Write or an Edit.
+`prose-lint <file>...` by hand on each draft there that a person reads,
+such as the description of an aven task or the body of a pull request.
+Run it by hand as well on the files that you write through Bash,
+because the hook lints only after a Write or an Edit. One call lints
+several files, such as `prose-lint README.md src/main.go`. It exits 1
+when any file has a finding and 2 when any file fails to lint.
 
 `prose-lint` tags each finding with its rule's tier. Each tier says how
 often its rules misread a sentence, so it sets what a finding asks of

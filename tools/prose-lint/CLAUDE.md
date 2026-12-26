@@ -78,7 +78,7 @@ its precision in the same place in each file.
 
 The prose hook lints the comments of `.weir` and `.rs` files, so every
 comment must also pass the prose rules. The hook lints only files that
-Write and Edit touch, so run `prose-lint <file>` on each rule file you
+Write and Edit touch, so run `prose-lint <file>...` on the rule files you
 edit through Bash. A new or changed rule can also report a phrase in
 the comment of a rule file that you did not edit. The `rule_comments`
 test in Verification lints every rule file, so rewrite each comment

@@ -7,15 +7,17 @@ so a change to a rule takes a new build. `CLAUDE.md` describes how to write and
 measure a rule.
 
 ```sh
-prose-lint [--only RULES] [--json] <file>    # lint a markdown file or a source file
-prose-lint [--only RULES] [--json] --commit  # lint a commit message read from stdin
-prose-lint --version                         # print the harper-core version
+prose-lint [--only RULES] [--json] <file>...  # lint markdown files and source files
+prose-lint [--only RULES] [--json] --commit   # lint a commit message read from stdin
+prose-lint --version                          # print the harper-core version
 ```
 
 Each finding prints as `path:line:col: [Tier] Kind::Rule: message`, with the
-Required findings first and then by line. The findings of a commit message
-name the path `<stdin>`. When two tiers of one rule report one line with one
-message, only the finding of the higher tier prints.
+Required findings first and then by line. One call can lint several files, such
+as `prose-lint README.md src/main.rs`. Their findings print one file at a time,
+in the order of the arguments. The findings of a commit message name the path
+`<stdin>`. When two tiers of one rule report one line with one message, only the
+finding of the higher tier prints.
 
 The Weir rules and the Harper built-ins do not report a finding that lies
 wholly inside a code identifier, in the same way as they skip a code span.
@@ -43,11 +45,14 @@ knows. `passthru.extensions` of `package.nix` reads those extensions from
 
 The binary exits with one of these statuses:
 
-| Status | Meaning                                                       |
-| ------ | ------------------------------------------------------------- |
-| 0      | No finding, or a file that the binary skips                   |
-| 1      | One or more findings                                          |
-| 2      | The linter could not run, such as on a file that is not UTF-8 |
+| Status | Meaning                                                                  |
+| ------ | ------------------------------------------------------------------------ |
+| 0      | No finding in any file, or only files that the binary skips              |
+| 1      | One or more findings, and no file failed to lint                         |
+| 2      | Wrong arguments, or a file failed to lint, such as one that is not UTF-8 |
+
+When one file fails to lint, the binary prints the error to stderr and lints the
+remaining files.
 
 The binary skips a missing file, a file whose extension it does not know, and a
 path under `node_modules`, `vendor`, `.git`, `.terraform`, or

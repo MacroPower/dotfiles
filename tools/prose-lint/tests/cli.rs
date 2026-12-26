@@ -577,6 +577,75 @@ fn json() {
 }
 
 #[test]
+fn several_files() {
+    // The findings print in the order of the arguments. A file that does
+    // not hold UTF-8 does not stop the lint of the files after it.
+    let tmp = TempDir::new("several");
+    let markdown = tmp.write("b.md", "Pass the host and/or the port.\n");
+    let broken = tmp.write("latin1.md", b"caf\xe9\n");
+    let source = tmp.write(
+        "a.go",
+        "package a\n\n// Run takes the host and/or the port.\nfunc Run() {}\n",
+    );
+    let run = |flags: &[&str]| {
+        Command::new(BIN)
+            .args(flags)
+            .args([&markdown, &broken, &source])
+            .output()
+            .expect("running the binary")
+    };
+
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(2));
+    let message = "[Required] Style::ProseAndOr: `and/or`. Write `a, b, or both`.";
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{}:1:15: {message}\n{}:3:23: {message}\n",
+            markdown.display(),
+            source.display()
+        )
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(
+        stderr.contains(&broken.display().to_string()),
+        "the error names the file: {stderr}"
+    );
+
+    let output = run(&["--json", "--only", "ProseAndOr"]);
+    assert_eq!(output.status.code(), Some(2), "--json");
+    let paths: Vec<String> = stdout(&output)
+        .lines()
+        .map(|l| {
+            let f: serde_json::Value = serde_json::from_str(l).expect("each line is JSON");
+            f["path"].as_str().expect("a path").to_string()
+        })
+        .collect();
+    assert_eq!(
+        paths,
+        [markdown.display().to_string(), source.display().to_string()],
+        "--json"
+    );
+}
+
+#[test]
+fn several_files_with_one_sentence() {
+    // Harper caches the lints of a sentence by its characters. The first
+    // file holds the sentence as code, and the second holds it as prose.
+    let tmp = TempDir::new("one-sentence");
+    let sentence = "The job restarts, and it may stop.";
+    let code = tmp.write("code.md", format!("Text.\n\n    {sentence}"));
+    let prose = tmp.write("prose.md", format!("Text.\n\n{sentence}"));
+    let output = Command::new(BIN)
+        .args([&code, &prose])
+        .output()
+        .expect("running the binary");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), stdout(&lint(&prose)));
+}
+
+#[test]
 fn exit_status() {
     let tmp = TempDir::new("status");
     let finding = "Pass the host and/or the port.\n";
@@ -648,8 +717,44 @@ fn exit_status() {
             stdout: false,
         },
         Case {
-            name: "two arguments",
-            args: vec![tmp.0.join("a.md"), tmp.0.join("b.md")],
+            name: "two clean files",
+            args: vec![tmp.0.join("clean.md"), tmp.0.join("notes.txt")],
+            want: 0,
+            stdout: false,
+        },
+        Case {
+            name: "findings and then a clean file",
+            args: vec![tmp.0.join("finding.md"), tmp.0.join("clean.md")],
+            want: 1,
+            stdout: true,
+        },
+        Case {
+            name: "clean file and then findings",
+            args: vec![tmp.0.join("clean.md"), tmp.0.join("finding.md")],
+            want: 1,
+            stdout: true,
+        },
+        Case {
+            name: "failure and then findings",
+            args: vec![tmp.0.join("latin1.md"), tmp.0.join("finding.md")],
+            want: 2,
+            stdout: true,
+        },
+        Case {
+            name: "findings and then a failure",
+            args: vec![tmp.0.join("finding.md"), tmp.0.join("latin1.md")],
+            want: 2,
+            stdout: true,
+        },
+        Case {
+            name: "flag with one dash",
+            args: vec![PathBuf::from("-json"), tmp.0.join("finding.md")],
+            want: 2,
+            stdout: false,
+        },
+        Case {
+            name: "file and unknown flag",
+            args: vec![tmp.0.join("finding.md"), PathBuf::from("--shadow")],
             want: 2,
             stdout: false,
         },
