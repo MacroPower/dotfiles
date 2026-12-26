@@ -27,7 +27,7 @@ const DefaultTTL = 7 * 24 * time.Hour
 const remintRetries = 5
 
 // Archive persists the uncompacted content of a compacted Bash
-// stream to its own file under dir, so a lossy compaction remains
+// stream or job log to its own file under dir, so a lossy compaction remains
 // recoverable: [*Archive.Annotate] writes the raw stream and
 // returns the compacted text plus a one-line pointer naming the file,
 // which the model reads only if it needs the dropped detail. Construct
@@ -195,10 +195,11 @@ func (a *Archive) Annotate(
 // command output.
 //
 // "uncompacted" means "before hook-router's compaction"; n is the byte
-// length of the stream as the hook received it (already capped at the
-// pre-hook BASH_MAX_OUTPUT_LENGTH), so the count never implies recovery
-// of bytes Claude Code truncated before the hook ran. Reporting bytes
-// (not lines) sidesteps the trailing-newline line-count off-by-one.
+// length of the stream as the hook received it (a Bash stream is already
+// capped at the pre-hook BASH_MAX_OUTPUT_LENGTH), so the count never
+// implies recovery of bytes Claude Code truncated before the hook ran.
+// Reporting bytes (not lines) sidesteps the trailing-newline line-count
+// off-by-one.
 func PointerMarker(stream, path string, n int) string {
 	return fmt.Sprintf("    [hook-router: uncompacted %s saved to %s (%d bytes)]", stream, path, n)
 }

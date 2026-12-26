@@ -3173,7 +3173,10 @@ in
             default = true;
             description = ''
               Whether hook-router compacts redundant successful Bash
-              output on PostToolUse:Bash. Failing commands route to
+              output on PostToolUse:Bash, and the job logs of the
+              get_job_logs tool of the GitHub MCP server on
+              PostToolUse:JobLogs. In a job log, it removes the
+              timestamp of each line. Failing commands route to
               PostToolUseFailure, whose hooks cannot replace the
               output, so this is a success-path-only optimization.
             '';
@@ -3188,7 +3191,7 @@ in
             default = 3;
             description = ''
               Minimum number of consecutive byte-identical lines before a
-              run is collapsed to one line plus a marker. Shorter runs
+              run of Bash output is collapsed to one line plus a marker. Shorter runs
               pass through verbatim.
             '';
           };
@@ -3214,8 +3217,8 @@ in
               "stderr"
             ];
             description = ''
-              Which tool_response output streams to compact. An empty
-              list compacts nothing (equivalent to disabling the
+              Which output streams of the Bash tool_response to compact.
+              An empty list compacts nothing, not even job logs (equivalent to disabling the
               feature).
             '';
           };
@@ -3223,11 +3226,12 @@ in
             type = types.bool;
             default = true;
             description = ''
-              Whether hook-router archives the uncompacted stream to a
-              file under ''${XDG_STATE_HOME}/hook-router/outputs before
+              Whether hook-router archives the uncompacted stream or job
+              log to a file under ''${XDG_STATE_HOME}/hook-router/outputs before
               compacting it, appending a one-line pointer to the
               surfaced output that names the file so the model can read
-              back the exact ANSI and repeated lines compaction drops.
+              back the exact ANSI, repeated lines, and timestamps that
+              compaction drops.
               When false, compaction remains lossy: no file is written and
               no pointer is appended. This toggle gates the
               --compaction-output-dir wrapper flag and is not serialized
@@ -3238,9 +3242,9 @@ in
       };
       default = { };
       description = ''
-        hook-router PostToolUse:Bash output compaction. camelCase keys so
-        `builtins.toJSON` matches the Go struct tags in
-        tools/hook-router/compactor.go CompactConfig.
+        hook-router output compaction of PostToolUse:Bash and
+        PostToolUse:JobLogs. camelCase keys so `builtins.toJSON` matches
+        the Go struct tags in tools/hook-router/compact/compact.go Config.
       '';
     };
 
@@ -6218,10 +6222,22 @@ in
                 # pull request. Claude Code fires PostToolUse only for
                 # a call that succeeded, so a call that fails leaves no
                 # record.
-                ++ lib.optional cfg.toolBundles.github.enable {
-                  matcher = "^mcp__github__create_pull_request$";
-                  hooks = [ (router "PostToolUse" "CreatePullRequest") ];
-                };
+                ++ lib.optionals cfg.toolBundles.github.enable [
+                  {
+                    matcher = "^mcp__github__create_pull_request$";
+                    hooks = [ (router "PostToolUse" "CreatePullRequest") ];
+                  }
+                  # Removes the escape sequences and the timestamps from
+                  # the job logs that get_job_logs returns
+                  # (tools/hook-router/joblogs.go). "JobLogs" is a routing
+                  # sentinel, so this matcher is what names the tool. The
+                  # entry is synchronous, because it returns
+                  # updatedToolOutput, which Claude reads.
+                  {
+                    matcher = "^mcp__github__get_job_logs$";
+                    hooks = [ (router "PostToolUse" "JobLogs") ];
+                  }
+                ];
                 # Fires when a tool call fails, such as a Bash command
                 # that exits non-zero or that the sandbox stops, and a Read
                 # of a missing file. Permission denials and pre-execution

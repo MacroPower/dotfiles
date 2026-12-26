@@ -157,6 +157,9 @@ func TestEventNeedsStore(t *testing.T) {
 		"PostToolUse CreatePullRequest via --tool needs store": {
 			event: "PostToolUse", tool: "CreatePullRequest", want: true,
 		},
+		"PostToolUse JobLogs via --tool skips store": {
+			event: "PostToolUse", tool: "JobLogs", want: false,
+		},
 		"PostToolUse of an MCP tool via stdin fallback skips store": {
 			event: "PostToolUse",
 			input: `{"tool_name":"mcp__github__create_pull_request","tool_response":[{"type":"text","text":"{}"}]}`,

@@ -365,3 +365,98 @@ func TestCompact(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactJobLog(t *testing.T) {
+	t.Parallel()
+
+	const stamp = "2026-12-26T18:52:26.5049961Z "
+
+	enabled := compact.Config{Enable: true, StripAnsi: true, MinBytes: 1, Streams: []string{"stdout"}}
+
+	cases := map[string]struct {
+		cfg     compact.Config
+		in      string
+		want    string
+		changed bool
+	}{
+		"timestamps and escape sequences": {
+			cfg:     enabled,
+			in:      stamp + "\x1b[95m9 : \x1b[0mconnect\n" + stamp + "\x1b[32mDONE\x1b[0m\n",
+			want:    "9 : connect\nDONE\n",
+			changed: true,
+		},
+		"byte order mark at the start of the log": {
+			cfg:     enabled,
+			in:      "\ufeff" + stamp + "Current runner version\n" + stamp + "next",
+			want:    "Current runner version\nnext",
+			changed: true,
+		},
+		"empty lines": {
+			cfg:     enabled,
+			in:      stamp + "\n" + strings.TrimSuffix(stamp, " ") + "\n" + stamp + "end",
+			want:    "\n\nend",
+			changed: true,
+		},
+		"indentation after the timestamp": {
+			cfg:     enabled,
+			in:      stamp + "  indented",
+			want:    "  indented",
+			changed: true,
+		},
+		"line without a timestamp": {
+			cfg:     enabled,
+			in:      stamp + "const token = await\n  return token\n",
+			want:    "const token = await\n  return token\n",
+			changed: true,
+		},
+		"timestamps that the program printed": {
+			cfg:     enabled,
+			in:      stamp + stamp + "start\n" + stamp + "at " + stamp + "\n2026-12-26T18:52:26Z end",
+			want:    stamp + "start\nat " + stamp + "\n2026-12-26T18:52:26Z end",
+			changed: true,
+		},
+		"colored timestamp that the program printed": {
+			cfg:     enabled,
+			in:      stamp + "first\n\x1b[90m" + stamp + "\x1b[0mprinted\n",
+			want:    "first\n" + stamp + "printed\n",
+			changed: true,
+		},
+		"repeated lines": {
+			cfg:     enabled,
+			in:      strings.Repeat(stamp+"ok\n", 50),
+			want:    strings.Repeat("ok\n", 50),
+			changed: true,
+		},
+		"stripAnsi off": {
+			cfg:     compact.Config{Enable: true, MinBytes: 1, Streams: []string{"stdout"}},
+			in:      stamp + "\x1b[32mDONE\x1b[0m",
+			want:    "\x1b[32mDONE\x1b[0m",
+			changed: true,
+		},
+		"nothing to remove": {
+			cfg:  enabled,
+			in:   "ok\nok\nok\nok\n",
+			want: "ok\nok\nok\nok\n",
+		},
+		"below minBytes": {
+			cfg:  compact.Config{Enable: true, StripAnsi: true, MinBytes: 100, Streams: []string{"stdout"}},
+			in:   stamp + "ok",
+			want: stamp + "ok",
+		},
+		"disabled": {
+			cfg:  compact.Config{StripAnsi: true, MinBytes: 1, Streams: []string{"stdout"}},
+			in:   stamp + "ok",
+			want: stamp + "ok",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, changed := compact.New(tc.cfg).CompactJobLog(tc.in)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.changed, changed)
+		})
+	}
+}

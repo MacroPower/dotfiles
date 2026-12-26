@@ -34,9 +34,18 @@ var (
 	ansiRegexp = regexp.MustCompile(
 		`\x1b\][\s\S]*?(?:\x07|\x1b\\|\x9c)|[\x1b\x9b][\[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]`,
 	)
+
+	// jobLogTimestampRegexp matches the UTC timestamp that GitHub Actions
+	// writes at the start of each line of a job log, with the space after
+	// it. A log starts with a byte order mark, which the expression
+	// matches as well.
+	jobLogTimestampRegexp = regexp.MustCompile(
+		`(?m)^\x{FEFF}?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z(?: |$)`,
+	)
 )
 
-// Config declares the PostToolUse:Bash output-compaction knobs.
+// Config declares the knobs of the output compaction, which applies to
+// Bash output and to GitHub Actions job logs.
 // JSON tags are camelCase because [builtins.toJSON] in home/claude.nix
 // emits attribute names verbatim and the Go struct tags must match.
 //
@@ -54,7 +63,8 @@ type Config struct {
 }
 
 // Compactor rewrites verbose-but-successful Bash output by stripping
-// ANSI escapes and collapsing consecutive byte-identical line runs.
+// ANSI escapes and collapsing consecutive byte-identical line runs. It
+// also rewrites job logs (see [*Compactor.CompactJobLog]).
 // Construct with [New] or [Parse]. A nil receiver
 // is treated as disabled by [*Compactor.Empty] and [*Compactor.Streams]
 // so handlers can gate on Empty() before touching any other method.
@@ -140,6 +150,36 @@ func (c *Compactor) Compact(s string) (string, bool) {
 	}
 
 	return s, false
+}
+
+// CompactJobLog removes from s, a GitHub Actions job log, the timestamp
+// of each line and, when StripAnsi is set, the escape sequences. It does
+// not collapse repeated lines. It returns (s, false) unchanged when the
+// compactor is disabled, when len(s) is below MinBytes, and when s holds
+// nothing to remove.
+func (c *Compactor) CompactJobLog(s string) (string, bool) {
+	if c.Empty() || len(s) < c.cfg.MinBytes {
+		return s, false
+	}
+
+	// The timestamps come first. On a line without a GitHub timestamp, the
+	// removal of an escape sequence can move a timestamp that the program
+	// printed to the start of the line.
+	work := StripJobLogTimestamps(s)
+
+	if c.cfg.StripAnsi {
+		work = StripANSI(work)
+	}
+
+	return work, len(work) < len(s)
+}
+
+// StripJobLogTimestamps removes the timestamp that GitHub Actions writes
+// at the start of each line of a job log. A line without that timestamp
+// keeps its text. So does a second timestamp on a line, which the
+// program that wrote the line printed.
+func StripJobLogTimestamps(s string) string {
+	return jobLogTimestampRegexp.ReplaceAllString(s, "")
 }
 
 // StripANSI removes every ANSI/VT escape sequence from s. It returns s

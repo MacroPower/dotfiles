@@ -44,32 +44,38 @@ const (
 // model as the result of the failed call. IsInterrupt is true when an
 // abort ended the call, and the payload can leave it out.
 //
-// The tool_response of a PostToolUse payload has one of two forms.
-// Claude Code sends a JSON object for its own tools, such as Bash, and
-// ToolResponse holds that object. It sends a list of content blocks for
-// an MCP tool, and ToolContent holds that list. [ParseInput] leaves
-// both empty for a tool_response of any other form.
+// The form of the tool_response of a PostToolUse payload depends on the
+// tool. Claude Code sends a JSON object for its own tools, such as Bash,
+// and ToolResponse holds that object. For an MCP tool whose result has
+// structured content, it sends a string that holds the JSON of that
+// content. It also sends a string for an MCP result that it saved to a
+// file, because the result exceeds its output limit. For every other
+// result of an MCP tool, it sends a list of content blocks, and
+// ToolContent holds that list. [ParseInput] leaves ToolResponse and
+// ToolContent empty for a tool_response of any other form.
+// RawToolResponse holds the JSON of the tool_response in every form.
 type Input struct {
-	ToolInput      map[string]any `json:"tool_input"`
-	ToolResponse   map[string]any `json:"tool_response"`
-	AgentID        string         `json:"agent_id"`
-	Cwd            string         `json:"cwd"`
-	HookEventName  string         `json:"hook_event_name"`
-	Trigger        string         `json:"trigger"`
-	TranscriptPath string         `json:"transcript_path"`
-	Prompt         string         `json:"prompt"`
-	TeammateName   string         `json:"teammate_name"`
-	ToolName       string         `json:"tool_name"`
-	ToolUseID      string         `json:"tool_use_id"`
-	PermissionMode string         `json:"permission_mode"`
-	Source         string         `json:"source"`
-	SessionID      string         `json:"session_id"`
-	AgentType      string         `json:"agent_type"`
-	Error          string         `json:"error"`
-	DurationMS     *float64       `json:"duration_ms"`
-	ToolContent    []ContentBlock `json:"-"`
-	StopHookActive bool           `json:"stop_hook_active"`
-	IsInterrupt    bool           `json:"is_interrupt"`
+	ToolInput       map[string]any  `json:"tool_input"`
+	ToolResponse    map[string]any  `json:"tool_response"`
+	AgentID         string          `json:"agent_id"`
+	Cwd             string          `json:"cwd"`
+	HookEventName   string          `json:"hook_event_name"`
+	Trigger         string          `json:"trigger"`
+	TranscriptPath  string          `json:"transcript_path"`
+	Prompt          string          `json:"prompt"`
+	TeammateName    string          `json:"teammate_name"`
+	ToolName        string          `json:"tool_name"`
+	ToolUseID       string          `json:"tool_use_id"`
+	PermissionMode  string          `json:"permission_mode"`
+	Source          string          `json:"source"`
+	SessionID       string          `json:"session_id"`
+	AgentType       string          `json:"agent_type"`
+	Error           string          `json:"error"`
+	DurationMS      *float64        `json:"duration_ms"`
+	ToolContent     []ContentBlock  `json:"-"`
+	RawToolResponse json.RawMessage `json:"-"`
+	StopHookActive  bool            `json:"stop_hook_active"`
+	IsInterrupt     bool            `json:"is_interrupt"`
 }
 
 // ContentBlock is one block of the result of an MCP tool call. Type
@@ -103,6 +109,7 @@ func ParseInput(data []byte) (Input, error) {
 	}
 
 	h := payload.Input
+	h.RawToolResponse = payload.ToolResponse
 
 	response := bytes.TrimSpace(payload.ToolResponse)
 
@@ -209,8 +216,9 @@ func Block(reason string) map[string]any {
 // UpdatedOutput returns a PostToolUse decision that replaces the
 // tool's surfaced output with updated. Claude Code requires updated to
 // match the tool's output schema, so callers re-emit the whole
-// tool_response map with only the rewritten fields overwritten.
-func UpdatedOutput(updated map[string]any) map[string]any {
+// tool_response in the form that it arrived in, and change only the
+// fields that they rewrite.
+func UpdatedOutput(updated any) map[string]any {
 	return map[string]any{
 		hookSpecificOutputKey: map[string]any{
 			hookEventNameKey:    "PostToolUse",

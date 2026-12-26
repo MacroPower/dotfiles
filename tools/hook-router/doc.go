@@ -59,6 +59,14 @@
 //     conditional rule can allow later edits to it. "CreatePullRequest"
 //     is a routing sentinel like "MCP", and the hook matcher names the
 //     tool.
+//   - PostToolUse:JobLogs removes the escape sequences and the timestamp
+//     of each line from the job logs that a get_job_logs call of the
+//     GitHub MCP server returned. It replaces the result through
+//     updatedToolOutput and archives the original log, the way
+//     PostToolUse:Bash does. "JobLogs" is a routing sentinel like
+//     "CreatePullRequest". Claude Code saves a result that exceeds its
+//     limit for MCP output to a file before the hook runs, and the
+//     router does not change that file.
 //   - PostToolUse:ToolCall records the run time of each call that
 //     succeeded in the database of --events-db. "ToolCall" is a routing
 //     sentinel like "MCP", and the tool name comes from the payload.

@@ -302,7 +302,7 @@ func main() {
 	tool := flag.String(
 		"tool",
 		"",
-		"tool name (Bash, ExitPlanMode, EnterPlanMode, AskUserQuestion, or a routing sentinel: MCP, FileWrite, CreatePullRequest, or ToolCall)",
+		"tool name (Bash, ExitPlanMode, EnterPlanMode, AskUserQuestion, or a routing sentinel: MCP, FileWrite, CreatePullRequest, JobLogs, or ToolCall)",
 	)
 	dbPath := flag.String("db", "", "path to SQLite state database")
 	eventsPath := flag.String(
@@ -344,12 +344,12 @@ func main() {
 	compactionConfig := flag.String(
 		"compaction-config",
 		"",
-		"JSON object configuring PostToolUse:Bash output compaction ({enable, stripAnsi, minRunLength, minBytes, streams})",
+		"JSON object configuring the output compaction of PostToolUse:Bash and PostToolUse:JobLogs ({enable, stripAnsi, minRunLength, minBytes, streams})",
 	)
 	compactionOutputDir := flag.String(
 		"compaction-output-dir",
 		"",
-		"directory to archive a compacted Bash stream's uncompacted content to (\"\" disables archiving)",
+		"directory to archive the uncompacted content of a compacted Bash stream or job log to (\"\" disables archiving)",
 	)
 	searchRewriteConfig := flag.String(
 		"search-rewrite-config",
@@ -856,8 +856,8 @@ func run(
 		// by tool internally. Claude Code does not inject a
 		// $CLAUDE_TOOL_NAME env var, so the tool name comes from the
 		// stdin payload. The --tool flag overrides that name for
-		// ad-hoc invocations, and it carries the CreatePullRequest
-		// and ToolCall routing sentinels.
+		// ad-hoc invocations, and it carries the CreatePullRequest,
+		// JobLogs, and ToolCall routing sentinels.
 		toolName := tool
 		if toolName == "" {
 			parsed, err := hook.ParseInput(input)
@@ -907,6 +907,11 @@ func run(
 			}
 
 			return handlePostCreatePullRequest(ctx, input, store, logger)
+
+		case "JobLogs":
+			// Routing sentinel from the hook matcher that names the
+			// get_job_logs tool of the GitHub MCP server.
+			return handlePostJobLogs(input, stdout, cfg, logger)
 
 		case "ToolCall":
 			// Routing sentinel from the matcher-less hook entry that

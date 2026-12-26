@@ -155,6 +155,7 @@ func TestParseInputToolResponse(t *testing.T) {
 			assert.Equal(t, "/work", got.Cwd)
 			assert.Equal(t, tc.wantResponse, got.ToolResponse)
 			assert.Equal(t, tc.wantContent, got.ToolContent)
+			assert.JSONEq(t, tc.response, string(got.RawToolResponse))
 		})
 	}
 
@@ -167,6 +168,7 @@ func TestParseInputToolResponse(t *testing.T) {
 		assert.Equal(t, "s1", got.SessionID)
 		assert.Nil(t, got.ToolResponse)
 		assert.Nil(t, got.ToolContent)
+		assert.Nil(t, got.RawToolResponse)
 	})
 }
 
