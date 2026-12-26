@@ -4387,6 +4387,7 @@ in
         ];
         instructions = {
           items = [
+            "To read a file of a GitHub, GitLab, or Codeberg repository, clone the repository with `mcp__git__git_clone`, even when you need only one file. `mcp__fetch__fetch` denies the file pages of these hosts, and it denies `raw.githubusercontent.com` for every file except a `.md` file."
             "Use `mcp__git__git_clone` to clone repositories, with `${cloneRoot}/<owner>/<repo>` as `dest`. Each call gives you a checkout of your own in that shared clone, so read from the path that the result names, not from `dest`. Omit `checkout` on your first call, and pass the name that the result returns on each later call in the same job."
             "To move your checkout to another branch or tag, call git_clone again with `ref` (or `branch`) and your checkout name. Do not run git checkout or git switch in Bash. Never check out a ref in the main checkout at `dest`. When you are done, remove your checkout with `mcp__git__git_worktree_remove`."
             "Use `mcp__git__git_fetch`, `mcp__git__git_pull`, and `mcp__git__git_push` for git operations that contact a remote; plain `git` in Bash handles local work (add, commit, branch, rebase)."
