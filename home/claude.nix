@@ -2757,9 +2757,8 @@ in
         session and instructs Claude to run the plan-reviewer agent
         first. When enabled, ExitPlanMode proceeds without the review
         round-trip. All plan-guard bookkeeping (plan path, baseline SHA,
-        clearing in_plan_mode, the pending-plan handoff) still happens,
-        so the Stop hook's post-implementation review gate is
-        unaffected.
+        in_plan_mode, the pending-plan handoff) still happens, so the
+        Stop hook's post-implementation review gate is unaffected.
       '';
     };
 
@@ -6193,7 +6192,8 @@ in
                     # remains synchronous; the same invocation formats the
                     # files a Bash command changed before compacting.
                     # ExitPlanMode fires when the user accepts a plan and
-                    # keeps the context. It drops the plan that hook-router
+                    # keeps the context. It arms the post-impl gate of the
+                    # Stop entry. It also drops the plan that hook-router
                     # holds for the next session of the window, and that
                     # must happen before the user can type /clear.
                     # Extend this list when a handler

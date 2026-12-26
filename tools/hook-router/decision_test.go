@@ -321,7 +321,7 @@ func TestRunRecordsPlanStoreDeny(t *testing.T) {
 	}{
 		// The count of ExitPlanMode calls is the first write.
 		"plan review on": {skipPlanReview: false},
-		// The plan path is the first write.
+		// The mark for plan mode is the first write.
 		"plan review off": {skipPlanReview: true},
 	}
 

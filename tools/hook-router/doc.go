@@ -35,16 +35,22 @@
 //     Edit, MultiEdit, or NotebookEdit call in plan or
 //     bypassPermissions mode writes a path that the sandbox denies to
 //     commands. "FileWrite" is a routing sentinel like "MCP".
-//   - PreToolUse:ExitPlanMode gates plan exit behind plan-reviewer, and
-//     records the plan path and baseline commit on approval.
+//   - PreToolUse:ExitPlanMode gates plan exit behind plan-reviewer. When
+//     it allows the call, it records the plan path and the baseline
+//     commit. The session counts as in plan mode until the user accepts
+//     the plan or leaves plan mode by hand. The call of a teammate
+//     records nothing, because the lead gets that plan.
 //   - PreToolUse:EnterPlanMode resets plan session state.
 //   - PermissionRequest answers the prompt of a Workflow agent's tool
 //     call with a deny, under --prompt-guard.
 //   - PostToolUse:AskUserQuestion clears the session when the
 //     question's option labels identify it as the Stop-gate question,
 //     so the Stop gate releases for the plan cycle.
-//   - PostToolUse:ExitPlanMode drops the pending plan handoff of the
-//     window, because the session that wrote the plan continued.
+//   - PostToolUse:ExitPlanMode reports that the user accepted the plan
+//     and kept the context, so it arms the post-impl question of Stop.
+//     It also drops the pending plan handoff of the window, because the
+//     session that wrote the plan continued. It ignores the event of a
+//     teammate.
 //     StopFailure and Interrupt drop it as well when they come from the
 //     main conversation.
 //   - PostToolUse:Bash runs the matching file formatter on each file
@@ -79,9 +85,13 @@
 //   - PostToolUseFailure records the run time of each call that failed in
 //     the database of --events-db. For a Bash command, it also records
 //     the command, the exit code, and the output in the state database.
-//   - Stop blocks with a message that instructs an AskUserQuestion call,
-//     until the post-impl question has an answer for the current plan
-//     cycle. It also drops the pending plan handoff.
+//   - Stop blocks in plan mode with a message that tells Claude to
+//     continue the plan. After the user accepts a plan, it blocks with a
+//     message that instructs an AskUserQuestion call, until the
+//     post-impl question has an answer for the current plan cycle. It
+//     blocks with the same message when the user leaves plan mode by
+//     hand after an allowed ExitPlanMode call. It also drops the pending
+//     plan handoff.
 //   - TeammateIdle applies that same post-impl gate to an in-process
 //     teammate, once per teammate, through exit code 2.
 //   - SubagentStart records the spawned agent's type and id.
@@ -91,7 +101,9 @@
 //     context. It also sweeps orphaned kubectx dirs and expired archives.
 //   - SessionEnd removes the session's kubectx dir.
 //   - UserPromptSubmit clears plan-guard state when the prompt invokes
-//     a wrap-up skill from --commit-skills.
+//     a wrap-up skill from --commit-skills. A prompt outside plan mode
+//     takes the session out of plan mode, because no event reports that
+//     the user leaves plan mode by hand.
 //
 // An event with no case here is a no-op; the router never guesses a
 // handler for one it does not recognize.

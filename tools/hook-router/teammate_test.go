@@ -25,12 +25,26 @@ func TestHandleTeammateIdle_AllowsThrough(t *testing.T) {
 
 	cases := map[string]struct {
 		input []byte
+		// unacceptedPlan records a plan that the user has not accepted.
+		unacceptedPlan bool
 	}{
 		"empty session": {
 			input: makeHookJSON(t, hook.Input{TeammateName: "researcher"}),
 		},
 		"no plan path": {
 			input: makeHookJSON(t, hook.Input{SessionID: "s1", TeammateName: "researcher"}),
+		},
+		"plan that the user has not accepted": {
+			input:          makeHookJSON(t, hook.Input{SessionID: "s1", TeammateName: "researcher"}),
+			unacceptedPlan: true,
+		},
+		// The mode of the input is the mode of the teammate, which can
+		// leave plan mode before the lead does.
+		"teammate outside plan mode while the lead is in plan mode": {
+			input: makeHookJSON(t, hook.Input{
+				SessionID: "s1", TeammateName: "researcher", AgentID: "a1", PermissionMode: "default",
+			}),
+			unacceptedPlan: true,
 		},
 		"malformed JSON": {
 			input: []byte(`{"session_id":`),
@@ -44,9 +58,37 @@ func TestHandleTeammateIdle_AllowsThrough(t *testing.T) {
 			store := newTestStore(t)
 			logger := slog.New(slog.DiscardHandler)
 
+			if tc.unacceptedPlan {
+				seedPlan(t, store)
+				require.NoError(t, store.SetInPlanMode(t.Context(), "s1", true))
+			}
+
 			require.NoError(t, handleTeammateIdle(t.Context(), tc.input, store, cfg, logger))
 		})
 	}
+}
+
+// TestHandleTeammateIdle_BlocksAfterUserLeavesPlanMode covers a user who
+// leaves plan mode by hand and then sends a prompt to the lead.
+func TestHandleTeammateIdle_BlocksAfterUserLeavesPlanMode(t *testing.T) {
+	t.Parallel()
+
+	store := newTestStore(t)
+	logger := slog.New(slog.DiscardHandler)
+	ctx := t.Context()
+
+	seedPlan(t, store)
+	require.NoError(t, store.SetInPlanMode(ctx, "s1", true))
+
+	prompt := makeHookJSON(t, hook.Input{SessionID: "s1", PermissionMode: "acceptEdits", Prompt: "implement it"})
+	require.NoError(t, handleUserPromptSubmit(ctx, prompt, store, cfg, logger))
+
+	idle := makeHookJSON(t, hook.Input{SessionID: "s1", TeammateName: "researcher", AgentID: "a1"})
+
+	var blocked *blockError
+
+	require.ErrorAs(t, handleTeammateIdle(ctx, idle, store, cfg, logger), &blocked)
+	assert.Contains(t, blocked.Reason, "/plans/p.md")
 }
 
 func TestHandleTeammateIdle_BlocksOncePerTeammate(t *testing.T) {

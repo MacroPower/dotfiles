@@ -66,6 +66,21 @@ func handleTeammateIdle(
 		return nil
 	}
 
+	// A plan path in plan mode belongs to a plan that the user has not
+	// accepted, so no implementation needs a review. The permission_mode
+	// of the input is the mode of the teammate, so it does not show
+	// whether the lead is in plan mode.
+	inPlanMode, err := store.InPlanMode(ctx, h.SessionID)
+	if err != nil {
+		logger.ErrorContext(ctx, "reading in_plan_mode", slog.Any("error", err))
+
+		return nil
+	}
+
+	if inPlanMode {
+		return nil
+	}
+
 	claimed, err := store.MarkTeammateIdleBlocked(ctx, h.SessionID, h.TeammateName)
 	if err != nil {
 		logger.ErrorContext(ctx, "claiming teammate idle block", slog.Any("error", err))

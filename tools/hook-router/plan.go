@@ -110,8 +110,9 @@ func handleTurnEnd(
 }
 
 // planModeBlockReason is the Stop block message used while a session
-// is between EnterPlanMode and an approved ExitPlanMode. Plan path is
-// not yet recorded at this point so the message is a literal string.
+// is between EnterPlanMode and an ExitPlanMode call that the user
+// accepts. The message is a literal string, because the user has not
+// accepted a plan that it could name.
 //
 // The wording deliberately tells Claude what to do (continue, ask, or
 // exit plan mode) without disclosing what specifically releases the
@@ -132,6 +133,22 @@ var (
 	planStoreRule = ruleMatch{name: "plan-store-unavailable"}
 )
 
+// handleExitPlanModePre runs on PreToolUse:ExitPlanMode, before the
+// user answers the plan dialog. It denies the first call of a plan
+// cycle, unless cfg.skipPlanReview is set. On an allowed call, it
+// records the plan path and the baseline commit, and it marks the
+// session as in plan mode. The mark holds back the post-impl gate until
+// [handlePostExitPlanMode] reports that the user accepted the plan, or
+// until the user leaves plan mode by hand (see [leftPlanMode]). No hook
+// event reports a rejection with feedback, so the mark then remains and
+// [handleStop] treats the session as in plan mode.
+//
+// A call of a teammate records nothing. It carries the session of the
+// lead, and it submits the plan to the lead instead of to the user.
+//
+// An accept that clears the context does not fire PostToolUse, so this
+// handler also records the plan for the next session of the window (see
+// [handleSessionStart]).
 func handleExitPlanModePre(
 	ctx context.Context,
 	input []byte,
@@ -188,14 +205,40 @@ func handleExitPlanModePre(
 		}
 	}
 
-	// Record plan path and baseline SHA when allowing ExitPlanMode through.
-	// PostToolUse does not fire when the user accepts the plan and clears
-	// the context, so we record here on the second (approved) call instead.
+	if h.AgentID != "" {
+		logger.InfoContext(ctx, "allowed ExitPlanMode of a teammate",
+			slog.String("session", h.SessionID),
+			slog.String("agent_id", h.AgentID),
+		)
+
+		return nil
+	}
+
 	g := &git.Runner{Dir: workDir}
 
 	baseSHA, err := g.HeadSHA(ctx)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to get HEAD SHA", slog.Any("error", err))
+	}
+
+	// The mark precedes the plan path, because a plan path without the
+	// mark arms the post-impl gate. A session that the user started in
+	// plan mode never called EnterPlanMode, so this call is the first
+	// that sets its mark.
+	//
+	// Fail-closed: without the mark, a rejected plan arms the gate.
+	err = store.SetInPlanMode(ctx, h.SessionID, true)
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to set in_plan_mode", slog.Any("error", err))
+
+		return writeToolDecision(
+			ctx,
+			stdout,
+			h,
+			denied(planStoreRule, "plan-guard store unavailable, please retry"),
+			cfg,
+			logger,
+		)
 	}
 
 	err = store.SetPlanPath(ctx, h.SessionID, planPath, baseSHA)
@@ -214,14 +257,6 @@ func handleExitPlanModePre(
 			cfg,
 			logger,
 		)
-	}
-
-	// Fail-open: at worst Stop will keep blocking with the plan-mode
-	// message after ExitPlanMode succeeded; the user's recovery path
-	// is the stop_hook_active escape hatch in handleStop.
-	err = store.SetInPlanMode(ctx, h.SessionID, false)
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to clear in_plan_mode", slog.Any("error", err))
 	}
 
 	// Fail-open: pending_plans is the claude_pid-keyed handoff that
@@ -255,6 +290,65 @@ func handleExitPlanModePre(
 	return nil
 }
 
+// handlePostExitPlanMode runs on PostToolUse:ExitPlanMode, which Claude
+// Code fires when the user accepts the plan and keeps the context. It
+// takes the session out of plan mode, so the plan path that
+// [handleExitPlanModePre] recorded arms the post-impl gate. It also
+// drops the pending plan of the window (see [dropPendingPlan]).
+//
+// It ignores the event of a teammate, which reports that the lead got
+// the plan of the teammate.
+func handlePostExitPlanMode(
+	ctx context.Context,
+	input []byte,
+	store *state.Store,
+	claudePID string,
+	logger *slog.Logger,
+) error {
+	h, err := hook.ParseInput(input)
+	if err != nil {
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
+		return nil
+	}
+
+	if h.AgentID != "" {
+		return nil
+	}
+
+	dropPendingPlan(ctx, store, claudePID, "PostToolUse:ExitPlanMode", logger)
+
+	if h.SessionID == "" {
+		return nil
+	}
+
+	// Fail-open: Stop ignores a stale mark, because its input names the
+	// permission mode after the accept. TeammateIdle does not block until
+	// the next prompt clears the mark (see [handleUserPromptSubmit]).
+	err = store.SetInPlanMode(ctx, h.SessionID, false)
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to clear in_plan_mode", slog.Any("error", err))
+
+		return nil
+	}
+
+	logger.InfoContext(ctx, "plan accepted, armed post-impl gate", slog.String("session", h.SessionID))
+
+	return nil
+}
+
+// leftPlanMode reports whether h shows that the main conversation is not
+// in plan mode. No hook event reports that the user leaves plan mode by
+// hand, such as with Shift+Tab, so the mark of [*state.Store.InPlanMode]
+// can be stale.
+//
+// It is false for the event of a subagent or a teammate, because
+// PermissionMode is then the mode of that agent. The lead can be in plan
+// mode when its teammate is not.
+func leftPlanMode(h hook.Input) bool {
+	return h.AgentID == "" && h.PermissionMode != "" && h.PermissionMode != "plan"
+}
+
 // planReviewReason is the deny reason of the first ExitPlanMode call of
 // a plan cycle. It names planPath when the call carries one.
 func planReviewReason(planPath string) string {
@@ -273,8 +367,8 @@ func planReviewReason(planPath string) string {
 // question, it clears the session row, releasing the Stop gate for
 // the rest of the plan cycle: the post-impl question fires once per
 // cycle, and follow-up edits by the chosen review skills do not
-// re-arm it. EnterPlanMode re-arms naturally via ResetSession plus
-// the next approved ExitPlanMode recording a fresh plan_path.
+// re-arm it. The next plan that the user accepts re-arms it with a
+// fresh plan_path.
 // Fail-open throughout: parse errors, missing session, and store
 // write errors all return nil; Stop will re-block on the next
 // attempt, which is the recovery path.
@@ -426,6 +520,10 @@ func handleEnterPlanMode(
 // Stop allows through normally because Session() re-INSERTs the row
 // with all defaults (in_plan_mode=0, empty plan_path).
 //
+// A prompt outside plan mode clears a stale plan-mode mark (see
+// [leftPlanMode]). [handleTeammateIdle] depends on that write, because
+// its input does not carry the mode of the lead.
+//
 // Fail-open: if the parse fails or the clear errors, the user's
 // recovery path is the stop_hook_active escape hatch — Claude Code
 // retries the Stop hook with that flag set after the next block, and
@@ -446,6 +544,10 @@ func handleUserPromptSubmit(
 
 	if h.SessionID == "" {
 		return nil
+	}
+
+	if leftPlanMode(h) {
+		clearPlanModeMark(ctx, store, h.SessionID, logger)
 	}
 
 	skill, ok := matchCommitPrompt(h.Prompt, cfg.commitSkills)
@@ -476,6 +578,31 @@ func handleUserPromptSubmit(
 	)
 
 	return nil
+}
+
+// clearPlanModeMark takes a session that has the plan-mode mark out of
+// plan mode. It logs a store error, because [handleStop] also reads the
+// mode of its own input.
+func clearPlanModeMark(ctx context.Context, store *state.Store, sessionID string, logger *slog.Logger) {
+	inPlanMode, err := store.InPlanMode(ctx, sessionID)
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to read in_plan_mode", slog.Any("error", err))
+
+		return
+	}
+
+	if !inPlanMode {
+		return
+	}
+
+	err = store.SetInPlanMode(ctx, sessionID, false)
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to clear in_plan_mode", slog.Any("error", err))
+
+		return
+	}
+
+	logger.InfoContext(ctx, "user left plan mode by hand", slog.String("session", sessionID))
 }
 
 // matchCommitPrompt reports whether prompt opens with one of the
@@ -589,11 +716,16 @@ func handleStop(
 		return writeDecision(stdout, hook.Block("plan-guard store unavailable, please retry"))
 	}
 
-	// Plan-mode block must run BEFORE the empty-plan-path allow:
-	// EnterPlanMode sets in_plan_mode=1 with plan_path="" (only set on
-	// the second/approved ExitPlanMode call), so falling through here
-	// would silently allow Stop in plan mode.
-	if inPlanMode {
+	// The plan-mode block must run before both checks of plan_path.
+	// EnterPlanMode sets in_plan_mode=1 with an empty plan_path, which
+	// would allow Stop in plan mode. A plan that the user rejected
+	// leaves in_plan_mode=1 with a plan_path, which would ask for the
+	// review of a plan that nobody implements.
+	//
+	// After the user leaves plan mode by hand, Claude can implement the
+	// plan that the last ExitPlanMode call recorded, so its plan_path
+	// decides.
+	if inPlanMode && !leftPlanMode(h) {
 		logger.InfoContext(ctx, "blocking stop in plan mode", slog.String("session", h.SessionID))
 
 		return writeDecision(stdout, hook.Block(planModeBlockReason))

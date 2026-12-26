@@ -15,6 +15,7 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/compact"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/hook"
 	"go.jacobcolvin.com/dotfiles/tools/hook-router/postimpl"
+	"go.jacobcolvin.com/dotfiles/tools/hook-router/state"
 )
 
 func makeHookJSON(t *testing.T, in hook.Input) []byte {
@@ -49,6 +50,18 @@ var cfg = config{
 	commitSkills: []string{"commit", "commit-push-pr", "merge"},
 	claudePID:    testPID,
 	compactor:    compact.New(compact.Config{}),
+}
+
+// acceptPlan sends the event that Claude Code fires when the user
+// accepts the plan of session s1 and keeps the context.
+func acceptPlan(t *testing.T, store *state.Store) {
+	t.Helper()
+
+	input := makeHookJSON(t, hook.Input{SessionID: "s1", ToolName: "ExitPlanMode"})
+
+	require.NoError(t, handlePostExitPlanMode(
+		t.Context(), input, store, testPID, slog.New(slog.DiscardHandler),
+	))
 }
 
 func TestHandleExitPlanModePre_FirstCallDenies(t *testing.T) {
@@ -294,7 +307,7 @@ func TestEnterPlanMode_SetsInPlanMode(t *testing.T) {
 	assert.True(t, inPlanMode)
 }
 
-func TestExitPlanModePre_SecondCall_ClearsInPlanMode(t *testing.T) {
+func TestExitPlanMode_AcceptClearsInPlanMode(t *testing.T) {
 	t.Parallel()
 
 	store := newTestStore(t)
@@ -314,14 +327,21 @@ func TestExitPlanModePre_SecondCall_ClearsInPlanMode(t *testing.T) {
 	// First call denies.
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
 
-	// in_plan_mode still set after deny (only cleared on allow).
+	// in_plan_mode still set after deny.
 	inPlanMode, err := store.InPlanMode(ctx, "s1")
 	require.NoError(t, err)
 	assert.True(t, inPlanMode, "in_plan_mode must remain set across the deny call")
 
-	// Second call allows and clears in_plan_mode.
+	// The second call opens the dialog, which the user has not answered.
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
+	assert.Empty(t, stdout.Bytes())
+
+	inPlanMode, err = store.InPlanMode(ctx, "s1")
+	require.NoError(t, err)
+	assert.True(t, inPlanMode, "in_plan_mode must remain set until the user accepts the plan")
+
+	acceptPlan(t, store)
 
 	inPlanMode, err = store.InPlanMode(ctx, "s1")
 	require.NoError(t, err)
@@ -376,6 +396,7 @@ func TestStopBlocksWithChanges(t *testing.T) {
 
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
+	acceptPlan(t, store)
 
 	// Get the baseSHA that was recorded.
 	_, _, baseSHA, err := store.Session(t.Context(), "s1")
@@ -430,6 +451,7 @@ func TestStop_BlocksImplementationWithNoChanges(t *testing.T) {
 
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
+	acceptPlan(t, store)
 
 	// No changes -- Stop now blocks; the unified message must offer
 	// both branches so Claude can either confirm done or ask for input.
@@ -474,6 +496,7 @@ func TestStop_AllowsAfterPostImplAUQ(t *testing.T) {
 
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
+	acceptPlan(t, store)
 
 	// Make a code change and commit (the implementation).
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "impl.txt"), []byte("code\n"), 0o644))
@@ -525,6 +548,217 @@ func TestStop_BlocksInPlanMode(t *testing.T) {
 	assert.Equal(t, "block", result["decision"])
 	assert.Contains(t, result["reason"], "plan mode")
 	assert.Contains(t, result["reason"], "ExitPlanMode")
+}
+
+// TestRun_StopAfterPlanDialog sends the events that Claude Code fires
+// after an answer to the plan dialog that keeps the session, then the
+// Stop of that session. The post-impl gate arms only for a plan that the
+// user accepted, or after the user left plan mode by hand.
+func TestRun_StopAfterPlanDialog(t *testing.T) {
+	t.Parallel()
+
+	const (
+		planMode = "You are in plan mode"
+		postImpl = "completed the implementation"
+	)
+
+	type event struct {
+		name    string
+		tool    string
+		agentID string
+		mode    string
+	}
+
+	var (
+		enter     = event{name: "PreToolUse", tool: "EnterPlanMode", mode: "default"}
+		exit      = event{name: "PreToolUse", tool: "ExitPlanMode", mode: "plan"}
+		accept    = event{name: "PostToolUse", mode: "acceptEdits"}
+		interrupt = event{name: "Interrupt", mode: "plan"}
+		stop      = event{name: "Stop", mode: "plan"}
+		stopEdits = event{name: "Stop", mode: "acceptEdits"}
+	)
+
+	cases := map[string]struct {
+		// want is empty when Stop allows the turn to end.
+		want   string
+		events []event
+	}{
+		"accept": {
+			events: []event{enter, exit, accept, stopEdits},
+			want:   postImpl,
+		},
+		"accept in a session that started in plan mode": {
+			events: []event{exit, accept, stopEdits},
+			want:   postImpl,
+		},
+		// A rejection with feedback fires no event.
+		"feedback": {
+			events: []event{enter, exit, stop},
+			want:   planMode,
+		},
+		"feedback in a session that started in plan mode": {
+			events: []event{exit, stop},
+			want:   planMode,
+		},
+		"feedback without a permission mode in the input": {
+			events: []event{exit, {name: "Stop"}},
+			want:   planMode,
+		},
+		"dismissed dialog": {
+			events: []event{enter, exit, interrupt, stop},
+			want:   planMode,
+		},
+		"accept after feedback": {
+			events: []event{enter, exit, exit, accept, stopEdits},
+			want:   postImpl,
+		},
+		"feedback on the plan after an accepted plan": {
+			events: []event{exit, accept, exit, stop},
+			want:   planMode,
+		},
+		"user leaves plan mode after a dismissed dialog": {
+			events: []event{exit, interrupt, {name: "UserPromptSubmit", mode: "acceptEdits"}, stopEdits},
+			want:   postImpl,
+		},
+		"user leaves plan mode during the turn": {
+			events: []event{enter, exit, stopEdits},
+			want:   postImpl,
+		},
+		"user leaves plan mode before a plan": {
+			events: []event{enter, stopEdits},
+		},
+		"prompt in plan mode after feedback": {
+			events: []event{exit, {name: "UserPromptSubmit", mode: "plan"}, stop},
+			want:   planMode,
+		},
+		"prompt of a teammate outside plan mode after feedback": {
+			events: []event{exit, {name: "UserPromptSubmit", agentID: "a1", mode: "default"}, stop},
+			want:   planMode,
+		},
+		// A teammate has the session of the lead, and its plan is for
+		// the lead.
+		"plan of a teammate": {
+			events: []event{
+				enter,
+				{name: "PreToolUse", tool: "ExitPlanMode", agentID: "a1", mode: "plan"},
+				{name: "PostToolUse", agentID: "a1", mode: "plan"},
+				stop,
+			},
+			want: planMode,
+		},
+		"plan of a teammate outside plan mode": {
+			events: []event{
+				{name: "PreToolUse", tool: "ExitPlanMode", agentID: "a1", mode: "plan"},
+				{name: "PostToolUse", agentID: "a1", mode: "plan"},
+				stopEdits,
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newTestStore(t)
+			logger := slog.New(slog.DiscardHandler)
+
+			runCfg := cfg
+			runCfg.skipPlanReview = true
+
+			var stdout bytes.Buffer
+
+			for _, e := range tc.events {
+				input := makeHookJSON(t, hook.Input{
+					SessionID:      "s1",
+					AgentID:        e.agentID,
+					PermissionMode: e.mode,
+					ToolName:       "ExitPlanMode",
+					ToolInput:      map[string]any{"planFilePath": "/plan.md"},
+				})
+
+				stdout.Reset()
+				require.NoError(t, run(
+					t.Context(), bytes.NewReader(input), &stdout, e.name, e.tool, store, runCfg, logger,
+				))
+			}
+
+			if tc.want == "" {
+				assert.Empty(t, stdout.String())
+
+				return
+			}
+
+			var result map[string]any
+
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+			assert.Equal(t, "block", result["decision"])
+			assert.Contains(t, result["reason"], tc.want)
+		})
+	}
+}
+
+// TestHandlePostExitPlanMode_FailsOpen verifies that the handler does
+// not return an error after the user accepts a plan, and that an input
+// without a session does not change another session.
+func TestHandlePostExitPlanMode_FailsOpen(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		input       []byte
+		closedStore bool
+	}{
+		"malformed JSON": {
+			input: []byte(`{"session_id":`),
+		},
+		"empty session": {
+			input: makeHookJSON(t, hook.Input{ToolName: "ExitPlanMode"}),
+		},
+		"store error": {
+			input:       makeHookJSON(t, hook.Input{SessionID: "s1", ToolName: "ExitPlanMode"}),
+			closedStore: true,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newTestStore(t)
+			logger := slog.New(slog.DiscardHandler)
+			ctx := t.Context()
+
+			require.NoError(t, store.SetInPlanMode(ctx, "s1", true))
+
+			if tc.closedStore {
+				require.NoError(t, store.Close())
+			}
+
+			require.NoError(t, handlePostExitPlanMode(ctx, tc.input, store, testPID, logger))
+
+			if tc.closedStore {
+				return
+			}
+
+			inPlanMode, err := store.InPlanMode(ctx, "s1")
+			require.NoError(t, err)
+			assert.True(t, inPlanMode)
+		})
+	}
+}
+
+// TestUserPromptSubmit_StoreErrorAllowsPrompt covers a prompt outside
+// plan mode, which reads and writes the plan-mode mark.
+func TestUserPromptSubmit_StoreErrorAllowsPrompt(t *testing.T) {
+	t.Parallel()
+
+	store := newTestStore(t)
+	require.NoError(t, store.Close())
+
+	input := makeHookJSON(t, hook.Input{SessionID: "s1", PermissionMode: "default", Prompt: "implement it"})
+
+	require.NoError(t, handleUserPromptSubmit(
+		t.Context(), input, store, cfg, slog.New(slog.DiscardHandler),
+	))
 }
 
 // TestStop_BlocksInPlanMode_WithPlanPathFromPriorRound covers the
@@ -891,6 +1125,7 @@ func TestStop_AllowsAfterAsk_DespiteCommittedEdits(t *testing.T) {
 
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
+	acceptPlan(t, store)
 
 	// Make initial change and commit.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "impl.txt"), []byte("code\n"), 0o644))
@@ -956,6 +1191,7 @@ func TestStop_AllowsAfterAsk_DespiteUncommittedEdits(t *testing.T) {
 
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
+	acceptPlan(t, store)
 
 	// Make initial change and commit.
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "impl.txt"), []byte("code\n"), 0o644))
@@ -991,8 +1227,8 @@ func TestStop_AllowsAfterAsk_DespiteUncommittedEdits(t *testing.T) {
 
 // TestStop_ReArmsOnNextPlanCycle pins the re-arm semantics: the
 // post-impl AUQ releases Stop only for the current plan cycle.
-// EnterPlanMode resets the session and the next approved ExitPlanMode
-// records a fresh plan_path, so Stop blocks again.
+// EnterPlanMode resets the session, and the next plan that the user
+// accepts records a fresh plan_path, so Stop blocks again.
 func TestStop_ReArmsOnNextPlanCycle(t *testing.T) {
 	t.Parallel()
 
@@ -1012,6 +1248,7 @@ func TestStop_ReArmsOnNextPlanCycle(t *testing.T) {
 
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), planInput, &stdout, store, cfg, dir, logger))
+	acceptPlan(t, store)
 
 	askInput := askInputWithLabel(t, "s1", "/review-implementation")
 	require.NoError(t, handlePostAskUserQuestion(t.Context(), askInput, store, cfg, logger))
@@ -1037,6 +1274,7 @@ func TestStop_ReArmsOnNextPlanCycle(t *testing.T) {
 
 	stdout.Reset()
 	require.NoError(t, handleExitPlanModePre(t.Context(), plan2Input, &stdout, store, cfg, dir, logger))
+	acceptPlan(t, store)
 
 	// Stop blocks again with the new cycle's post-impl question.
 	stdout.Reset()
@@ -1284,6 +1522,18 @@ func TestRun_PendingPlanAfterDialog(t *testing.T) {
 		"accept that clears the context after an interrupt of a background agent": {
 			events: []event{{name: "Interrupt", in: hook.Input{SessionID: "old", AgentID: "a1"}}},
 			want:   "/plan.md",
+		},
+		"accept that clears the context after a teammate submitted a plan": {
+			events: []event{
+				{name: "PreToolUse", tool: "ExitPlanMode", in: hook.Input{
+					SessionID: "old",
+					AgentID:   "a1",
+					ToolName:  "ExitPlanMode",
+					ToolInput: map[string]any{"planFilePath": "/teammate.md"},
+				}},
+				{name: "PostToolUse", in: hook.Input{SessionID: "old", AgentID: "a1", ToolName: "ExitPlanMode"}},
+			},
+			want: "/plan.md",
 		},
 		"accept that keeps the context": {
 			events: []event{

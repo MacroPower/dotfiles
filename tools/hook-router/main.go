@@ -107,8 +107,8 @@ import (
 // skipPlanReview, when true, makes [handleExitPlanModePre] skip the
 // first-call deny that forces the plan-reviewer agent before exiting
 // plan mode. All plan-guard bookkeeping (plan path, baseline SHA,
-// clearing in_plan_mode, the pending-plan handoff) still happens, so
-// the Stop gate is unaffected.
+// in_plan_mode, the pending-plan handoff) still happens, so the Stop
+// gate is unaffected.
 //
 // sleepGuard configures the [handleBash] foreground-sleep deny (see the
 // sleepguard package). Its zero value is a disabled guard, so a bare
@@ -879,9 +879,7 @@ func run(
 				return nil
 			}
 
-			dropPendingPlan(ctx, store, cfg.claudePID, "PostToolUse:ExitPlanMode", logger)
-
-			return nil
+			return handlePostExitPlanMode(ctx, input, store, cfg.claudePID, logger)
 
 		case toolBash:
 			// Both handlers run, but only handlePostBashCompact writes

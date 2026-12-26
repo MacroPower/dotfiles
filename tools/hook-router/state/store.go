@@ -459,7 +459,8 @@ func (s *Store) IncrementExitPlanCount(ctx context.Context, id string) (int, err
 	return count, nil
 }
 
-// SetPlanPath records the plan path and base SHA for a session.
+// SetPlanPath records the plan path and base SHA for a session. The
+// path arms the post-impl gate only while [*Store.InPlanMode] is false.
 func (s *Store) SetPlanPath(ctx context.Context, id, planPath, baseSHA string) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO sessions (session_id, plan_path, base_sha)
@@ -479,9 +480,8 @@ func (s *Store) SetPlanPath(ctx context.Context, id, planPath, baseSHA string) e
 //
 // in_plan_mode is reset to 0 along with the other columns so the row is
 // returned to a clean baseline. EnterPlanMode follows ResetSession with
-// an explicit [*Store.SetInPlanMode] call to flip the bit on, keeping
-// the bit's lifecycle owned by EnterPlanMode rather than coupling it
-// into ResetSession.
+// an explicit [*Store.SetInPlanMode] call to set the bit, so
+// ResetSession itself never puts a session in plan mode.
 //
 // The session's `teammate_idle_blocks` rows go too, so a new plan cycle
 // re-arms the TeammateIdle gate for every teammate it already blocked,
@@ -518,9 +518,10 @@ func (s *Store) ResetSession(ctx context.Context, id string) error {
 	return nil
 }
 
-// SetInPlanMode records whether the session is currently inside an
-// EnterPlanMode/ExitPlanMode bracket. The Stop hook reads this bit to
-// block Stop while plan-mode is open.
+// SetInPlanMode records whether the session is in plan mode. The bit
+// remains set until the user accepts a plan or sends a prompt outside
+// plan mode, so a rejected plan does not clear it. The Stop hook reads
+// this bit to block Stop in plan mode.
 func (s *Store) SetInPlanMode(ctx context.Context, id string, inPlanMode bool) error {
 	v := 0
 	if inPlanMode {
@@ -540,9 +541,9 @@ func (s *Store) SetInPlanMode(ctx context.Context, id string, inPlanMode bool) e
 	return nil
 }
 
-// InPlanMode reports whether the given session is currently inside an
-// EnterPlanMode/ExitPlanMode bracket. Returns false (not an error)
-// when the session row does not exist.
+// InPlanMode reports whether the given session is in plan mode, as
+// [*Store.SetInPlanMode] recorded it. Returns false (not an error) when
+// the session row does not exist.
 func (s *Store) InPlanMode(ctx context.Context, id string) (bool, error) {
 	var v int
 
