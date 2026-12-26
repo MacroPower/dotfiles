@@ -66,9 +66,10 @@ Cache volumes are scoped to the defining module by default. Pass them explicitly
 
 ## Cache invalidation
 
-To bust a specific step's cache, inject a changing input:
+To bust a specific step's cache, inject a changing input, and put `// +cache="never"` above the function:
 
 ```go
+// +cache="never"
 func (m *MyModule) FreshBuild(ctx context.Context, src *dagger.Directory) *dagger.Container {
     return core.NewContainer().
         From("golang:1.22").
@@ -78,6 +79,10 @@ func (m *MyModule) FreshBuild(ctx context.Context, src *dagger.Directory) *dagge
         WithExec([]string{"go", "build", "./..."})
 }
 ```
+
+The variable gets a new value only when Dagger runs the function. By default, Dagger returns the earlier result of a function whose inputs did not change, and the build does not run again. So put the pragma above each function that calls `FreshBuild` too.
+
+The pragma does not replace the variable. Without the variable, Dagger runs the function and takes the build from the layer cache.
 
 Commands that read state back from a service need the same variable with a new value for each command, because their cache key does not cover the data in the service. [Reading service state](services.md#reading-service-state) in services.md shows an example.
 

@@ -411,6 +411,8 @@ WithEnvVariable("CACHE_BUST", time.Now().String()).
 WithExec([]string{"go", "build", "./..."})
 ```
 
+The variable gets a new value only when Dagger runs the function. So put `// +cache="never"` above the function that sets the variable and above each function that calls it. Otherwise Dagger can return the earlier result of the function, and the step does not run again.
+
 Commands that read state back from a service need the same variable with a new value for each command. [Services](#services) explains why.
 
 See [caching.md](references/caching.md) for detailed caching guidance.
