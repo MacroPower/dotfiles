@@ -22,6 +22,7 @@ Run each of these commands on the period that the user named:
 python3 <script> groups --since 30d
 python3 <script> corrections --since 30d
 python3 <script> slow --since 30d
+python3 <script> large --since 30d
 ```
 
 `--since` takes hours, days, or weeks, such as `12h`, `30d`, or `2w`.
@@ -44,6 +45,11 @@ days.
 - `slow` lists the calls that took a minute or longer. A time in the list
   `Exact run times` does not include the wait for an approval. A time that
   starts with `at most` is an upper bound, because it includes that wait.
+- `large` lists the calls whose result put about 5000 tokens or more into
+  the context, and totals them for each tool. The token counts are
+  estimates. To see more calls of one tool, pass `--tool <name>`. A call
+  with the mark `subagent` filled only the context of that subagent, so it
+  matters less than a call of the main conversation.
 
 Do not query the database for raw error counts. Many nonzero exits of Bash
 are normal, such as a search without a match.
@@ -76,6 +82,13 @@ Keep a slow call only when a change to the Claude Code config or to the
 repository of its project can shorten it. Calls with the same cause must
 also have run in at least two sessions. Drop a call that is slow because of
 its work, such as a subagent or a large build.
+
+Keep a large call only when a change can shrink its result without a loss of
+what the session needed. Calls with the same cause must also have run in at
+least two sessions. Examples are a command that needs a quieter flag, a
+skill that sends Claude to a whole file for one section, and an MCP tool
+that returns fields that nobody reads. Drop a result that the work needed
+in full.
 
 ## Existing fixes
 
@@ -113,7 +126,8 @@ python3 <script> excerpt <tool_use_id>
 An excerpt shows what Claude tried before the call and what it did next.
 Use it to find the cause that the message does not name. Do not open the
 transcript file itself, because one file can fill the context. When the
-excerpt shows normal work, drop the problem.
+excerpt shows normal work, drop the problem. For a large call, check whether
+the next steps used most of the result or only a small part of it.
 
 An upper bound alone does not show that a call was slow. Drop such a call
 when its excerpt does not show a sign of a long run, such as a timeout.
@@ -132,8 +146,9 @@ Handle each remaining problem on its own:
 Give the evidence in the task: the normalized message, the rule, the count
 of sessions and calls, the projects, the period, and one or two tool use
 IDs. For a slow call, give its time, and say whether the time is an upper
-bound. Quote only the part of an excerpt that shows the problem, and redact
-secrets.
+bound. For a large call, give its estimated tokens, and name the part that
+the session used. Quote only the part of an excerpt that shows the problem,
+and redact secrets.
 
 Then report as the Report section of `SKILL.md` says. Also name each top
 group that you dropped because a commit already fixes it, with that

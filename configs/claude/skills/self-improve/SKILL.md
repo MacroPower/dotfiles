@@ -2,8 +2,9 @@
 name: self-improve
 description: >-
   Retrospective on the current session's friction (broken tool calls,
-  repeated prompts, wasted effort). With --since, or when the user asks
-  about past sessions, find the friction that recurs across them.
+  repeated prompts, slow calls, context bloat, wasted effort). With
+  --since, or when the user asks about past sessions, find the friction
+  that recurs across them.
 argument-hint: "[--since <period>]"
 ---
 
@@ -46,13 +47,40 @@ Look for these kinds of friction:
 - A fact that you found by experiment because no doc stated it.
 - Manual multi-step work that a skill, script, or Taskfile target can
   capture.
-- Context bloat that guidance can prevent, such as a whole file read for
-  one section or an unfiltered log. Bloat triggers earlier compaction, which
-  loses detail.
+- A long-running tool call that a change can shorten or move to the
+  background. Examples are a check that repeats finished work, a full test
+  suite run for one test, and a foreground wait.
+- A tool call that bloated the context, such as a whole file read for one
+  section, an unfiltered log, or an MCP response of which you needed one
+  field. Bloat triggers earlier compaction, which loses detail.
 - A user correction of how you worked.
 
 Work from what is in context, and read the raw transcript only when the
 user points you at one.
+
+### Measurements
+
+The context does not show how long a call ran or how many tokens its result
+took, so measure both. Run `claude-audit` in a Bash call with
+`run_in_background: true`. The first load on a host reads every saved
+transcript, so review the other kinds of friction until it completes. Then
+run:
+
+```sh
+python3 ${CLAUDE_SKILL_DIR}/scripts/history.py slow --session ${CLAUDE_SESSION_ID}
+python3 ${CLAUDE_SKILL_DIR}/scripts/history.py large --session ${CLAUDE_SESSION_ID}
+```
+
+- `slow` lists the calls that took a minute or longer. A time that starts
+  with `at most` includes the wait for an approval.
+- `large` lists the calls whose result took about 5000 tokens or more. The
+  token counts are estimates.
+
+Judge each call by whether its work needed the time or the tokens. Drop a
+large build, a subagent, or a file that you had to read in full. Keep a call
+when a change to a skill, a CLAUDE.md, a script, or a tool can shorten it or
+its output in later sessions. Also look for small calls that repeat, such as
+several reads of one file, because the lists show only single calls.
 
 ## Report
 

@@ -40,6 +40,15 @@ that wait. A separate list holds those calls, and marks each time as an
 upper bound with "at most". The command leaves out the calls that did
 not run, and the tools that wait for an answer of the user.
 
+The large command lists the calls whose result put at least --min-tokens
+into the context, the largest first. Before the list, it totals these
+calls for each tool. The transcript does not record the tokens of a
+result, so the script estimates them from the characters of its text. An
+image does not count. The result of a subagent call fills only the
+context of that subagent, and the list marks the call with "subagent".
+
+The slow and large commands cover one session with --session.
+
 The excerpt command prints the part of a transcript around one call.
 Every other command prints the ID of each call that it lists.
 """
@@ -96,6 +105,10 @@ SELECT NULL AS tool_use_id, NULL AS denied, NULL AS rules WHERE false;
 CREATE TEMP VIEW run_times AS
 SELECT NULL AS tool_use_id, NULL AS run_seconds WHERE false;
 """
+# The characters of a tool result for each token. Results of Bash held a
+# median of 2.4 characters for each token that the context grew, and most
+# of them held between 1.9 and 2.7.
+CHARS_PER_TOKEN = 2.4
 # The length of the message of a group. Two messages that differ only
 # after it share a group.
 MESSAGE = 200
@@ -397,7 +410,7 @@ def print_corrections(args, db):
     print(f"Stopped calls without a later prompt: {silent}")
 
 
-def slow_calls(db, start, seconds):
+def slow_calls(db, start, seconds, session=None):
     """Return the calls since start whose time is at least seconds.
 
     The longest call comes first. Its time is exact when events.db holds
@@ -407,14 +420,15 @@ def slow_calls(db, start, seconds):
         "SELECT calls.*, run_seconds IS NOT NULL AS exact, ifnull(run_seconds, seconds) AS time"
         " FROM main.tool_calls AS calls LEFT JOIN run_times USING (tool_use_id)"
         f" WHERE {RAN} AND started_at >= ? AND ifnull(run_seconds, seconds) >= ?"
+        " AND session_id = ifnull(?, session_id)"
         " ORDER BY time DESC, tool_use_id",
-        (start, seconds),
+        (start, seconds, session),
     ).fetchall()
 
 
 def print_slow(args, db):
     start = start_of(args.since)
-    calls = slow_calls(db, start, args.min_seconds)
+    calls = slow_calls(db, start, args.min_seconds, args.session)
     print(f"Calls since {start[:10]} with a time of at least {args.min_seconds}s.")
     # One approval can wait for hours, so a joint list would show the
     # longest waits instead of the longest runs.
@@ -431,6 +445,48 @@ def print_slow(args, db):
                 f" {call['tool']} {cut(call['input'], INPUT)}"
             )
         print(f"Calls not shown: {max(0, len(listed) - args.limit)}")
+
+
+def tokens(chars):
+    """Return the estimate of the tokens in a text of chars characters."""
+    return f"~{chars / CHARS_PER_TOKEN / 1000:,.1f}k tokens"
+
+
+def print_large(args, db):
+    start = start_of(args.since)
+    scope = "started_at >= ? AND session_id = ifnull(?, session_id) AND tool = ifnull(?, tool)"
+    values = (start, args.session, args.tool)
+    calls = db.execute(
+        f"SELECT * FROM tool_calls WHERE {scope} AND result_chars >= ?"
+        " ORDER BY result_chars DESC, tool_use_id",
+        (*values, args.min_tokens * CHARS_PER_TOKEN),
+    ).fetchall()
+    unknown = db.execute(
+        f"SELECT count(*) FROM tool_calls WHERE {scope}"
+        " AND is_error IS NOT NULL AND result_chars IS NULL",
+        values,
+    ).fetchone()[0]
+    print(f"Calls since {start[:10]} with a result of at least {args.min_tokens} tokens.")
+    tools = {}
+    for call in calls:
+        tools.setdefault(call["tool"], []).append(call)
+    sums = {tool: sum(call["result_chars"] for call in of) for tool, of in tools.items()}
+    print("\nTotals by tool:")
+    for tool in sorted(tools, key=lambda tool: (-sums[tool], tool)):
+        sessions = len({call["session_id"] for call in tools[tool]})
+        print(
+            f"- {tool} {tokens(sums[tool])}, sessions: {sessions}, calls: {len(tools[tool])}"
+        )
+    print("\nLargest results:")
+    for call in calls[: args.limit]:
+        subagent = " subagent" if call["subagent"] else ""
+        print(
+            f"- {tokens(call['result_chars'])} {call['tool_use_id']} {call['started_at'][:10]}"
+            f" session: {call['session_id']}{subagent} project: {project_of(call)}"
+            f" {call['tool']} {cut(call['input'], INPUT)}"
+        )
+    print(f"Calls not shown: {max(0, len(calls) - args.limit)}")
+    print(f"Results without a recorded size: {unknown}")
 
 
 def transcript_of(projects, call):
@@ -557,14 +613,34 @@ def parse(argv):
     corrections.add_argument("--limit", type=positive, default=40, help="entries to print")
     corrections.set_defaults(run=print_corrections)
 
+    of_session = argparse.ArgumentParser(add_help=False)
+    of_session.add_argument("--session", metavar="ID", help="cover only this session")
+
     slow = commands.add_parser(
-        "slow", parents=[of_period], help="list the calls that took the longest time"
+        "slow",
+        parents=[of_period, of_session],
+        help="list the calls that took the longest time",
     )
     slow.add_argument("--limit", type=positive, default=20, help="calls per list")
     slow.add_argument(
         "--min-seconds", type=positive, default=60, help="time that a call needs"
     )
     slow.set_defaults(run=print_slow)
+
+    large = commands.add_parser(
+        "large",
+        parents=[of_period, of_session],
+        help="list the calls whose results put the most tokens into the context",
+    )
+    large.add_argument("--limit", type=positive, default=20, help="calls to print")
+    large.add_argument(
+        "--min-tokens",
+        type=positive,
+        default=5000,
+        help="estimated tokens that a result needs (default: %(default)s)",
+    )
+    large.add_argument("--tool", metavar="NAME", help="cover only this tool")
+    large.set_defaults(run=print_large)
 
     excerpt = commands.add_parser("excerpt", help="print the transcript around one call")
     excerpt.add_argument("tool_use_id")

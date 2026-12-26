@@ -214,13 +214,14 @@ class DatabaseTestCase(unittest.TestCase):
         source=None,
         agent=None,
         seconds=1,
+        chars=10,
     ):
         self.count += 1
         ref = f"toolu_{self.count}"
         self.db.execute(
             "INSERT INTO tool_calls (tool_use_id, session_id, project, agent_id, started_at,"
-            " tool, input, seconds, is_error, error, denial_kind, permission_source)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " tool, input, seconds, is_error, error, denial_kind, permission_source, result_chars)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 ref,
                 session,
@@ -234,6 +235,7 @@ class DatabaseTestCase(unittest.TestCase):
                 error,
                 kind,
                 source,
+                chars,
             ),
         )
         return ref
@@ -520,6 +522,48 @@ class SlowTest(DatabaseTestCase):
             f' {{"command": "input of {ref}"}}\n',
             self.run_history("slow"),
         )
+
+    def test_session(self):
+        self.call(seconds=75, session="s1")
+        ref = self.call(seconds=75, session="s2")
+        self.assertEqual(self.lists("--session", "s2"), [[], [("at most 75.0s", ref)]])
+
+
+class LargeTest(DatabaseTestCase):
+    def ids(self, *args):
+        return re.findall(r"^- ~.* (toolu_\d+) ", self.run_history("large", *args), re.M)
+
+    def test_output(self):
+        self.call(chars=24_000, tool="Read", session="s1")
+        self.call(chars=36_000, tool="Read", session="s2", agent="a1")
+        self.call(chars=48_000, session="s1", project="-repos-app--worktrees-fix-a")
+        self.call(chars=11_999)
+        self.call(chars=None)
+        day = ago(hours=1)[:10]
+        got = self.run_history("large", "--limit", "2")
+        self.assertIn(
+            "\nTotals by tool:\n"
+            "- Read ~25.0k tokens, sessions: 2, calls: 2\n"
+            "- Bash ~20.0k tokens, sessions: 1, calls: 1\n"
+            "\nLargest results:\n"
+            f"- ~20.0k tokens toolu_3 {day} session: s1 project: -repos-app Bash"
+            ' {"command": "input of toolu_3"}\n'
+            f"- ~15.0k tokens toolu_2 {day} session: s2 subagent project: -repo Read"
+            ' {"command": "input of toolu_2"}\n'
+            "Calls not shown: 1\n"
+            "Results without a recorded size: 1\n",
+            got,
+        )
+
+    def test_options(self):
+        first = self.call(chars=12_000, session="s1")
+        read = self.call(chars=24_000, session="s2", tool="Read")
+        old = self.call(chars=36_000, session="s2", at=ago(days=31))
+        self.assertEqual(self.ids(), [read, first])
+        self.assertEqual(self.ids("--session", "s1"), [first])
+        self.assertEqual(self.ids("--tool", "Read"), [read])
+        self.assertEqual(self.ids("--min-tokens", "5001"), [read])
+        self.assertEqual(self.ids("--since", "5w"), [old, read, first])
 
 
 class CorrectionsTest(DatabaseTestCase):
