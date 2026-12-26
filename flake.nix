@@ -269,6 +269,12 @@
                       // lib.mapAttrs (_: home: home.config) self.homeConfigurations;
                   };
 
+                  ca-bundle = import ./lib/ca-bundle-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib;
+                    hosts = lib.mapAttrs (_: nixos: nixos.config) self.nixosConfigurations;
+                  };
+
                   # Every Mac runs the same terrarium image, so the check
                   # reads the proxies and the Lima defaults of every Mac,
                   # also of a Mac that leaves the gmail tool bundle off.

@@ -59,6 +59,13 @@
 
   security.pki.certificateFiles = config.dotfiles.system.caCertificateFiles;
 
+  # The Python that uv installs carries its own OpenSSL, which reads the
+  # CA certificates from this path. NixOS does not create the file, and
+  # without it every HTTPS request of that Python fails. A link works
+  # also for a process that does not get the session variables, such as
+  # a systemd service.
+  environment.etc."ssl/cert.pem".source = config.security.pki.caBundle;
+
   security.sudo.keepTerminfo = true;
 
   security.sudo.extraRules = [
