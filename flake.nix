@@ -259,6 +259,7 @@
                   yt-dlp = import ./lib/yt-dlp-check.nix {
                     inherit (host) pkgs;
                     inherit lib;
+                    guest = home;
                     homes =
                       lib.mapAttrs (
                         _: darwin: darwin.config.home-manager.users.${darwin.config.system.primaryUser}

@@ -90,11 +90,24 @@ Categories: `sponsor`, `intro`, `outro`, `selfpromo`, `interaction`,
 
 ## Subtitle overrides
 
-Config defaults write + embed English (manual + auto). Common overrides:
+Config defaults write + embed English (manual + auto). They leave out the
+translations that YouTube generates from manual tracks in other languages,
+such as `en-de`, because YouTube can answer these requests with HTTP 429.
+When the speech is not in English, the automatic `en` track is still a
+translation that YouTube generates from the automatic captions.
+
+When a subtitle track fails, yt-dlp prints a warning, saves the video without
+that track, and exits 0. Read the output for `Unable to download video
+subtitles`, and tell the user which tracks are missing.
+
+Common overrides:
 
 ```bash
 # All languages
 yt-dlp --sub-langs all <url>
+
+# Also the English translations of the manual tracks
+yt-dlp --extractor-args "youtube:skip=" <url>
 
 # Separate .vtt instead of embedded
 yt-dlp --write-subs --no-embed-subs --sub-langs en <url>
@@ -121,8 +134,23 @@ Use this for any site with an age-gate, paywall, or member-only feed.
 yt-dlp --download-archive "$DOTFILES_ARCHIVES_DIR/<host>/.archive.txt" <url>
 ```
 
-`--download-archive` records every successful download in a flat text
-file. On the next run, yt-dlp skips entries already archived.
+`--download-archive` records each downloaded video in a flat text file.
+On the next run, yt-dlp skips entries already archived.
+
+The config sets `--ignore-errors`, so the archive also records a video that
+lost a subtitle track or whose postprocessor failed, such as the remux to
+mkv. A later run then skips that video and exits 0. When the output shows an
+`ERROR` line or `Unable to download video subtitles`, retry the video:
+
+1. Delete its line, `<extractor> <id>`, such as `youtube BaW_jenozKc`, from
+   the archive file.
+2. Run the command again with `--force-overwrites`. Without this flag,
+   yt-dlp uses the file that the failed run left, and the remux of that file
+   can fail again.
+
+To leave a video with a failed postprocessor out of the archive, pass
+`--no-abort-on-error`. A failed subtitle track then stops that video before
+its download.
 
 ## Per-host filename overrides
 
@@ -140,6 +168,10 @@ yt-dlp -o "$DOTFILES_ARCHIVES_DIR/%(webpage_url_domain)s/%(upload_date>%Y-%m-%d)
 - Passing any `-f` bypasses the global config's `-S` sort -- if you
   want a cap *plus* the config's codec preference, you need a richer
   `-f` expression instead.
+- A `youtube:` value of `--extractor-args` replaces the one of the global
+  config. To keep the translated subtitles out, add `skip=translated_subs`
+  to yours, such as
+  `--extractor-args "youtube:player_client=web;skip=translated_subs"`.
 - Live streams need `--live-from-start` to capture from the beginning
   rather than from the moment yt-dlp connects.
 - Geo-blocked content can be unblocked with `--geo-bypass` or

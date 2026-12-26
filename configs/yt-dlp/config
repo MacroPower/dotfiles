@@ -32,12 +32,26 @@
 --write-auto-subs
 --sub-langs "en.*,en"
 
+# YouTube offers a translation into English of each manual track, such as
+# en-de-DE. The pattern en.* matches them, and YouTube can answer these
+# requests with HTTP 429. This option does not skip the translation of
+# automatic captions, which has the name en. A youtube: argument on the CLI
+# replaces this one.
+--extractor-args "youtube:skip=translated_subs"
+
 # SponsorBlock: mark chapters but do not remove (non-destructive default;
 # flip to --sponsorblock-remove on the CLI for the destructive variant).
 --sponsorblock-mark default
 
 # Behavior.
 --no-overwrites
+
+# Save the video when a subtitle track fails. By default, yt-dlp stops
+# before it downloads the video. With this flag, a failed subtitle is only a
+# warning. A failed postprocessor is an error with a nonzero exit code, but
+# the postprocessors after it still run. In both cases, --download-archive
+# records the video, so the next run does not retry it.
+--ignore-errors
 
 # Network resilience.
 --retries 10
