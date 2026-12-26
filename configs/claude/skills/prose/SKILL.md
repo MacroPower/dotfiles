@@ -158,6 +158,12 @@ that second one.
   who misses the `n't` reads the opposite claim.
 - Never join two words with a slash (`read/write`, `and/or`). Write
   `reads and writes`, or `the host, the port, or both`.
+- Put each path, package name, branch name, and HTML entity in
+  backticks, also in a commit message. Without them, the linter reads
+  `net/http` as two words that a slash joins, and the end of `&lt;` as a
+  semicolon between clauses. In a Go comment, leave a path bare, and
+  write a package name bare or as a doc link (`[net/http]`), because
+  `go doc` prints backticks literally.
 - Never form a plural with `(s)`, as in `file(s)`. Write the plural, or
   write `one or more`.
 - Grade an obligation with `must` for a requirement or `should` for
