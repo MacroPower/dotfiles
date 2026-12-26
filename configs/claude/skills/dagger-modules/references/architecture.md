@@ -616,7 +616,14 @@ Dagger resolves `+defaultPath` against the Git repository that holds the module 
 - The module is a toolchain or the blueprint of a 0.x project.
 - The `dagger.toml` entry of the module sets `legacy-default-path = true`. `dagger workspace migrate` writes that key for each toolchain and for the blueprint that it migrates.
 
-Toolchains read the project without that key through a `*dagger.Workspace` argument, as the [example toolchain](#example-toolchain) does. Dagger fills the argument from the workspace of a call that starts outside a module, such as a `dagger call` or a `dagger check`. Dagger does not forward the workspace of a module function to the dependencies that the function calls. So a module that calls such a dependency, such as a test module, takes a `*dagger.Workspace` argument of its own and passes it to the dependency.
+Toolchains read the project without that key through a `*dagger.Workspace` argument, as the [example toolchain](#example-toolchain) does. Dagger fills the argument from the workspace of a call that starts outside a module, such as a `dagger call` or a `dagger check`.
+
+When a dependency takes a `*dagger.Workspace` argument, the module that calls it, such as a test module, should take one too and pass it to the dependency. The generated client takes a required workspace argument of the dependency as a parameter, and a `nil` there panics with `unexpected nil pointer for argument "ws"`. The client also lets the caller leave out an optional workspace argument of a constructor or a function. In Dagger v1.0.0 with Go SDK v1.16.0, the layout of the calling module then sets the result:
+
+- **Go runtime**: the call fails with `no current workspace: workspace arguments are not inherited by module runtime calls; pass a Workspace explicitly`.
+- **Generated entrypoint**: Dagger fills the argument from the workspace of the `dagger call` that started the calling function. But the cache key of the calling function does not include that workspace. So under the default caching, a later call can return the result of another project, or of the files before an edit.
+
+  Passing the workspace prevents the stale result. So does a `+cache="session"` or `+cache="never"` annotation, but only when each function that Dagger calls on the way to the dependency carries one. When a function calls another function of its own module as plain Go, Dagger does not see that inner call, so the annotation of the inner function has no effect. For example, when `dagger call` names `All` and `All` calls `t.TestBuild(ctx)`, an annotation on `TestBuild` alone does not help.
 
 `+defaultPath` serves the modules that read the repository that holds them, such as a module inside the project that it builds. It also serves the toolchains and the blueprint of a 0.x project. `ws.Directory` takes `Exclude` and `Include` patterns in place of `+ignore`. `ws.File` reads one file, and `ws.FindUp` returns the workspace path of the nearest file or directory with a given name.
 
