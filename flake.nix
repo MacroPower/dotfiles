@@ -251,8 +251,9 @@
                   };
 
                   playwright-chromium = import ./lib/playwright-chromium-check.nix {
-                    inherit (host) pkgs config;
+                    inherit (host) pkgs;
                     inherit lib;
+                    hosts = filterSystem self.nixosConfigurations;
                   };
 
                   yt-dlp = import ./lib/yt-dlp-check.nix {

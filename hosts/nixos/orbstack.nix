@@ -26,6 +26,12 @@
       # Container runtime (isolated from OrbStack's host daemon)
       virtualisation.containerd.enable = true;
 
+      # A project's own Playwright downloads Chromium to
+      # ~/.cache/ms-playwright and starts it without the wrapper of
+      # playwright-cli, which sets LD_LIBRARY_PATH.
+      # lib/playwright-chromium-check.nix tests that Chromium starts.
+      programs.nix-ld.libraries = pkgs.playwright-cli.chromiumLibraries;
+
       environment.systemPackages = with pkgs; [
         nerdctl
         pkgsStatic.tini

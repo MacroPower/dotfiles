@@ -47,9 +47,9 @@ let
   # most libs are already in the system closure. On a minimal headless
   # host, it is a few MiB of net-new paths.
   #
-  # hosts/nixos/terrarium.nix reads the list through passthru, so that the
-  # Chromium of any other Playwright starts there without this wrapper.
-  # The list evaluates only on Linux.
+  # hosts/nixos/terrarium.nix and hosts/nixos/orbstack.nix read the list
+  # through passthru, so that the Chromium of any other Playwright starts
+  # there without this wrapper. The list evaluates only on Linux.
   chromiumLibraries = [
     alsa-lib
     at-spi2-atk
