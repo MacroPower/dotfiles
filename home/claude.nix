@@ -1910,6 +1910,11 @@ let
   # The wrapper sets the variable, so each hook of a session inherits
   # it. The write guard of hook-router reads it to find the directory
   # claude-<uid>.
+  #
+  # CLAUDE_CODE_IMAGE_THUMBNAILS turns on image thumbnails in the
+  # fullscreen transcript. Without it, Claude Code shows them only in a
+  # terminal that it detects as supported. `--set-default` lets the shell
+  # turn them off with CLAUDE_CODE_IMAGE_THUMBNAILS=0.
   claudeWrapped = pkgs.symlinkJoin {
     name = "claude-code-wrapped";
     paths = [ pkgs.llm-agents.claude-code ];
@@ -1927,6 +1932,7 @@ let
         ${kubectxKubeconfigRunArgs} \
         --set CLAUDE_CODE_TMUX_TRUECOLOR 1 \
         --set CLAUDE_CODE_NO_FLICKER 1 \
+        --set-default CLAUDE_CODE_IMAGE_THUMBNAILS 1 \
         --set CLAUDE_CODE_DISABLE_INLINE_SHELL_RM_PROMPT 1 \
         --set CLAUDE_CODE_TMPDIR ${lib.escapeShellArg claudeTmpDir} \
         --set DISABLE_AUTOUPDATER 1 \
