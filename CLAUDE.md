@@ -91,6 +91,13 @@ task switch
   - `UserPromptSubmit`, `Notification`, `PostToolUse`, or `PostToolUseFailure` does not have a `workmux-status` hook. The evaluation of the check fails.
   - The hook of `UserPromptSubmit` does not set a status, or the hook of `Notification` does not replace that status.
   - A tool call that succeeds or fails does not leave the window at the working status, or does not set a waiting window to that status.
+- **`lib/aven-prime-check.nix`**: Function that builds the flake check `aven-prime`, which `flake.nix` adds on Linux systems. The `claude-aven-prime` hook of `home/claude.nix` prints the open aven tasks of a project when a session starts. Claude Code saves a hook output of more than 10,000 characters to a file and shows the session only a preview. So the hook cuts each section of the task list and names the command that lists every task of the section. The check runs the hook of terrarium in projects with test tasks. `task check` does not build the check, so after you change the hook or bump aven, run `nix build --no-link '.#checks.<system>.aven-prime'`. The check fails in each of these cases:
+  - `SessionStart` does not have a `claude-aven-prime` hook. The evaluation of the check fails.
+  - The hook prints more than 10,000 bytes for a project with many open tasks.
+  - For that project, the hook does not print a task of each section, or the total of the open tasks.
+  - The number of tasks that the hook reports as left out of a section is wrong, or the command that it prints does not list every task of the section.
+  - The hook leaves out a task of a project with few open tasks.
+  - The hook prints text outside a tracked project.
 - **`lib/lix-eval-cache-check.nix`**: Function that builds the flake check `lix-eval-cache`, which `flake.nix` adds on Linux systems. Lix 2.95.4 reads a string from the flake eval cache wrong when the string refers to more than one store path, such as the text of a generated config file. A repeated `nix eval` of such a string fails with `store path ... contains illegal character ' '`. So `home/claude.nix` sets `NIX_CONFIG` to `eval-cache = false` in the env of Claude Code. `task check` does not build the check, so after you change that variable or bump Lix, run `nix build --no-link '.#checks.<system>.lix-eval-cache'`. The check fails in each of these cases:
   - The Claude Code settings of a Mac set another `NIX_CONFIG` than the ones of terrarium. The evaluation of the check fails.
   - A repeated `nix eval` of such a string with the `NIX_CONFIG` of terrarium fails or prints other text.

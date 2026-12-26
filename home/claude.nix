@@ -1284,10 +1284,20 @@ let
   # task-conventions test of pkgs/aven.nix fails when a release rewords
   # that line, or when `prime` leaves out the `Open Issues` heading or the
   # `Project:` line for a project with no open tasks.
+  #
+  # Claude Code saves a hook output of more than 10,000 characters to a
+  # file and shows the session only a short preview. So awk prints the
+  # tasks of each section of `Open Issues` up to a number of bytes. After
+  # a section that it cuts, it prints how many tasks it left out and the
+  # command that lists every task of the section. `prime --limit` bounds
+  # the output too, but it drops active and blocked tasks and counts only
+  # the tasks that it prints. The flake check aven-prime of
+  # lib/aven-prime-check.nix tests the hook.
   avenPrime = pkgs.writeShellApplication {
     name = "claude-aven-prime";
     runtimeInputs = [
       pkgs.aven
+      pkgs.gawk
       pkgs.gnused
     ];
     text = ''
@@ -1305,7 +1315,27 @@ let
       Scope each task to one commit or one pull request. For a change that takes several commits or pull requests, file an epic with one child task for each of them.\
       Put every task in an epic: an open epic of the work that it belongs to, a new epic for a change that takes several commits or pull requests, or the `Miscellaneous` epic of the project for a standalone task. The `track-issue` skill says how to find and file each epic.\
       Title each task in plain sentence case, without a Conventional Commits type or scope. The title of a `fix` task names the symptom, such as `Retry loop ignores the context deadline`. The title of every other task names the change and opens with a verb, such as `Add a per-request timeout to the HTTP client`.\
-      Label each task with the Conventional Commits type of the change that closes it, such as `fix` or `feat`. The label holds the type alone, never a scope.'
+      Label each task with the Conventional Commits type of the change that closes it, such as `fix` or `feat`. The label holds the type alone, never a scope.' | LC_ALL=C awk '
+        BEGIN {
+          budget["Active"] = 1500; filter["Active"] = "--status active"
+          budget["Ready"] = 3000; filter["Ready"] = "--ready"
+          budget["Blocked"] = 1500; filter["Blocked"] = "--blocked"
+        }
+        function finish() {
+          if (omitted)
+            printf "Tasks left out: %d. To list every task of this section, run `aven list %s --project %s`.\n", omitted, filter[section], project
+          section = ""; used = 0; omitted = 0
+        }
+        /^Project: / { project = $2 }
+        section != "" && NF {
+          used += length($0) + 1
+          if (omitted || used > budget[section]) { omitted++; next }
+        }
+        section != "" && !NF { finish() }
+        /^### / && ($2 in budget) { section = $2 }
+        { print }
+        END { finish() }
+      '
     '';
   };
 
