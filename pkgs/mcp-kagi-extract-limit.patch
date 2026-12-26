@@ -1,0 +1,118 @@
+--- a/src/kagimcp/server.py
++++ b/src/kagimcp/server.py
+@@ -327,6 +327,7 @@
+     "kagi_search_fetch": {
+         "workflow",
+         "extract_count",
++        "extract_max_chars",
+         "limit",
+         "include_domains",
+         "exclude_domains",
+@@ -407,17 +408,66 @@
+     return html.unescape(_HIGHLIGHT_TAGS.sub("", text))
+ 
+ 
+-def _format_result(category: str, result: SearchResult, extracted: bool) -> dict[str, str]:
++# Matches a fenced code block or an inline code span, whose text must not change.
++# A line such as "```a``` b" starts with an inline code span, not with a fence.
++_CODE = (
++    r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?P<fence>`{3,}(?=[^`\n]*$)|~{3,}).*?"
++    r"(?:^[ \t>]*(?P=fence)[`~]*[ \t]*$|\Z)"
++    r"|(?<!`)(?P<tick>`+)(?!`)[^\n]*?(?<!`)(?P=tick)(?!`)"
++)
++# The text can hold one level of nested brackets, and the target one level of
++# nested parentheses.
++_LINK = (
++    r"\[(?P<text>(?:[^\[\]\\]|\\.|\[[^\[\]]*\])*)\]"
++    r"\((?:[^()\\\n]|\\.|\([^()\n]*\))*\)"
++)
++_IMAGE_OR_CODE = re.compile(rf"{_CODE}|!{_LINK}", re.MULTILINE | re.DOTALL)
++_LINK_OR_CODE = re.compile(rf"{_CODE}|(?<![!\\]){_LINK}", re.MULTILINE | re.DOTALL)
++_BLANK_RUN_OR_CODE = re.compile(
++    rf"{_CODE}|\n(?:[^\S\n]*\n){{2,}}", re.MULTILINE | re.DOTALL
++)
++
++
++def _compact_markdown(text: str) -> str:
++    """Remove link targets, image targets, and runs of blank lines outside code."""
++
++    def without_target(opening: str):
++        def replace(match: re.Match[str]) -> str:
++            if match["fence"] or match["tick"]:
++                return match[0]
++            label = match["text"].strip()
++            return f"{opening}{label}]" if label else ""
++
++        return replace
++
++    def one_blank_line(match: re.Match[str]) -> str:
++        return match[0] if match["fence"] or match["tick"] else "\n\n"
++
++    # Images come first, because a link can hold an image.
++    text = _IMAGE_OR_CODE.sub(without_target("!["), text)
++    text = _LINK_OR_CODE.sub(without_target("["), text)
++    return _BLANK_RUN_OR_CODE.sub(one_blank_line, text).strip()
++
++
++def _format_result(
++    category: str, result: SearchResult, extracted: bool, max_chars: int
++) -> dict[str, str]:
+     formatted = {"title": _clean_text(result.title), "url": result.url}
+     if category == "image" and result.image:
+         formatted["image_url"] = result.image.url
+     if result.time:
+         formatted["published"] = result.time.partition("T")[0]
+     if result.snippet:
+-        # Extracted page markdown is left untouched; cleaning could mangle code
+-        # like `Box<dyn Future<Output = ()>>`.
++        # _clean_text could mangle code in extracted page markdown, like
++        # `Box<dyn Future<Output = ()>>`.
+         if extracted:
+-            formatted["content"] = result.snippet
++            content = _compact_markdown(result.snippet)
++            formatted["content"] = content[:max_chars]
++            if len(content) > max_chars:
++                formatted["cut"] = (
++                    f"content holds the first {max_chars} of {len(content)} characters. "
++                    "Raise extract_max_chars to get more."
++                )
+         else:
+             formatted["snippet"] = _clean_text(result.snippet)
+     return formatted
+@@ -426,7 +476,7 @@
+ _SEARCH_DESCRIPTION = (
+     "Fetch web results for a query using the Kagi Search API. Use for general search and when the user explicitly tells you to 'fetch' results/information. "
+     + (
+-        "Returns JSON with results grouped by category (search, news, video, podcast, image), in ranked order. Each result has a title, url, published date when known, and a snippet, or the page's full markdown as content for the top extract_count search results."
++        "Returns JSON with results grouped by category (search, news, video, podcast, image), in ranked order. Each result has a title, url, published date when known, and a snippet, or the page's markdown as content for the top extract_count search results. The markdown has no link targets. A page longer than extract_max_chars is cut, and its cut field says how much is missing."
+         if _SEARCH_FORMAT == "json"
+         else "Returns markdown with results grouped by category, in ranked order. Each result has a title, URL, published date when known, and a snippet, or the page's full markdown for the top extract_count search results."
+     )
+@@ -450,7 +500,12 @@
+         default=0,
+         ge=0,
+         le=10,
+-        description="Number of top results to fetch full page content for, inline as markdown.",
++        description="Number of top results to fetch page content for, inline as markdown.",
++    ),
++    extract_max_chars: int = Field(
++        default=10000,
++        ge=1,
++        description="Maximum number of characters of each fetched page.",
+     ),
+     limit: int = Field(
+         default=10,
+@@ -580,7 +635,12 @@
+     results = {
+         category: [
+             # Extract only ever applies to the top web results.
+-            _format_result(category, result, category == "search" and rank < extract_count)
++            _format_result(
++                category,
++                result,
++                category == "search" and rank < extract_count,
++                extract_max_chars,
++            )
+             for rank, result in enumerate(items)
+         ]
+         for category, items in categories.items()

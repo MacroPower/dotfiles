@@ -4451,7 +4451,7 @@ in
           {
             host = "(www\\.)?bungie\\.net";
             path = "/7/[^/]+/[Nn]ews/[Aa]rticle/.*";
-            reason = "bungie.net news articles load in the browser, and mcp-fetch cannot render them. Call mcp__kagi__kagi_search_fetch with the article URL as the query and extract_count set to 1 to read the full text.";
+            reason = "bungie.net news articles load in the browser, and mcp-fetch cannot render them. Call mcp__kagi__kagi_search_fetch with the article URL as the query and extract_count set to 1. When the result has a cut field and you need the rest of the article, raise extract_max_chars.";
           }
           # Every reddit.com host answers mcp-fetch with a login page or
           # with a page that needs JavaScript. old.reddit.com, the .json
@@ -4462,13 +4462,13 @@ in
           # often ranks the subreddit page first or skips the thread text.
           {
             host = "(.*\\.)?reddit\\.com";
-            reason = "reddit.com returns a login page or an empty page to mcp-fetch on every host, including old.reddit.com and the .json and .rss endpoints. Read the thread through mcp__kagi__kagi_search_fetch instead. Rewrite an old.reddit.com host to www.reddit.com, pass that URL as the query, and set extract_count to 3. Read the result whose URL holds the thread id after /comments/. When that result shows only a snippet, query again with its full URL, which ends in the title slug. When no result holds the id, search the thread title.";
+            reason = "reddit.com returns a login page or an empty page to mcp-fetch on every host, including old.reddit.com and the .json and .rss endpoints. Read the thread through mcp__kagi__kagi_search_fetch instead. Rewrite an old.reddit.com host to www.reddit.com, pass that URL as the query, and set extract_count to 3. Read the result whose URL holds the thread id after /comments/. When that result has a cut field and you need the rest of the thread, raise extract_max_chars. When that result shows only a snippet, query again with its full URL, which ends in the title slug. When no result holds the id, search the thread title.";
           }
         ];
         instructions = {
           items = [
-            "Use `mcp__kagi__kagi_search_fetch` for web searches."
-            "Read Reddit threads through `mcp__kagi__kagi_search_fetch`. Rewrite an `old.reddit.com` host to `www.reddit.com`, pass that URL as the query, and set `extract_count` to 3. Read the result whose URL holds the thread id after `/comments/`. When that result shows only a snippet, query again with its full URL, which ends in the title slug. When no result holds the id, search the thread title. `mcp__fetch__fetch` gets only a login page or an empty page from every reddit.com host, including `old.reddit.com`."
+            "Use `mcp__kagi__kagi_search_fetch` for web searches. When you need one part of a long page or the link targets of a page, call `mcp__fetch__fetch` with the URL of the page instead of `extract_count`. Its `pattern` returns only the matching lines."
+            "Read Reddit threads through `mcp__kagi__kagi_search_fetch`. Rewrite an `old.reddit.com` host to `www.reddit.com`, pass that URL as the query, and set `extract_count` to 3. Read the result whose URL holds the thread id after `/comments/`. When that result has a `cut` field and you need the rest of the thread, raise `extract_max_chars`. When that result shows only a snippet, query again with its full URL, which ends in the title slug. When no result holds the id, search the thread title. `mcp__fetch__fetch` gets only a login page or an empty page from every reddit.com host, including `old.reddit.com`."
           ];
         };
       };

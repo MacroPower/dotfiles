@@ -32,6 +32,12 @@ ps.buildPythonApplication {
     hash = "sha256-JK20TD2wBOTGtHNjUyvWxilcmmBgHyn+u/hRrgbcaDU=";
   };
 
+  # kagimcp returns the whole text of each page that extract_count asks
+  # for. The patch cuts each page at extract_max_chars, and it removes
+  # link targets and runs of blank lines. When a release moves the
+  # patched code, rebase the patch.
+  patches = [ ./mcp-kagi-extract-limit.patch ];
+
   build-system = [ ps.hatchling ];
 
   # The sdist pins pydantic~=2.12.5; nixpkgs moves faster than Kagi's
@@ -52,6 +58,13 @@ ps.buildPythonApplication {
     "kagimcp"
     "openapi_client"
   ];
+
+  # Tests the patch, so a release that breaks it fails the build.
+  checkPhase = ''
+    runHook preCheck
+    python ${./mcp-kagi-extract-limit-test.py}
+    runHook postCheck
+  '';
 
   # Runs pkgs/mcp-kagi-update-test.sh, which tests
   # pkgs/mcp-kagi-update.sh on a copy of this file. The update script
