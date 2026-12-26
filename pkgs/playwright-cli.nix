@@ -6,17 +6,7 @@
   makeWrapper,
   runCommand,
   jq,
-  # Chromium runtime deps. The list mirrors the `buildInputs +
-  # appendRunpaths` of nixpkgs' pkgs/development/web/playwright/chromium.nix
-  # at the same pin. We do not use nixpkgs' chromium binary itself, because
-  # its revision belongs to the playwright release of nixpkgs. The alpha
-  # playwright-core of this package expects another revision, which its
-  # browsers.json names. We borrow only its dynamic-link dep closure to
-  # populate LD_LIBRARY_PATH. The alpha chromium that `playwright-cli
-  # install-browser chromium` downloads into ~/.cache/ms-playwright can
-  # then exec on NixOS. Net cost on a typical NixOS host is small, because
-  # most libs are already in the system closure. On a minimal headless
-  # host, it is a few MiB of net-new paths.
+  # The libraries of chromiumLibraries.
   alsa-lib,
   at-spi2-atk,
   atk,
@@ -44,6 +34,51 @@
   vulkan-loader,
 }:
 
+let
+  # Chromium runtime deps. The list mirrors the `buildInputs +
+  # appendRunpaths` of nixpkgs' pkgs/development/web/playwright/chromium.nix
+  # at the same pin. We do not use nixpkgs' chromium binary itself, because
+  # its revision belongs to the playwright release of nixpkgs. The alpha
+  # playwright-core of this package expects another revision, which its
+  # browsers.json names. We borrow only its dynamic-link dep closure to
+  # populate LD_LIBRARY_PATH. The alpha chromium that `playwright-cli
+  # install-browser chromium` downloads into ~/.cache/ms-playwright can
+  # then exec on NixOS. Net cost on a typical NixOS host is small, because
+  # most libs are already in the system closure. On a minimal headless
+  # host, it is a few MiB of net-new paths.
+  #
+  # hosts/nixos/terrarium.nix reads the list through passthru, so that the
+  # Chromium of any other Playwright starts there without this wrapper.
+  # The list evaluates only on Linux.
+  chromiumLibraries = [
+    alsa-lib
+    at-spi2-atk
+    atk
+    cairo
+    cups
+    dbus
+    expat
+    glib
+    gobject-introspection
+    libgbm
+    libGL
+    libx11
+    libxcb
+    libxcomposite
+    libxdamage
+    libxext
+    libxfixes
+    libxkbcommon
+    libxrandr
+    nspr
+    nss
+    pango
+    pciutils
+    stdenv.cc.cc.lib
+    systemd
+    vulkan-loader
+  ];
+in
 # Unlike pkgs/claude-powerline.nix (fetchurl + mkDerivation + tar), the
 # playwright-cli bin loads `playwright-core/lib/tools/cli-client/program`,
 # so we need npm to populate node_modules/playwright-core. The alpha playwright dep predates
@@ -85,34 +120,7 @@ buildNpmPackage {
           "--prefix"
           "LD_LIBRARY_PATH"
           ":"
-          (lib.makeLibraryPath [
-            alsa-lib
-            at-spi2-atk
-            atk
-            cairo
-            cups
-            dbus
-            expat
-            glib
-            gobject-introspection
-            libgbm
-            libGL
-            libx11
-            libxcb
-            libxcomposite
-            libxdamage
-            libxext
-            libxfixes
-            libxkbcommon
-            libxrandr
-            nspr
-            nss
-            pango
-            pciutils
-            stdenv.cc.cc.lib
-            systemd
-            vulkan-loader
-          ])
+          (lib.makeLibraryPath chromiumLibraries)
         ]
       )
     }
@@ -140,6 +148,8 @@ buildNpmPackage {
         bash pkgs/playwright-cli-update-test.sh
         touch $out
       '';
+
+  passthru.chromiumLibraries = chromiumLibraries;
 
   meta = {
     description = "Playwright CLI with SKILLS for browser automation by coding agents";

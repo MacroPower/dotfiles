@@ -250,6 +250,11 @@
                     guest = home;
                   };
 
+                  playwright-chromium = import ./lib/playwright-chromium-check.nix {
+                    inherit (host) pkgs config;
+                    inherit lib;
+                  };
+
                   yt-dlp = import ./lib/yt-dlp-check.nix {
                     inherit (host) pkgs;
                     inherit lib;

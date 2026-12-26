@@ -282,13 +282,20 @@ in
         '';
       };
 
-      # Claude Code's native recorder loads libasound through nix-ld.
-      # arecord from alsa-utils is its fallback recorder and lists capture
-      # devices with `arecord -l`.
-      programs.nix-ld.libraries = [ pkgs.alsa-lib ];
+      programs.nix-ld.libraries = [
+        # The native recorder of Claude Code loads libasound.
+        pkgs.alsa-lib
+      ]
+      # A project's own Playwright downloads Chromium to
+      # ~/.cache/ms-playwright and starts it without the wrapper of
+      # playwright-cli, which sets LD_LIBRARY_PATH.
+      # lib/playwright-chromium-check.nix tests that Chromium starts.
+      ++ pkgs.playwright-cli.chromiumLibraries;
 
       environment.systemPackages = [
         pkgs.terrarium
+        # arecord is the fallback recorder of Claude Code, and `arecord -l`
+        # lists the capture devices.
         pkgs.alsa-utils
       ];
 
