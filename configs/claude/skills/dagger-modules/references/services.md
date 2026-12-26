@@ -48,6 +48,44 @@ func (m *MyModule) Test(ctx context.Context, src *dagger.Directory) (string, err
 }
 ```
 
+## Reading service state
+
+The cache key of a `WithExec` covers the container and the definition of each service that the container binds. It does not cover the data that other commands wrote to the running service. So a command that reads from a service can return the output of an earlier run, and a test can pass when it must fail.
+
+Set a variable to a new value, such as the current time, before each command that reads state back from a service. Do not share one value between commands, because a repeated read with the same value returns the output of the first read, even within one run. Set the variable before each `WithExec` that writes state too. Cached writes do not run again, so a service that starts empty does not hold their data.
+
+Also put `// +cache="never"` above each function that reads or writes the state. By default, Dagger returns the earlier result of a function whose inputs did not change. The function then does not run, and the variable does not get a new value. Put the pragma above each function that calls such a function too, such as the `All` function of a test module. Otherwise Dagger can return the earlier result of `All` without running the tests. [Function caching](caching.md#function-caching) in caching.md lists the cache settings.
+
+In this example, each call of `client` returns a container with a new value of the variable:
+
+```go
+// +cache="never"
+func (m *MyModule) TestSet(ctx context.Context) error {
+    db, err := core.NewContainer().
+        From("redis:7-alpine").
+        WithExposedPort(6379).
+        AsService(dagger.ContainerAsServiceOpts{UseEntrypoint: true}).
+        Start(ctx)
+    if err != nil { return err }
+    defer db.Stop(ctx)
+
+    client := func() *dagger.Container {
+        return core.NewContainer().
+            From("redis:7-alpine").
+            WithServiceBinding("db", db).
+            WithEnvVariable("CACHE_BUST", time.Now().String())
+    }
+
+    _, err = client().WithExec([]string{"redis-cli", "-h", "db", "set", "key", "value"}).Sync(ctx)
+    if err != nil { return err }
+
+    got, err := client().WithExec([]string{"redis-cli", "-h", "db", "get", "key"}).Stdout(ctx)
+    if err != nil { return err }
+    if strings.TrimSpace(got) != "value" { return fmt.Errorf("unexpected value: %q", got) }
+    return nil
+}
+```
+
 ## Service endpoints
 
 Each service has named endpoints. Dagger names the endpoint of an exposed port after its protocol and its number, so `WithExposedPort(8080)` gives the endpoint `tcp-8080`. `svc.Endpoints(ctx)` lists the names of the endpoints of a service.

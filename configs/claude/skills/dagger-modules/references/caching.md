@@ -79,6 +79,8 @@ func (m *MyModule) FreshBuild(ctx context.Context, src *dagger.Directory) *dagge
 }
 ```
 
+Commands that read state back from a service need the same variable with a new value for each command, because their cache key does not cover the data in the service. [Reading service state](services.md#reading-service-state) in services.md shows an example.
+
 ## Backwards compatibility (pre-v0.19.4)
 
 Modules whose `engineVersion` is lower than v0.19.4 default to `"session"` caching for all functions. To keep that default, add a flag to the module config before a manual edit or a generation raises the `engineVersion` to v0.19.4 or a later version. Neither the Dagger v1.0.0 CLI nor Go SDK v1.16.0 adds the flag. [dagger-module.toml](module-config.md#dagger-moduletoml) in module-config.md covers how to raise the `engineVersion` and when generation raises it. The `dagger-module.toml` of a module on the Go runtime holds the flag in this form, and a 0.x `dagger.json` holds it as `"disableDefaultFunctionCaching": true`:

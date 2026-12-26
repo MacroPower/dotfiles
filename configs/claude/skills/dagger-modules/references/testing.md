@@ -75,6 +75,8 @@ func (t *Tests) TestWithDB(ctx context.Context) error {
 }
 ```
 
+Tests that write to a service and read the data back must set a variable to a new value, such as `WithEnvVariable("CACHE_BUST", time.Now().String())`, before each command that reads or writes. Do not share one value between commands. Also put `// +cache="never"` above each of these tests and above each function that calls them, such as `All`. Without the variable and the pragma, the result can come from an earlier read or an earlier run. The test can then pass when it must fail. [Reading service state](services.md#reading-service-state) in services.md shows an example.
+
 ## Parallel test execution
 
 Using `github.com/sourcegraph/conc/pool` (recommended — simpler API than errgroup):

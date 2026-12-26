@@ -39,7 +39,7 @@ Each reference file covers one topic. Read only the files whose topic your task 
 | Common recipes, such as builds, containers, and secrets | [cookbook.md](references/cookbook.md) |
 | Core types, the DAG model, changesets, and how `+defaultPath` resolves | [concepts.md](references/concepts.md) |
 | Function caching, layer caching, cache volumes, and cache invalidation | [caching.md](references/caching.md) |
-| Service bindings, endpoints, host ports, and service lifecycle | [services.md](references/services.md) |
+| Service bindings, cached reads, endpoints, host ports, and service lifecycle | [services.md](references/services.md) |
 | Secret arguments, secret providers, registry authentication, and Dockerfile secrets | [secrets.md](references/secrets.md) |
 | Toolchain design, check functions, and toolchain customization | [toolchains.md](references/toolchains.md) |
 | Module dependencies, workspace modules, and monorepos | [dependencies.md](references/dependencies.md) |
@@ -411,6 +411,8 @@ WithEnvVariable("CACHE_BUST", time.Now().String()).
 WithExec([]string{"go", "build", "./..."})
 ```
 
+Commands that read state back from a service need the same variable with a new value for each command. [Services](#services) explains why.
+
 See [caching.md](references/caching.md) for detailed caching guidance.
 
 ## Toolchains
@@ -523,6 +525,10 @@ func (m *MyModule) Test(ctx context.Context) (string, error) {
 ```
 
 `AsService` options: `UseEntrypoint: true` runs the container's default entrypoint; `Args: []string{...}` specifies a custom command.
+
+The cache key of a `WithExec` covers the container and the definition of each bound service, not the data that other commands wrote to the running service. So a command that reads from a service can return the output of an earlier read. Set a variable to a new value, such as `WithEnvVariable("CACHE_BUST", time.Now().String())`, before each command that reads state back from a service. Do not share one value between commands. Set the variable before each `WithExec` that writes the state too, because cached writes do not run again.
+
+Also put `// +cache="never"` above each function that reads or writes the state and above each function that calls it. Otherwise Dagger can return the earlier result of the function without running it. [Reading service state](references/services.md#reading-service-state) in services.md shows an example.
 
 Key patterns:
 - **Expose to host**: `dagger start` runs every function that returns a `*dagger.Service` and does not require an argument, and `dagger start -l` lists those functions
@@ -675,6 +681,8 @@ func (t *Tests) All(ctx context.Context) error {
 ```
 
 `MyModuleOpts` holds the optional arguments of the constructor of `my-module`. A test module on the Go runtime calls `dag.MyModule(dagger.MyModuleOpts{Source: src})` in place of `mymodule.New`.
+
+Tests that write to a service and read the data back can pass on the result of an earlier run. Set a variable to a new value before each command of such a test that reads or writes, and put `// +cache="never"` above the test and above `All`. [Services](#services) explains why.
 
 For parallel test execution, use `github.com/sourcegraph/conc/pool` or `golang.org/x/sync/errgroup`:
 
