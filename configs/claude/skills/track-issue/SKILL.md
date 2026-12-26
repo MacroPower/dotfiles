@@ -22,9 +22,8 @@ design the change.
 ## Project
 
 File the issue in the current project, which the `Project:` line of the
-session-start aven context names. File friction with Claude Code or its
-config in the `dotfiles` project with `--label self-improve`. The config
-covers skills, agents, hooks, permission rules, MCP servers, and CLAUDE.md.
+session-start aven context names. The Friction section picks the project of
+an issue that slowed or misled Claude.
 
 Pass `--project <key>` to `aven add`, `aven search`, and `aven list`.
 Without the flag, each command uses the project that aven infers from the
@@ -36,6 +35,31 @@ Do not pass `--project` to `aven note` or `aven related add`. The ref
 already selects the task, and both commands reject the flag. `aven edit`
 reads the flag as a request to move the task to that project, so leave it
 off there too.
+
+## Friction
+
+Friction is an issue that slowed or misled Claude, such as a denied tool
+call, a wrong instruction, or a missing doc. File it in the project whose
+repository holds the fix, and add `--label self-improve` in every project:
+
+- **`dotfiles`:** the fix changes what Claude Code loads in every project.
+  The `dotfiles` repository holds the global CLAUDE.md, and the skills,
+  agents, hooks, permission rules, and MCP servers of the user.
+- **The project of the session:** the fix changes a file of its repository.
+  Examples are its CLAUDE.md, the skills and settings in its `.claude/`
+  directory, its Taskfile, its scripts, its tests, and its docs.
+
+When a change in either repository can fix the friction, ask whether a
+session in an unrelated project can hit it. If so, file it in `dotfiles`.
+Otherwise, file it in the project of the session, so that the global config
+does not hold the facts of one project. When the fix needs a change in both
+repositories, file one task in each project, and link the two with
+`aven related add <ref> <other-ref>`.
+
+`aven project list` lists the projects that aven tracks. When it does not
+list the project that holds the fix, do not file the friction in another
+project, and do not create the project. Describe the friction in your report
+instead.
 
 ## Scope
 

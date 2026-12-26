@@ -15,6 +15,7 @@ that differ only in values such as a path, a number, or a quoted command
 share one group. The rules line of a group counts the hook-router rules
 that denied its calls, or that asked for an approval that a call did not
 get. A rule is missing when events.db does not link it to the call. The
+projects line counts the sessions of the group in each project. The
 command leaves out these calls and counts them in its last lines:
 
 - Bash commands that exited nonzero without a line that names a
@@ -108,6 +109,10 @@ CALL = 2000
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]?")
 # The text that Claude Code puts before the message of a hook or a tool.
 WRAPPER = re.compile(r"^(?:<tool_use_error>|\w+:\S+ hook error: )|</tool_use_error>$")
+# The end of the project of a session in a worktree. Claude Code names a
+# project by the path of its directory, with a hyphen in place of each
+# slash and period.
+WORKTREE = re.compile(r"-(?:-claude)?-worktrees-.*")
 EXIT = re.compile(r"^Exit code \d+\b")
 # A line of the output of a command that names a problem.
 PROBLEM = re.compile(
@@ -214,6 +219,11 @@ def cut(text, length):
     return text if len(text) <= length else text[: length - 3] + "..."
 
 
+def project_of(call):
+    """Return the project of a call, which a worktree shares with its repository."""
+    return WORKTREE.sub("", call["project"])
+
+
 def problem(error):
     """Return the part of an error that names the problem.
 
@@ -311,6 +321,10 @@ def print_groups(args, db):
         print(f"   {group.message}")
         if group.rules:
             print(f"   rules: {counts(group.rules)}")
+        # One session can repeat a call many times, so the line counts
+        # sessions.
+        projects = Counter(project_of(call) for call in group.sessions.values())
+        print(f"   projects: {counts(projects)}")
         for call in list(group.sessions.values())[: -args.examples - 1 : -1]:
             print(f"   - {call['tool_use_id']} {cut(call['input'], INPUT)}")
     print(f"\nRecurring groups not shown: {len(recurring) - len(shown)}")
@@ -366,7 +380,7 @@ def print_corrections(args, db):
     print(f"Calls since {start[:10]} that the user rejected or interrupted.")
     for number, entry in enumerate(entries[: args.limit], 1):
         call = entry["calls"][0]
-        print(f"\n{number}. session: {call['session_id']}, project: {call['project']}")
+        print(f"\n{number}. session: {call['session_id']}, project: {project_of(call)}")
         if entry["before"]:
             print(f"   before: {cut(entry['before']['prompt'], PROMPT)}")
         for call in entry["calls"]:
@@ -413,7 +427,8 @@ def print_slow(args, db):
         for call in listed[: args.limit]:
             print(
                 f"- {mark}{call['time']:.1f}s {call['tool_use_id']} {call['started_at'][:10]}"
-                f" session: {call['session_id']} {call['tool']} {cut(call['input'], INPUT)}"
+                f" session: {call['session_id']} project: {project_of(call)}"
+                f" {call['tool']} {cut(call['input'], INPUT)}"
             )
         print(f"Calls not shown: {max(0, len(listed) - args.limit)}")
 

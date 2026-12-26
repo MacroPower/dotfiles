@@ -207,6 +207,7 @@ class DatabaseTestCase(unittest.TestCase):
         error=None,
         *,
         session="s1",
+        project="-repo",
         at=None,
         tool="Bash",
         kind=None,
@@ -219,10 +220,11 @@ class DatabaseTestCase(unittest.TestCase):
         self.db.execute(
             "INSERT INTO tool_calls (tool_use_id, session_id, project, agent_id, started_at,"
             " tool, input, seconds, is_error, error, denial_kind, permission_source)"
-            " VALUES (?, ?, '-repo', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 ref,
                 session,
+                project,
                 agent,
                 at or ago(hours=1),
                 tool,
@@ -317,6 +319,21 @@ class GroupsTest(DatabaseTestCase):
         self.assertIn('{"command": "input of toolu_5"}', got)
         self.assertIn(f"first: {ago(days=5)[:10]}, last: {ago(days=1)[:10]}", got)
 
+    def test_projects(self):
+        """The projects line counts sessions, and joins the worktrees."""
+        for session, project in (
+            ("s1", "-repos-app"),
+            ("s1", "-repos-app"),
+            ("s2", "-repos-app--worktrees-fix-a"),
+            ("s3", "-repos-app--claude-worktrees-fix-b"),
+            ("s4", "-repos-worktrees-tool"),
+        ):
+            self.call("HTTP error: status 404", session=session, project=project)
+        self.assertIn(
+            "\n   projects: -repos-app 3, -repos-worktrees-tool 1\n",
+            self.run_history("groups"),
+        )
+
     def test_period(self):
         """A call without --since covers the last 30 days."""
         for days, message in ((31, "too old"), (29, "in the period")):
@@ -389,6 +406,7 @@ class RulesTest(DatabaseTestCase):
             r"\n1\. sessions: 4, calls: 4, .*\n"
             r"   Denied by rule <n>\.\n"
             r"   rules: command-deny \(gh api\) 2, message-lint 1\n"
+            r"   projects: -repo 4\n"
             r"   - toolu_4 ",
         )
 
@@ -470,6 +488,10 @@ class SlowTest(DatabaseTestCase):
         ref = self.call(seconds=75)
         self.assertEqual(self.lists(), [[], [("at most 75.0s", ref)]])
 
+    def test_project(self):
+        self.call(seconds=75, project="-repos-app--worktrees-fix-a")
+        self.assertIn(" session: s1 project: -repos-app Bash ", self.run_history("slow"))
+
     def test_calls_that_did_not_run(self):
         for kind in ("permission-rule", "user-rejected", "cancelled"):
             self.call("denied", kind=kind, seconds=500)
@@ -494,7 +516,7 @@ class SlowTest(DatabaseTestCase):
     def test_line(self):
         ref = self.call(seconds=75, tool="Bash", session="s7")
         self.assertIn(
-            f"- at most 75.0s {ref} {ago(hours=1)[:10]} session: s7 Bash"
+            f"- at most 75.0s {ref} {ago(hours=1)[:10]} session: s7 project: -repo Bash"
             f' {{"command": "input of {ref}"}}\n',
             self.run_history("slow"),
         )

@@ -11,10 +11,15 @@ argument-hint: "[--since <period>]"
 
 **Arguments:** $ARGUMENTS
 
-Review sessions for friction with Claude Code or its config, and file
-each systemic problem with the `track-issue` skill. Systemic problems recur
-in later sessions until someone changes the config. Skip
+Review sessions for friction, and file each systemic problem with the
+`track-issue` skill. Systemic problems recur in later sessions until someone
+changes the Claude Code config or the repository that causes them. Skip
 one-off slips of your own. Two real tasks beat ten speculative ones.
+
+The fix of a problem can belong to the `dotfiles` project, which holds the
+Claude Code config of every session, or to the project that the session
+worked in. Pick the project of each problem on its own, as the Friction
+section of the `track-issue` skill says. One review can file tasks in both.
 
 The arguments select the sessions to review:
 
@@ -36,6 +41,8 @@ Look for these kinds of friction:
 - A safe command that prompted for permission more than once.
 - A CLAUDE.md line, skill, or agent that misled you or contradicted the
   user.
+- A build, test, or lint command of the project that failed for a reason
+  outside your change, or whose output hid the cause of a failure.
 - A fact that you found by experiment because no doc stated it.
 - Manual multi-step work that a skill, script, or Taskfile target can
   capture.
@@ -49,6 +56,7 @@ user points you at one.
 
 ## Report
 
-End by telling the user which tasks you filed or added notes to, with each
-ref and title. If you did not find systemic friction, say that you filed
-nothing.
+End by telling the user which tasks you filed or added notes to, grouped by
+project, with each ref and title. Also describe each problem that you did not
+file because aven does not track its project. If you did not find systemic
+friction, say that you filed nothing.

@@ -1,10 +1,10 @@
 # History mode
 
 Find the friction that recurs across past sessions, and file each problem
-that the config still causes. `history.py` reads the database of past
-sessions and the event database of hook-router, and its `--help` describes
-each command. In the commands of this file, replace `<script>` with the
-path of `history.py` that `SKILL.md` gives.
+that the Claude Code config or a project still causes. `history.py` reads
+the database of past sessions and the event database of hook-router, and
+its `--help` describes each command. In the commands of this file, replace
+`<script>` with the path of `history.py` that `SKILL.md` gives.
 
 ## Load
 
@@ -34,7 +34,10 @@ days.
   repeat a call many times. The `rules` line of a group names the
   hook-router rules behind its denials, such as `command-deny (gh api)`.
   When a denial has no rule, Claude Code itself denied the call, or
-  hook-router did not record the rule with the ID of the call.
+  hook-router did not record the rule with the ID of the call. The
+  `projects` line counts the sessions of the group in each project. It names
+  a project by the path of its directory, with a hyphen in place of each
+  character such as `/`, and counts a worktree as its main checkout.
 - `corrections` lists the prompts around each call that the user rejected
   or interrupted. The prompt after the call, or the text that the user
   typed into the dialog, can hold a correction.
@@ -48,8 +51,17 @@ are normal, such as a search without a match.
 ## Select
 
 Work through the groups from the top, and keep a group only when a change
-to the config can prevent its calls. The config covers skills, agents,
-hooks, permission rules, MCP servers, and CLAUDE.md.
+to the Claude Code config or to the repository of a project can prevent its
+calls. Pick the project that holds the fix, as the Friction section of the
+`track-issue` skill says. The `projects` line is evidence for that choice:
+
+- A group in several unrelated projects usually needs a fix in `dotfiles`.
+- A group in one project can need a fix in that project, such as a line in
+  its CLAUDE.md or a change to its Taskfile. It can also come from a global
+  rule or skill that only the work of that project uses, so read the message
+  before you choose.
+
+Then apply these rules:
 
 - Keep a denial that recurs although its rule is right. The model then
   learns of the rule only from the denial, so the guidance needs a change.
@@ -60,25 +72,30 @@ hooks, permission rules, MCP servers, and CLAUDE.md.
 Keep a correction only when it is about how Claude worked and at least two
 sessions hold it. Drop a change of mind about the product.
 
-Keep a slow call only when a change to the config can shorten it, and when
-calls with the same cause ran in at least two sessions. Drop a call that is
-slow because of its work, such as a subagent or a large build.
+Keep a slow call only when a change to the Claude Code config or to the
+repository of its project can shorten it. Calls with the same cause must
+also have run in at least two sessions. Drop a call that is slow because of
+its work, such as a subagent or a large build.
 
-## Current config
+## Existing fixes
 
-Drop each problem that the config already fixes, before you read any
-transcript. The config lives in the `dotfiles` repository, in the directory
-that the `DOTFILES_REPOS_DIR` variable names.
+Drop each problem that its repository already fixes, before you read any
+transcript. The directory that the `DOTFILES_REPOS_DIR` variable names holds
+the `dotfiles` repository and the repositories of the other projects. When
+the repository of a problem is not on this host, continue without this check
+and say so in the task.
 
-1. Search the repository for the rule, the hook message, the skill, or the
-   tool that the group names. For a rule with a pattern, search for the
-   command or the tool of the pattern.
+1. Search the repository that holds the fix for the rule, the hook message,
+   the skill, or the tool that the group names. For a rule with a pattern,
+   search for the command or the tool of the pattern.
 2. Find the commits that changed it during the period, with
    `git log -S '<text>'` or `git log -- <file>`.
 3. Compare the date of a commit that fixes the problem with the `last` date
    of the group. Drop the group when no call follows the fix. Sessions
-   load a fix only after the next `task switch` on their host, so calls
-   soon after the commit can still come from the old config.
+   load a fix in `dotfiles` only after the next `task switch` on their host,
+   so calls soon after the commit can still come from the old config. A
+   session in a worktree loads a fix in its project only after its branch
+   holds the commit.
 
 A group can hold calls from before and after a partial fix. Run `groups`
 again with a period that starts after the fix to see what remains.
@@ -105,7 +122,7 @@ when its excerpt does not show a sign of a long run, such as a timeout.
 
 Handle each remaining problem on its own:
 
-1. Search the `dotfiles` project for an existing aven task, as the
+1. Search the project that holds the fix for an existing aven task, as the
    Duplicates section of the `track-issue` skill says. When an open task
    matches, add the evidence of this period as a note instead of filing.
 2. File the problem through the `track-issue` skill when no open or
@@ -113,10 +130,11 @@ Handle each remaining problem on its own:
    problem again, and name the ref of that task in the report.
 
 Give the evidence in the task: the normalized message, the rule, the count
-of sessions and calls, the period, and one or two tool use IDs. For a slow
-call, give its time, and say whether the time is an upper bound. Quote only
-the part of an excerpt that shows the problem, and redact secrets.
+of sessions and calls, the projects, the period, and one or two tool use
+IDs. For a slow call, give its time, and say whether the time is an upper
+bound. Quote only the part of an excerpt that shows the problem, and redact
+secrets.
 
 Then report as the Report section of `SKILL.md` says. Also name each top
-group that you dropped because the config already fixes it, with the
+group that you dropped because a commit already fixes it, with that
 commit.

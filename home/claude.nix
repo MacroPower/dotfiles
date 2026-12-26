@@ -5722,10 +5722,10 @@ in
 
       self-improve = {
         # The track-issue skill replaces Claude Code's built-in feedback
-        # drafts. It files each notable issue with Claude Code or its
-        # config as an aven task in the dotfiles project. That project holds
-        # the config that caused the issue. A blanket deny removes the tool
-        # from the model's context.
+        # drafts. It files each notable issue as an aven task in the project
+        # whose repository holds the fix: dotfiles for this config, or the
+        # project of the session for a file such as its own CLAUDE.md. A
+        # blanket deny removes the tool from the model's context.
         permissions.deny = [ "SendFeedback" ];
         instructions.items = [
           "When you hit a notable issue with Claude Code or its config, start `Agent({subagent_type: \"fork\", prompt: \"Invoke the track-issue skill for this Claude Code issue: <one-line summary>\"})` and continue the task. Invoke the skill directly when forks are unavailable. Notable issues include a failed or wrongly denied tool call, misleading guidance, a missing capability, and a user complaint about how you worked."
