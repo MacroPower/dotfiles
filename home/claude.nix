@@ -3274,10 +3274,13 @@ in
               only content is `sleep` plus no-op filler (`echo`,
               `true`, `jobs`) is denied at any duration as a filler
               wait, so the ceiling only governs sleeps embedded in real
-              work. A Bash call with `run_in_background` set is never
-              checked: a poll loop inside a background call is the
-              documented way to wait on a condition, so `sleep` there
-              is correct rather than a smell.
+              work. The guard also denies a foreground `tail -f` piped
+              to `grep -m` or `grep -q`, because the `grep` function of
+              Claude Code keeps reading after its last match. A Bash
+              call with `run_in_background` set is never checked: a poll
+              loop inside a background call is the documented way to
+              wait on a condition, so `sleep` there is correct rather
+              than a smell.
             '';
           };
           maxSeconds = mkOption {
@@ -6620,9 +6623,15 @@ in
       ''
       + lib.optionalString cfg.sleepGuard.enable ''
         - A hook denies foreground waiting: a filler command that only passes time (`sleep 6`, `sleep 1; echo waiting`) at any duration, a `sleep` over ${toString cfg.sleepGuard.maxSeconds}s even inside real work, and a `sleep` whose duration it cannot read (`sleep $VAR`). Short sleeps belong only in a settle step inside a command doing real work (`kill "$pid"; sleep 1; pgrep -f server`).
-        - Do not bide time with no-op filler (`true`, `jobs`, bare `echo`) while a background task runs; end the turn instead -- the completion notification arrives on its own, and idle turns only delay it.
+        - Do not bide time with no-op filler (`true`, `jobs`, bare `echo`) while a background task runs. In the main conversation, end the turn instead, because the completion notification arrives on its own and idle turns only delay it.
       ''
+      # Claude Code 2.1.358 tells a subagent that a background command
+      # "is terminated when you give your final response". Subagents
+      # that this file told to end the turn invented waits instead,
+      # such as `tail -f` piped to `grep -m`, which blocked until its
+      # timeout.
       + ''
+        - When you run as a subagent or a Workflow agent, do not end the turn to wait, because your final response stops your background commands. Run the command in the foreground with a `timeout` of up to 600000 ms, or do other work until its notification arrives. To wait for a process, run `tail --pid=<pid> -f /dev/null` with such a `timeout`. It ends when the process ends. Do not pipe `tail -f` to `grep -m` or `grep -q`, because `grep` in the Bash tool keeps reading after its last match, so the call blocks until its timeout.
         - Long-running work belongs in a Bash call with `run_in_background: true`. The session remains free, you get a notification when the command exits, and `Read` fetches its captured output. `sleep` inside a background call or a Monitor script is fine, so an `until <check>; do sleep 1; done` poll loop there is the right way to wait on a condition.
         - For one notification per event rather than one on completion, use the `Monitor` tool. It is deferred, so load it with `ToolSearch("select:Monitor")` before calling it.
         - Monitor watches end after 30 minutes at most and send a notification asking to be re-armed. Re-arm the watch when its condition is still pending.

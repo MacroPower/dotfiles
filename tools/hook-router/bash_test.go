@@ -830,43 +830,50 @@ func TestHandleBashSleepGuard(t *testing.T) {
 		autoAllow      bool
 		kubeconfigPath string
 		wantDeny       bool
-		// wantSleepReason asserts whether the deny reason is the sleep
-		// guard's own, as opposed to a first-match cmdrules reason.
-		wantSleepReason bool
+		// wantPrefix is the start of the deny reason when the reason is
+		// the sleep guard's own. It is empty when a cmdrules rule
+		// denies the command first.
+		wantPrefix string
 	}{
 		"foreground long sleep is denied": {
-			command:         "sleep 300",
-			wantDeny:        true,
-			wantSleepReason: true,
+			command:    "sleep 300",
+			wantDeny:   true,
+			wantPrefix: "Foreground sleep",
 		},
 		"run_in_background is exempt": {
 			command:    "sleep 300",
 			background: true,
 		},
 		"foreground poll loop is denied": {
-			command:         "until test -f /tmp/done; do sleep 30; done",
-			wantDeny:        true,
-			wantSleepReason: true,
+			command:    "until test -f /tmp/done; do sleep 30; done",
+			wantDeny:   true,
+			wantPrefix: "Foreground sleep",
+		},
+		"tail pipe into grep -m is denied": {
+			command:    "timeout 580 tail -n +1 -f log | grep -m1 done",
+			autoAllow:  true,
+			wantDeny:   true,
+			wantPrefix: "Follow pipe denied",
 		},
 		"Monitor poll loop is exempt": {
 			command:  "until test -f /tmp/done; do sleep 30; done",
 			toolName: "Monitor",
 		},
 		"deny beats sandbox auto-allow": {
-			command:         "sleep 300",
-			autoAllow:       true,
-			wantDeny:        true,
-			wantSleepReason: true,
+			command:    "sleep 300",
+			autoAllow:  true,
+			wantDeny:   true,
+			wantPrefix: "Foreground sleep",
 		},
 		"cmdrules deny wins over the sleep guard": {
 			command:  "git push; sleep 300",
 			wantDeny: true,
 		},
 		"guard runs before the early-returning kubectx branch": {
-			command:         "sleep 300; kubectl get po",
-			kubeconfigPath:  "/tmp/kubeconfig",
-			wantDeny:        true,
-			wantSleepReason: true,
+			command:        "sleep 300; kubectl get po",
+			kubeconfigPath: "/tmp/kubeconfig",
+			wantDeny:       true,
+			wantPrefix:     "Foreground sleep",
 		},
 	}
 
@@ -902,7 +909,14 @@ func TestHandleBashSleepGuard(t *testing.T) {
 
 			reason, ok := hso["permissionDecisionReason"].(string)
 			require.True(t, ok)
-			assert.Equal(t, tc.wantSleepReason, strings.HasPrefix(reason, "Foreground sleep"))
+
+			if tc.wantPrefix == "" {
+				assert.NotContains(t, reason, "Do not wait by sleeping")
+
+				return
+			}
+
+			assert.True(t, strings.HasPrefix(reason, tc.wantPrefix), reason)
 		})
 	}
 }

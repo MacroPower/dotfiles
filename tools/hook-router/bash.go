@@ -113,11 +113,12 @@ func handleBashCtx(ctx context.Context, input []byte, stdout io.Writer, cfg conf
 	background := field[bool](h.ToolInput, "run_in_background")
 	background = background || monitor
 
-	// Deny foreground sleep waits. The check runs after cmdrules
-	// so user-configured rules keep first-match precedence, before the
-	// kubectx branch because that branch returns early (`sleep 300;
-	// kubectl get po` would escape), and before searchrewrite/autoAllow
-	// so the deny beats the sandbox auto-allow.
+	// Deny foreground waits that sleep or that pipe `tail -f` to
+	// `grep -m`. The check runs after cmdrules so user-configured rules
+	// keep first-match precedence, before the kubectx branch because
+	// that branch returns early (`sleep 300; kubectl get po` would
+	// escape), and before searchrewrite/autoAllow so the deny beats the
+	// sandbox auto-allow.
 	if reason, deny := sleepguard.Check(prog, command, background, cfg.sleepGuard); deny {
 		rule := ruleMatch{name: "foreground-sleep"}
 

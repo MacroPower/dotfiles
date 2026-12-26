@@ -116,6 +116,77 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// TestCheckFollowPipe pins which `tail -f` pipelines the guard denies.
+func TestCheckFollowPipe(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		command    string
+		background bool
+		deny       bool
+	}{
+		"grep max count":          {command: "tail -f log | grep -m1 done", deny: true},
+		"max count as a word":     {command: "tail -f log | grep -m 1 done", deny: true},
+		"max count long flag":     {command: "tail -f log | grep --max-count=1 done", deny: true},
+		"max count in a cluster":  {command: "tail -f log | grep -Em1 done", deny: true},
+		"max count after a value": {command: "tail -f log | grep -B 12 -m3 '^rc '", deny: true},
+		"max count after a dynamic pattern": {
+			command: `tail -f log | grep -e "$pat" -m1`,
+			deny:    true,
+		},
+		"max count from a variable":    {command: `tail -f log | grep -m"$n" done`, deny: true},
+		"max count long from variable": {command: "tail -f log | grep --max-count=$n done", deny: true},
+		"max count after an attached dynamic pattern": {
+			command: `tail -f log | grep -e"$pat" -m1`,
+			deny:    true,
+		},
+		"grep quiet":               {command: "tail -f log | grep -q done", deny: true},
+		"grep quiet long flag":     {command: "tail -f log | grep --quiet done", deny: true},
+		"capital follow flag":      {command: "tail -F log | grep -m1 done", deny: true},
+		"long follow flag":         {command: "tail --follow=name log | grep -m1 done", deny: true},
+		"follow flag in a cluster": {command: "tail -fn5 log | grep -m1 done", deny: true},
+		"follow flag after count":  {command: `tail -n +1 -f "$f" | grep -m1 done`, deny: true},
+		"tail through timeout":     {command: "timeout -k 5 580 tail -f log | grep -m1 done", deny: true},
+		"stderr pipe":              {command: "tail -f log |& grep -m1 done", deny: true},
+		"stage between":            {command: "tail -f log | cut -c1-80 | grep -m1 done", deny: true},
+		"stage after":              {command: "tail -f log | grep -m1 done | cut -c1-80", deny: true},
+		"inside a longer command":  {command: "cd /tmp && tail -f log | grep -m1 done; git status", deny: true},
+		"inside a substitution":    {command: "line=$(tail -f log | grep -m1 done)", deny: true},
+		"background call is exempt": {
+			command:    "tail -f log | grep -m1 done",
+			background: true,
+		},
+		"tail with pid":                 {command: "tail --pid=123 -f log | grep -m1 done"},
+		"tail with pid as a word":       {command: "tail --pid 123 -f log | grep -m1 done"},
+		"tail with pid from a variable": {command: `tail --pid="$pid" -f log | grep -m1 done`},
+		"tail with last background pid": {command: "tail --pid=$! -f log | grep -m1 done"},
+		"tail with quoted pid flag":     {command: `tail "--pid=$pid" -f log | grep -m1 done`},
+		"tail with substituted pid": {
+			command: "timeout 580 tail --pid=$(cat pidfile) -f log | grep -q done",
+		},
+		"wait for a process":            {command: "tail --pid=123 -f /dev/null"},
+		"tail without follow":           {command: "tail -n 50 log | grep -m1 done"},
+		"count value that names f":      {command: "tail -n f log | grep -m1 done"},
+		"grep without a stop flag":      {command: "timeout 30 tail -f log | grep done"},
+		"pattern that names a flag":     {command: "tail -f log | grep -e -m1"},
+		"pattern after the end marker":  {command: "tail -f log | grep -- -m1"},
+		"GNU grep by path":              {command: "tail -f log | /usr/bin/grep -m1 done"},
+		"GNU grep through command":      {command: "tail -f log | command grep -m1 done"},
+		"rg exits at the match":         {command: "tail -f log | rg -m1 done"},
+		"grep before tail":              {command: "grep -m1 done log | tail -f"},
+		"separate commands, not a pipe": {command: "tail -f log; grep -m1 done log"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			reason, deny := sleepguard.Check(mustParse(t, tc.command), tc.command, tc.background, enabledConfig())
+			assert.Equal(t, tc.deny, deny, reason)
+		})
+	}
+}
+
 // TestCheckConfig pins how the Config knobs steer [sleepguard.Check].
 func TestCheckConfig(t *testing.T) {
 	t.Parallel()
@@ -127,6 +198,10 @@ func TestCheckConfig(t *testing.T) {
 	}{
 		"disabled config allows everything": {
 			command: "sleep 300",
+			cfg:     sleepguard.Config{},
+		},
+		"disabled config allows a tail pipe": {
+			command: "tail -f log | grep -m1 done",
 			cfg:     sleepguard.Config{},
 		},
 		"enabled with zero ceiling falls back to the default": {
@@ -183,8 +258,24 @@ func TestCheckReason(t *testing.T) {
 
 		assert.Contains(t, reason, "Filler wait denied")
 		assert.Contains(t, reason, "`sleep 6`")
-		assert.Contains(t, reason, "end your turn")
+		assert.Contains(t, reason, "in the main conversation, end your turn")
 		assert.Contains(t, reason, "run_in_background")
+		assert.Equal(t, -1, strings.IndexFunc(reason, func(r rune) bool { return r > unicode.MaxASCII }),
+			"deny reason must be pure ASCII")
+	})
+
+	t.Run("follow pipe", func(t *testing.T) {
+		t.Parallel()
+
+		command := "cd /tmp; tail -f log | grep -m1 done; git status"
+
+		reason, deny := sleepguard.Check(mustParse(t, command), command, false, enabledConfig())
+		require.True(t, deny)
+
+		assert.Contains(t, reason, "Follow pipe denied: `tail -f log | grep -m1 done` ")
+		assert.Contains(t, reason, "subagent or a Workflow agent: do not end your turn to wait")
+		assert.Contains(t, reason, "timeout of up to 600000 ms")
+		assert.Contains(t, reason, "`tail --pid=<pid> -f /dev/null`")
 		assert.Equal(t, -1, strings.IndexFunc(reason, func(r rune) bool { return r > unicode.MaxASCII }),
 			"deny reason must be pure ASCII")
 	})

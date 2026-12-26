@@ -94,9 +94,11 @@ func Parse(s string) (Config, error) {
 // sleep call whose total duration exceeds the ceiling or cannot be
 // read, or -- when every sleep is under the ceiling -- for a command
 // that is a filler wait: sleeps with nothing but [trivial] no-ops
-// around them, passing time in the foreground at any duration. command
-// is the original command text, used to quote the offending call back
-// in the reason. A background call is never checked and returns
+// around them, passing time in the foreground at any duration. It also
+// returns a deny reason for a `tail -f` piped to a `grep` that stops at
+// a match, because that pipeline does not end at the match. command is
+// the original command text, used to quote the offending call back in
+// the reason. A background call is never checked and returns
 // ("", false), as does a disabled config.
 func Check(prog *syntax.File, command string, background bool, cfg Config) (string, bool) {
 	if !cfg.Enable || background {
@@ -137,6 +139,12 @@ func Check(prog *syntax.File, command string, background bool, cfg Config) (stri
 	if deny == "" {
 		if call, ok := fillerSleep(prog); ok {
 			deny = fillerReason(callSrc(command, call))
+		}
+	}
+
+	if deny == "" {
+		if pipe, ok := followPipe(prog); ok {
+			deny = followReason(callSrc(command, pipe))
 		}
 	}
 
@@ -310,11 +318,11 @@ func literalWord(word *syntax.Word) (string, bool) {
 	return b.String(), true
 }
 
-// callSrc returns the exact source text of call from command, truncated
+// callSrc returns the exact source text of node from command, truncated
 // to [callSrcMaxBytes] on a rune boundary so the deny reason remains
 // readable.
-func callSrc(command string, call *syntax.CallExpr) string {
-	src := command[call.Pos().Offset():call.End().Offset()]
+func callSrc(command string, node syntax.Node) string {
+	src := command[node.Pos().Offset():node.End().Offset()]
 	if len(src) <= callSrcMaxBytes {
 		return src
 	}
@@ -361,13 +369,25 @@ func fillerReason(src string) string {
 	) + "\n\n" + guidance()
 }
 
+// followReason builds the deny message for a `tail -f` piped to a
+// `grep` that stops at a match.
+func followReason(src string) string {
+	return fmt.Sprintf(
+		"Follow pipe denied: %#q does not end at the match, because grep here is a shell function of Claude Code that keeps reading after its last match.",
+		src,
+	) + "\n\n" + guidance()
+}
+
 // guidance is the shared deny-message body: it names the waiting
-// primitives that replace a foreground sleep, says to end the turn
-// rather than idle, and bounds the one legitimate use of a short
-// foreground sleep.
+// primitives that replace a foreground sleep, says how the main
+// conversation and a subagent wait for a background task, and bounds
+// the one legitimate use of a short foreground sleep. A subagent must
+// not end its turn to wait, because Claude Code stops its background
+// commands when it gives its final response.
 func guidance() string {
-	return "Do not wait by sleeping, and do not bide time with no-op filler (`true`, `jobs`, bare `echo`) between tool calls. If you are waiting on a background task or notification, end your turn: the notification arrives without you idling, and idle turns only delay it. Otherwise pick the shape that matches what you need:\n" +
+	return "Do not wait by sleeping, and do not bide time with no-op filler (`true`, `jobs`, bare `echo`) between tool calls. If you are waiting on a background task or notification in the main conversation, end your turn: the notification arrives without you idling, and idle turns only delay it. Otherwise pick the shape that matches what you need:\n" +
 		"\n" +
+		"- You are a subagent or a Workflow agent: do not end your turn to wait, because your final response stops your background commands. Run the command in the foreground with a timeout of up to 600000 ms, or do other work until its notification arrives. To wait for a process, run `tail --pid=<pid> -f /dev/null` with such a timeout. It ends when the process ends.\n" +
 		"- Run the long thing in the background: set run_in_background: true on the Bash call. You get one notification when it exits, and the Read tool fetches its captured output.\n" +
 		"- Wait on a condition: put the poll loop inside a background Bash call, e.g. run_in_background: true with `until <check>; do sleep 1; done`. sleep is always allowed in a background call.\n" +
 		"- Get one notification per event (log lines, file changes, CI steps): use the Monitor tool. It is deferred, so load it first with ToolSearch(\"select:Monitor\").\n" +
