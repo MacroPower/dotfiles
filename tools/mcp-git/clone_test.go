@@ -1417,6 +1417,115 @@ func TestHandleCloneKeepsFullClone(t *testing.T) {
 	assert.Equal(t, "2", gitOut(t, "-C", reply.path, "rev-list", "--count", "HEAD"))
 }
 
+// A call without a depth gets the full history, also when an earlier
+// call made the shared clone shallow.
+func TestHandleCloneUnshallows(t *testing.T) {
+	t.Parallel()
+
+	bare, _ := initRepos(t, true, false)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{
+		URL:      "file://" + bare,
+		Dest:     filepath.Join(t.TempDir(), "cloned"),
+		Depth:    1,
+		Checkout: "a",
+	}
+
+	shallow := cloneOK(t, h, input)
+	require.Equal(t, "1", gitOut(t, "-C", shallow.path, "rev-list", "--count", "HEAD"))
+
+	input.Depth, input.Checkout = 0, "b"
+
+	full := cloneOK(t, h, input)
+	assert.Equal(t, shallow.commit, full.commit)
+	assert.Equal(t, "2", gitOut(t, "-C", full.path, "rev-list", "--count", "HEAD"))
+	assert.NoFileExists(t, filepath.Join(input.Dest, ".git", "shallow"))
+}
+
+// The caller does not know that another call made the clone shallow. A
+// timeout while git fetches the full history must therefore name the
+// cause and the remedy. The text is wrong for every other timeout.
+func TestHandleCloneUnshallowTimeout(t *testing.T) { //nolint:paralleltest // t.Setenv
+	const hint = "The clone is shallow"
+
+	tcs := map[string]struct {
+		firstDepth int
+		depth      int
+		wantHint   bool
+	}{
+		"shallow clone without a depth": {firstDepth: 1, wantHint: true},
+		"shallow clone with a depth":    {firstDepth: 1, depth: 1},
+		"full clone without a depth":    {},
+	}
+
+	for name, tc := range tcs { //nolint:paralleltest // setGlobalConfig calls t.Setenv.
+		t.Run(name, func(t *testing.T) {
+			bare, _ := initRepos(t, true, false)
+			h := &handler{allowFileURLs: true}
+			input := CloneInput{
+				URL:   "file://" + bare,
+				Dest:  filepath.Join(t.TempDir(), "cloned"),
+				Depth: tc.firstDepth,
+			}
+
+			cloneOK(t, h, input)
+
+			// Each fetch must have a commit to download.
+			commit := gitOut(t, "-C", bare, "-c", "user.name=Test", "-c", "user.email=test@test.com",
+				"commit-tree", "-p", "HEAD", "-m", "next", "HEAD^{tree}")
+			runGitCmds(t, [][]string{{"git", "-C", bare, "update-ref", "HEAD", commit}})
+
+			// The hook replaces git pack-objects on the side of the
+			// remote. It holds the fetch until the test removes the hold
+			// file, and then it fails.
+			dir := t.TempDir()
+			hold := filepath.Join(dir, "hold")
+			started := filepath.Join(dir, "started")
+
+			require.NoError(t, os.WriteFile(hold, nil, 0o644))
+
+			hook := writeHookIn(t, dir, "pack-objects",
+				"#!/bin/sh\n: > '"+started+"'\nwhile [ -e '"+hold+"' ]; do sleep 0.05; done\nexit 1\n")
+			setGlobalConfig(t, "[uploadpack]\n\tpackObjectsHook = "+hook+"\n")
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			input.Depth = tc.depth
+			done := make(chan *mcp.CallToolResult, 1)
+
+			go func() {
+				result, _, err := h.handleClone(ctx, nil, input)
+				assert.NoError(t, err)
+
+				done <- result
+			}()
+
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(started)
+
+				return err == nil
+			}, 30*time.Second, 10*time.Millisecond, "the fetch must reach the hook")
+
+			cancel()
+			require.NoError(t, os.Remove(hold))
+
+			result := <-done
+			require.True(t, result.IsError)
+
+			text := resultText(t, result)
+			require.Contains(t, text, ErrTimeout.Error())
+
+			if tc.wantHint {
+				assert.Contains(t, text, hint)
+				assert.Contains(t, text, "timeout_seconds")
+			} else {
+				assert.NotContains(t, text, hint)
+			}
+		})
+	}
+}
+
 func TestCloneFetchArgs(t *testing.T) {
 	t.Parallel()
 
@@ -1439,7 +1548,7 @@ func TestCloneFetchArgs(t *testing.T) {
 		},
 		"shallow clone without a depth": {
 			shallow: true,
-			want:    []string{"--", "origin", "+HEAD:refs/mcp-git/fetched"},
+			want:    []string{"--unshallow", "--", "origin", "+HEAD:refs/mcp-git/fetched"},
 		},
 		"depth in a full clone": {
 			input: CloneInput{Depth: 3},

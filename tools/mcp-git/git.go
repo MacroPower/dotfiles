@@ -38,6 +38,10 @@ const (
 	// budget.
 	cleanupTimeout = 30 * time.Second
 
+	// terminateGrace bounds how long git has to remove its lock files
+	// after the SIGTERM of [terminate].
+	terminateGrace = 5 * time.Second
+
 	// hookSwitchEnv names the environment variable that holds the
 	// value false. The --config-env option of git reads the value of
 	// a config key from an environment variable, and it accepts a key
@@ -685,6 +689,9 @@ func (h *handler) runCleanup(ctx context.Context, opts, cleanupArgs []string) {
 // streams go to one buffer and neither can reach the process's own
 // stdout, which carries the MCP protocol. On failure the captured
 // output is folded into the returned error.
+//
+// When ctx expires, runGit stops git with [terminate], so that git
+// removes its lock files.
 func (h *handler) runGit(ctx context.Context, args ...string) (string, error) {
 	var buf bytes.Buffer
 
@@ -693,6 +700,7 @@ func (h *handler) runGit(ctx context.Context, args ...string) (string, error) {
 	cmd.Env = h.commandEnv()
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
+	cmd.Cancel = func() error { return terminate(cmd.Process, terminateGrace) }
 
 	err := cmd.Run()
 	out := strings.TrimSpace(buf.String())
@@ -711,6 +719,24 @@ func (h *handler) runGit(ctx context.Context, args ...string) (string, error) {
 	}
 
 	return out, nil
+}
+
+// terminate sends SIGTERM to process, and it kills the process when it
+// still runs after grace.
+//
+// git removes its lock files on SIGTERM but not on SIGKILL. For
+// example, git holds shallow.lock during the whole fetch of a shallow
+// clone. When a kill leaves that file, every later fetch that takes
+// --depth or --unshallow fails.
+//
+// WaitDelay of [exec.Cmd] also kills a process after a delay. It makes
+// a command that succeeded return an error when a child of the command
+// keeps the output open for longer than the delay.
+func terminate(process *os.Process, grace time.Duration) error {
+	// Kill does nothing after the caller waited for the process.
+	time.AfterFunc(grace, func() { _ = process.Kill() }) //nolint:errcheck // The process can end first.
+
+	return process.Signal(syscall.SIGTERM) //nolint:wrapcheck // exec.Cmd compares the error with os.ErrProcessDone.
 }
 
 // gitValue runs git with args and returns its trimmed stdout.

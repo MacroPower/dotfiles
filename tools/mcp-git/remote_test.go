@@ -697,7 +697,7 @@ func TestRemoteToolsGitCommands(t *testing.T) { //nolint:paralleltest // t.Seten
 			// The checks of the destination.
 			"rev-parse", "remote", "ls-remote",
 			// The fetch.
-			"rev-parse", "remote", "config", "fetch",
+			"rev-parse", "remote", "rev-parse", "config", "fetch",
 			// The paths of the clone, the commit, and the prune.
 			"rev-parse", "rev-parse", "config", "worktree",
 			// The worktree add.

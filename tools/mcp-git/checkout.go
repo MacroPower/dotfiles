@@ -30,6 +30,10 @@ const (
 	// which git_fetch and git fetch in Bash also write, so git_clone
 	// does not read FETCH_HEAD.
 	fetchedRef = "refs/mcp-git/fetched"
+
+	// unshallowFlag is the git fetch option that makes a shallow clone
+	// full.
+	unshallowFlag = "--unshallow"
 )
 
 var (
@@ -109,15 +113,30 @@ func randomCheckoutName() string {
 // that does not exist passes through [handler.addCheckout], and one
 // that exists passes through [handler.moveCheckout].
 func (h *handler) syncCheckout(ctx context.Context, input CloneInput) (checkout, error) {
+	var unshallow bool
+
 	_, err := h.runRemote(ctx, remoteOp{
 		repo:    input.Dest,
 		remote:  defaultRemote,
 		timeout: input.TimeoutSeconds,
 		buildArgs: func(ctx context.Context, repo string) ([]string, error) {
-			return cloneFetchArgs(ctx, repo, input)
+			args, err := cloneFetchArgs(ctx, repo, input)
+			unshallow = slices.Contains(args, unshallowFlag)
+
+			return args, err
 		},
 	})
 	if err != nil {
+		// Another caller can have made the clone shallow, so this caller
+		// might not know why the fetch takes so long. git does not
+		// resume the download, so a retry starts it from the beginning.
+		if unshallow && errors.Is(err, ErrTimeout) {
+			return checkout{}, fmt.Errorf("fetching into %s: %w. The clone is shallow, "+
+				"and a call without a depth fetches the full history. "+
+				"Pass a larger timeout_seconds, or pass a depth to keep the clone shallow",
+				input.Dest, err)
+		}
+
 		return checkout{}, fmt.Errorf("fetching into %s: %w", input.Dest, err)
 	}
 
@@ -198,6 +217,10 @@ func (h *handler) syncCheckout(ctx context.Context, input CloneInput) (checkout,
 // full clone, git fetch --depth makes the clone shallow, and every
 // caller then sees a part of the history.
 //
+// A call without a depth expects the full history. In a clone that an
+// earlier call made shallow, the fetch therefore takes --unshallow,
+// which makes the clone full. git refuses that option in a full clone.
+//
 // --no-prune wins over fetch.prune and remote.origin.prune. With
 // either key set, git takes fetchedRef for a stale ref when the call
 // names a branch or a tag by its short name. git then deletes the ref
@@ -208,15 +231,17 @@ func cloneFetchArgs(ctx context.Context, repo string, input CloneInput) ([]strin
 	args := append([]string{"fetch"}, fetchGuardArgs()...)
 	args = append(args, "--no-prune")
 
-	if input.Depth > 0 {
-		shallow, err := gitValue(ctx, "-C", repo, "rev-parse", "--is-shallow-repository")
-		if err != nil {
-			return nil, fmt.Errorf("checking whether %s is shallow: %w", repo, err)
-		}
+	shallow, err := gitValue(ctx, "-C", repo, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return nil, fmt.Errorf("checking whether %s is shallow: %w", repo, err)
+	}
 
-		if shallow == "true" {
-			args = append(args, "--depth", strconv.Itoa(input.Depth))
-		}
+	switch {
+	case shallow != "true":
+	case input.Depth > 0:
+		args = append(args, "--depth", strconv.Itoa(input.Depth))
+	default:
+		args = append(args, unshallowFlag)
 	}
 
 	name := cmp.Or(input.Branch, "HEAD")

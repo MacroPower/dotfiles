@@ -456,10 +456,18 @@
 // the commit from that ref, and it peels an annotated tag. Only
 // git_clone writes the ref, under the flock of the destination.
 // FETCH_HEAD does not serve, because git_fetch and git in Bash write
-// it too. A call takes its depth only when the clone is shallow, so
-// it does not make a full clone shallow for the other callers. After
-// the fetch, the call runs git worktree prune, so a checkout
-// directory that someone deleted does not block its name.
+// it too. After the fetch, the call runs git worktree prune, so a
+// checkout directory that someone deleted does not block its name.
+//
+// A call takes its depth only when the clone is shallow, so it does
+// not make a full clone shallow for the other callers. A call without
+// a depth gets the full history. When an earlier call made the clone
+// shallow, the fetch takes --unshallow, and the clone is then full for
+// every caller. That fetch downloads the rest of the history, so in a
+// large repository it can exceed --timeout. The clone then remains
+// shallow, and the error tells the caller to pass a larger
+// timeout_seconds or a depth. git does not resume the download, so a
+// retry starts it from the beginning.
 //
 // The checkout of a caller is a linked worktree at
 // <dest>/.worktrees/<checkout>. The checkout input names it, and it
@@ -585,6 +593,13 @@
 // --allow-dir. It also exits when it cannot find its working
 // directory for a relative --allow-dir, as happens after someone
 // deletes that directory.
+//
+// When a command that contacts a remote or changes a repository exceeds
+// --timeout, the server sends SIGTERM to git. git then removes its
+// lock files, such as the shallow.lock file that it holds during the
+// fetch of a shallow clone. A lock file that git leaves behind makes
+// later calls on the repository fail. The server kills git when it
+// still runs after a grace period.
 //
 // The flock acquired before the main git invocation is not
 // context-aware, so a repository contended by another caller can

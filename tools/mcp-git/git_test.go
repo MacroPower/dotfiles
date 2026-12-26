@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2012,4 +2015,80 @@ func TestResolveExistingPrefix(t *testing.T) {
 			require.Equal(t, tt.want, resolveExistingPrefix(tt.path))
 		})
 	}
+}
+
+// A fetch holds the shallow.lock file of a shallow clone while it
+// downloads the history. When the call ends during that download, git
+// must remove the file, because it blocks every later fetch that takes
+// --depth or --unshallow.
+func TestRunGitRemovesLockOnTimeout(t *testing.T) {
+	t.Parallel()
+
+	bare, work := initRepos(t, true, false)
+	gitDir := filepath.Join(work, ".git")
+	first := repos(t).firstCommit
+	require.NoError(t, os.WriteFile(filepath.Join(gitDir, "shallow"), []byte(first+"\n"), 0o644))
+
+	// The hook replaces git pack-objects on the side of the remote. It
+	// waits until the test removes the hold file. The remote does not
+	// write to the output of the fetch, because runGit waits for every
+	// writer of that output.
+	dir := t.TempDir()
+	hold := filepath.Join(dir, "hold")
+	require.NoError(t, os.WriteFile(hold, nil, 0o644))
+
+	hook := writeHookIn(t, dir, "pack-objects", "#!/bin/sh\nwhile [ -e '"+hold+"' ]; do sleep 0.05; done\n")
+	uploadPack := writeHookIn(t, dir, "upload-pack",
+		"#!/bin/sh\nexec git -c uploadpack.packObjectsHook='"+hook+"' upload-pack \"$@\" 2>/dev/null\n")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := (&handler{allowFileURLs: true}).runGit(ctx,
+			"-C", work, "fetch", "--unshallow", "--upload-pack="+uploadPack, "file://"+bare, "HEAD")
+		done <- err
+	}()
+
+	lock := filepath.Join(gitDir, "shallow.lock")
+
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(lock)
+
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond, "the fetch must hold the lock file")
+
+	cancel()
+
+	require.ErrorIs(t, <-done, ErrTimeout)
+	assert.NoFileExists(t, lock)
+	require.NoError(t, os.Remove(hold))
+}
+
+// A process that ignores SIGTERM must end after the grace period.
+func TestTerminateKills(t *testing.T) {
+	t.Parallel()
+
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := exec.CommandContext(t.Context(), "sh", "-c",
+		"trap '' TERM; : > \"$1\"; while :; do sleep 0.05; done", "sh", ready)
+	require.NoError(t, cmd.Start())
+
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(ready)
+
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, terminate(cmd.Process, 100*time.Millisecond))
+
+	var exitErr *exec.ExitError
+
+	require.ErrorAs(t, cmd.Wait(), &exitErr)
+
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	require.True(t, ok)
+	assert.Equal(t, syscall.SIGKILL, status.Signal())
 }
