@@ -233,6 +233,11 @@ type remoteOp struct {
 	// [handler.runRemote] calls it after the path checks pass.
 	buildArgs func(ctx context.Context, repo string) ([]string, error)
 
+	// after, when set, runs after the main command, also when the
+	// command fails. commonDir is the common git directory of the
+	// repository, and [handler.runRemote] still holds the lock there.
+	after func(commonDir string) error
+
 	// skippedHook names a hook event of the subcommand, such as
 	// "pre-push", whose hooks the subcommand skips. The caller must
 	// run the checks of those hooks itself. When the repository has a
@@ -418,6 +423,13 @@ func (h *handler) runRemote(ctx context.Context, op remoteOp) (string, error) {
 	out, err := h.runGit(ctx, slices.Concat(opts, args)...)
 	if err != nil && len(op.cleanupArgs) > 0 {
 		h.runCleanup(ctx, opts, op.cleanupArgs)
+	}
+
+	if op.after != nil {
+		afterErr := op.after(paths.commonDir)
+		if afterErr != nil {
+			err = errors.Join(err, afterErr)
+		}
 	}
 
 	out = truncateOutput(out)

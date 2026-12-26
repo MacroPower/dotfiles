@@ -87,6 +87,8 @@ var (
 
 	loadFilterTemplate = sync.OnceValues(buildFilterTemplate)
 
+	loadLineTemplate = sync.OnceValues(buildLineTemplate)
+
 	loadEmptyTemplates = sync.OnceValues(buildEmptyTemplates)
 
 	loadConflictTemplates = sync.OnceValues(buildConflictTemplates)
@@ -467,6 +469,32 @@ func buildFilterTemplate() (string, error) {
 	b.commit(author, "a.txt", "a", "add a filtered file")
 	b.git("-C", author, "push", "-q")
 	b.remove(author)
+
+	return bare, b.err
+}
+
+// buildLineTemplate builds the template of [initLineRepo].
+func buildLineTemplate() (string, error) {
+	base, err := loadBaseTemplates()
+	if err != nil {
+		return "", err
+	}
+
+	bare := filepath.Join(templateDir, "line", "bare.git")
+	commit := base.firstCommit
+
+	var b templateBuilder
+
+	b.copy(base.bare, bare)
+
+	for i := 1; i <= 6; i++ {
+		if i > 1 {
+			commit = b.git("-C", bare, "-c", "user.name=Test", "-c", "user.email=test@test.com",
+				"commit-tree", "-p", commit, "-m", "next", "HEAD^{tree}")
+		}
+
+		b.git("-C", bare, "branch", fmt.Sprintf("v%d", i), commit)
+	}
 
 	return bare, b.err
 }
@@ -900,6 +928,21 @@ func initFilterRepo(t *testing.T) string {
 	return bare
 }
 
+// initLineRepo returns a new bare repository that holds six commits in
+// a line. The branch vN names the Nth commit. The checked-out branch
+// names the first commit, as in the repository of [initBareRepo].
+func initLineRepo(t *testing.T) string {
+	t.Helper()
+
+	template, err := loadLineTemplate()
+	require.NoError(t, err)
+
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	copyTemplate(t, template, bare)
+
+	return bare
+}
+
 // initRepo returns a new repository in a new directory under parent,
 // as git init creates it.
 func initRepo(t *testing.T, parent string) string {
@@ -1291,6 +1334,11 @@ func TestFixturesStartNoGit(t *testing.T) { //nolint:paralleltest // The new pro
 			t.Helper()
 
 			initFilterRepo(t)
+		},
+		"initLineRepo": func(t *testing.T) {
+			t.Helper()
+
+			initLineRepo(t)
 		},
 		"initCloneAt": func(t *testing.T) {
 			t.Helper()

@@ -1442,6 +1442,249 @@ func TestHandleCloneUnshallows(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(input.Dest, ".git", "shallow"))
 }
 
+// A depth on a later call must not shorten the history of another
+// checkout, because every checkout of the clone shares one shallow file.
+// Each branch vN of [initLineRepo] holds N commits.
+func TestHandleCloneKeepsHistory(t *testing.T) {
+	t.Parallel()
+
+	type call struct {
+		ref   string
+		depth int
+	}
+
+	tcs := map[string]struct {
+		calls []call
+
+		// want lists the number of commits that the checkout of each
+		// call shows after the last call.
+		want []string
+	}{
+		"smaller depth of the same commit": {
+			calls: []call{{"v6", 5}, {"v6", 1}},
+			want:  []string{"5", "5"},
+		},
+		"larger depth of the same commit": {
+			calls: []call{{"v6", 1}, {"v6", 3}},
+			want:  []string{"3", "3"},
+		},
+		"older commit": {
+			calls: []call{{"v6", 5}, {"v4", 1}},
+			want:  []string{"5", "3"},
+		},
+		"later commit whose history ends inside the old history": {
+			calls: []call{{"v5", 3}, {"v6", 2}},
+			want:  []string{"3", "4"},
+		},
+		"later commit whose history ends before the old history": {
+			calls: []call{{"v3", 2}, {"v6", 2}},
+			want:  []string{"2", "2"},
+		},
+		"depth that joins two histories": {
+			calls: []call{{"v3", 2}, {"v6", 2}, {"v6", 4}},
+			want:  []string{"2", "5", "5"},
+		},
+		// The clone tracks only the branch of the first call, and each
+		// call moves the ref of git_clone.
+		"old history that only the HEAD of its checkout names": {
+			calls: []call{{"v1", 1}, {"v5", 3}, {"v1", 1}, {"v6", 2}},
+			want:  []string{"1", "3", "1", "4"},
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			bare := initLineRepo(t)
+			h := &handler{allowFileURLs: true}
+			dest := filepath.Join(t.TempDir(), "cloned")
+
+			var paths []string
+
+			for _, c := range tc.calls {
+				reply := cloneOK(t, h, CloneInput{
+					URL: "file://" + bare, Dest: dest, Ref: c.ref, Depth: c.depth,
+				})
+				paths = append(paths, reply.path)
+			}
+
+			var got []string
+
+			for _, path := range paths {
+				got = append(got, gitOut(t, "-C", path, "rev-list", "--count", "HEAD"))
+			}
+
+			assert.Equal(t, tc.want, got)
+			runGitCmds(t, [][]string{{"git", "-C", dest, "fsck", "--connectivity-only"}})
+			assert.NoFileExists(t, filepath.Join(dest, ".git", "shallow.lock"))
+		})
+	}
+}
+
+// git writes the shallow file before it writes the fetched ref. The
+// history of another checkout must also survive a fetch that fails
+// between the two.
+func TestHandleCloneKeepsHistoryOnError(t *testing.T) {
+	t.Parallel()
+
+	bare := initLineRepo(t)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: "file://" + bare, Dest: filepath.Join(t.TempDir(), "cloned"), Ref: "v2", Depth: 1}
+
+	// The clone is shallow, and the checkout holds the whole history.
+	cloneOK(t, h, input)
+
+	input.Depth = 2
+	reply := cloneOK(t, h, input)
+	require.FileExists(t, filepath.Join(input.Dest, ".git", "shallow"))
+	require.Equal(t, "2", gitOut(t, "-C", reply.path, "rev-list", "--count", "HEAD"))
+
+	// git cannot replace a ref whose lock file exists.
+	require.NoError(t, os.WriteFile(filepath.Join(input.Dest, ".git", fetchedRef+".lock"), nil, 0o644))
+
+	input.Ref = "v3"
+
+	result, _, err := h.handleClone(t.Context(), nil, input)
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	assert.Equal(t, "2", gitOut(t, "-C", reply.path, "rev-list", "--count", "HEAD"))
+}
+
+// A ref whose commit the clone lacks has no history to keep, so it must
+// not block a call with a depth.
+func TestHandleCloneDepthIgnoresBrokenRef(t *testing.T) {
+	t.Parallel()
+
+	bare, _ := initRepos(t, true, false)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: "file://" + bare, Dest: filepath.Join(t.TempDir(), "cloned"), Depth: 1}
+
+	cloneOK(t, h, input)
+	writeBrokenRef(t, input.Dest)
+
+	input.Depth = 2
+	reply := cloneOK(t, h, input)
+	assert.Equal(t, "2", gitOut(t, "-C", reply.path, "rev-list", "--count", "HEAD"))
+}
+
+// git fetches a missing commit of a partial clone from the promisor
+// remote. A call with a depth reads the history before it checks the
+// config, so that read must not run the uploadpack of the remote.
+func TestHandleCloneDepthSkipsPromisorCommand(t *testing.T) {
+	t.Parallel()
+
+	bare, _ := initRepos(t, true, false)
+	h := &handler{allowFileURLs: true}
+	input := CloneInput{URL: "file://" + bare, Dest: filepath.Join(t.TempDir(), "cloned"), Depth: 1}
+
+	cloneOK(t, h, input)
+	writeBrokenRef(t, input.Dest)
+
+	script, marker := markerScript(t)
+
+	setConfig(t, input.Dest, "core.repositoryFormatVersion", "1")
+	setConfig(t, input.Dest, "extensions.partialClone", "promisor")
+	setConfig(t, input.Dest, "remote.promisor.promisor", "true")
+	setConfig(t, input.Dest, "remote.promisor.url", "file://"+bare)
+	setConfig(t, input.Dest, "remote.promisor.uploadpack", script)
+
+	assert.Contains(t, cloneFails(t, h, input),
+		ErrDeniedConfig.Error()+": the repository sets remote.promisor.uploadpack.")
+	requireNotRun(t, marker)
+}
+
+// writeBrokenRef writes a branch into the clone at dest that names a
+// commit that the clone lacks.
+func writeBrokenRef(t *testing.T, dest string) {
+	t.Helper()
+
+	path := filepath.Join(dest, ".git", "refs", "heads", "broken")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("1", 40)+"\n"), 0o644))
+}
+
+func TestRestoreHistory(t *testing.T) {
+	t.Parallel()
+
+	var (
+		cut  = strings.Repeat("a", 40)
+		end  = strings.Repeat("b", 40)
+		long = strings.Repeat("c", 64)
+	)
+
+	tcs := map[string]struct {
+		shallow string // "" for a clone without the file
+		locked  bool
+		want    string // "" when the clone must not hold the file
+		err     error
+	}{
+		"no shallow file": {},
+		"no commit to remove": {
+			shallow: end + "\n" + long + "\n",
+			locked:  true,
+			want:    end + "\n" + long + "\n",
+		},
+		"some commits to remove": {
+			shallow: cut + "\n" + end + "\n",
+			want:    end + "\n",
+		},
+		// git takes a clone with an empty file for a shallow clone.
+		"only commits to remove": {
+			shallow: cut + "\n",
+		},
+		"lock file of another git command": {
+			shallow: cut + "\n",
+			locked:  true,
+			want:    cut + "\n",
+			err:     os.ErrExist,
+		},
+		"line that is not a commit": {
+			shallow: cut + "\nsecret\n",
+			want:    cut + "\nsecret\n",
+			err:     ErrBadBoundary,
+		},
+	}
+
+	for name, tc := range tcs {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "shallow")
+			lock := path + ".lock"
+
+			if tc.shallow != "" {
+				require.NoError(t, os.WriteFile(path, []byte(tc.shallow), 0o644))
+			}
+
+			if tc.locked {
+				require.NoError(t, os.WriteFile(lock, nil, 0o644))
+			}
+
+			err := restoreHistory(dir, map[string]struct{}{cut: {}})
+			require.ErrorIs(t, err, tc.err)
+
+			if err != nil {
+				assert.NotContains(t, err.Error(), "secret")
+			}
+
+			if tc.want == "" {
+				assert.NoFileExists(t, path)
+			} else {
+				got, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, string(got))
+			}
+
+			if tc.locked {
+				assert.FileExists(t, lock)
+			} else {
+				assert.NoFileExists(t, lock)
+			}
+		})
+	}
+}
+
 // The caller does not know that another call made the clone shallow. A
 // timeout while git fetches the full history must therefore name the
 // cause and the remedy. The text is wrong for every other timeout.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,10 @@ const (
 	// unshallowFlag is the git fetch option that makes a shallow clone
 	// full.
 	unshallowFlag = "--unshallow"
+
+	// depthFlag is the git fetch option that limits the history to a
+	// number of commits.
+	depthFlag = "--depth"
 )
 
 var (
@@ -45,9 +50,16 @@ var (
 	// is not the linked worktree of that name in the shared clone.
 	ErrNotCheckout = errors.New("directory is not a checkout of the clone")
 
+	// ErrBadBoundary is returned when the shallow file of a clone holds
+	// a line that is not a commit ID.
+	ErrBadBoundary = errors.New("shallow file is malformed")
+
 	// ErrDirtyCheckout is returned when the checkout that a call names
 	// holds uncommitted changes.
 	ErrDirtyCheckout = errors.New("checkout holds uncommitted changes")
+
+	// commitIDPattern matches the SHA-1 and the SHA-256 ID of a commit.
+	commitIDPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // checkout describes the checkout that a git_clone call returns.
@@ -103,17 +115,24 @@ func randomCheckoutName() string {
 // the absolute path of the clone, and the caller must hold its flock.
 //
 // The fetch runs through [handler.runRemote], with the arguments of
-// [cloneFetchArgs]. syncCheckout never updates the main checkout, and
-// it does not write any checkout of another name. It runs git
-// worktree prune after the fetch, so that a checkout directory that
-// someone deleted does not block its name. It refuses a sparse path
-// as [handler.checkSparseDirs] does, before it changes a checkout.
+// [cloneFetchArgs]. After a fetch with a depth, syncCheckout runs
+// [restoreHistory], also when the fetch fails, because git can fail
+// after it wrote the shallow file.
+//
+// syncCheckout never updates the main checkout, and it does not write
+// any checkout of another name. It runs git worktree prune after the
+// fetch, so that a checkout directory that someone deleted does not
+// block its name. It refuses a sparse path as [handler.checkSparseDirs]
+// does, before it changes a checkout.
 //
 // A call that does not name a checkout gets a new one. A checkout
 // that does not exist passes through [handler.addCheckout], and one
 // that exists passes through [handler.moveCheckout].
 func (h *handler) syncCheckout(ctx context.Context, input CloneInput) (checkout, error) {
-	var unshallow bool
+	var (
+		unshallow bool
+		parented  map[string]struct{}
+	)
 
 	_, err := h.runRemote(ctx, remoteOp{
 		repo:    input.Dest,
@@ -121,9 +140,20 @@ func (h *handler) syncCheckout(ctx context.Context, input CloneInput) (checkout,
 		timeout: input.TimeoutSeconds,
 		buildArgs: func(ctx context.Context, repo string) ([]string, error) {
 			args, err := cloneFetchArgs(ctx, repo, input)
+			if err != nil {
+				return nil, err
+			}
+
 			unshallow = slices.Contains(args, unshallowFlag)
 
+			if slices.Contains(args, depthFlag) {
+				parented, err = parentedCommits(ctx, repo)
+			}
+
 			return args, err
+		},
+		after: func(commonDir string) error {
+			return restoreHistory(commonDir, parented)
 		},
 	})
 	if err != nil {
@@ -215,7 +245,9 @@ func (h *handler) syncCheckout(ctx context.Context, input CloneInput) (checkout,
 //
 // The fetch takes the depth of the call only in a shallow clone. In a
 // full clone, git fetch --depth makes the clone shallow, and every
-// caller then sees a part of the history.
+// caller then sees a part of the history. In a shallow clone, the
+// option can also cut off history that the clone holds, and
+// [restoreHistory] then restores it.
 //
 // A call without a depth expects the full history. In a clone that an
 // earlier call made shallow, the fetch therefore takes --unshallow,
@@ -239,7 +271,7 @@ func cloneFetchArgs(ctx context.Context, repo string, input CloneInput) ([]strin
 	switch {
 	case shallow != "true":
 	case input.Depth > 0:
-		args = append(args, "--depth", strconv.Itoa(input.Depth))
+		args = append(args, depthFlag, strconv.Itoa(input.Depth))
 	default:
 		args = append(args, unshallowFlag)
 	}
@@ -247,6 +279,148 @@ func cloneFetchArgs(ctx context.Context, repo string, input CloneInput) ([]strin
 	name := cmp.Or(input.Branch, "HEAD")
 
 	return append(args, "--", defaultRemote, "+"+name+":"+fetchedRef), nil
+}
+
+// parentedCommits returns the ID of each commit whose parents the
+// shallow clone at repo holds. It reads the history of every ref and of
+// the HEAD of every checkout. git shows a commit at the boundary of a
+// shallow clone without parents, so the result leaves it out.
+//
+// A ref whose commit the clone lacks has no history to keep, so
+// --ignore-missing skips it.
+//
+// parentedCommits runs before [handler.runRemote] checks the git config
+// of the repository. In a partial clone, git fetches a missing object
+// from the promisor remote, and that fetch runs the commands that the
+// config names. --no-lazy-fetch turns that fetch off.
+func parentedCommits(ctx context.Context, repo string) (map[string]struct{}, error) {
+	out, err := gitValue(ctx, "--no-lazy-fetch", "-C", repo,
+		"rev-list", "--ignore-missing", "--all", "--min-parents=1")
+	if err != nil {
+		return nil, fmt.Errorf("reading the history of %s: %w", repo, err)
+	}
+
+	commits := make(map[string]struct{})
+
+	for commit := range strings.SplitSeq(out, "\n") {
+		commits[commit] = struct{}{}
+	}
+
+	return commits, nil
+}
+
+// restoreHistory restores the history that a git fetch with --depth cut
+// off in the shallow clone whose common git directory is commonDir.
+// parented holds the result of [parentedCommits] from before the fetch.
+// It is nil after a fetch without --depth, which never cuts history off.
+//
+// The shallow file lists the commits at the boundary of the history,
+// and git shows each of them without parents. Every checkout of the
+// clone shares the file. git fetch --depth adds each commit that lies
+// the depth away from the fetched commit, although the clone already
+// holds its parents. A checkout of another caller then loses the
+// history behind that commit. restoreHistory therefore removes each
+// commit of parented from the file. The clone still holds the objects,
+// because git fetch does not delete them.
+//
+// restoreHistory writes the file as git does. It writes shallow.lock,
+// which must not exist, and renames it. git deletes the shallow file of
+// a full clone, so restoreHistory deletes a file without a commit.
+func restoreHistory(commonDir string, parented map[string]struct{}) error {
+	if parented == nil {
+		return nil
+	}
+
+	path := filepath.Join(commonDir, "shallow")
+
+	_, cut, err := readBoundary(path, parented)
+	if err == nil && cut {
+		err = rewriteBoundary(path, parented)
+	}
+
+	if err != nil {
+		return fmt.Errorf("the fetch can have cut off history of the other checkouts, "+
+			"and a call without a depth fetches the full history: %w", err)
+	}
+
+	return nil
+}
+
+// rewriteBoundary removes each commit of parented from the shallow file
+// at path, under the lock file of git.
+func rewriteBoundary(path string, parented map[string]struct{}) error {
+	lockPath := path + ".lock"
+
+	//nolint:gosec // G302: git gives the shallow file the same mode.
+	lockFile, err := os.OpenFile(lockPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("locking the shallow file: %w", err)
+	}
+
+	// git in Bash can have changed the file before the lock.
+	boundary, cut, err := readBoundary(path, parented)
+	if err == nil {
+		_, err = lockFile.WriteString(boundary)
+	}
+
+	err = errors.Join(err, lockFile.Close())
+
+	switch {
+	case err != nil, !cut:
+	case boundary == "":
+		err = os.Remove(path)
+	default:
+		// The rename removes the lock file, so another git command can
+		// hold a new one afterwards.
+		err = os.Rename(lockPath, path)
+		if err == nil {
+			return nil
+		}
+	}
+
+	return errors.Join(err, os.Remove(lockPath))
+}
+
+// readBoundary returns the text of the shallow file at path without the
+// commits of parented, and it reports whether the file holds one of
+// those commits. A clone without the file has no boundary.
+//
+// The caller can replace the file with a symbolic link to a file that
+// only the server can read. readBoundary therefore refuses a line that
+// is not a commit ID with [ErrBadBoundary], and the error does not hold
+// the line.
+func readBoundary(path string, parented map[string]struct{}) (string, bool, error) {
+	content, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+
+	if err != nil {
+		return "", false, fmt.Errorf("reading the shallow file: %w", err)
+	}
+
+	var (
+		boundary strings.Builder
+		cut      bool
+	)
+
+	for line := range strings.Lines(string(content)) {
+		commit := strings.TrimSuffix(line, "\n")
+		if !commitIDPattern.MatchString(commit) {
+			return "", false, fmt.Errorf("%w: %s", ErrBadBoundary, path)
+		}
+
+		_, found := parented[commit]
+		if found {
+			cut = true
+
+			continue
+		}
+
+		boundary.WriteString(commit + "\n")
+	}
+
+	return boundary.String(), cut, nil
 }
 
 // pruneCheckouts runs git worktree prune in the main checkout root of

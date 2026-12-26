@@ -200,6 +200,10 @@
 //     remote.<name>.receivepack for the remote of the call.
 //   - git_push passes --no-signed, so push.gpgSign does not start the
 //     program of gpg.program.
+//   - git_clone passes --no-lazy-fetch when it reads the history of a
+//     shallow clone, before it checks the config. In a partial clone,
+//     git therefore does not fetch a missing commit from the promisor
+//     remote with the commands and the URL of the config.
 //
 // Git has no option that turns off the commands of the other keys.
 // The config chooses a part of the name of such a key, or the key
@@ -469,6 +473,13 @@
 // timeout_seconds or a depth. git does not resume the download, so a
 // retry starts it from the beginning.
 //
+// A call with a depth does not shorten the history of a checkout. All
+// checkouts of a shallow clone share one shallow file, which lists the
+// commits where the history ends. git fetch --depth also ends the
+// history at commits whose parents the clone already holds. After the
+// fetch, git_clone therefore removes those commits from the file. The
+// history of a checkout can then be longer than the depth of its call.
+//
 // The checkout of a caller is a linked worktree at
 // <dest>/.worktrees/<checkout>. The checkout input names it, and it
 // must be one path segment that does not start with '-' or '.'. A call
@@ -548,6 +559,12 @@
 // those commands has the same effect. The working tree of each command
 // in a checkout still holds, because git_clone passes --work-tree. The
 // fetch of git_clone has the limits of git_fetch.
+//
+// git_clone restores the history of the other checkouts after a fetch
+// with a depth, not in the same step. A git command that runs in
+// another checkout between the two steps can see a shorter history. The
+// history also remains shorter when the server dies between them. A
+// call without a depth then fetches the full history.
 //
 // A filter program of the global config reads keys of its own from
 // the config of the repository. The server cannot know the keys of
