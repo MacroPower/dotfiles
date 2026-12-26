@@ -27,23 +27,33 @@ Dagger detects a coding agent from its environment. Under an agent, the commands
 
 `dagger call` and `dagger functions` are the 0.x names of `dagger api call` and `dagger api functions`. Dagger 1.0 runs both names, and `dagger --help` lists only the `dagger api` names.
 
-The Go SDK is a Dagger module, `dagger.io/sdk/go`, that a workspace installs. This skill describes Go SDK v1.16.0, which targets Dagger v1.0.0. The `go.mod` of a new module declares **Go 1.27**, or Go 1.27.0 when the module is on the Go runtime. [Go version](references/architecture.md#go-version) in architecture.md covers those versions, the `go.mod` of an existing module, and the `go` command of an earlier release.
+The Go SDK is a Dagger module, `dagger.io/sdk/go`, that a workspace installs. This skill describes Go SDK v1.16.0, which targets Dagger v1.0.0. The `go.mod` of a new module declares **Go 1.27**, or Go 1.27.0 when the module is on the Go runtime. [Go version](references/go-modules.md#go-version) in go-modules.md covers those versions, the `go.mod` of an existing module, and the `go` command of an earlier release.
 
 ## Quick Reference
 
+Each reference file covers one topic. Read only the files whose topic your task needs.
+
 | Topic | Reference |
 | --- | --- |
-| Go code patterns and examples | [go-patterns.md](references/go-patterns.md) |
-| Architecture, types, caching, services, LLM | [architecture.md](references/architecture.md) |
+| Go code patterns, such as constructors, arguments, return types, enums, and error handling | [go-patterns.md](references/go-patterns.md) |
 | Common recipes, such as builds, containers, and secrets | [cookbook.md](references/cookbook.md) |
-
-Read these reference files when you need detailed code examples or deeper guidance on a specific topic.
+| Core types, the DAG model, changesets, and how `+defaultPath` resolves | [concepts.md](references/concepts.md) |
+| Function caching, layer caching, cache volumes, and cache invalidation | [caching.md](references/caching.md) |
+| Service bindings, endpoints, host ports, and service lifecycle | [services.md](references/services.md) |
+| Secret arguments, secret providers, registry authentication, and Dockerfile secrets | [secrets.md](references/secrets.md) |
+| Toolchain design, check functions, and toolchain customization | [toolchains.md](references/toolchains.md) |
+| Module dependencies, workspace modules, and monorepos | [dependencies.md](references/dependencies.md) |
+| LLM conversations, tools, workspaces, and MCP servers | [llm.md](references/llm.md) |
+| Test modules, parallel tests, and testable examples | [testing.md](references/testing.md) |
+| Publishing, versioning, GitHub Actions, and GitLab CI | [publishing.md](references/publishing.md) |
+| `dagger-module.toml`, `dagger.toml`, `dagger.lock`, `engineVersion`, API names, and layout settings | [module-config.md](references/module-config.md) |
+| The Go version of a module, `go.work`, and private Go modules | [go-modules.md](references/go-modules.md) |
 
 ## Module Layouts
 
 Go SDK v1.16.0 generates a module in one of two layouts. Find the layout of a module before you edit it, because the layout sets its manifest, its package clause, and its API client.
 
-`dagger module init go` creates a module with a generated entrypoint. The `dagger.json` modules of a 0.x project are on the Go runtime, and they remain there after `dagger workspace migrate` or `dagger module migrate` converts them. [Layout settings](references/architecture.md#layout-settings) in architecture.md covers the settings that create a new module on the Go runtime and that move a module from the Go runtime to a generated entrypoint.
+`dagger module init go` creates a module with a generated entrypoint. The `dagger.json` modules of a 0.x project are on the Go runtime, and they remain there after `dagger workspace migrate` or `dagger module migrate` converts them. [Layout settings](references/module-config.md#layout-settings) in module-config.md covers the settings that create a new module on the Go runtime and that move a module from the Go runtime to a generated entrypoint.
 
 | Attribute | Generated entrypoint | Go runtime |
 | --- | --- | --- |
@@ -52,7 +62,7 @@ Go SDK v1.16.0 generates a module in one of two layouts. Find the layout of a mo
 | Dagger API | The constructors of `dagger.io/dagger/core`, such as `core.NewContainer()` | The methods of the global `dag` client, such as `dag.Container()` |
 | Dependencies | One client package for each dependency, as in `mydep.New()` | The methods of `dag`, as in `dag.MyDep()` |
 
-A module with a generated entrypoint has no `dag`. When its code calls `dag`, `dagger generate` fails with `undefined: dag`, and the error names the `globalClient` setting. That setting serves code that moves from the Go runtime, and [Layout settings](references/architecture.md#layout-settings) covers it. In new code, call the constructors of the `dagger.io/dagger/core` package. Each constructor carries the name of its `dag` method, and it takes the prefix `New` when a type of the Dagger API has that name, as `Container` does.
+A module with a generated entrypoint has no `dag`. When its code calls `dag`, `dagger generate` fails with `undefined: dag`, and the error names the `globalClient` setting. That setting serves code that moves from the Go runtime, and [Layout settings](references/module-config.md#layout-settings) covers it. In new code, call the constructors of the `dagger.io/dagger/core` package. Each constructor carries the name of its `dag` method, and it takes the prefix `New` when a type of the Dagger API has that name, as `Container` does.
 
 | Generated entrypoint | Go runtime |
 | --- | --- |
@@ -133,7 +143,7 @@ A module on the Go runtime has no `cmd/` directory and no `internal/dagger/entry
 
 Split across multiple files in the same package freely. Only the top-level package is part of the public API. Give each Go file of the module directory the package clause of `main.go`, because the SDK refuses to generate a module directory that declares two packages.
 
-Go SDK v1.16.0 does not add a module of either layout to a `go.work` file above the module directory. When the repository has a `go.work` file, add the new module from the directory of that file, as in `go work use .dagger/modules/my-module`. [Go workspaces](references/architecture.md#go-workspaces) in architecture.md covers the errors that the `go` command reports until `go.work` lists the module.
+Go SDK v1.16.0 does not add a module of either layout to a `go.work` file above the module directory. When the repository has a `go.work` file, add the new module from the directory of that file, as in `go work use .dagger/modules/my-module`. [Go workspaces](references/go-modules.md#go-workspaces) in go-modules.md covers the errors that the `go` command reports until `go.work` lists the module.
 
 In a sub-package, import `dagger.io/dagger/core`, and call the core constructors and name the types there as in the module package:
 
@@ -198,7 +208,7 @@ Run `dagger generate -y` after you add a function or change a signature. In a mo
 
 `dagger call` and `dagger functions` take the install name of a module before the function name. The functions of the workspace main module do not take a module name. The functions of a module that `-m <path>` loads do not take one either. The other examples in this skill leave the module name out.
 
-The version at which Dagger loads a module sets its API names. Each module at v1.0.0-beta.26 or a later version gets GraphQL-style names, and so does each new module. So `dagger call` names the method `E2ETest` as `e2e-test`, and it names the enum value of `TargetOSLinux` as `LINUX`. A raise of the version of an existing module from an earlier release renames parts of its API and of the core API. [API names](references/architecture.md#api-names) in architecture.md lists the renames.
+The version at which Dagger loads a module sets its API names. Each module at v1.0.0-beta.26 or a later version gets GraphQL-style names, and so does each new module. So `dagger call` names the method `E2ETest` as `e2e-test`, and it names the enum value of `TargetOSLinux` as `LINUX`. A raise of the version of an existing module from an earlier release renames parts of its API and of the core API. [API names](references/module-config.md#api-names) in module-config.md lists the renames.
 
 ### 5. Install Dependencies
 
@@ -318,7 +328,7 @@ type MyModule struct {
 }
 ```
 
-`dagger module init` puts the module in `.dagger/modules/<name>`. So in a Git repository, `+defaultPath="."` names the module directory, and `+defaultPath="/"` names the repository root. A module that another repository installs reads the project through a `*dagger.Workspace` argument instead, because its `/` names the root of its own repository. [Toolchain Design](references/architecture.md#toolchain-design) shows an example.
+`dagger module init` puts the module in `.dagger/modules/<name>`. So in a Git repository, `+defaultPath="."` names the module directory, and `+defaultPath="/"` names the repository root. A module that another repository installs reads the project through a `*dagger.Workspace` argument instead, because its `/` names the root of its own repository. [Toolchain Design](references/toolchains.md) shows an example.
 
 ### Return the right type
 - Return `*dagger.Container` when callers might chain further operations
@@ -376,7 +386,7 @@ Cache key = module source code + argument values + parent object values. Any cha
 
 Function caching and layer caching are independent. Even with `cache="never"`, unchanged internal steps, such as a `WithExec`, still use layer caching.
 
-Modules whose `engineVersion` is lower than v0.19.4 default to `"session"` caching. To keep that default, add `disableDefaultFunctionCaching = true` to the module config before a manual edit or a generation raises the `engineVersion` to v0.19.4 or a later version. Neither the Dagger v1.0.0 CLI nor Go SDK v1.16.0 adds the flag. [dagger-module.toml](references/architecture.md#dagger-moduletoml) in architecture.md covers how to raise the `engineVersion` and when generation raises it. Remove the flag after you review the caching of each function, and the functions take the default caching.
+Modules whose `engineVersion` is lower than v0.19.4 default to `"session"` caching. To keep that default, add `disableDefaultFunctionCaching = true` to the module config before a manual edit or a generation raises the `engineVersion` to v0.19.4 or a later version. Neither the Dagger v1.0.0 CLI nor Go SDK v1.16.0 adds the flag. [dagger-module.toml](references/module-config.md#dagger-moduletoml) in module-config.md covers how to raise the `engineVersion` and when generation raises it. Remove the flag after you review the caching of each function, and the functions take the default caching.
 
 Only the manifest of a module on the Go runtime declares an `engineVersion` and takes the flag. Do not add the flag to the manifest of a module with a generated entrypoint, because Go SDK v1.16.0 then refuses to generate the module.
 
@@ -401,7 +411,7 @@ WithEnvVariable("CACHE_BUST", time.Now().String()).
 WithExec([]string{"go", "build", "./..."})
 ```
 
-See [architecture.md](references/architecture.md) for detailed caching guidance.
+See [caching.md](references/caching.md) for detailed caching guidance.
 
 ## Toolchains
 
@@ -420,7 +430,7 @@ dagger check
 
 Dagger resolves `+defaultPath` against the Git repository that holds the module that declares it. So in a toolchain from another repository, `/` names the root of the toolchain repository, not the project. Dagger resolves the path against the project that installs the module in two cases only. Either the module is a toolchain or the blueprint of a 0.x project, or its `dagger.toml` entry sets `legacy-default-path = true`. `dagger workspace migrate` writes that key for each toolchain and for the blueprint that it migrates.
 
-Without `legacy-default-path`, a toolchain reads the project through a `*dagger.Workspace` argument, which Dagger fills from the workspace. [Toolchain Design](references/architecture.md#toolchain-design) shows an example.
+Without `legacy-default-path`, a toolchain reads the project through a `*dagger.Workspace` argument, which Dagger fills from the workspace. [Toolchain Design](references/toolchains.md) shows an example.
 
 A good toolchain:
 - Focuses on a single tool (eslint, pytest, golangci-lint) rather than being monolithic
@@ -460,7 +470,7 @@ func (m *MyModule) Build(ctx context.Context) error {
 
 Do not return a `*dagger.Container` or another value from a check function. Dagger applies this rule to each module that it loads at a 1.0 beta or a later version. When a check function of such a module returns a value, Dagger fails to load the module with `check <Object>.<function> must return Void`. `Void` is the Dagger return type of a Go function that returns only `error`.
 
-Every module that `dagger module init` creates loads at a 1.0 beta or a later version. Dagger loads a module on the Go runtime at the version that its `engineVersion` declares, and Go SDK v1.16.0 writes v1.0.0 there. A module with a generated entrypoint does not declare an `engineVersion`. Dagger loads it at the version that its `internal/dagger/entrypoint/dang.toml` declares, and Go SDK v1.16.0 writes v1.0.0 there too. [dagger-module.toml](references/architecture.md#dagger-moduletoml) in architecture.md covers the two manifests and that file.
+Every module that `dagger module init` creates loads at a 1.0 beta or a later version. Dagger loads a module on the Go runtime at the version that its `engineVersion` declares, and Go SDK v1.16.0 writes v1.0.0 there. A module with a generated entrypoint does not declare an `engineVersion`. Dagger loads it at the version that its `internal/dagger/entrypoint/dang.toml` declares, and Go SDK v1.16.0 writes v1.0.0 there too. [dagger-module.toml](references/module-config.md#dagger-moduletoml) in module-config.md covers the two manifests and that file.
 
 Dagger does not apply the rule to a module whose `engineVersion` is lower than 1.0, such as a `dagger.json` module of a 0.x project. A check function of such a module can return a `*dagger.Container`. Dagger then runs the container, and the check fails when a command of the container exits with a non-zero code. Return only `error` from each check function that you add to such a module, so that the module still loads after its `engineVersion` rises to 1.0.
 
@@ -490,7 +500,7 @@ Checks from toolchains are namespaced: `dagger check my-toolchain:lint`. Run all
 
 1.0 workspaces hold these choices under `[modules.<name>]` in `dagger.toml`. The `settings` table sets the constructor arguments of the module, and `check.skip` lists the checks that `dagger check` leaves out. `dagger workspace migrate` converts each customization that has a setting to match.
 
-See [architecture.md](references/architecture.md) for full toolchain design patterns.
+See [toolchains.md](references/toolchains.md) for full toolchain design patterns.
 
 ## Services
 
@@ -523,7 +533,7 @@ Key patterns:
 - **Endpoints**: `ctr.WithServiceBinding("api", svc).WithServiceEndpointVariable("API_URL", "api", "tcp-8080", dagger.ContainerWithServiceEndpointVariableOpts{Scheme: "http"})` sets `API_URL` to the URL of port 8080 of the service. A module at a version earlier than v1.0.0-beta.33 calls `svc.Endpoint(ctx, dagger.ServiceEndpointOpts{Scheme: "http", Port: 8080})` instead
 - **Persistent state**: mount cache volumes on service containers for data that should survive restarts
 
-See [architecture.md](references/architecture.md) for advanced patterns (interdependent services, host services, persistent state, explicit lifecycle, endpoints).
+See [services.md](references/services.md) for advanced patterns (interdependent services, host services, persistent state, explicit lifecycle, endpoints).
 
 ## Secrets
 
@@ -554,7 +564,7 @@ dagger call deploy --token=env://API_TOKEN?cacheKey=my-stable-key
 
 Functions that return values referencing secrets created via `core.SetSecret()` behave as session-scoped caching regardless of configured TTL.
 
-See [architecture.md](references/architecture.md) and [cookbook.md](references/cookbook.md) for secret code patterns.
+See [secrets.md](references/secrets.md) and [cookbook.md](references/cookbook.md) for secret code patterns.
 
 ## LLM Integration
 
@@ -579,11 +589,11 @@ The model acts only through the tools that the function gives it:
 - `WithMCPServer(name, service)` adds the tools of an external MCP server.
 - `WithWorkspace(ws)` binds the workspace that the tools read and change. After the loop, `Workspace()` returns that workspace with the changes.
 
-Modules on the Go runtime whose `engineVersion` is a 1.0 beta or a later version bind their own functions with `WithTools(dag.CurrentNode())`. With Go SDK v1.16.0, `core.CurrentNode()` fails in a module with a generated entrypoint. So choose the layout before you create a module that binds its own functions. [Tools](references/architecture.md#tools) in architecture.md covers the failure, and [Tool functions](references/architecture.md#tool-functions) covers the arguments and the return types of a tool function.
+Modules on the Go runtime whose `engineVersion` is a 1.0 beta or a later version bind their own functions with `WithTools(dag.CurrentNode())`. With Go SDK v1.16.0, `core.CurrentNode()` fails in a module with a generated entrypoint. So choose the layout before you create a module that binds its own functions. [Tools](references/llm.md#tools) in llm.md covers the failure, and [Tool functions](references/llm.md#tool-functions) covers the arguments and the return types of a tool function.
 
-Dagger serves `WithTools`, `WithWorkspace`, and `CurrentNode` only to a module that it loads at a 1.0 beta or a later version. The generated bindings of a module whose `engineVersion` is lower than 1.0, such as a `dagger.json` module of a 0.x project, do not declare these calls. So such a module fails to compile when it makes one of them, and it gives the model tools only through `WithMCPServer`. [LLM API methods](references/architecture.md#llm-api-methods) in architecture.md lists the changes that a raise of the `engineVersion` needs.
+Dagger serves `WithTools`, `WithWorkspace`, and `CurrentNode` only to a module that it loads at a 1.0 beta or a later version. The generated bindings of a module whose `engineVersion` is lower than 1.0, such as a `dagger.json` module of a 0.x project, do not declare these calls. So such a module fails to compile when it makes one of them, and it gives the model tools only through `WithMCPServer`. [LLM API methods](references/llm.md#llm-api-methods) in llm.md lists the changes that a raise of the `engineVersion` needs.
 
-Dagger v1.0.0 does not declare an `Env` type. A module that calls `dag.Env()`, `WithEnv`, `Env().Output()`, `WithPromptVar`, or `History` fails to compile in each layout. [Removed API](references/architecture.md#removed-api) in architecture.md gives the replacement of each call.
+Dagger v1.0.0 does not declare an `Env` type. A module that calls `dag.Env()`, `WithEnv`, `Env().Output()`, `WithPromptVar`, or `History` fails to compile in each layout. [Removed API](references/llm.md#removed-api) in llm.md gives the replacement of each call.
 
 ### MCP integration
 
@@ -609,7 +619,7 @@ reply, err := core.NewLLM().
 
 To expose a module as an MCP server to a tool such as Claude Desktop or Cursor, run `dagger -m <module> mcp`. The command skips each module whose constructor requires an argument other than a `*dagger.Workspace`. `dagger --help` does not list the command, and Dagger v1.0.0 marks it as experimental.
 
-See [LLM Integration](references/architecture.md#llm-integration) in architecture.md for the tools, the workspace, and the methods of the `LLM` type.
+See [LLM Integration](references/llm.md) for the tools, the workspace, and the methods of the `LLM` type.
 
 ## Testing Modules
 
@@ -739,7 +749,7 @@ Key differences from `dagger call`:
 
 ## CI Integration
 
-Dagger pipelines run identically locally and in CI. Write pipeline logic in Dagger Functions, keep CI YAML minimal (just install Dagger and call `dagger check` or `dagger call`). See [architecture.md](references/architecture.md) for GitHub Actions and GitLab CI examples.
+Dagger pipelines run identically locally and in CI. Write pipeline logic in Dagger Functions, keep CI YAML minimal (just install Dagger and call `dagger check` or `dagger call`). See [publishing.md](references/publishing.md) for GitHub Actions and GitLab CI examples.
 
 ## Common Patterns Summary
 
@@ -751,9 +761,9 @@ Dagger pipelines run identically locally and in CI. Write pipeline logic in Dagg
 | `With()` composition | Reusable container modification functions | [go-patterns.md](references/go-patterns.md) |
 | Concurrent execution | `errgroup`/`conc/pool` for parallel operations | [cookbook.md](references/cookbook.md) |
 | Custom types | Group related data and functions | [go-patterns.md](references/go-patterns.md) |
-| Service binding | Test against databases, APIs | [architecture.md](references/architecture.md) |
-| Cache volumes | Speed up package manager installs | [architecture.md](references/architecture.md) |
-| LLM agents | AI-powered code generation and review | [architecture.md](references/architecture.md) |
+| Service binding | Test against databases, APIs | [services.md](references/services.md) |
+| Cache volumes | Speed up package manager installs | [caching.md](references/caching.md) |
+| LLM agents | AI-powered code generation and review | [llm.md](references/llm.md) |
 | Error inspection | Handle exec failures gracefully | [go-patterns.md](references/go-patterns.md) |
 | Changesets | Return source modifications from functions | SKILL.md (above) |
 | Mount vs copy | `WithMountedDirectory` (fast, temp) vs `WithDirectory` (persisted) | [cookbook.md](references/cookbook.md) |
@@ -761,4 +771,4 @@ Dagger pipelines run identically locally and in CI. Write pipeline logic in Dagg
 | Interactive debug | `Terminal()` for shell access mid-pipeline | [cookbook.md](references/cookbook.md) |
 | Registry auth | `WithRegistryAuth` for private registries | [cookbook.md](references/cookbook.md) |
 | Custom telemetry | `Tracer()` for named spans in UI | [cookbook.md](references/cookbook.md) |
-| MCP servers | Expose modules to Claude/Cursor or connect external MCP | [architecture.md](references/architecture.md) |
+| MCP servers | Expose modules to Claude/Cursor or connect external MCP | [llm.md](references/llm.md) |

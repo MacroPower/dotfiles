@@ -729,7 +729,7 @@ Do not import `dagger/my-module/internal/telemetry`, which the cookbook of the D
 
 ## LLM Agents
 
-Each recipe runs one conversation with the `LLM` type. [LLM Integration](architecture.md#llm-integration) in architecture.md covers the tools, the workspace, and the methods of the type.
+Each recipe runs one conversation with the `LLM` type. [LLM Integration](llm.md) covers the tools, the workspace, and the methods of the type.
 
 ### Text reply
 
@@ -748,7 +748,7 @@ func (m *MyModule) Summarize(ctx context.Context, doc *dagger.File) (string, err
 
 ### Tools of the module
 
-This recipe needs a module on the Go runtime whose `engineVersion` is a 1.0 beta or a later version. `core.CurrentNode()` fails in a module with a generated entrypoint, and the generated bindings of a module at a lower `engineVersion` do not declare `WithTools` or `CurrentNode`. [Tools](architecture.md#tools) in architecture.md covers both limits. `GoProgram` binds the other functions of the module as tools. The model calls them until `main.go` builds, and `GoProgram` returns the file from the workspace that the tools changed:
+This recipe needs a module on the Go runtime whose `engineVersion` is a 1.0 beta or a later version. `core.CurrentNode()` fails in a module with a generated entrypoint, and the generated bindings of a module at a lower `engineVersion` do not declare `WithTools` or `CurrentNode`. [Tools](llm.md#tools) in llm.md covers both limits. `GoProgram` binds the other functions of the module as tools. The model calls them until `main.go` builds, and `GoProgram` returns the file from the workspace that the tools changed:
 
 ```go
 package main

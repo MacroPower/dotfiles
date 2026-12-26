@@ -147,7 +147,7 @@ type MyModule struct {
 }
 ```
 
-In a Git repository, `+defaultPath="/"` names the root of the repository that holds the module. `+defaultPath="."` names the module directory, which `dagger module init` puts in `.dagger/modules/<name>`. A module that another repository installs reads the project through a `*dagger.Workspace` argument instead, as the [example toolchain](architecture.md#example-toolchain) does.
+In a Git repository, `+defaultPath="/"` names the root of the repository that holds the module. `+defaultPath="."` names the module directory, which `dagger module init` puts in `.dagger/modules/<name>`. A module that another repository installs reads the project through a `*dagger.Workspace` argument instead, as the [example toolchain](toolchains.md#example-toolchain) does.
 
 ### Important
 
@@ -206,7 +206,7 @@ func (m *MyModule) Build(ctx context.Context) error {
 }
 ```
 
-Do not return a `*dagger.Container` or another value from a check function. Dagger applies this rule to each module that it loads at a 1.0 beta or a later version. When a check function of such a module returns a value, Dagger fails to load the module with `check <Object>.<function> must return Void`. [Check functions](architecture.md#check-functions) in architecture.md covers the modules whose `engineVersion` is lower than 1.0.
+Do not return a `*dagger.Container` or another value from a check function. Dagger applies this rule to each module that it loads at a 1.0 beta or a later version. When a check function of such a module returns a value, Dagger fails to load the module with `check <Object>.<function> must return Void`. [Check functions](toolchains.md#check-functions) in toolchains.md covers the modules whose `engineVersion` is lower than 1.0.
 
 ### When to include `context.Context`
 
@@ -534,7 +534,7 @@ func (m *MyModule) Build(
 ) *dagger.Container {
 ```
 
-Comments above each const value become descriptions in the API. Dagger names each value in `SCREAMING_SNAKE_CASE` after its constant, without the name of the enum type. So callers pass `LINUX` for `TargetOSLinux`, and the function receives the string of the constant, `"linux"`. Before v1.0.0-beta.26, Dagger splits digits and acronyms of the name into more words, as [API names](architecture.md#api-names) in architecture.md describes.
+Comments above each const value become descriptions in the API. Dagger names each value in `SCREAMING_SNAKE_CASE` after its constant, without the name of the enum type. So callers pass `LINUX` for `TargetOSLinux`, and the function receives the string of the constant, `"linux"`. Before v1.0.0-beta.26, Dagger splits digits and acronyms of the name into more words, as [API names](module-config.md#api-names) in module-config.md describes.
 
 Do not name an enum `Platform`. The Dagger API has a scalar of that name, so the module fails to load with `could not resolve enum def Platform`.
 
