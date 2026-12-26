@@ -1229,6 +1229,115 @@ func TestHandleSessionStart_MigratesPendingPlan(t *testing.T) {
 	assert.False(t, found, "pending row must be consumed after migration")
 }
 
+// TestRun_PendingPlanAfterDialog sends the events that Claude Code fires
+// after each answer to the plan dialog, then the start of the next
+// session of the window. Only a session that starts from the dialog
+// inherits the plan.
+//
+// The cases leave out the SessionEnd that Claude Code fires before each
+// start, because its handler deletes the directory that
+// CLAUDE_KUBECTX_DIR names. In a test run inside Claude Code, that is
+// the directory of the running session.
+func TestRun_PendingPlanAfterDialog(t *testing.T) {
+	t.Parallel()
+
+	type event struct {
+		name string
+		tool string
+		in   hook.Input
+	}
+
+	cases := map[string]struct {
+		events []event
+		want   string
+	}{
+		"accept that clears the context": {
+			want: "/plan.md",
+		},
+		"accept that clears the context after a background agent called a tool": {
+			events: []event{
+				{name: "PreToolUse", tool: "Bash", in: hook.Input{
+					SessionID: "old",
+					AgentID:   "a1",
+					ToolName:  "Bash",
+					ToolInput: map[string]any{"command": "git log"},
+				}},
+				{name: "PostToolUse", in: hook.Input{SessionID: "old", AgentID: "a1", ToolName: "Bash"}},
+			},
+			want: "/plan.md",
+		},
+		"accept that clears the context after a background agent finished": {
+			// Claude Code submits the queued notification to the old
+			// session before it starts the new one.
+			events: []event{
+				{name: "UserPromptSubmit", in: hook.Input{
+					SessionID: "old",
+					Prompt:    "<task-notification>\n<status>completed</status>\n</task-notification>",
+				}},
+			},
+			want: "/plan.md",
+		},
+		"accept that clears the context after a background agent hit an API error": {
+			events: []event{{name: "StopFailure", in: hook.Input{SessionID: "old", AgentID: "a1"}}},
+			want:   "/plan.md",
+		},
+		"accept that clears the context after an interrupt of a background agent": {
+			events: []event{{name: "Interrupt", in: hook.Input{SessionID: "old", AgentID: "a1"}}},
+			want:   "/plan.md",
+		},
+		"accept that keeps the context": {
+			events: []event{
+				{name: "PostToolUse", in: hook.Input{SessionID: "old", ToolName: "ExitPlanMode"}},
+			},
+		},
+		"dismissed dialog": {
+			events: []event{{name: "Interrupt", in: hook.Input{SessionID: "old"}}},
+		},
+		"feedback on the plan": {
+			events: []event{{name: "Stop", in: hook.Input{SessionID: "old"}}},
+		},
+		"feedback on the plan before an API error": {
+			events: []event{{name: "StopFailure", in: hook.Input{SessionID: "old"}}},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newTestStore(t)
+			logger := slog.New(slog.DiscardHandler)
+			ctx := t.Context()
+
+			runCfg := cfg
+			runCfg.commandRules = canonicalRules()
+			runCfg.skipPlanReview = true
+
+			send := func(e event) {
+				input := bytes.NewReader(makeHookJSON(t, e.in))
+
+				require.NoError(t, run(ctx, input, &bytes.Buffer{}, e.name, e.tool, store, runCfg, logger))
+			}
+
+			send(event{name: "PreToolUse", tool: "ExitPlanMode", in: hook.Input{
+				SessionID: "old",
+				ToolName:  "ExitPlanMode",
+				ToolInput: map[string]any{"planFilePath": "/plan.md"},
+			}})
+
+			for _, e := range tc.events {
+				send(e)
+			}
+
+			send(event{name: "SessionStart", in: hook.Input{SessionID: "new", Source: "clear"}})
+
+			_, planPath, _, err := store.Session(ctx, "new")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, planPath)
+		})
+	}
+}
+
 func TestHandleSessionStart_NoPendingPlanIsNoOp(t *testing.T) {
 	t.Parallel()
 

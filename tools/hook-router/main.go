@@ -223,6 +223,9 @@ const (
 
 	// toolBash is the tool name of the Bash tool.
 	toolBash = "Bash"
+
+	// toolExitPlanMode is the tool name of the ExitPlanMode tool.
+	toolExitPlanMode = "ExitPlanMode"
 )
 
 // errUnknownAgentScope reports an --agent-scope value that names no
@@ -294,7 +297,7 @@ func main() {
 	event := flag.String(
 		"event",
 		"",
-		"hook event (PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, TeammateIdle, PreCompact)",
+		"hook event (PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, StopFailure, Interrupt, SessionStart, SessionEnd, UserPromptSubmit, SubagentStart, TeammateIdle, PreCompact)",
 	)
 	tool := flag.String(
 		"tool",
@@ -756,11 +759,11 @@ func (f configFlags) parse(
 // then leaves the row of [handleToolCall] in place.
 func eventNeedsStore(event, tool string, input []byte) bool {
 	switch event {
-	case "Stop", "SessionStart", "UserPromptSubmit",
+	case "Stop", "StopFailure", "Interrupt", "SessionStart", "UserPromptSubmit",
 		"SubagentStart", "TeammateIdle", "PreCompact":
 		return true
 	case "PreToolUse":
-		return tool == "ExitPlanMode" || tool == "EnterPlanMode"
+		return tool == toolExitPlanMode || tool == "EnterPlanMode"
 	case eventPostToolUse:
 		toolName := tool
 		if toolName == "" {
@@ -774,7 +777,7 @@ func eventNeedsStore(event, tool string, input []byte) bool {
 			return true
 		}
 
-		return toolName == toolAskUserQuestion
+		return toolName == toolAskUserQuestion || toolName == toolExitPlanMode
 	}
 
 	return false
@@ -829,7 +832,7 @@ func run(
 			// hook matcher. The handler reads the real tool name and
 			// path from the payload.
 			return handleFileWritePre(ctx, input, stdout, cfg, logger)
-		case "ExitPlanMode":
+		case toolExitPlanMode:
 			if store == nil {
 				return nil
 			}
@@ -870,6 +873,15 @@ func run(
 			}
 
 			return handlePostAskUserQuestion(ctx, input, store, cfg, logger)
+
+		case toolExitPlanMode:
+			if store == nil {
+				return nil
+			}
+
+			dropPendingPlan(ctx, store, cfg.claudePID, "PostToolUse:ExitPlanMode", logger)
+
+			return nil
 
 		case toolBash:
 			// Both handlers run, but only handlePostBashCompact writes
@@ -925,6 +937,13 @@ func run(
 		}
 
 		return handleStop(ctx, input, stdout, store, cfg, logger)
+
+	case "StopFailure", "Interrupt":
+		if store == nil {
+			return nil
+		}
+
+		return handleTurnEnd(ctx, input, store, cfg.claudePID, event, logger)
 
 	case "SessionStart":
 		kubectx.SweepOrphans(kubectx.SweepParent(), logger)

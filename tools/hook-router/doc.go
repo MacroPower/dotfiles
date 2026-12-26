@@ -43,6 +43,10 @@
 //   - PostToolUse:AskUserQuestion clears the session when the
 //     question's option labels identify it as the Stop-gate question,
 //     so the Stop gate releases for the plan cycle.
+//   - PostToolUse:ExitPlanMode drops the pending plan handoff of the
+//     window, because the session that wrote the plan continued.
+//     StopFailure and Interrupt drop it as well when they come from the
+//     main conversation.
 //   - PostToolUse:Bash runs the matching file formatter on each file
 //     the command changed (tool_response.bashEditDiff.changedFiles,
 //     present when Claude Code's bashEditDiffEnabled setting is on).
@@ -69,13 +73,14 @@
 //     the command, the exit code, and the output in the state database.
 //   - Stop blocks with a message that instructs an AskUserQuestion call,
 //     until the post-impl question has an answer for the current plan
-//     cycle.
+//     cycle. It also drops the pending plan handoff.
 //   - TeammateIdle applies that same post-impl gate to an in-process
 //     teammate, once per teammate, through exit code 2.
 //   - SubagentStart records the spawned agent's type and id.
 //   - PreCompact records the compaction trigger on the session.
 //   - SessionStart migrates a pending plan handoff onto the new
-//     session, and sweeps orphaned kubectx dirs and expired archives.
+//     session, which starts when the user accepts a plan and clears the
+//     context. It also sweeps orphaned kubectx dirs and expired archives.
 //   - SessionEnd removes the session's kubectx dir.
 //   - UserPromptSubmit clears plan-guard state when the prompt invokes
 //     a wrap-up skill from --commit-skills.

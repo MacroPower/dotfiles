@@ -22,11 +22,12 @@ const (
 // Cwd, HookEventName, and TranscriptPath are sent on every event.
 // Source is set on SessionStart only (one of "startup", "resume",
 // "clear", "compact"). AgentID and AgentType are set on SubagentStart
-// and SubagentStop, and on every payload that a subagent's tool call
-// fires. A session that starts with --agent also sets AgentType on the
-// payloads of its main conversation. So only AgentID tells a subagent
-// from the main conversation. TeammateName is set on TeammateIdle, and
-// Trigger on PreCompact and PostCompact (one of "manual", "auto").
+// and SubagentStop, on every payload that a subagent's tool call fires,
+// and on the StopFailure of a subagent. A session that starts with
+// --agent also sets AgentType on the payloads of its main conversation.
+// So only AgentID tells a subagent from the main conversation.
+// TeammateName is set on TeammateIdle, and Trigger on PreCompact and
+// PostCompact (one of "manual", "auto").
 // ToolUseID is the ID that the transcript gives a tool call. It is set
 // on PreToolUse, PostToolUse, and PostToolUseFailure, and
 // PermissionRequest does not carry it.

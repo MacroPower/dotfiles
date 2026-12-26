@@ -596,8 +596,8 @@ func (s *Store) ClearSession(ctx context.Context, id string) error {
 // The first return value reports whether an existing row was overwritten
 // while its `updated_at` was within 60 seconds. This only fires when
 // the same window calls ExitPlanMode twice inside the freshness window
-// without consuming the previous handoff (e.g. the user dismissed the
-// accept dialog and re-planned).
+// without consuming the previous handoff (e.g. the user gave feedback
+// on the plan, and Claude re-planned in the same turn).
 //
 // The freshness check uses two queries (SELECT then UPSERT). The race
 // window between them is benign: a missed signal has no correctness

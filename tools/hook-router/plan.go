@@ -26,6 +26,9 @@ import (
 //  3. Claude Code clears context and creates the new session
 //  4. SessionStart fires and consumes the row
 //
+// Every other answer to the dialog keeps the session, and an event of
+// that session then drops the row (see [dropPendingPlan]).
+//
 // Most of the wall-clock between (1) and (4) is the user reading the
 // plan and deciding whether to accept, which can take a while. The TTL
 // needs to cover that wait. It also needs to expire stuck rows
@@ -43,6 +46,28 @@ const pendingPlanTTLSeconds = 3600
 // boundary where the handoff is no longer needed. It deletes the
 // pending_plans row for claudePID if any, and logs at Error on failure
 // with the caller-supplied site tag. A no-op when claudePID is empty.
+//
+// Only a session that starts from the plan dialog inherits the plan. A
+// later `/clear` in the same window looks the same to
+// [handleSessionStart], so an earlier event must drop the row. Each
+// answer to the dialog that keeps the session fires such an event:
+//
+//   - An accept that keeps the context fires PostToolUse:ExitPlanMode.
+//   - A dismissed dialog fires Interrupt.
+//   - Feedback on the plan continues the turn, which ends with Stop,
+//     StopFailure, or Interrupt.
+//
+// An accept that clears the context must keep the row until
+// SessionStart. These events of the old session can fire before then,
+// so they must not drop the row:
+//
+//   - PreToolUse, PostToolUse, and StopFailure of a background agent,
+//     which can call a tool or fail while the dialog is open. For this
+//     reason, [handleTurnEnd] ignores the events of subagents.
+//   - UserPromptSubmit. When a background agent finishes while the
+//     dialog is open, Claude Code submits the task notification to the
+//     old session after SessionEnd. Only the prompt of a wrap-up skill
+//     drops the row (see [handleUserPromptSubmit]).
 func dropPendingPlan(ctx context.Context, store *state.Store, claudePID, site string, logger *slog.Logger) {
 	if claudePID == "" {
 		return
@@ -55,6 +80,33 @@ func dropPendingPlan(ctx context.Context, store *state.Store, claudePID, site st
 			slog.Any("error", err),
 		)
 	}
+}
+
+// handleTurnEnd drops this window's pending plan when an event reports
+// that the turn of the main conversation ended without Stop. It ignores
+// the event of a subagent, because the plan dialog can still be open
+// (see [dropPendingPlan]).
+func handleTurnEnd(
+	ctx context.Context,
+	input []byte,
+	store *state.Store,
+	claudePID, event string,
+	logger *slog.Logger,
+) error {
+	h, err := hook.ParseInput(input)
+	if err != nil {
+		logger.WarnContext(ctx, "failed to parse hook input", slog.Any("error", err))
+
+		return nil
+	}
+
+	if h.AgentID != "" {
+		return nil
+	}
+
+	dropPendingPlan(ctx, store, claudePID, event, logger)
+
+	return nil
 }
 
 // planModeBlockReason is the Stop block message used while a session
@@ -137,8 +189,8 @@ func handleExitPlanModePre(
 	}
 
 	// Record plan path and baseline SHA when allowing ExitPlanMode through.
-	// PostToolUse does not fire for plan-mode control tools, so we record
-	// here on the second (approved) call instead.
+	// PostToolUse does not fire when the user accepts the plan and clears
+	// the context, so we record here on the second (approved) call instead.
 	g := &git.Runner{Dir: workDir}
 
 	baseSHA, err := g.HeadSHA(ctx)
@@ -502,6 +554,8 @@ func handleStop(
 		return nil
 	}
 
+	dropPendingPlan(ctx, store, cfg.claudePID, "Stop", logger)
+
 	// Escape hatch: if already retrying after a block, clear and allow.
 	// ClearSession is fail-open so the escape hatch works even when the
 	// store is unavailable — the user has explicitly overridden the guard.
@@ -512,9 +566,6 @@ func handleStop(
 		if err != nil {
 			logger.WarnContext(ctx, "failed to clear session", slog.Any("error", err))
 		}
-
-		// Drop this window's handoff alongside the session clear.
-		dropPendingPlan(ctx, store, cfg.claudePID, "stop_hook_active", logger)
 
 		return nil
 	}
@@ -569,8 +620,10 @@ func handleStop(
 }
 
 // handleSessionStart migrates a claude_pid-keyed pending plan onto the
-// new session_id when a session starts (typically after `/clear`
-// accepted from the plan-accept dialog).
+// new session_id when a session starts from the plan-accept dialog,
+// after the user accepts the plan and clears the context. A `/clear`
+// that the user types does not migrate a plan, because an earlier event
+// of the window dropped the row (see [dropPendingPlan]).
 //
 // The hook input does not link the new session_id to the pre-clear
 // session; see anthropics/claude-code#29094 (closed not_planned). The
@@ -584,9 +637,9 @@ func handleStop(
 // busy, and so on) so they expire before being mistaken for a fresh
 // handoff.
 //
-// h.Source is intentionally ignored: the TTL alone is sufficient,
-// and the plan-accept-clear path may emit either `source=clear` or
-// `source=startup` depending on Claude Code version.
+// h.Source is intentionally ignored: a `/clear` that the user types
+// has the same `source=clear` as the plan-accept-clear path, which may
+// also emit `source=startup` depending on Claude Code version.
 //
 // All store operations are fail-open. A migration failure leaves the
 // new session without a plan_path, so Stop allows through. Option-2

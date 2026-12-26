@@ -118,6 +118,8 @@ func TestEventNeedsStore(t *testing.T) {
 		want  bool
 	}{
 		"Stop always needs store":             {event: "Stop", want: true},
+		"StopFailure always needs store":      {event: "StopFailure", want: true},
+		"Interrupt always needs store":        {event: "Interrupt", want: true},
 		"SessionStart always needs store":     {event: "SessionStart", want: true},
 		"UserPromptSubmit always needs store": {event: "UserPromptSubmit", want: true},
 		"PreToolUse ExitPlanMode":             {event: "PreToolUse", tool: "ExitPlanMode", want: true},
@@ -133,6 +135,16 @@ func TestEventNeedsStore(t *testing.T) {
 			event: "PostToolUse",
 			input: `{"tool_name":"AskUserQuestion"}`,
 			want:  true,
+		},
+		"PostToolUse ExitPlanMode via stdin fallback needs store": {
+			event: "PostToolUse",
+			input: `{"tool_name":"ExitPlanMode"}`,
+			want:  true,
+		},
+		"PostToolUse ToolCall of an ExitPlanMode call skips store": {
+			event: "PostToolUse", tool: "ToolCall",
+			input: `{"tool_name":"ExitPlanMode"}`,
+			want:  false,
 		},
 		"PostToolUse Bash via --tool skips store": {
 			event: "PostToolUse", tool: "Bash", want: false,

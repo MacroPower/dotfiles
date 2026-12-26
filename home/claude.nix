@@ -6138,10 +6138,14 @@ in
                     # updatedToolOutput, which Claude reads, so this entry
                     # remains synchronous; the same invocation formats the
                     # files a Bash command changed before compacting.
+                    # ExitPlanMode fires when the user accepts a plan and
+                    # keeps the context. It drops the plan that hook-router
+                    # holds for the next session of the window, and that
+                    # must happen before the user can type /clear.
                     # Extend this list when a handler
                     # is added, unless the handler returns nothing Claude
                     # reads, which belongs on the entry below.
-                    matcher = "^(AskUserQuestion|Bash)$";
+                    matcher = "^(AskUserQuestion|Bash|ExitPlanMode)$";
                     hooks = [ (router "PostToolUse" null) ];
                   }
                   {
@@ -6215,6 +6219,8 @@ in
                 # that asks for attention and auto-clears on focus.
                 StopFailure = [
                   { hooks = [ (status "waiting") ]; }
+                  # Drops the pending plan, as the entry of Interrupt does.
+                  { hooks = [ (router "StopFailure" null) ]; }
                 ];
                 # Turn ended by an interrupt, such as Esc, Ctrl+C, a
                 # denied permission, a rewind, or another session that
@@ -6226,6 +6232,10 @@ in
                 # every source of the interrupt ends the turn.
                 Interrupt = [
                   { hooks = [ (status "done") ]; }
+                  # Esc in the plan dialog fires only this event. hook-router
+                  # then drops the plan that it holds for the next session of
+                  # the window (dropPendingPlan, tools/hook-router/plan.go).
+                  { hooks = [ (router "Interrupt" null) ]; }
                 ];
                 # The Stop gate above covers the lead only, and
                 # teammateMode = "in-process" lets a teammate go idle
