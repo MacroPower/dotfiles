@@ -703,6 +703,14 @@ in
       # installCA, which copies the MITM CA cert here at runtime.
       systemd.tmpfiles.rules = [
         "d /usr/local/share/ca-certificates 0755 root root -"
+        # workmux mounts the archives directory of the macOS host at this
+        # path. The standalone VM of lima/terrarium.yaml does not have
+        # that mount, and root owns the parent directories. So this rule
+        # creates the directory for the user. The colons keep the rule
+        # from changing the mode or the owner of the mounted directory.
+        "d ${config.home-manager.users.${username}.dotfiles.archivesDir} :0755 :${username} :${
+          config.users.users.${username}.group
+        } -"
       ];
     };
   homeModule =
@@ -721,6 +729,11 @@ in
         # of each macOS host that runs the VM. lib/mkDarwin.nix fails the
         # evaluation of a macOS host whose path differs.
         reposDir = "/Users/${config.dotfiles.username}/Documents/repos";
+        # workmux also mounts the archives directory of the macOS host at
+        # its macOS path. So this path must equal dotfiles.archivesDir of
+        # each macOS host that runs the VM, which lib/mkDarwin.nix checks
+        # too.
+        archivesDir = "/Users/${config.dotfiles.username}/Documents/archives";
         sops.enable = false;
         git = {
           userName = "Jacob Colvin";
@@ -845,6 +858,7 @@ in
             Each line names one killed process and gives the memory that the process held as `anon-rss`. When the processes of your command held most of that memory, do not run the command again unchanged. Run fewer processes at the same time, or lower the memory that each process needs.
           '';
         };
+        btrix.enable = true;
         ytdlp.enable = true;
       };
       # Inner tmux uses C-a so it doesn't collide with the macOS-host

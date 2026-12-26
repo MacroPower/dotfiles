@@ -9,7 +9,7 @@ The user's global config at `~/.config/yt-dlp/config` already sets
 the archival defaults: max-resolution sort, mkv container (merge +
 remux), embedded metadata / thumbnail / chapters / English subs,
 SponsorBlock chapter marks, sane network retries, and output rooted
-at `~/Documents/archives/<host>/<YYYY-MM-DD>-<title>.<ext>` with
+at `$DOTFILES_ARCHIVES_DIR/<host>/<YYYY-MM-DD>-<title>.<ext>` with
 `--restrict-filenames` applied. **Everything below is overrides for
 when those defaults are wrong.** For the common case just supply the
 URL.
@@ -59,17 +59,17 @@ the template and cap with `--playlist-end`:
 ```bash
 # Playlist, cap at first 25
 yt-dlp --playlist-end 25 \
-  -o "$HOME/Documents/archives/%(webpage_url_domain)s/%(playlist_title)s/%(playlist_index)03d-%(title)s.%(ext)s" \
+  -o "$DOTFILES_ARCHIVES_DIR/%(webpage_url_domain)s/%(playlist_title)s/%(playlist_index)03d-%(title)s.%(ext)s" \
   <playlist-url>
 
 # Channel, cap at most recent 10 uploads
 yt-dlp --playlist-end 10 \
-  -o "$HOME/Documents/archives/%(webpage_url_domain)s/%(uploader)s/%(upload_date>%Y-%m-%d)s-%(title)s.%(ext)s" \
+  -o "$DOTFILES_ARCHIVES_DIR/%(webpage_url_domain)s/%(uploader)s/%(upload_date>%Y-%m-%d)s-%(title)s.%(ext)s" \
   <channel-url>
 
 # Podcast RSS feed (audio)
 yt-dlp -x --audio-format opus \
-  -o "$HOME/Documents/archives/%(webpage_url_domain)s/%(playlist_title)s/%(upload_date>%Y-%m-%d)s-%(title)s.%(ext)s" \
+  -o "$DOTFILES_ARCHIVES_DIR/%(webpage_url_domain)s/%(playlist_title)s/%(upload_date>%Y-%m-%d)s-%(title)s.%(ext)s" \
   <rss-url>
 ```
 
@@ -118,7 +118,7 @@ Use this for any site with an age-gate, paywall, or member-only feed.
 ## Download archive
 
 ```bash
-yt-dlp --download-archive "$HOME/Documents/archives/<host>/.archive.txt" <url>
+yt-dlp --download-archive "$DOTFILES_ARCHIVES_DIR/<host>/.archive.txt" <url>
 ```
 
 `--download-archive` records every successful download in a flat text
@@ -129,7 +129,7 @@ file. On the next run, yt-dlp skips entries already archived.
 Tweets often lack a `title`, so fall back to `uploader` + `id`:
 
 ```bash
-yt-dlp -o "$HOME/Documents/archives/%(webpage_url_domain)s/%(upload_date>%Y-%m-%d)s-%(uploader)s-%(id)s.%(ext)s" <url>
+yt-dlp -o "$DOTFILES_ARCHIVES_DIR/%(webpage_url_domain)s/%(upload_date>%Y-%m-%d)s-%(uploader)s-%(id)s.%(ext)s" <url>
 ```
 
 ## Common gotchas

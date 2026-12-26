@@ -13,8 +13,11 @@ Drive the crawler through the `btrix` wrapper. The wrapper owns the
 per-call flags still override. Defaults enabled out of the box:
 `--generateWACZ`, `--workers 4`, `--behaviors autoscroll,siteSpecific`.
 
-Source: `home/btrix.nix` (`dotfiles.btrix.enable`). Override the image
-tag, archives root, defaults attrset, or `extraDockerArgs` per host.
+Source: `home/btrix.nix` in the dotfiles repository. A host installs the
+wrapper when it sets `dotfiles.btrix.enable`, and can override the image
+tag, the archives root, and the defaults attrset. The first run on a host
+downloads the image, which takes about 1 GB. On a host that cannot run
+`btrix`, use the fallback in [SKILL.md](../SKILL.md#hosts-without-btrix).
 
 ## Canonical single-page capture
 
@@ -22,15 +25,21 @@ tag, archives root, defaults attrset, or `extraDockerArgs` per host.
 btrix page <url>
 ```
 
-Lands at `~/Documents/archives/<host>/<YYYY-MM-DD>-<slug>.wacz` and
+Lands at `$DOTFILES_ARCHIVES_DIR/<host>/<YYYY-MM-DD>-<slug>.wacz` and
 prints the resolved path on stdout. Slug comes from the page
 `<title>`; override with `--slug <arg>` (still slugified and
 date-prefixed):
 
 ```bash
 btrix page https://example.com/foo --slug "custom title"
-# -> ~/Documents/archives/example.com/<YYYY-MM-DD>-custom-title.wacz
+# -> $DOTFILES_ARCHIVES_DIR/example.com/<YYYY-MM-DD>-custom-title.wacz
 ```
+
+`btrix page` and `btrix site` fail before the crawl when the target file
+exists. Two pages of a host with the same title get the same path on the
+same day. For a different page, pass another `--slug`. When the user
+explicitly asks to re-archive the page, delete the old file and run the
+command again.
 
 ## Site crawl
 
@@ -78,7 +87,7 @@ btrix page https://x.com/<user>/status/<id> -- --behaviors autoscroll,siteSpecif
 ## Profile creation (logged-in captures)
 
 ```bash
-mkdir -p ~/Documents/archives/<host> && cd ~/Documents/archives/<host>
+mkdir -p "$DOTFILES_ARCHIVES_DIR/<host>" && cd "$DOTFILES_ARCHIVES_DIR/<host>"
 btrix create-login-profile --url <login-url>
 ```
 
@@ -99,7 +108,7 @@ control page. The host receives `./profiles/profile.tar.gz`.
 ## Profile reuse
 
 ```bash
-cd ~/Documents/archives/<host>
+cd "$DOTFILES_ARCHIVES_DIR/<host>"
 btrix page <url> --profile
 ```
 
@@ -108,15 +117,20 @@ directory; `btrix` errors if it is missing.
 
 ## Validation and inspection
 
-`btrix page` and `btrix site` run `wacz validate` after every crawl
-and propagate its exit code. Use the standalone `wacz` CLI to
-revalidate or unpack:
+`btrix page` and `btrix site` validate the WACZ after every crawl and
+fail when it is damaged. Validation compares each file of the WACZ with
+the hash in its `datapackage.json`. It does not check that the pages
+loaded. A page that answers with an HTTP error, such as 404, still
+produces a valid WACZ, so check the captured page too:
 
 ```bash
-wacz validate <file>.wacz       # checks structure, hashes, and signatures
-wacz extract <file>.wacz        # unpack into the current dir for spelunking
-wacz --help                     # full command list
+btrix validate <file>.wacz              # check the hashes again
+python3 -m zipfile -e <file>.wacz <dir> # unpack to inspect the contents
 ```
+
+`pages/pages.jsonl` holds one JSON line for each seed page, with its URL,
+its title, and its HTTP `status`. In a site crawl,
+`pages/extraPages.jsonl` holds the other pages.
 
 ## Escape hatch: `btrix crawl`
 

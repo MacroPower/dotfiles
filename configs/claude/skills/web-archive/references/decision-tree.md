@@ -2,7 +2,9 @@
 
 WACZ-first. Browsertrix handles every web-page case. Escalate only
 when the input is media, or when the capture requires interaction
-browsertrix cannot script.
+browsertrix cannot script. On a host that cannot run `btrix`, use the
+fallback in [SKILL.md](../SKILL.md#hosts-without-btrix) for each row that
+names `browsertrix-crawler` or `btrix`.
 
 ## Step 1: classify the URL
 
@@ -11,7 +13,7 @@ browsertrix cannot script.
 | Anything that renders as a web page | `browsertrix-crawler` | Static HTML, JS-rendered SPAs, infinite-scroll feeds, logged-in dashboards. The crawler runs a real Chromium, so JS execution and dynamic content are free. |
 | Video host (`youtube.com`, `youtu.be`, `vimeo.com`, `twitch.tv`, `bilibili.com`, `*.m3u8`) | `yt-dlp` | WACZ is the wrong container for raw media -- use yt-dlp's native muxing. |
 | Audio host or podcast feed (`*.mp3`, `*.opus`, `*.m4a`, `anchor.fm`, `soundcloud.com`, RSS audio enclosures) | `yt-dlp` | Same reasoning. |
-| Raw `*.pdf` link | `browsertrix-crawler` | The crawler captures the PDF byte-for-byte inside the WARC. Replay shows the original PDF; download via `wacz extract` to get a standalone file. |
+| Raw `*.pdf` link | `browsertrix-crawler` | The crawler captures the PDF byte-for-byte inside the WARC. Replay shows the original PDF. Also download the file with `curl` when the user wants a standalone copy. |
 | Capture that requires multi-step interaction browsertrix cannot script | `/playwright-cli` handoff | See [playwright-handoff.md](playwright-handoff.md). |
 
 When a URL fits more than one row, pick the row matching the user's
@@ -43,7 +45,7 @@ prefer it over fiddling with depth/hops.
 Anonymous: no extra flags.
 
 Logged in: create a profile once with `btrix create-login-profile`
-from inside `~/Documents/archives/<host>/`, then pass `--profile` on
+from inside `$DOTFILES_ARCHIVES_DIR/<host>/`, then pass `--profile` on
 every subsequent capture (`btrix page <url> --profile`). The wrapper
 publishes the noVNC viewport on `6080` and the control page on
 `9223`, and handles the `-it`/`-t` selection automatically. Full
@@ -51,7 +53,7 @@ recipe in [browsertrix-wacz.md](browsertrix-wacz.md).
 
 ## Host normalization rule
 
-The `<host>` segment in `~/Documents/archives/<host>/...` is the URL host
+The `<host>` segment in `$DOTFILES_ARCHIVES_DIR/<host>/...` is the URL host
 preserved verbatim. Do not strip `www.` and do not alias-normalize.
 For example, `x.com` and `twitter.com` resolve to the same service but
 should archive under different host folders.

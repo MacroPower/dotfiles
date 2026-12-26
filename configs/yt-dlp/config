@@ -2,8 +2,8 @@
 # Profile: video archive (max quality, mkv container)
 # Override any of these per-invocation with explicit CLI flags.
 
-# Output: ~/Documents/archives/<host>/<YYYY-MM-DD>-<title>.<ext>
--o "~/Documents/archives/%(webpage_url_domain)s/%(upload_date>%Y-%m-%d)s-%(title)s.%(ext)s"
+# Output: <dotfiles.archivesDir>/<host>/<YYYY-MM-DD>-<title>.<ext>
+-o "@archivesDir@/%(webpage_url_domain)s/%(upload_date>%Y-%m-%d)s-%(title)s.%(ext)s"
 
 # Restrict filenames to filesystem-safe ASCII (spaces -> _, strip specials).
 --restrict-filenames

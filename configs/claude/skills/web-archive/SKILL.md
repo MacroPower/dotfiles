@@ -10,7 +10,8 @@ WACZ-first offline capture for the open web. Web pages, whether static,
 JS-rendered, logged-in, or full crawls, go through `btrix` and land as a single
 `.wacz` (the format published by the Internet Archive, Library of Congress, and
 the Webrecorder ecosystem). Video and audio go through `yt-dlp`. If `btrix`
-cannot script the interaction, hand off to `/playwright-cli`.
+cannot script the interaction, hand off to `/playwright-cli`. If the host
+cannot run `btrix`, follow [Hosts without btrix](#hosts-without-btrix).
 
 ## Decision matrix
 
@@ -24,12 +25,29 @@ cannot script the interaction, hand off to `/playwright-cli`.
 URL-pattern heuristics, plus when to escalate from a single page to a
 crawl, live in [references/decision-tree.md](references/decision-tree.md).
 
+## Hosts without btrix
+
+Not every host that loads this skill installs `btrix`, and `btrix` needs a
+Docker daemon. Before the first capture, run
+`command -v btrix && docker info`. When either command fails, use this
+fallback:
+
+- **Web page:** save a PDF and an HTML snapshot with the recipe in
+  [references/playwright-handoff.md](references/playwright-handoff.md).
+- **Raw `*.pdf` link:** download the file with `curl`.
+- **Site crawl:** do not crawl. Tell the user that this host cannot run
+  `btrix`, and offer to save single pages.
+
+Tell the user that the fallback does not produce a WACZ, and why `btrix` did
+not run.
+
 ## Output convention
 
-Default layout:
+The `DOTFILES_ARCHIVES_DIR` environment variable names the archives
+directory of the host. Default layout:
 
 ```
-~/Documents/archives/<host>/<YYYY-MM-DD>-<slug>.<ext>
+$DOTFILES_ARCHIVES_DIR/<host>/<YYYY-MM-DD>-<slug>.<ext>
 ```
 
 - `<host>`: the URL host preserved verbatim. Do not strip `www.` and
@@ -43,7 +61,7 @@ Default layout:
 - Override: when the user explicitly names a directory ("save to this
   repo", "save here"), use that instead.
 
-Logged-in profiles persist at `~/Documents/archives/<host>/profiles/profile.tar.gz`
+Logged-in profiles persist at `$DOTFILES_ARCHIVES_DIR/<host>/profiles/profile.tar.gz`
 and are reused across crawls.
 
 ## Tools
@@ -52,7 +70,7 @@ and are reused across crawls.
 | --- | --- |
 | `btrix` wrapper around `browsertrix-crawler` (WACZ for web pages, including site crawls and logged-in captures) | [references/browsertrix-wacz.md](references/browsertrix-wacz.md) |
 | `yt-dlp` (video, audio, podcast feeds) | [references/yt-dlp.md](references/yt-dlp.md) |
-| `/playwright-cli` (narrow fallback for interactions browsertrix cannot script) | [references/playwright-handoff.md](references/playwright-handoff.md) |
+| `/playwright-cli` (narrow fallback for interactions browsertrix cannot script, and for hosts without `btrix`) | [references/playwright-handoff.md](references/playwright-handoff.md) |
 
 Each reference holds the canonical invocation, flag reference, and
 per-host recipes. Do not restate them here.
@@ -60,8 +78,9 @@ per-host recipes. Do not restate them here.
 ## Handing off to playwright-cli
 
 `btrix` handles single-page WACZ, full-site WACZ, and logged-in
-captures. Hand off to `/playwright-cli` only when the interaction
-itself is the thing `btrix` cannot script: multi-step navigation,
-PDF rendering of an already-interactive page, single-element
-screenshots, or per-element interaction before capture. Recipe:
+captures. On a host that can run `btrix`, hand off to `/playwright-cli`
+only when the interaction itself is the thing `btrix` cannot script.
+Such interactions are multi-step navigation, PDF rendering of an
+already-interactive page, single-element screenshots, and per-element
+interaction before capture. Recipe:
 [references/playwright-handoff.md](references/playwright-handoff.md).

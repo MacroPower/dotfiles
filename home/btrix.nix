@@ -17,10 +17,46 @@ let
       pkgs.curl
       pkgs.docker
       pkgs.gnugrep
-      pkgs.py-wacz
+      pkgs.jq
       pkgs.slugify
+      pkgs.unzip
     ];
     text = ''
+      # Compares each file of a WACZ with its hash in datapackage.json, and
+      # datapackage.json with its hash in datapackage-digest.json. The
+      # wrapper does not use the `wacz` CLI of py-wacz for that, because
+      # nixpkgs marks a dependency of py-wacz as broken.
+      validate() {
+        local file=$1 datapackage want got path hash count=0
+        if ! want=$(unzip -p "$file" datapackage-digest.json | jq -er .hash) \
+          || ! datapackage=$(unzip -p "$file" datapackage.json | jq -c .); then
+          echo "btrix validate: $file is not a WACZ with a datapackage and its digest" >&2
+          return 1
+        fi
+        got="sha256:$(unzip -p "$file" datapackage.json | sha256sum | cut -d' ' -f1)"
+        if [ "$got" != "$want" ]; then
+          echo "btrix validate: $file: datapackage.json does not match its hash" >&2
+          return 1
+        fi
+        while IFS=$'\t' read -r hash path; do
+          if ! got=$(unzip -p "$file" "$path" | sha256sum | cut -d' ' -f1); then
+            echo "btrix validate: $file does not hold $path" >&2
+            return 1
+          fi
+          if [ "sha256:$got" != "$hash" ]; then
+            echo "btrix validate: $file: $path does not match its hash" >&2
+            return 1
+          fi
+          case "$path" in
+            archive/*) count=$((count + 1)) ;;
+          esac
+        done < <(jq -r '.resources[] | [.hash, .path] | @tsv' <<< "$datapackage")
+        if [ "$count" -eq 0 ]; then
+          echo "btrix validate: $file does not hold a WARC file" >&2
+          return 1
+        fi
+      }
+
       cmd=''${1:-}
       if [ -z "$cmd" ]; then
         cat <<'EOF'
@@ -33,6 +69,7 @@ let
         btrix create-login-profile [args...]  Launch the profile creation UI.
         btrix page <url> [opts] [-- args...]  Capture a single page end-to-end.
         btrix site <url> [opts] [-- args...]  Crawl under a URL prefix end-to-end.
+        btrix validate <file.wacz>            Check the files of a WACZ against its hashes.
 
       Helper options (page, site):
         --slug <slug>    Override the slug derived from the page <title>.
@@ -122,7 +159,7 @@ let
           fi
 
           # Verbatim host (no www-stripping, no aliasing); matches the
-          # ~/Documents/archives/<host>/ convention in the web-archive skill.
+          # <archivesDir>/<host>/ convention in the web-archive skill.
           rest=''${url#*://}
           host=''${rest%%/*}
           host=''${host%%:*}
@@ -151,9 +188,16 @@ let
           fi
           slug="$(date +%F)-$(slugify "$title_or_arg")"
 
-          base="${cfg.archivesDir}/$host"
+          base="${config.dotfiles.archivesDir}/$host"
           mkdir -p "$base"
           cd "$base"
+
+          # Two pages with the same <title> get the same slug.
+          if [ -e "./$slug.wacz" ]; then
+            echo "btrix $cmd: $PWD/$slug.wacz exists." >&2
+            echo "Pass another --slug, or delete the file to archive the page again." >&2
+            exit 1
+          fi
 
           # `--profile` is the in-container path; the host file lives next to
           # $PWD because we mount $PWD as /crawls/.
@@ -187,9 +231,17 @@ let
           mv "collections/$slug/$slug.wacz" "./$slug.wacz"
           rm -rf "collections/$slug"
 
-          wacz validate "./$slug.wacz"
+          validate "./$slug.wacz"
 
           printf '%s\n' "$PWD/$slug.wacz"
+          ;;
+
+        validate)
+          if [ $# -ne 1 ]; then
+            echo "Usage: btrix validate <file.wacz>" >&2
+            exit 2
+          fi
+          validate "$1"
           ;;
 
         *)
@@ -207,14 +259,8 @@ in
 
     image = lib.mkOption {
       type = lib.types.str;
-      default = "webrecorder/browsertrix-crawler:1.8.2";
+      default = "webrecorder/browsertrix-crawler:1.15.6";
       description = "Container image:tag for browsertrix-crawler. Pinned for reproducibility; override per-host as needed.";
-    };
-
-    archivesDir = lib.mkOption {
-      type = lib.types.str;
-      default = "${config.home.homeDirectory}/Documents/archives";
-      description = "Root for the <archivesDir>/<host>/<date>-<slug>.wacz convention used by `btrix page` and `btrix site`.";
     };
 
     defaults = lib.mkOption {
@@ -237,19 +283,16 @@ in
         `btrix site` set it themselves so the two helpers cannot bleed
         into each other.
 
-        Array-typed crawler options (e.g. `behaviors`,
-        `src/util/argParser.ts:376-381`) must be Nix lists; a comma-joined
-        string is silently mis-coerced by the YAML loader even though the
-        CLI form accepts it.
+        Array-typed crawler options, such as `behaviors` in
+        `src/util/argParser.ts` of browsertrix-crawler, must be Nix
+        lists. The CLI form accepts a comma-joined string, but the YAML
+        loader coerces it to a wrong value without an error.
       '';
     };
 
   };
 
   config = lib.mkIf cfg.enable {
-    home.packages = [
-      btrix
-      pkgs.py-wacz
-    ];
+    home.packages = [ btrix ];
   };
 }

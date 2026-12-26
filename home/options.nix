@@ -322,6 +322,24 @@ in
       };
     };
 
+    archivesDir = mkOption {
+      type = types.nonEmptyStr;
+      default = "${config.dotfiles.homeDirectory}/Documents/archives";
+      description = ''
+        Absolute path of the directory that holds the web and media
+        archives of this host. btrix and yt-dlp write each capture to
+        `<archivesDir>/<host>/`. The DOTFILES_ARCHIVES_DIR variable of
+        Claude Code names the directory for the web-archive skill. On a
+        host that imports home/claude.nix, the Claude Code sandbox
+        allows writes to it, and workmux mounts it into the Lima
+        sandbox. A Lima guest sees the directory of the macOS host at
+        its macOS path, so the guest sets that path. lib/mkDarwin.nix
+        fails the evaluation of a macOS host that enables
+        dotfiles.claude.lima and sets another path than
+        hosts/nixos/terrarium.nix.
+      '';
+    };
+
     obsidian.vaultsDir = mkOption {
       type = types.nonEmptyStr;
       default = "/Users/${config.dotfiles.username}/Library/Mobile Documents/iCloud~md~obsidian/Documents";

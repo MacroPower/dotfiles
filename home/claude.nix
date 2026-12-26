@@ -829,9 +829,10 @@ let
           # Output dir for the web-archive skill (btrix, yt-dlp).
           # Mount it at its host path, as workmux mounts projects_dir,
           # so captures from inside the sandbox persist to the host
-          # filesystem.
-          host_path = cfg.archivesDir;
-          guest_path = cfg.archivesDir;
+          # filesystem. The guest's host file sets
+          # dotfiles.archivesDir to this path.
+          host_path = config.dotfiles.archivesDir;
+          guest_path = config.dotfiles.archivesDir;
           writable = true;
         }
         {
@@ -2340,7 +2341,7 @@ let
     "/private/var/folders"
 
     researchDir
-    cfg.archivesDir
+    config.dotfiles.archivesDir
   ]
   ++ claudeTmpPaths
   ++ bundledWritePaths;
@@ -3468,16 +3469,6 @@ in
         default = pkgs.stdenv.hostPlatform.isDarwin;
         description = "Whether CLAUDE_RESEARCH_DIR resolves to the Obsidian vault. Defaults to true on Darwin. Set true on Linux hosts that have the vault mounted at the same absolute path as the Darwin host (e.g. terrarium inside a workmux sandbox).";
       };
-    };
-
-    archivesDir = mkOption {
-      type = types.nonEmptyStr;
-      default = "${config.home.homeDirectory}/Documents/archives";
-      description = ''
-        Output directory for the web-archive skill (btrix, yt-dlp).
-        Added to the sandbox write allowlist and bind-mounted into
-        the Lima sandbox at the same host and guest path.
-      '';
     };
 
     attribution = mkOption {
@@ -5857,6 +5848,9 @@ in
               # instead. The aven-ultraclose script finds each other
               # repository of a run there.
               DOTFILES_REPOS_DIR = config.dotfiles.reposDir;
+              # The directory in which the web-archive skill saves each
+              # capture. btrix and yt-dlp write to the same directory.
+              DOTFILES_ARCHIVES_DIR = config.dotfiles.archivesDir;
               # The directory in which the scripts of the aven-ultraclose
               # and aven-ultrareview skills record their runs. The
               # comment on skillRunsDir describes it.
@@ -6678,7 +6672,7 @@ in
       # a fresh host.
       activation.ensureArchivesDir = lib.mkIf cfg.lima.enable (
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          run mkdir -p ${lib.escapeShellArg cfg.archivesDir}
+          run mkdir -p ${lib.escapeShellArg config.dotfiles.archivesDir}
         ''
       );
 

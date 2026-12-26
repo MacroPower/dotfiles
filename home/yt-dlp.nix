@@ -16,6 +16,8 @@ in
   config = lib.mkIf cfg.enable {
     home.packages = [ pkgs.yt-dlp ];
 
-    xdg.configFile."yt-dlp/config".source = ../configs/yt-dlp/config;
+    xdg.configFile."yt-dlp/config".source = pkgs.replaceVars ../configs/yt-dlp/config {
+      inherit (config.dotfiles) archivesDir;
+    };
   };
 }
