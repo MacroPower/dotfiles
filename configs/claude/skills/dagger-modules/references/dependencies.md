@@ -41,7 +41,7 @@ A module on the Go runtime calls a dependency through the global `dag` client, a
 dagger module client add ./path/to/local-module --sdk=go -y
 ```
 
-Both modules must be in the same git repository. Write a local path with a leading `./` or `../`. The command rejects a bare name such as `local-module`.
+Generate the bindings of the local module before you add it, as [Install Dependencies](../SKILL.md#5-install-dependencies) in SKILL.md describes. Both modules must be in the same git repository. Write a local path with a leading `./` or `../`. The command rejects a bare name such as `local-module`.
 
 ### Managing dependencies
 

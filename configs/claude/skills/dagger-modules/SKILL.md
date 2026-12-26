@@ -204,7 +204,22 @@ dagger call -m tests all
 dagger call my-module build --src=. terminal
 ```
 
-Run `dagger generate -y` after you add a function or change a signature. In a module with a generated entrypoint, also run it after your code names a `dagger.` type that the module did not use before. Commit the regenerated bindings with the change.
+Run `dagger generate -y` after every edit of a hand-written Go file of a module, even when the edit changes only a comment, an import, or a function body. The bindings hold the doc comments of the module and the line number of each object and function. So an edit that changes a doc comment or moves a declaration to another line makes them stale. The bindings of each local module that depends on the edited module also hold those comments and line numbers, and one run from the directory of `dagger.toml` regenerates every module of the workspace. On stale bindings, `dagger check` fails with `generated files are not up to date`. Commit the regenerated bindings with the change.
+
+When the edited module has a `// +generate` function, or is a local dependency of a module that has one, regenerate in two passes:
+
+```shell
+# Regenerate only the bindings
+dagger generate WorkspaceSDK.generate -y
+
+# Run every // +generate function from the new bindings
+dagger generate -y
+```
+
+A single `dagger generate -y` runs the `// +generate` functions from the old bindings. After you rename or remove a function, a module does not compile with its old bindings. The layout of the module then sets the result:
+
+- **Generated entrypoint**: the command fails with an error such as `(*MyModule).Build undefined`. It does not apply any change, so the next run fails with the same error.
+- **Go runtime**: the command regenerates the bindings and exits 0, but it does not run the `// +generate` functions of the module. It lists the module under `SKIPPED MODULES`.
 
 `dagger call` and `dagger functions` take the install name of a module before the function name. The functions of the workspace main module do not take a module name. The functions of a module that `-m <path>` loads do not take one either. The other examples in this skill leave the module name out.
 
@@ -239,6 +254,20 @@ func (m *MyModule) Greet(ctx context.Context) (string, error) {
 ```
 
 A module on the Go runtime has no client packages. The SDK writes the `[[dependencies]]` entries of its `dagger-module.toml`, and its code calls a dependency through `dag`, as in `dag.MyDep().Hello(ctx)`. The next `dagger generate` replaces each manual edit of those entries except a changed `name`, so do not edit them by hand.
+
+To create a module and a local dependency of it, generate the dependency before you write the code that calls it:
+
+1. Create both modules with `dagger module init`. `dagger generate` skips a module directory that you create by hand, because `dagger.toml` does not list it.
+2. Write the dependency, and run `dagger generate WorkspaceSDK.generate -y` from the directory of `dagger.toml`. From the directory of a module, the command regenerates only that module and the dependencies in its `clients` list.
+3. Add the dependency to the calling module with `dagger module client add`.
+4. Write the code that calls the dependency, and regenerate again.
+
+`dagger module client add` reads the API of the dependency from its committed bindings. When those bindings are stale, the layout of the calling module sets the result:
+
+- **Generated entrypoint**: the command compiles the calling module. So when the code already calls the new API, the command fails with an error such as `mydep.New().Hello undefined`. `dagger generate` then also fails, because the module imports a client package that does not exist. To recover, remove the calling code, and continue from step 2.
+- **Go runtime**: the command does not compile the calling module. It fails only when the dependency does not compile with its old bindings, and the errors name the `dagger.gen.go` of the dependency. To recover, run `dagger generate -y` from the directory of `dagger.toml`, and then run the `add` command again from the module directory. You can keep the calling code.
+
+After the calling module has the client, you can change both modules and regenerate them in one run.
 
 `dagger install <ref>` and `dagger uninstall <name>` do not change a module. They add a module to the workspace and remove one, in `dagger.toml`. `dagger module update <name>` refreshes the version of an installed module, and `dagger lock update` refreshes the pins in `dagger.lock`.
 

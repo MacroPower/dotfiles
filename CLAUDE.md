@@ -60,7 +60,7 @@ In CI, `.github/workflows/validate.yaml` calls the `ci` Dagger module, which run
 
 The commit hook runs `task check:staged`, which runs `task check` on a copy of the staged tree. `scripts/staged-tree.sh` makes the copy, which is not a git repository, and passes the hash of the tree in `STAGED_TREE`.
 
-`dagger.toml` installs the Dagger modules of the repository. Dagger loads each module from its committed bindings, so run `task dagger:generate` after you change the signature of a function, and commit the result. `task dagger:update VERSION=<tag>` changes every pin of the Dagger version except the `dagger` flake input.
+`dagger.toml` installs the Dagger modules of the repository. Dagger loads each module from its committed bindings. After every edit of a hand-written Go file of a module, even an edit of only a comment or an import, run `task dagger:generate` and commit the result. The bindings of the module, and of each module that depends on it, hold its doc comments and line numbers, so such an edit can make them stale. `task dagger:update VERSION=<tag>` changes every pin of the Dagger version except the `dagger` flake input.
 
 ## Flake Checks
 
