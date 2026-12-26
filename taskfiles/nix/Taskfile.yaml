@@ -71,6 +71,23 @@ tasks:
     cmds:
       - python3 {{.TASKFILE_DIR}}/scripts/flake_hosts.py {{if .CLI_FORCE}}--force {{end}}{{.CLI_ARGS}}
 
+  # The checks output of the flake is the list of what to build, so a new
+  # check joins without an edit here. A Mac cannot build most checks,
+  # because they exist only on Linux. The task fails there, so that a pass
+  # always covers those checks.
+  checks:
+    desc: Build every flake check of this Linux system, which includes its host configurations
+    vars:
+      CHECKS:
+        sh: nix eval --json --no-update-lock-file '.#checks.{{.NIX_SYSTEM}}' --apply builtins.attrNames
+    preconditions:
+      - sh: '[ "{{hasSuffix "-linux" .NIX_SYSTEM}}" = true ]'
+        msg: "Most flake checks exist only on Linux. Run the task on a Linux system, such as the Lima VM."
+    cmds:
+      - >-
+        nix build --no-link --no-update-lock-file --keep-going
+        {{range fromJson .CHECKS}}'.#checks.{{$.NIX_SYSTEM}}."{{.}}"' {{end}}
+
   # The activation needs a container, so this task runs in Dagger.
   build:home:
     desc: Build and activate each home-manager configuration for the platform of the Dagger engine

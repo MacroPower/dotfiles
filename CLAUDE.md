@@ -70,6 +70,8 @@ The commit hook runs `task check:staged`, which runs `task check` on a copy of t
 nix build --no-link '.#checks.<system>.<name>'
 ```
 
+After a bump that can break several checks, such as one of nixpkgs, run `task nix:checks` on a Linux system. It builds every check of the `checks` output for that system, which also holds the host configurations of the system. A check whose build fails does not stop the builds of the others. An evaluation error in any check stops the task before it builds anything, so fix the error and run the task again.
+
 The header comment of `lib/<name>-check.nix` says what the check tests and lists each case in which it fails. Read it when a check fails. When you add a check, write its failure cases in that header. Then add one line with its name and its triggers to this list, which is in alphabetical order:
 
 - **`aven-prime`**: The `claude-aven-prime` hook of `home/claude.nix`, or aven.

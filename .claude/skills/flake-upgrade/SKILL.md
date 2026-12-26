@@ -5,12 +5,12 @@ description: >-
   skills the right way -- bump the lock and the packages, then fan out parallel agents to
   read each upstream changelog, apply the fixes the bump requires (migrate off
   deprecated, renamed, and removed options), file worthwhile new features as aven tasks,
-  and port upstream changes into the vendored skills before verifying the flake still
-  evaluates. Use whenever the user asks to update, upgrade, or bump flake inputs or
-  flake.lock (all inputs or a specific one) or a package in pkgs/ like clauth or zed,
-  asks to update or sync a vendored skill like frontend-design or taskfile, asks what
-  changed upstream in an input like home-manager or stylix, or asks to bring the dotfiles
-  up to date. Do not just run `nix flake update` or
+  and port upstream changes into the vendored skills before verifying that the flake
+  evaluates and its checks build. Use whenever the user asks to update, upgrade, or bump
+  flake inputs or flake.lock (all inputs or a specific one) or a package in pkgs/ like
+  clauth or zed, asks to update or sync a vendored skill like frontend-design or
+  taskfile, asks what changed upstream in an input like home-manager or stylix, or asks
+  to bring the dotfiles up to date. Do not just run `nix flake update` or
   `task nix:pkg:update` on its own for these requests -- that is exactly the blind bump
   this skill exists to avoid.
 ---
@@ -541,16 +541,6 @@ example, the binary of a new release can link a library that the package file
 does not list. For a package that this machine cannot build, such as
 `radar-desktop` on Linux, say in the Step 9 report that nothing built it.
 
-When the bump moved Claude Code or tmux, build the check of image thumbnails in
-the workmux VM on a Linux system. The check depends on the queries that Claude
-Code sends to tmux, and Anthropic does not document them. The header comment of
-`lib/claude-tmux-images-check.nix` lists the causes of a failure. On a Mac,
-say in the Step 9 report that nothing built the check.
-
-```bash
-nix build --no-link '.#checks.<arch>-linux.claude-tmux-images'
-```
-
 If any `.nix` files were edited, run `task format`. Then run `task check`,
 which also lints and tests the repository. The integration tests of the
 Dagger toolchains (`task toolchains:integration`) are slow, so leave them to
@@ -608,6 +598,27 @@ the version diff shows nothing. While there, check
 the overlays whose comments state a removal condition ("drop when nixpkgs
 ships X") against the new nixpkgs, whether or not they drifted.
 
+The evaluation does not build the flake checks either. They test how the
+installed tools behave, such as the queries that Claude Code sends to tmux. So
+a bump can break a check that still evaluates. After any bump, build every check
+on a Linux system:
+
+```bash
+task nix:checks
+```
+
+Run it last, because it also builds the host configurations of this system. It
+compiles each cache miss of the build plan that you did not resolve. Run it in
+the background, and end the turn to wait for it.
+
+A check whose build fails does not stop the builds of the others, so read the
+whole output. An evaluation error in any check stops the task before it builds
+anything. The Flake Checks section of the root `CLAUDE.md` says where each check
+documents its failure cases. Fix each failure as part of the bump, then run
+`task check` and `task nix:checks` again. On a Mac, the task fails without
+building anything. Say in the Step 9 report then that nothing built the flake
+checks.
+
 ## Step 9: Report
 
 Summarize the upgrade for the user:
@@ -629,6 +640,8 @@ Summarize the upgrade for the user:
   each skill that you did not sync, and say why.
 - **The build plan**: each new cache miss and each overlay drift entry, with
   the decision taken on it.
+- **The flake checks**: each check that the bump broke, with its cause and its
+  fix. When nothing built the checks, such as on a Mac, say so.
 - **Pure maintenance**: one line for each input and each package whose range
   held only maintenance.
 
