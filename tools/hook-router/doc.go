@@ -39,7 +39,8 @@
 //     it allows the call, it records the plan path and the baseline
 //     commit. The session counts as in plan mode until the user accepts
 //     the plan or leaves plan mode by hand. The call of a teammate
-//     records nothing, because the lead gets that plan.
+//     passes without a review or a record, because the lead gets that
+//     plan.
 //   - PreToolUse:EnterPlanMode resets plan session state.
 //   - PermissionRequest answers the prompt of a Workflow agent's tool
 //     call with a deny, under --prompt-guard.

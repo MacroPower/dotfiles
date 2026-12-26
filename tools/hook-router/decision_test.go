@@ -248,6 +248,9 @@ func TestRunRecordsDecisions(t *testing.T) {
 			tool: "ExitPlanMode", name: "ExitPlanMode",
 			want: &events.Decision{Rule: "plan-review", Action: events.ActionDeny},
 		},
+		"first ExitPlanMode call of a teammate": {
+			tool: "ExitPlanMode", name: "ExitPlanMode", caller: promptCaller{agentID: "a1"},
+		},
 		"prompt of a Workflow agent": {
 			cfg: config{promptGuard: true}, event: "PermissionRequest", caller: workflowCaller, name: "Write",
 			want: &events.Decision{Rule: "unattended-prompt", Action: events.ActionDeny},

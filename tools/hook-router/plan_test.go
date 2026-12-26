@@ -221,6 +221,70 @@ func TestHandleExitPlanModePre_RecordsBaselineOfWorkDir(t *testing.T) { //nolint
 	}
 }
 
+// TestHandleExitPlanModePre_TeammateDoesNotCount sends calls of the lead
+// and of its teammates, which all carry the session of the lead. Only the
+// first call of the lead gets the plan-review deny.
+func TestHandleExitPlanModePre_TeammateDoesNotCount(t *testing.T) {
+	t.Parallel()
+
+	type call struct {
+		agentID string
+		denied  bool
+	}
+
+	cases := map[string][]call{
+		"teammate before the lead": {
+			{agentID: "a1"},
+			{denied: true},
+			{},
+		},
+		"teammate during the review of the lead": {
+			{denied: true},
+			{agentID: "a1"},
+			{},
+		},
+		"two teammates before the lead": {
+			{agentID: "a1"},
+			{agentID: "a2"},
+			{agentID: "a1"},
+			{denied: true},
+			{},
+		},
+	}
+
+	for name, calls := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newTestStore(t)
+			logger := slog.New(slog.DiscardHandler)
+			dir := initTestRepo(t)
+
+			for i, c := range calls {
+				input := makeHookJSON(t, hook.Input{
+					SessionID: "s1",
+					AgentID:   c.agentID,
+					ToolInput: map[string]any{"planFilePath": "/plan.md"},
+				})
+
+				var stdout bytes.Buffer
+
+				require.NoError(t, handleExitPlanModePre(t.Context(), input, &stdout, store, cfg, dir, logger))
+
+				if !c.denied {
+					assert.Empty(t, stdout.String(), "call %d", i)
+
+					continue
+				}
+
+				decision := preToolDecision(t, &stdout)
+				assert.Equal(t, "deny", decision["permissionDecision"], "call %d", i)
+				assert.Contains(t, decision["permissionDecisionReason"], "plan-reviewer", "call %d", i)
+			}
+		})
+	}
+}
+
 func TestHandleExitPlanModePre_NoPlanPath(t *testing.T) {
 	t.Parallel()
 

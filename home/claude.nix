@@ -2755,9 +2755,10 @@ in
         Skip the plan-reviewer deny gate on the first ExitPlanMode call.
         When disabled, hook-router denies the first ExitPlanMode of a
         session and instructs Claude to run the plan-reviewer agent
-        first. When enabled, ExitPlanMode proceeds without the review
-        round-trip. All plan-guard bookkeeping (plan path, baseline SHA,
-        in_plan_mode, the pending-plan handoff) still happens, so the
+        first. The call of a teammate always proceeds, because its plan
+        is for the lead. When enabled, ExitPlanMode proceeds without the
+        review round-trip. All plan-guard bookkeeping (plan path, baseline
+        SHA, in_plan_mode, the pending-plan handoff) still happens, so the
         Stop hook's post-implementation review gate is unaffected.
       '';
     };

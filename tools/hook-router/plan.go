@@ -143,8 +143,10 @@ var (
 // event reports a rejection with feedback, so the mark then remains and
 // [handleStop] treats the session as in plan mode.
 //
-// A call of a teammate records nothing. It carries the session of the
-// lead, and it submits the plan to the lead instead of to the user.
+// The handler allows each call of a teammate without a review and
+// without a record. Such a call carries the session of the lead, so it
+// must not count as the first call of the lead. It submits the plan to
+// the lead, and the review is for a plan that the user gets.
 //
 // An accept that clears the context does not fire PostToolUse, so this
 // handler also records the plan for the next session of the window (see
@@ -166,6 +168,15 @@ func handleExitPlanModePre(
 	}
 
 	if h.SessionID == "" {
+		return nil
+	}
+
+	if h.AgentID != "" {
+		logger.InfoContext(ctx, "allowed ExitPlanMode of a teammate",
+			slog.String("session", h.SessionID),
+			slog.String("agent_id", h.AgentID),
+		)
+
 		return nil
 	}
 
@@ -203,15 +214,6 @@ func handleExitPlanModePre(
 
 			return writeToolDecision(ctx, stdout, h, denied(planReviewRule, planReviewReason(planPath)), cfg, logger)
 		}
-	}
-
-	if h.AgentID != "" {
-		logger.InfoContext(ctx, "allowed ExitPlanMode of a teammate",
-			slog.String("session", h.SessionID),
-			slog.String("agent_id", h.AgentID),
-		)
-
-		return nil
 	}
 
 	g := &git.Runner{Dir: workDir}
