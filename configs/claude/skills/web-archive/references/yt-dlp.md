@@ -116,13 +116,34 @@ yt-dlp --sponsorblock-remove sponsor,selfpromo,interaction <url>
 Categories: `sponsor`, `intro`, `outro`, `selfpromo`, `interaction`,
 `preview`, `music_offtopic`, `filler`.
 
+When you run `--sponsorblock-remove` again on the same video, such as to
+retry a failed subtitle track, pass `--force-overwrites`. The flag downloads
+the uncut video and the subtitles again. Without the flag, yt-dlp can cut the
+video again and delete content that is not in a SponsorBlock segment. yt-dlp
+then exits 0 without a warning. The second cut happens when the run embeds a
+subtitle track that has no `.vtt` file from the earlier run:
+
+- The track failed in the earlier run.
+- `--sub-langs` adds the track.
+- Someone deleted the `.vtt` file.
+
 ## Subtitle overrides
 
-Config defaults write + embed English (manual + auto). They leave out the
-translations that YouTube generates from manual tracks in other languages,
-such as `en-de`, because YouTube can answer these requests with HTTP 429.
-When the speech is not in English, the automatic `en` track is still a
-translation that YouTube generates from the automatic captions.
+Config defaults write + embed English (manual + auto). A video run leaves
+the mkv, which embeds the subtitles, and one `.vtt` file for each track
+beside it, such as `<title>.en-US.vtt`.
+
+Do not delete the `.vtt` files, because a second run on the same video reads
+them instead of downloading the tracks again. Without the files, when only
+some of the tracks download, yt-dlp replaces every embedded track with these
+tracks, so the mkv loses the others. A run with `--force-overwrites` downloads
+every track again, so it can lose a track in the same way.
+
+The defaults leave out the translations that YouTube generates from manual
+tracks in other languages, such as `en-de`, because YouTube can answer these
+requests with HTTP 429. When the speech is not in English, the automatic `en`
+track is still a translation that YouTube generates from the automatic
+captions.
 
 When a subtitle track fails, yt-dlp prints a warning, saves the video without
 that track, and exits 0. Read the output for `Unable to download video
@@ -137,7 +158,7 @@ yt-dlp --sub-langs all <url>
 # Also the English translations of the manual tracks
 yt-dlp --extractor-args "youtube:skip=" <url>
 
-# Separate .vtt instead of embedded
+# Only separate .vtt files, without embedded subtitles
 yt-dlp --write-subs --no-embed-subs --sub-langs en <url>
 ```
 

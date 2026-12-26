@@ -33,7 +33,11 @@
 --embed-chapters
 --embed-subs
 
-# Subtitles: pull manual + auto English, embed via --embed-subs above.
+# Subtitles: pull manual + auto English. --embed-subs above embeds them, and
+# yt-dlp also keeps each .vtt file beside the video. Do not delete these files,
+# such as with --compat-options no-keep-subs, because a second run on the same
+# video reads them. Without them, a failed subtitle download can remove an
+# embedded track.
 --write-subs
 --write-auto-subs
 --sub-langs "en.*,en"
@@ -47,6 +51,9 @@
 
 # SponsorBlock: mark chapters but do not remove (non-destructive default;
 # flip to --sponsorblock-remove on the CLI for the destructive variant).
+# Pass --force-overwrites to a second --sponsorblock-remove run on the same
+# video. Without it, the run cuts the video again when it embeds a subtitle
+# track that has no .vtt file from the earlier run.
 --sponsorblock-mark default
 
 # Behavior.

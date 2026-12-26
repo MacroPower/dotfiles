@@ -8,7 +8,11 @@ YouTube, and adds the translations of each manual track.
 
 The server answers each request for an automatic subtitle track or a
 translation with HTTP 429. TEST_VIDEO names the video file that the
-server sends, and TEST_THUMBNAIL names the JPEG thumbnail of the video.
+server sends, which must last DURATION seconds. TEST_THUMBNAIL names the
+JPEG thumbnail of the video.
+
+The plugin also replaces the SponsorBlock API, and gives the video one
+sponsor segment.
 """
 
 import http.server
@@ -18,10 +22,16 @@ import threading
 import urllib.parse
 
 from yt_dlp.extractor.youtube import YoutubeIE, _video
+from yt_dlp.postprocessor.sponsorblock import SponsorBlockPP
 
 VIDEO = pathlib.Path(os.environ["TEST_VIDEO"]).read_bytes()
 THUMBNAIL = pathlib.Path(os.environ["TEST_THUMBNAIL"]).read_bytes()
-SUBTITLE = b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n"
+DURATION = 10
+# One cue for each second, so the cues reach the end of the video.
+SUBTITLE = "WEBVTT\n" + "".join(
+    f"\n00:00:{start:02}.000 --> 00:00:{start + 1:02}.000\ncue {start}\n"
+    for start in range(DURATION)
+)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -35,7 +45,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif "kind" in query or "tlang" in query:
             status, body = 429, b""
         else:
-            status, body = 200, SUBTITLE
+            status, body = 200, SUBTITLE.encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -63,7 +73,7 @@ def track(lang, **fields):
 
 
 PLAYER_RESPONSE = {
-    "videoDetails": {"title": "test", "lengthSeconds": "1"},
+    "videoDetails": {"title": "test", "lengthSeconds": str(DURATION)},
     "streamingData": {
         _video.STREAMING_DATA_CLIENT_NAME: "web",
         _video.STREAMING_DATA_INNERTUBE_CONTEXT: {"client": {"clientName": "WEB"}},
@@ -102,6 +112,18 @@ def extract_with_thumbnail(self, url):
     return {**real_extract(self, url), "thumbnails": thumbnails}
 
 
+def sponsor_segments(self, video_id, service):
+    return [
+        {
+            "segment": [2, 6],
+            "category": "sponsor",
+            "actionType": "skip",
+            "videoDuration": DURATION,
+        }
+    ]
+
+
+SponsorBlockPP._get_sponsor_segments = sponsor_segments
 YoutubeIE._real_extract = extract_with_thumbnail
 YoutubeIE._initial_extract = lambda *args: (None, {}, {}, False, [PLAYER_RESPONSE], {})
 YoutubeIE._list_formats = lambda *args: ({}, "not_live", [FORMAT], {})

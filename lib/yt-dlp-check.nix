@@ -17,6 +17,11 @@
 #   en-de-DE, or does not request each original English track.
 # - yt-dlp does not save the video, or does not embed the other subtitle
 #   tracks, when a subtitle track fails with HTTP 429.
+# - yt-dlp does not keep the .vtt file of the embedded subtitles beside
+#   the video, or leaves another file there.
+# - A `--sponsorblock-remove` run does not cut the video, or a second run
+#   in the same directory cuts it again. A run that adds a subtitle track
+#   with `--sub-langs all` and `--force-overwrites` cuts it again.
 # - An audio command of the skill does not save an opus file, or does not
 #   save an m4a file when m4a replaces opus in the command. The check runs
 #   each `yt-dlp -x` command of references/yt-dlp.md.
@@ -61,18 +66,21 @@ pkgs.runCommand "yt-dlp-check"
     cp ${guest.xdg.configFile."yt-dlp/config".source} "$XDG_CONFIG_HOME/yt-dlp/config"
 
     export TEST_VIDEO=$TMPDIR/source.mp4
-    ffmpeg -loglevel error -f lavfi -i testsrc=d=1 -f lavfi -i sine=d=1 \
+    ffmpeg -loglevel error -f lavfi -i testsrc=d=10 -f lavfi -i sine=d=10 \
       -c:v mpeg4 -c:a aac "$TEST_VIDEO"
     export TEST_THUMBNAIL=$TMPDIR/thumbnail.jpg
     ffmpeg -loglevel error -i "$TEST_VIDEO" -frames:v 1 -update 1 "$TEST_THUMBNAIL"
 
-    # SponsorBlock needs the internet.
     yt-dlp() {
-      timeout 300 yt-dlp --plugin-dirs ${plugins} --no-sponsorblock "$@"
+      timeout 300 yt-dlp --plugin-dirs ${plugins} "$@"
+    }
+    count_frames() {
+      ffprobe -v error -count_packets -select_streams v:0 \
+        -show_entries stream=nb_read_packets -of default=nokey=1:noprint_wrappers=1 "$1"
     }
     url='https://www.youtube.com/watch?v=BaW_jenozKc'
 
-    yt-dlp -o "$TMPDIR/video.%(ext)s" "$url" 2>&1 | tee log \
+    yt-dlp -o "$TMPDIR/video/video.%(ext)s" "$url" 2>&1 | tee log \
       || fail "yt-dlp fails when a subtitle track fails"
 
     got=$(sed -n 's/.*Downloading subtitles: //p' log | sed 's/, /\n/g' | sort | xargs)
@@ -81,10 +89,30 @@ pkgs.runCommand "yt-dlp-check"
     grep -qF "Unable to download video subtitles for 'en': HTTP Error 429" log \
       || fail "the test server does not fail the automatic subtitles"
 
-    [ -f video.mkv ] || fail "yt-dlp does not save the video when a subtitle track fails"
+    [ -f video/video.mkv ] || fail "yt-dlp does not save the video when a subtitle track fails"
     subtitles=$(ffprobe -v error -select_streams s -show_entries stream_tags=title \
-      -of default=nokey=1:noprint_wrappers=1 video.mkv)
+      -of default=nokey=1:noprint_wrappers=1 video/video.mkv)
     [ "$subtitles" = en-US ] || fail "the video embeds the subtitles $subtitles, want en-US"
+    got=$(cd video && echo *)
+    want="video.en-US.vtt video.mkv"
+    [ "$got" = "$want" ] || fail "yt-dlp saves $got, want $want"
+
+    # The second run must find that the first run already cut the video.
+    for attempt in 1 2; do
+      yt-dlp --sponsorblock-remove sponsor -o "$TMPDIR/cut/video.%(ext)s" "$url" \
+        || fail "run $attempt of yt-dlp --sponsorblock-remove fails"
+      count_frames cut/video.mkv > "cut-$attempt"
+    done
+    [ "$(cat cut-1)" -lt "$(count_frames video/video.mkv)" ] \
+      || fail "yt-dlp --sponsorblock-remove does not cut the video"
+    [ "$(cat cut-2)" = "$(cat cut-1)" ] \
+      || fail "a second run cuts the video again, from $(cat cut-1) to $(cat cut-2) frames"
+    yt-dlp --sponsorblock-remove sponsor --sub-langs all --force-overwrites \
+      -o "$TMPDIR/cut/video.%(ext)s" "$url" || fail "yt-dlp --force-overwrites fails"
+    [ -f cut/video.de-DE.vtt ] || fail "--sub-langs all does not add a subtitle track"
+    got=$(count_frames cut/video.mkv)
+    [ "$got" = "$(cat cut-1)" ] \
+      || fail "a run with --force-overwrites cuts the video from $(cat cut-1) to $got frames"
 
     # Join the lines of each command, and take the commands for audio.
     sed -e ':a' -e '/\\$/{N;s/\\\n//;ba}' ${../configs/claude/skills/web-archive/references/yt-dlp.md} \
