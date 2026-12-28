@@ -4061,6 +4061,18 @@ class LoopTest(unittest.TestCase):
         self.assertIn(simplify, calls["revise r1"]["prompt"])
         self.assertNotIn(simplify, calls["revise r2"]["prompt"])
 
+    def test_the_reviewer_and_the_reviser_share_the_rule_for_the_length(self):
+        _, calls = self.run_loop(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1),
+                "review r2": APPROVE,
+            }
+        )
+        rule = "The description holds only what an implementer needs"
+        self.assertIn(rule, calls["review r1"]["prompt"])
+        self.assertIn(rule, calls["revise r1"]["prompt"])
+
     def test_a_refuted_close_with_findings_goes_to_the_reviser(self):
         result, _ = self.run_loop(
             {

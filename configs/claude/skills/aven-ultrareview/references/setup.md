@@ -91,7 +91,9 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
      after its last section. Every other template gets Proposed
      solution, Alternatives, and Acceptance criteria before its Open
      questions section. The reviewers report each task that drifts from
-     its template, and the revisers rewrite it to the template.
+     its template, and the revisers rewrite it to the template. Give the
+     Alternatives section only its heading, because the assignments of
+     the agents say what it holds.
    - A limit of one build or test command per agent, when the memory of
      the machine cannot hold two of them for each task that the limit
      allows. Lower the limit with `ultrareview.py config --limit <N>`
