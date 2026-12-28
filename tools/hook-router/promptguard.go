@@ -17,15 +17,15 @@ const unattendedRule = "unattended-prompt"
 // writeAsk writes the PreToolUse decision for a call that needs a
 // permission prompt. reason is the reason that the prompt shows.
 //
-// The decision is an ask. Under cfg.promptGuard, a call that a Workflow
-// agent made gets a deny instead. No one answers the prompts of that
+// The decision is an ask. Under cfg.promptGuard, a call that an
+// unattended agent made gets a deny instead. No one answers the prompts of that
 // agent (see the promptguard package), so an ask holds the agent until
 // someone stops its run. The deny keeps reason, so the agent reads what
 // the prompt was for.
 //
 // Both decisions record rule, the rule that asked, in the event
 // database. A row that names an ask rule with a deny action therefore
-// stands for a prompt that a Workflow agent did not get.
+// stands for a prompt that an unattended agent did not get.
 func writeAsk(
 	ctx context.Context,
 	stdout io.Writer,
@@ -50,7 +50,7 @@ func writeAsk(
 	return writeToolDecision(ctx, stdout, h, denied(rule, reason), cfg, logger)
 }
 
-// handlePermissionRequest answers the prompt of a Workflow agent's
+// handlePermissionRequest answers the prompt of an unattended agent's
 // tool call with a deny. It acts only under cfg.promptGuard.
 //
 // Claude Code fires PermissionRequest for a prompt that a hook can
@@ -63,7 +63,7 @@ func writeAsk(
 //
 // Claude Code 2.1.319 skips the event for a prompt that only a person
 // can answer, such as the prompt before an MCP tool sends the files of
-// the session elsewhere. Such a prompt still holds a Workflow agent
+// the session elsewhere. Such a prompt still holds an unattended agent
 // until someone stops its run.
 func handlePermissionRequest(
 	ctx context.Context,

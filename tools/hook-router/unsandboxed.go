@@ -22,7 +22,7 @@ const unsandboxedReason = "unsandboxed session: this command runs outside the Cl
 
 // askUnsandboxed writes the ask that [handleBash] returns for a command
 // of an unsandboxed session. Under cfg.promptGuard, [writeAsk] turns it
-// into a deny for a Workflow agent.
+// into a deny for an unattended agent.
 func askUnsandboxed(
 	ctx context.Context,
 	stdout io.Writer,

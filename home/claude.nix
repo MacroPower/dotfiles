@@ -2621,13 +2621,12 @@ let
   # Claude Code prompts before the Skill tool loads a skill whose
   # SKILL.md sets allowed-tools or another field outside the safe set
   # of the Skill tool, such as hooks or shell. A Skill(<name>) allow
-  # rule removes that prompt. No one answers the prompts of a Workflow
-  # agent, so hook-router answers that prompt with a deny
-  # (tools/hook-router/promptguard.go). The prompts of the
-  # aven-ultraclose Workflow send each agent to the skills that cover
-  # committing, which are the commitSkills. The assertion in `config`
-  # fails evaluation on each such skill that the model can load and
-  # that lacks the allow rule.
+  # rule removes that prompt. No one answers the prompts of the agents
+  # of aven-ultraclose, so hook-router answers that prompt with a deny
+  # (tools/hook-router/promptguard.go). The assignments of those agents
+  # send each agent to the skills that cover committing, which are the
+  # commitSkills. The assertion in `config` fails evaluation on each
+  # such skill that the model can load and that lacks the allow rule.
   commitSkillsWithoutAllow = lib.filter (name: name != null) (
     lib.mapAttrsToList (
       _: skill:
@@ -3386,21 +3385,24 @@ in
       type = types.bool;
       default = true;
       description = ''
-        Whether hook-router denies each call of a Workflow agent that
-        needs a permission prompt. Claude Code shows the prompt in the
-        session that launched the Workflow, and the call waits until a
+        Whether hook-router denies each call of an unattended agent that
+        needs a permission prompt. The unattended agents are the agents
+        of the Workflow tool, the aven-worker agents of the
+        aven-ultraclose and aven-ultrareview skills, and every agent
+        that one of these agents starts. Claude Code shows the prompt in
+        the session that started the agent, and the call waits until a
         person answers. No one watches that session during a long run,
-        so one prompt holds the agent and its Workflow until someone
-        stops the run. With the guard on, hook-router denies the call
-        on PreToolUse where one of its rules asks for every other
-        caller, and the deny carries the reason of the ask. On
-        PermissionRequest, it also answers with a deny the prompts
-        that Claude Code raises itself and lets a hook answer, such
-        as the prompt of a `permissions.ask` rule. Claude Code skips
-        that event for a prompt that only a person can answer, so
-        such a prompt still holds the agent. The main conversation
-        and the agents of the Agent tool keep their prompts. See
-        tools/hook-router/promptguard for the marks of a Workflow
+        so one prompt holds the agent and the work that waits for it
+        until someone stops the run. With the guard on, hook-router
+        denies the call on PreToolUse where one of its rules asks for
+        every other caller, and the deny carries the reason of the ask.
+        On PermissionRequest, it also answers with a deny the prompts
+        that Claude Code raises itself and lets a hook answer, such as
+        the prompt of a `permissions.ask` rule. Claude Code skips that
+        event for a prompt that only a person can answer, so such a
+        prompt still holds the agent. The main conversation and every
+        other agent of the Agent tool keep their prompts. See
+        tools/hook-router/promptguard for the marks of an unattended
         agent.
       '';
     };
@@ -3768,7 +3770,7 @@ in
                 hook-router reads the arguments of each call on
                 PreToolUse. A call that meets every condition of one
                 rule runs without a prompt, and every other call of the
-                tool prompts. Under `promptGuard`, a Workflow agent's
+                tool prompts. Under `promptGuard`, an unattended agent's
                 call gets a deny in place of that prompt. Two rules that
                 name one tool are alternatives. A `permissions.deny`
                 entry that covers the tool still denies every call, and
@@ -3887,7 +3889,7 @@ in
                   this bundle. A matching command gets a forced
                   permission prompt, even when settings allow rules or
                   sandbox auto-allow would otherwise let it run. Under
-                  `promptGuard`, a Workflow agent's command gets a deny
+                  `promptGuard`, an unattended agent's command gets a deny
                   in place of that prompt. List order matters (first
                   match wins): scope rules to subcommands before a
                   catch-all fallback for the same command. All deny
@@ -3931,8 +3933,8 @@ in
           dotfiles.claude: Claude Code prompts before the Skill tool
           loads a skill whose SKILL.md sets allowed-tools or another
           field outside the safe set of the Skill tool, such as hooks
-          or shell. hook-router denies that prompt to a Workflow agent,
-          so the agents of aven-ultraclose commit without the skill.
+          or shell. hook-router denies that prompt to the agents of
+          aven-ultraclose, so they commit without the skill.
           Add a Skill(<name>) entry to dotfiles.claude.permissions.allow
           for each of these skills, or remove those fields from its
           SKILL.md:
@@ -4182,7 +4184,7 @@ in
       #
       # The commit skill sets allowed-tools, so Claude Code prompts
       # before the Skill tool loads it. hook-router denies that prompt
-      # to a Workflow agent. The allow rule lets the agents of
+      # to an unattended agent. The allow rule lets the agents of
       # aven-ultraclose load the skill. The comment on
       # commitSkillsWithoutAllow describes the assertion that checks
       # the rule.
@@ -4288,7 +4290,7 @@ in
         # and that push writes to no other host. Claude Code prompts on
         # a settings ask rule even when a hook allows the call. An
         # entry for git push therefore makes the push to a local path
-        # prompt. Under promptGuard, a Workflow agent gets a deny in
+        # prompt. Under promptGuard, an unattended agent gets a deny in
         # place of that prompt.
         #
         # hook-router does not match a push that another command
@@ -6157,7 +6159,7 @@ in
                 ];
                 # Claude Code fires this event when it raises a
                 # permission prompt for a tool call. hook-router answers
-                # the prompt of a Workflow agent's call with a deny
+                # the prompt of an unattended agent's call with a deny
                 # (tools/hook-router/promptguard.go). No one answers
                 # that prompt, so the agent waits on it until someone
                 # stops the run. The entry covers the prompts that
@@ -6165,7 +6167,7 @@ in
                 # `permissions.ask` rule. Claude Code skips the event
                 # for a prompt that only a person can answer, so such a
                 # prompt still holds the agent. The PreToolUse entries
-                # already deny a Workflow agent's call where a
+                # already deny an unattended agent's call where a
                 # hook-router rule asks.
                 #
                 # Matcher-less on purpose, so the entry covers every

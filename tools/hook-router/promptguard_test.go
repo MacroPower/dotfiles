@@ -30,6 +30,10 @@ var (
 	// without an agent type.
 	workflowCaller = promptCaller{agentID: "a4393e7f5a77d2308", agentType: promptguard.WorkflowAgentType}
 
+	// workerCaller is an agent of the aven-ultraclose skill or of the
+	// aven-ultrareview skill, which the Agent tool started.
+	workerCaller = promptCaller{agentID: "a53cfbab9bc4720f4", agentType: promptguard.WorkerAgentType}
+
 	// typedWorkflowCaller is an agent that a Workflow script started
 	// with the Explore agent type. Only the place of its transcript
 	// marks it as a Workflow agent (see [promptSession]).
@@ -389,6 +393,7 @@ func TestHandlePermissionRequest(t *testing.T) {
 		"agent of the Agent tool":           {caller: agentToolCaller},
 		"Workflow agent":                    {caller: workflowCaller, deny: true},
 		"Workflow agent of another type":    {caller: typedWorkflowCaller, deny: true},
+		"worker agent":                      {caller: workerCaller, deny: true},
 		"Workflow agent with the guard off": {caller: workflowCaller, off: true},
 	}
 
@@ -418,7 +423,7 @@ func TestHandlePermissionRequest(t *testing.T) {
 					"hookEventName": "PermissionRequest",
 					"decision": {
 						"behavior": "deny",
-						"message": "No one answers the prompts of a Workflow agent, so hook-router denied this call in place of a prompt. Do the work another way, or continue without the call and name the call in your result."
+						"message": "No one answers the prompts of this agent, so hook-router denied this call in place of a prompt. Do the work another way, or continue without the call and name the call in your result."
 					}
 				}
 			}`, stdout.String())

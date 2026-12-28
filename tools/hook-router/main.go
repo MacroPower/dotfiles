@@ -157,12 +157,12 @@ import (
 // under --write-guard. nil disables the guard, so a bare config{} test
 // literal is a no-op.
 //
-// promptGuard, when true, denies each call of a Workflow agent that
+// promptGuard, when true, denies each call of an unattended agent that
 // needs a permission prompt, because no one answers the prompt (see
 // the promptguard package). [writeAsk] turns each ask of a PreToolUse
 // handler into that deny. [handlePermissionRequest] answers the
 // prompts that Claude Code raises itself and lets a hook answer. When
-// false, a Workflow agent's call prompts like any other, so a bare
+// false, an unattended agent's call prompts like any other, so a bare
 // config{} test literal is a no-op.
 type config struct {
 	openStore      func(context.Context) (*state.Store, error)
@@ -405,7 +405,7 @@ func main() {
 	promptGuard := flag.Bool(
 		"prompt-guard",
 		false,
-		"deny each call of a Workflow agent that needs a permission prompt, on PreToolUse and on PermissionRequest, because no one answers the prompt",
+		"deny each call of an unattended agent that needs a permission prompt, on PreToolUse and on PermissionRequest, because no one answers the prompt",
 	)
 	checkFlags := flag.Bool(
 		"check-flags",

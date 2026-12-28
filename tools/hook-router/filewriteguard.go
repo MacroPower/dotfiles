@@ -31,7 +31,7 @@ import (
 // Invalid JSON and a call without a path fall through.
 //
 // The guard sends the ask through [writeAsk]. Under cfg.promptGuard,
-// a Workflow agent's write therefore gets a deny that carries the
+// an unattended agent's write therefore gets a deny that carries the
 // reason of the ask.
 func handleFileWritePre(
 	ctx context.Context,

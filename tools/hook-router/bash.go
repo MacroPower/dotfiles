@@ -35,7 +35,7 @@ func handleBash(input []byte, stdout io.Writer, cfg config, logger *slog.Logger)
 // not need a context.
 //
 // A command that matches an ask rule gets its ask through [writeAsk].
-// Under cfg.promptGuard, a Workflow agent's command therefore gets a
+// Under cfg.promptGuard, an unattended agent's command therefore gets a
 // deny that carries the reason of the rule.
 //
 // Under cfg.unsandboxed, every command that passes the deny checks gets

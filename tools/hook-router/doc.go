@@ -44,7 +44,7 @@
 //     passes without a review or a record, because the lead gets that
 //     plan.
 //   - PreToolUse:EnterPlanMode resets plan session state.
-//   - PermissionRequest answers the prompt of a Workflow agent's tool
+//   - PermissionRequest answers the prompt of an unattended agent's tool
 //     call with a deny, under --prompt-guard.
 //   - PostToolUse:AskUserQuestion clears the session when the
 //     question's option labels identify it as the Stop-gate question,
@@ -115,9 +115,9 @@
 // main conversation or only those from a subagent, and ignores the
 // rest. Two hook entries on one event can then each serve one caller.
 //
-// With --prompt-guard, the router denies each call of a Workflow agent
-// that needs a permission prompt. No one answers the prompts of a
-// Workflow agent, so a prompt holds the agent until someone stops its
+// With --prompt-guard, the router denies each call of an unattended agent
+// that needs a permission prompt. No one answers the prompts of an
+// unattended agent, so a prompt holds the agent until someone stops its
 // run. A PreToolUse handler denies the agent's call where it asks for
 // any other caller, and the deny carries the reason of the ask. The
 // PermissionRequest handler denies the other prompts that Claude Code

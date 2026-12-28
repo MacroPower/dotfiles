@@ -65,7 +65,7 @@ var (
 // flow.
 //
 // The handler sends every ask through [writeAsk]. Under
-// cfg.promptGuard, a Workflow agent's call therefore gets a deny that
+// cfg.promptGuard, an unattended agent's call therefore gets a deny that
 // carries the reason of the ask.
 func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, logger *slog.Logger) error {
 	h, err := hook.ParseInput(input)
@@ -136,7 +136,7 @@ func handleMCP(ctx context.Context, input []byte, stdout io.Writer, cfg config, 
 // a call that the conditional rules of its tool decided. res.Conditions
 // states the conditions of the rule that allowed the call, or of every
 // rule of the tool when the call satisfied none. The handler sends an
-// ask through [writeAsk], so under cfg.promptGuard a Workflow agent
+// ask through [writeAsk], so under cfg.promptGuard an unattended agent
 // reads its reason in a deny.
 func writeConditionalDecision(
 	ctx context.Context,
