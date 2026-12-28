@@ -1294,6 +1294,12 @@ in
 
       # --- General settings ---
 
+      # On macOS, the sensible plugin sets default-command to the store
+      # path of reattach-to-user-namespace. The tmux server keeps that
+      # path after the garbage collector deletes it, and then every new
+      # pane exits at once. An empty value starts default-shell instead.
+      set -g default-command ""
+
       # Forward session env vars for tmux-status-context script
       set -ga update-environment COLORTERM
       set -ga update-environment AWS_PROFILE
