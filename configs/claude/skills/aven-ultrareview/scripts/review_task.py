@@ -441,12 +441,7 @@ def list_closes(option):
     They belong in the list of questions, because a later reviser returns
     each question that is still open again.
     """
-    return "".join(
-        f" (closes {c['ref']} as {c['kind']}"
-        + (f" of {c['duplicate_of']}" if c["duplicate_of"] else "")
-        + ")"
-        for c in option["closes"]
-    )
+    return "".join(f" (closes {c['ref']} as {close_as(c)})" for c in option["closes"])
 
 
 def list_questions(questions):
@@ -594,10 +589,8 @@ This review is narrow. A reviser applied only the exact fixes of the findings be
 
 
 def challenge_prompt(t, close):
-    survivor = close["duplicate_of"]
-    duplicate = f", as a duplicate of {survivor}" if survivor else ""
     credit = credit_rule(t, f"{t.history} and in each result field")
-    return f"""You defend one tracked task against a proposal to close it. Task {t.ref}: "{t.title}". A reviewer wants to close the task as "{close["kind"]}"{duplicate}. A wrong close loses the task, so try to refute the proposal. Assume that it is wrong until you have checked.
+    return f"""You defend one tracked task against a proposal to close it. Task {t.ref}: "{t.title}". A reviewer wants to close the task as {close_as(close)}. A wrong close loses the task, so try to refute the proposal. Assume that it is wrong until you have checked.
 {rules(t)}
 - You are read-only on the task. Do not edit it, and do not add a note.
 
@@ -730,9 +723,18 @@ def closes(review):
     )
 
 
+def survivor_of(d):
+    """The surviving task of a proposed close, or an empty string.
+
+    An agent can fill duplicate_of for a close of another kind by mistake.
+    Such a close has no surviving task.
+    """
+    return (d.get("duplicate_of") or "") if d["kind"] == "duplicate" else ""
+
+
 def close_as(d):
     """The kind of a proposed close, with the surviving task of a duplicate."""
-    survivor = d.get("duplicate_of") if d["kind"] == "duplicate" else ""
+    survivor = survivor_of(d)
     return d["kind"] + (f" of {survivor}" if survivor else "")
 
 

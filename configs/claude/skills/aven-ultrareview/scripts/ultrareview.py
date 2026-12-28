@@ -126,7 +126,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import launch
-from review_task import DECISION, ORCHESTRATOR, close_as, review_task
+from review_task import DECISION, ORCHESTRATOR, close_as, review_task, survivor_of
 
 STATES = ("pending", "inflight", "waiting", "reviewed", "closed", "noted")
 # The states of a task that the run has finished with.
@@ -840,6 +840,14 @@ def proposal_text(data):
     return ", ".join(parts)
 
 
+def view_option(option):
+    """An option of a question, whose closes name the surviving task of a duplicate."""
+    if not option.get("closes"):
+        return option
+    closes = [{**c, "duplicate_of": survivor_of(c)} for c in option["closes"]]
+    return {**option, "closes": closes}
+
+
 def ask_view(st, ask):
     """One ask as the data from which the orchestrator writes its question.
 
@@ -860,13 +868,13 @@ def ask_view(st, ask):
             **view,
             "question": d["question"],
             "header": d.get("header") or "",
-            "options": d["options"],
+            "options": [view_option(o) for o in d["options"]],
         }
     if ask["kind"] == "close":
         status = CLOSE_STATUS[d["kind"]]
         view["close"] = d["kind"]
-        if d.get("duplicate_of"):
-            view["duplicate_of"] = d["duplicate_of"]
+        if survivor := survivor_of(d):
+            view["duplicate_of"] = survivor
         return {
             **view,
             "evidence": d["evidence"],

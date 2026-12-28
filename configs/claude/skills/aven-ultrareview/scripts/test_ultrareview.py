@@ -2205,6 +2205,23 @@ class AskTest(Case):
             "Review decision: the user closed this task as fixed. Same fault.",
         )
 
+    def test_only_a_duplicate_names_a_surviving_task_in_a_view(self):
+        script = load_script()
+        st = {"tasks": {"APP-0001": {"title": "t"}}}
+        ask = {"id": "A1", "ref": "APP-0001"}
+        for kind, survivor in (("duplicate", "APP-0002"), ("fixed", "")):
+            with self.subTest(kind=kind):
+                close = {"kind": kind, "evidence": "e", "duplicate_of": "APP-0002"}
+                view = script.ask_view(st, {**ask, "kind": "close", "data": close})
+                self.assertEqual(view["close"], kind)
+                self.assertEqual(view.get("duplicate_of", ""), survivor)
+                closes = [{"ref": "APP-0003", "kind": kind, "duplicate_of": "APP-0002"}]
+                option = {"label": "Close", "description": "d", "closes": closes}
+                question = {**QUESTION, "options": [option, QUESTION["options"][1]]}
+                view = script.ask_view(st, {**ask, "kind": "question", "data": question})
+                (shown,) = view["options"][0]["closes"]
+                self.assertEqual(shown, {**closes[0], "duplicate_of": survivor})
+
     def overlap(self, *others, question=OVERLAP):
         """A run whose review of APP-0001 asks about APP-0002."""
         self.started("APP-0001", *others)
@@ -4314,6 +4331,22 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(result["questions"], [QUESTION])
         self.assertIn("1. Should the client retry?", calls["review r2"]["prompt"])
 
+    def test_an_option_that_closes_no_duplicate_names_no_surviving_task(self):
+        close = {"ref": "APP-0002", "kind": "invalid", "duplicate_of": "APP-0001"}
+        option = {**OVERLAP["options"][0], "closes": [close]}
+        question = {**OVERLAP, "options": [option, OVERLAP["options"][1]]}
+        _, calls = self.run_loop(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1, questions=[question]),
+                "review r2": APPROVE,
+            }
+        )
+        self.assertIn(
+            "Close APP-0002 (closes APP-0002 as invalid) | Keep both",
+            calls["review r2"]["prompt"],
+        )
+
     def test_the_closes_of_an_option_reach_the_result_and_the_next_agents(self):
         result, calls = self.run_loop(
             {
@@ -4569,6 +4602,21 @@ class LoopTest(unittest.TestCase):
         )
         self.assertEqual(result["status"], "unconverged")
         self.assertIn(f"The final {proposed}", result["notes"])
+
+    def test_only_a_duplicate_names_a_surviving_task_to_its_challenger(self):
+        for kind, named in (("duplicate", "duplicate of APP-0002"), ("fixed", "fixed")):
+            with self.subTest(kind=kind):
+                close = {"kind": kind, "evidence": "e", "duplicate_of": "APP-0002"}
+                _, calls = self.run_loop(
+                    {
+                        "review r1": {**CLOSE, "close": close},
+                        "challenge r1": {"upheld": True, "evidence": "e"},
+                    }
+                )
+                self.assertIn(
+                    f"A reviewer wants to close the task as {named}. A wrong",
+                    calls["challenge r1"]["prompt"],
+                )
 
     def test_a_close_without_its_proof_does_not_close_or_approve(self):
         unproven = {**APPROVE, "verdict": "close"}
