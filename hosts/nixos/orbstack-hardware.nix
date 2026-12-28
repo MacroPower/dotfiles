@@ -1,7 +1,12 @@
 # Derived from OrbStack's generated /etc/nixos/orbstack.nix.
 # Keep in sync when OrbStack updates its template.
 
-{ lib, config, ... }:
+{
+  lib,
+  config,
+  pkgs,
+  ...
+}:
 
 {
   # Add OrbStack CLI tools to PATH
@@ -56,6 +61,19 @@
     "systemd-hostnamed".serviceConfig.WatchdogSec = 0;
     "systemd-homed".serviceConfig.WatchdogSec = 0;
     "systemd-networkd".serviceConfig.WatchdogSec = lib.mkIf config.systemd.network.enable 0;
+
+    # OrbStack 2.3.0 and later wait for this file before they run a command
+    # in a machine that starts. The sudo wrappers then exist.
+    "orbstack-login-ready" = {
+      description = "Signal readiness for OrbStack commands";
+      wantedBy = [ "sysinit.target" ];
+      after = [ "suid-sgid-wrappers.service" ];
+      unitConfig.DefaultDependencies = false;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.coreutils}/bin/touch /run/orbstack-login-ready";
+      };
+    };
   };
 
   # ssh config
