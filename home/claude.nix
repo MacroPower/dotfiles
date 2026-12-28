@@ -5953,11 +5953,12 @@ in
               # Every subagent runs its commands in a command scope of
               # this slice, so the subagents of all sessions share the
               # memory limit of the slice. When they reach it, the
-              # kernel kills the largest process of any session. Claude
-              # Code 2.1.349 raised the default limit on the subagents
-              # that run at once in a session from 20 to 64. This
-              # setting keeps the limit at 20.
-              CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = "20";
+              # kernel kills the largest process of any session. This
+              # setting limits the subagents that run at once in a
+              # session, which Claude Code 2.1.349 and later limit to 64
+              # by default. The limit also counts the agents that a
+              # subagent starts, such as those of an aven-worker agent.
+              CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = "50";
             };
             # Prompt cache TTL. The main conversation holds a 1-hour
             # cache so long thinking pauses and slow tool runs still hit
