@@ -3238,8 +3238,11 @@ def cmd_set(a):
         t = st["tasks"][ref]
         if t["state"] in SETTLED:
             die(f"{ref} is already {t['state']}")
-        aven_note(repo, ref, a.note)
         note_answers(st, repo, ref)
+        # The run does not record this note, so it must be the last aven
+        # write. When a write after it fails, a second call writes the
+        # note again.
+        aven_note(repo, ref, a.note)
         leave(st, ref, "the caller noted the task")
         t["state"] = "noted"
         drop_worktree(repo, worktree(run, ref))

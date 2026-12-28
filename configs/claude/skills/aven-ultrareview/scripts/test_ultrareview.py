@@ -83,7 +83,8 @@ RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
 # The stub for aven. It keeps its tasks in the JSON file that AVEN_DB
 # names, and it answers the commands that ultrareview.py runs. The file
 # that AVEN_FAIL names holds the name of one command, and the stub fails
-# that command one time.
+# that command one time. A number after the name, such as `note 1`, lets
+# that many calls of the command pass before the one that fails.
 AVEN_STUB = r'''
 import json, os, sys
 from pathlib import Path
@@ -104,9 +105,13 @@ def fail(msg):
 
 
 fail_file = Path(os.environ["AVEN_FAIL"])
-if fail_file.exists() and argv and fail_file.read_text().strip() == argv[0]:
-    fail_file.unlink()
-    fail(f"the stub fails {argv[0]} one time")
+if fail_file.exists() and argv:
+    failing, _, passing = fail_file.read_text().strip().partition(" ")
+    if failing == argv[0] and int(passing or 0):
+        fail_file.write_text(f"{failing} {int(passing) - 1}")
+    elif failing == argv[0]:
+        fail_file.unlink()
+        fail(f"the stub fails {argv[0]} one time")
 
 
 def flag(name, default=None):
@@ -2861,6 +2866,20 @@ class AskTest(Case):
         self.fixed()
         self.cmd("set", "APP-0001", "noted", "--note", "the user dropped the review")
         self.assertEqual(
+            self.aven("APP-0001")["notes"], [self.FIX_NOTE, "the user dropped the review"]
+        )
+
+    def test_a_failed_set_noted_leaves_one_note_of_each_text(self):
+        self.fixed()
+        args = ("set", "APP-0001", "noted", "--note", "the user dropped the review")
+        # The first note passes, and the second note fails.
+        self.fail_file.write_text("note 1")
+        self.assertIn("aven note", self.refused(*args))
+        self.assertEqual(self.states()["APP-0001"], "waiting")
+        self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
+        self.cmd(*args)
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertCountEqual(
             self.aven("APP-0001")["notes"], ["the user dropped the review", self.FIX_NOTE]
         )
 
@@ -2930,7 +2949,7 @@ class AskTest(Case):
         notes = self.aven("APP-0001")["notes"]
         self.assertEqual(len(notes), 3, notes)
         self.assertIn("The user answered: Keep open", notes[0])
-        self.assertEqual(notes[1:], ["x", self.FIX_NOTE])
+        self.assertEqual(notes[1:], [self.FIX_NOTE, "x"])
 
 
 class FileTest(Case):
