@@ -7,7 +7,7 @@
 }:
 
 let
-  version = "1.34.0";
+  version = "1.34.1";
 
   # The config that the install check renders. It sets `showPace` on the
   # `weekly` segment, as the default layout in home/claude.nix does.
@@ -30,7 +30,7 @@ stdenv.mkDerivation {
 
   src = fetchurl {
     url = "https://registry.npmjs.org/@owloops/claude-powerline/-/claude-powerline-${version}.tgz";
-    hash = "sha256-CZWjIXi788CQ9ly9Qoi2maiLZaat2nm0C+xut3TOAZA=";
+    hash = "sha256-UcWUNqZb4Am46X0YneaIxczW9aETL0dcLX+/21Hs8l8=";
   };
 
   nativeBuildInputs = [ makeWrapper ];
