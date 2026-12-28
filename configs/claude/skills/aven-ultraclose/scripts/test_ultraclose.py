@@ -8923,81 +8923,86 @@ class LockTest(LandCase):
                         self.SUBJECT,
                     )
 
-    def test_lock_file_that_stays_ends_landing_with_locked(self):
-        repo_lock = ".git/index.lock"
-        # The worktree of the task lies in the work clone, which is a bare
-        # repository, so its lock file lies in the work clone.
-        wt_lock = f"worktrees/t-{REF}/index.lock"
-        # name: (the git command that finds the lock file, the hook, the
-        # lock file relative to the main checkout or, for the worktree, to
-        # the work clone, whether the main checkout keeps the changes of
-        # the task)
-        cases = {
-            "the merge into the worktree": (
-                "merge --no-verify",
-                "exit 0",
-                wt_lock,
-                False,
-            ),
-            "the squash": ("merge --squash", "exit 0", repo_lock, False),
-            # The squash staged the task, so the landing restores the main
-            # checkout before it ends.
-            "the write-tree": ("write-tree", "exit 0", repo_lock, False),
-            "the commit": ("commit -F", "exit 0", repo_lock, False),
-            "the restore after a failed commit": (
-                "reset -q --hard",
-                "exit 1",
-                repo_lock,
-                True,
-            ),
-        }
-        for name, (at, hook, path, kept) in cases.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                moved = at.startswith("merge --no-verify")
-                repo, env, count = self.start_locked(
-                    tmp, at, self.STAYS, hook=hook, moved=moved
+    # The lock file of the index of the main checkout.
+    REPO_LOCK = ".git/index.lock"
+    # The worktree of the task lies in the work clone, which is a bare
+    # repository, so its lock file lies in the work clone.
+    WT_LOCK = f"worktrees/t-{REF}/index.lock"
+
+    def assert_locked(self, at, path=REPO_LOCK, hook="exit 0", kept=False):
+        """Land a task while the lock file of a git command stays.
+
+        The at argument opens the arguments of the git command. The path
+        of the lock file is relative to the main checkout or, for the
+        worktree, to the work clone. The kept argument says whether the
+        main checkout keeps the changes of the task.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            moved = at.startswith("merge --no-verify")
+            repo, env, count = self.start_locked(
+                tmp, at, self.STAYS, hook=hook, moved=moved
+            )
+            base = git("rev-parse", "main", cwd=repo, env=env)
+            status, lines = self.land(repo, env, timeout=60)
+            self.assertEqual(status, 2, lines)
+            self.assertEqual(lines[-1], f"RESULT {REF} LOCKED")
+            # The landing ran the command more than one time.
+            self.assertGreater(int(count.read_text()), 1, lines)
+            self.assertNotIn("CONFLICT", "\n".join(lines))
+            lock = Path(work_clone(repo) if path == self.WT_LOCK else repo, path)
+            self.assertFalse(lock.exists())
+            action = self.action(lines)
+            self.assertTrue(
+                action.startswith(
+                    f"Another git process held the lock file {lock} for more"
+                    f" than {LOCK_WAIT}s, so the landing stopped. The lock"
+                    " file does not show that the task must change, so do not"
+                    " sync the task."
+                ),
+                action,
+            )
+            self.assertTrue(action.endswith(" Then land again."), action)
+            self.assertEqual(git("rev-parse", "main", cwd=repo, env=env), base)
+            self.assertEqual(self.task_states(tmp), {REF: "approved"})
+            restore = (
+                f"The landing did not restore the main checkout {repo}, so"
+                " repair it before the next landing."
+            )
+            porcelain = git("status", "--porcelain", cwd=repo, env=env)
+            if kept:
+                self.assertIn(restore, action)
+                self.assertIn(
+                    "the landing did not restore the main checkout, which still"
+                    f" holds the changes of task/{REF}:",
+                    lines,
                 )
-                base = git("rev-parse", "main", cwd=repo, env=env)
-                status, lines = self.land(repo, env, timeout=60)
-                self.assertEqual(status, 2, lines)
-                self.assertEqual(lines[-1], f"RESULT {REF} LOCKED")
-                # The landing ran the command more than one time.
-                self.assertGreater(int(count.read_text()), 1, lines)
-                self.assertNotIn("CONFLICT", "\n".join(lines))
-                lock = Path(work_clone(repo) if path == wt_lock else repo, path)
-                self.assertFalse(lock.exists())
-                action = self.action(lines)
-                self.assertTrue(
-                    action.startswith(
-                        f"Another git process held the lock file {lock} for more"
-                        f" than {LOCK_WAIT}s, so the landing stopped. The lock"
-                        " file does not show that the task must change, so do not"
-                        " sync the task."
-                    ),
-                    action,
-                )
-                self.assertTrue(action.endswith(" Then land again."), action)
-                self.assertEqual(git("rev-parse", "main", cwd=repo, env=env), base)
-                self.assertEqual(self.task_states(tmp), {REF: "approved"})
-                restore = (
-                    f"The landing did not restore the main checkout {repo}, so"
-                    " repair it before the next landing."
-                )
-                porcelain = git("status", "--porcelain", cwd=repo, env=env)
-                if kept:
-                    self.assertIn(restore, action)
-                    self.assertIn(
-                        "the landing did not restore the main checkout, which still"
-                        f" holds the changes of task/{REF}:",
-                        lines,
-                    )
-                    self.assertNotEqual(porcelain, "")
-                    continue
-                self.assertNotIn(restore, action)
-                self.assertEqual(porcelain, "")
-                # The task lands after git deletes the lock file.
-                env["LOCK_TIMES"] = "0"
-                self.assert_landed(repo, env, self.land(repo, env, timeout=60))
+                self.assertNotEqual(porcelain, "")
+                return
+            self.assertNotIn(restore, action)
+            self.assertEqual(porcelain, "")
+            # The task lands after git deletes the lock file.
+            env["LOCK_TIMES"] = "0"
+            self.assert_landed(repo, env, self.land(repo, env, timeout=60))
+
+    # Each landing waits for LOCK_WAIT seconds, so each command has a test
+    # of its own, and a parallel run waits for them at the same time.
+
+    def test_lock_file_of_worktree_merge_stays(self):
+        self.assert_locked("merge --no-verify", path=self.WT_LOCK)
+
+    def test_lock_file_of_squash_stays(self):
+        self.assert_locked("merge --squash")
+
+    def test_lock_file_of_write_tree_stays(self):
+        # The squash staged the task, so the landing restores the main
+        # checkout before it ends.
+        self.assert_locked("write-tree")
+
+    def test_lock_file_of_commit_stays(self):
+        self.assert_locked("commit -F")
+
+    def test_lock_file_of_restore_after_failed_commit_stays(self):
+        self.assert_locked("reset -q --hard", hook="exit 1", kept=True)
 
     def test_commit_hook_that_names_lock_file_does_not_run_again(self):
         # git commit takes the lock file before it runs a hook. So a lock
