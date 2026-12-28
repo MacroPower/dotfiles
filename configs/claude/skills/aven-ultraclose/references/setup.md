@@ -35,7 +35,12 @@ in step 3.
    golangci-lint versions before 2.13.2 report issues under the path of
    another worktree. When any repository of the run pins such a version,
    upgrade the pin to 2.13.2 or later. The base branch of that repository
-   must hold the upgrade before step 3.
+   must hold the upgrade before step 3. With 2.13.2 or later, never give a
+   worktree a lint cache of its own, because each new worktree then lints
+   everything again.
+
+   Check that a second worktree reuses the builds of the first one, as the
+   Build caches section says.
 3. Run `ultraclose.py init --run <scratchpad>/ultraclose --limit <N>` with
    the flags that the Flags section names. Before you replace a run with
    unfinished tasks, stop each agent that still works on one of them.
@@ -129,11 +134,34 @@ reason. Start each moved inflight task again as `resume.md` says. A moved
 task with a `waits for` reason starts before its blocker lands. So set it
 to noted, or widen the filters with `config`, before you run `next`.
 
+## Build caches
+
+Each task gets a new worktree, so a cache that depends on the path of the
+worktree starts empty for each task. The agents then wait for builds
+instead of working. Some tools have a flag that leaves the path out of the
+cache key. For Go, that flag is `-trimpath`. Without it, each new worktree
+compiles every package of the project and runs every test again.
+
+Test the flag before you use it. Add two throwaway worktrees of the base
+branch, run the tests with `GOFLAGS=-trimpath` in the first one, and run
+them again in the second one. The second run must print `(cached)`. A test
+that finds its files through `runtime.Caller` fails with the flag, and so
+does a test whose dependency does.
+
+- When every test passes, write the flag into each command of `rules.md`,
+  and pass a `--check` command that sets it too. The landing then reuses
+  the results of the agents.
+- When some packages fail, name them in `rules.md`. Agents test those
+  packages without the flag and every other package with it. Leave the
+  flag out of the `--check` command.
+
 ## Rules
 
 Every agent reads `rules.md`, so state each rule as an instruction:
 
-- The commands that build, test, and run the full check.
+- The commands that build, test, and run the full check. Give one test
+  command with its exact flags, because a run with other flags, such as
+  one without `-race`, does not reuse the cache of the first.
 - The commit message format, taken from the log and the hook config.
 - Whether breaking changes are free, and which callers a change must
   update.
