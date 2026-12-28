@@ -14113,6 +14113,16 @@ class LoopRulesTest(LoopCase):
                 for sentence in rule:
                     self.assertIn(sentence, call["prompt"])
 
+    def test_every_agent_learns_to_trust_cached_results(self):
+        for label, call in self.every_agent().items():
+            with self.subTest(label):
+                for sentence in (
+                    "Trust a cached result.",
+                    "Do not pass `-count=1` or `--force`",
+                    "Never repeat a command whose inputs did not change",
+                ):
+                    self.assertIn(sentence, call["prompt"])
+
     def test_every_agent_learns_where_its_shell_commands_run(self):
         calls = self.every_agent()
         self.assertEqual(

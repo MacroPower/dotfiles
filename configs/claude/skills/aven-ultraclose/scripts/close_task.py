@@ -344,6 +344,14 @@ NARROW_SCHEMA = {
 }
 
 
+# The rules about cached results. Without them, agents distrust a cached
+# pass and repeat it with a flag that skips the cache, such as -count=1.
+# Tools ran for two thirds of the time of the agents in one large run, so
+# each repeat makes a run longer.
+CACHE_RULE = """- Trust a cached result. A build tool, a test runner, or a linter that prints a result from its cache, such as `(cached)`, already ran on the same inputs, so that result is proof. Never repeat a command to get a fresh run. Do not pass `-count=1` or `--force`, do not clear a cache, and do not point a tool at a cache directory of your own. Skip the cache only when the result depends on something that the tool does not track, such as the clock, the network, or a random seed, or when you look for a flaky failure.
+- Never repeat a command whose inputs did not change since its last run. To read more of an output, write it to a file in the scratch directory on the first run, and search that file. Keep the flags of a build or a test the same from run to run, because other flags, such as `-race`, build everything again."""
+
+
 # The rules of every agent.
 #
 # The rule about the directory of a shell command keeps the main checkout
@@ -373,7 +381,8 @@ Ground rules:
 - Never write a task ref such as {t.ref} in code, comments, docs, or commit messages, including {f"the messages in {t.messages}" if t.several else f"the message in {t.msg}"}.
 - Never run `git stash` in any form. All worktrees share one stash list, so a pop takes the entry of another agent. To see the old code, run `git show {t.base}:path` or `git diff {t.base}`. Never run `git checkout`, `git restore`, `git reset`, or `git clean` on a file that you did not change.
 - {landing(t)}
-- Other builds share this machine. Iterate with targeted builds and tests, and run the full check only when the work is otherwise finished. Never clear a shared build cache.
+- Other builds share this machine. Iterate with the smallest command that can show a fault, such as the one test that covers your edit, and run the full check one time, when the work is otherwise finished. The landing runs the check of the project on the whole change again, so do not run anything a second time to be safe.
+{CACHE_RULE}
 - Run at most two build, test, or probe commands at the same time. The commands of the agents that you start count toward these two. Every agent of this run shares the memory and the CPUs of this machine. When the memory runs out, the kernel kills the commands of other agents and the services of the user. Never create load on the machine to reproduce a failure. For example, do not run copies of a test at the same time with `rust-parallel`, `xargs -P`, or background jobs, and do not run a stress tool. To reproduce a failure that appears only under load, repeat the test in sequence, or limit the test to one CPU, such as with `GOMAXPROCS=1` or `taskset -c 0`. When the failure still does not appear, find its cause in the code.
 - If the worktree holds uncommitted changes when you start, an earlier agent with your assignment stopped in the middle of its work. Read those changes first, keep what is right, and finish the assignment.
 - Put probe files and other throwaway output in {t.dir}/scratch/, never in the worktree or in the main checkout {t.repo}. `git status` in the worktree must print nothing when you return."""
@@ -477,7 +486,7 @@ def review_prompt(t, summary, extra):
     return f"""You are an adversarial code reviewer. A different agent implemented task {t.ref}: "{t.title}". Find what is wrong with the change. Assume that it has defects until you have checked.
 {rules(t)}
 - You are read-only on {"the worktrees of the task" if t.several else "the worktree"}. Do not edit or commit there. Run experiments in {t.dir}/scratch/. If an experiment requires a file inside the worktree, delete that file before you return.
-- Do not run the full check. Run targeted builds and tests.
+- Do not run the full check, and do not run the tests or the linters of the project only to confirm that they pass. The agent that made the change ran them, and the landing runs them again. Run a command only when it can show a fault that you suspect, such as a probe, or a new test against the code without the change.
 
 {f"The summary from the agent that last changed the work: {summary}" if summary else ""}
 {f"The proposed messages are in {t.messages}, one file per repository." if t.several else f"The proposed commit message is in {t.msg}."}
