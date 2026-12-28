@@ -126,7 +126,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import launch
-from review_task import DECISION, ORCHESTRATOR, review_task
+from review_task import DECISION, ORCHESTRATOR, close_as, review_task
 
 STATES = ("pending", "inflight", "waiting", "reviewed", "closed", "noted")
 # The states of a task that the run has finished with.
@@ -1019,12 +1019,6 @@ def note_once(repo, ask, ref, text):
     if [ref, text] not in written:
         aven_note(repo, ref, text)
         written.append([ref, text])
-
-
-def close_as(d):
-    """The kind of a proposed close, with the surviving task of a duplicate."""
-    survivor = d.get("duplicate_of") if d["kind"] == "duplicate" else ""
-    return d["kind"] + (f" of {survivor}" if survivor else "")
 
 
 def unanswered(ask):

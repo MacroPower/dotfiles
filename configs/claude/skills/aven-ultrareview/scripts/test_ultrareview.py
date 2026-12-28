@@ -4543,6 +4543,33 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(result["status"], "unconverged")
         self.assertIn("still open", result["notes"])
 
+    def test_a_refuted_duplicate_names_the_surviving_task(self):
+        duplicate = {
+            **CLOSE,
+            "close": {
+                "kind": "duplicate",
+                "evidence": "Same fault.",
+                "duplicate_of": "APP-0002",
+            },
+        }
+        refuted = {"upheld": False, "evidence": "still open"}
+        proposed = "reviewer proposed to close the task as duplicate of APP-0002: Same fault."
+        _, calls = self.run_loop(
+            {"review r1": duplicate, "challenge r1": refuted, "review r2": APPROVE}
+        )
+        self.assertIn(f"- A {proposed}", calls["review r2"]["prompt"])
+        result, _ = self.run_loop(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1),
+                "review final": duplicate,
+                "challenge final": refuted,
+            },
+            rounds=1,
+        )
+        self.assertEqual(result["status"], "unconverged")
+        self.assertIn(f"The final {proposed}", result["notes"])
+
     def test_a_close_without_its_proof_does_not_close_or_approve(self):
         unproven = {**APPROVE, "verdict": "close"}
         result, calls = self.run_loop({"review r1": unproven, "review r2": APPROVE})

@@ -730,6 +730,12 @@ def closes(review):
     )
 
 
+def close_as(d):
+    """The kind of a proposed close, with the surviving task of a duplicate."""
+    survivor = d.get("duplicate_of") if d["kind"] == "duplicate" else ""
+    return d["kind"] + (f" of {survivor}" if survivor else "")
+
+
 def serious(findings):
     """The findings that buy another round.
 
@@ -876,7 +882,7 @@ def review_task(given):
                 return done("close", close=close)
             refuted = True
             rebutted.append(
-                f"- A reviewer proposed to close the task as {close['kind']}:"
+                f"- A reviewer proposed to close the task as {close_as(close)}:"
                 f" {close['evidence']}\n  Refutation: {answer['evidence']}"
             )
         if not findings:
@@ -962,7 +968,7 @@ def review_task(given):
             return done(
                 "unconverged",
                 notes="The final reviewer proposed to close the task as"
-                f" {close['kind']}: {close['evidence']} {refutation}",
+                f" {close_as(close)}: {close['evidence']} {refutation}",
                 findings=findings,
             )
         if not serious(findings):
