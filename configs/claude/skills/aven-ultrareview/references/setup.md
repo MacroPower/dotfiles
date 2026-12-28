@@ -104,3 +104,10 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
    must exist before the first launch.
 5. For a run with `--manual`, run `ultrareview.py add <ref>...` with the
    refs of the arguments.
+6. Run `claude-audit` in a Bash call with `run_in_background: true`, and
+   wait for its completion notification before the first
+   `ultrareview.py next`. It adds the tool calls of past sessions to the
+   database that the assignments name. The agents query that database to
+   check how often a problem occurred. The first load on a host reads
+   every saved transcript, so it can exceed the timeout of a foreground
+   call.

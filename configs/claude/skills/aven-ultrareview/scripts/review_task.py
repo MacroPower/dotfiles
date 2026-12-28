@@ -397,6 +397,10 @@ LIGHT_SCHEMA = {
 #
 # The rule about commands that run at the same time keeps the agents of
 # a run inside the memory of the machine that they share.
+#
+# The rule about past sessions names the database that claude-audit
+# writes. Without it, agents scan every saved transcript to count a kind
+# of call. setup.md has the orchestrator load the database.
 def checkout_rule(t):
     return f"- {t.wt} is a throwaway checkout of {t.base}, cut for this review. Build, test, and prototype only there, and use absolute paths under it. Nothing lands from it, so never commit there. Leave it clean: `cd {t.wt} && git status --porcelain` must print nothing when you return. Remove your changes with `git checkout -- .` and `git clean -fd` in that checkout, and in no other one. When a patch proves a claim, save it first with `cd {t.wt} && git diff > {t.scratch}/<name>.patch`, and name the file in your evidence."
 
@@ -412,6 +416,7 @@ Ground rules:
 - Put probe files and other throwaway output in {t.scratch}/, never in the main checkout.
 - Trust a cached result, because the tool already ran on the same inputs. Never pass `-count=1` or `--force`, clear a cache, or point a tool at a cache directory of your own only to get a fresh run. Never repeat a command whose inputs did not change. Run only the commands that can prove or refute a claim of the task, and do not run the whole test suite.
 - Run at most two build, test, or probe commands at the same time. The commands of the agents that you start count toward these two. Every agent of this run shares the memory and the CPUs of this machine. Never create load on the machine to reproduce a failure. To reproduce a failure that appears only under load, repeat the test in sequence, or limit it to one CPU.
+- To count the tool calls of past sessions, or to find their errors or their run times, query the `tool_calls` table of the SQLite database `$XDG_STATE_HOME/claude-audit/audit.db` with `sqlite3 -readonly`. Its columns include `tool`, `input`, `error`, `seconds`, `started_at`, `project`, `session_id`, and `agent_id`. `input` and `error` hold only the first 500 characters, and `seconds` includes the wait for an approval. Read a transcript only for text that the database does not hold, such as the full result of a call. Find the sessions in the database first, and read only their files, `~/.claude/projects/<project>/<session_id>*`. Never search the whole filesystem for a database or a session.
 - Never run `git stash` in any form. All checkouts share one stash list.
 - Never change the status, the priority, or the project of a task. Never create a task or a label, and never delete a note. The user decides each of these, and the orchestrator asks them.
 - Never write a secret, such as a token or a password, into the task."""

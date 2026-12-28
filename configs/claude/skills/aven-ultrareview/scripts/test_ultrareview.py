@@ -4504,6 +4504,34 @@ class LoopTest(unittest.TestCase):
         _, calls = self.run_loop({"review r1": APPROVE})
         self.assertIn("/run/wt is a throwaway checkout of main", calls["review r1"]["prompt"])
 
+    def test_every_agent_learns_where_past_calls_are(self):
+        # Without the path of the database, agents search the filesystem
+        # for it or scan every saved transcript.
+        resume = {"round": 2, "answers": [{"question": "q", "answer": "a"}]}
+        _, calls = self.run_loop(
+            {
+                "answers": revised(0, responses=[]),
+                "review r2": CLOSE,
+                "challenge r2": {"upheld": False, "evidence": "e"},
+                "review r3": CHANGES,
+                "revise r3": revised(3),
+                "review r4": APPROVE,
+            },
+            resume=resume,
+        )
+        self.assertEqual(
+            set(calls),
+            {"answers", "review r2", "challenge r2", "review r3", "revise r3", "review r4"},
+        )
+        for label, call in calls.items():
+            with self.subTest(label):
+                for text in (
+                    "`$XDG_STATE_HOME/claude-audit/audit.db` with `sqlite3 -readonly`",
+                    "Read a transcript only for text that the database does not hold",
+                    "`~/.claude/projects/<project>/<session_id>*`",
+                ):
+                    self.assertIn(text, call["prompt"])
+
     def test_every_schema_requires_each_of_its_properties(self):
         _, calls = self.run_loop(
             {
@@ -4643,6 +4671,17 @@ class SkillTest(unittest.TestCase):
         self.assertIn(
             "Reviewers do not report its title or its missing type label as a"
             " finding, and revisers do not retitle or relabel it.",
+            setup,
+        )
+
+    def test_setup_loads_the_past_calls_before_the_first_agent(self):
+        # The assignments send each agent to the database, which holds only
+        # the calls up to the last run of claude-audit.
+        setup = " ".join(reference("setup.md").split())
+        self.assertIn(
+            "Run `claude-audit` in a Bash call with `run_in_background: true`, and"
+            " wait for its completion notification before the first"
+            " `ultrareview.py next`.",
             setup,
         )
 
