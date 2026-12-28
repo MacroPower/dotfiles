@@ -6,24 +6,24 @@
 }:
 
 let
-  version = "0.1.58";
+  version = "0.1.61";
 
   srcs = {
     "aarch64-darwin" = {
       url = "https://github.com/raine/aven/releases/download/v${version}/aven-darwin-arm64.tar.gz";
-      hash = "sha256-jgabTkvnZ88shfHkq7Txw9hgOiGPRLc7Am6tSz+rb0s=";
+      hash = "sha256-AWUqF2m1vW35UH9F9zWorz0FdEX7Nyx0mPHWuxY2oWM=";
     };
     "x86_64-darwin" = {
       url = "https://github.com/raine/aven/releases/download/v${version}/aven-darwin-amd64.tar.gz";
-      hash = "sha256-ZlLsIYQypzaLd8sztvy3fTaT34csZMQpvFWW6zpbpiw=";
+      hash = "sha256-E7Aiqwoh4Ar4o8FMu5gQCF4tcGydvYk3YMJfHq3ajZk=";
     };
     "aarch64-linux" = {
       url = "https://github.com/raine/aven/releases/download/v${version}/aven-linux-arm64.tar.gz";
-      hash = "sha256-gdMoYDDZkJDiyrOlysCgX1w6lyOcDSGX2oUJjQxgqFk=";
+      hash = "sha256-nZGpUYJHFCVEQFwc1pMbLb8pdIdUwSHse8xXJjagM5g=";
     };
     "x86_64-linux" = {
       url = "https://github.com/raine/aven/releases/download/v${version}/aven-linux-amd64.tar.gz";
-      hash = "sha256-+Jid+Xceh1B7c+5AIwtniqOA8y9FehdUH2Md4qUdZYU=";
+      hash = "sha256-qStsuxi3NHtNsjKRN8wz5AGnJY/hMDpygWcqEFOgqfs=";
     };
   };
 
