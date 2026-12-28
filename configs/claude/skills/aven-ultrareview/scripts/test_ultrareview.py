@@ -3371,6 +3371,39 @@ class FileTest(Case):
         note = self.aven("OTH-0001")["notes"][-1]
         self.assertIn("the new task APP-N001. Remove its content from this task", note)
 
+    def test_a_failed_note_does_not_repeat_the_note_of_an_earlier_split(self):
+        commands = {
+            "APP-0300": ("add", "APP-0300", "--issue", "A1", "A2"),
+            "APP-N001": ("file", "A1", "A2", "--merge"),
+        }
+
+        def splits(ref):
+            notes = self.aven(ref)["notes"]
+            return [n for n in notes if "found a second change in this task" in n]
+
+        for new_ref, command in commands.items():
+            with self.subTest(command[0]):
+                self.clean()
+                self.setUp()
+                self.accepted(
+                    ("APP-0001", {"split": True, "title": "one"}),
+                    ("APP-0002", {"split": True, "title": "two"}),
+                )
+                self.move("APP-0001")
+                self.move("APP-0002")
+                self.task("APP-0300")
+                # The first note passes, and the second note fails.
+                self.fail_file.write_text("note 1")
+                self.assertIn("aven note", self.refused(*command))
+                self.assertEqual([len(splits(r)) for r in ("OTH-0001", "OTH-0002")], [1, 0])
+                self.assertEqual([a["id"] for a in self.asks("accepted")], ["A1", "A2"])
+                out = self.cmd(*command)
+                for ref, title in (("0001", "one"), ("0002", "two")):
+                    self.assertIn(f"SPLIT APP-{ref} got the split of {new_ref} as a note", out)
+                    (note,) = splits(f"OTH-{ref}")
+                    self.assertIn(f'"{title}"', note)
+                    self.assertIn(f"the new task {new_ref}.", note)
+
     def test_a_paused_run_names_the_pause_in_each_action(self):
         self.started("APP-0001")
         self.result("APP-0001", "approved", issues=[ISSUE])

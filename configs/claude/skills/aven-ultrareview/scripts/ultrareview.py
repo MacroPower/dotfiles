@@ -1007,17 +1007,17 @@ def decision(text):
     return f"{DECISION} {text}"
 
 
-def note_decision(repo, ask, ref, text):
-    """Write the decision of an ask into a task before an edit of that task.
+def note_once(repo, ask, ref, text):
+    """Write a note that follows from the answer to an ask into a task.
 
-    The edit can fail and leave the ask open for a second call. So the ask
-    records the ref and the text of each note, and the second call does not
-    write the same note again. An option can close several tasks with one
-    text, and each of them gets the note.
+    A later aven write of the command can fail and leave the ask unsettled
+    for a second call. So the ask records the ref and the text of each
+    note, and the second call does not write the same note again. An option
+    can close several tasks with one text, and each of them gets the note.
     """
-    written = ask.setdefault("decisions", [])
+    written = ask.setdefault("notes", [])
     if [ref, text] not in written:
-        aven_note(repo, ref, decision(text))
+        aven_note(repo, ref, text)
         written.append([ref, text])
 
 
@@ -1098,7 +1098,7 @@ def close_task(st, repo, ask, ref, kind, survivor, body, keep=()):
     questions = [a for a in asks_of(st, ref, kinds=("question",)) if a not in keep]
     if kind == "duplicate":
         sh("aven", "related", "add", ref, survivor, cwd=repo, check=False)
-    note_decision(repo, ask, ref, body)
+    note_once(repo, ask, ref, decision(body))
     t = st["tasks"].get(ref)
     if t is not None:
         note_answers(st, repo, ref)
@@ -1855,7 +1855,7 @@ def split_answer(st, repo, ask, new_ref):
         "full": True,
     }
     if st["tasks"][ref]["state"] in SETTLED and moved_to(st, shown(repo, ref)):
-        aven_note(repo, ref, f"{answer['question']}\n\n{answer['answer']}")
+        note_once(repo, ask, ref, f"{answer['question']}\n\n{answer['answer']}")
         answer["noted"] = True
     return answer
 
@@ -1865,7 +1865,8 @@ def split_answers(st, repo, issues, new_ref):
 
     The function can write notes. So a caller runs it before its first
     change of the state, because a write that fails must leave each ask
-    accepted for a second call.
+    accepted for a second call. Each ask records its note, so the second
+    call writes only the notes that the first call did not write.
     """
     return {
         ask["id"]: split_answer(st, repo, ask, new_ref)
@@ -2959,7 +2960,9 @@ def answer_ask(st, run, repo, ask, text, seen, reason=""):
         what = proposal_text(d)
         extra = ""
         if chosen(text, APPLY):
-            note_decision(repo, ask, ref, f"the user set {what}. {d['reason']}{seen}")
+            note_once(
+                repo, ask, ref, decision(f"the user set {what}. {d['reason']}{seen}")
+            )
             flags = []
             for field in ("status", "priority", "project"):
                 if d.get(field):
