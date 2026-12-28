@@ -455,9 +455,10 @@ def replace_text(path, text):
 def fixes_text(st):
     """The text of fixes.md, which lists each fix that no launch has applied.
 
-    The agents read the file before they report a fault in the text of
-    another task. Without the list, the reviews of several tasks report
-    the same fault in other words.
+    Before an agent reports a fault in the text of another task, it prints
+    the section of that task. The command in issues_rule() of
+    review_task.py finds the section by its heading. Without the list, the
+    reviews of several tasks report the same fault in other words.
     """
     parts = ["# Queued fixes\n"]
     for ref, t in sorted(st["tasks"].items()):

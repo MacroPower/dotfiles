@@ -4295,6 +4295,51 @@ class LoopTest(unittest.TestCase):
         self.assertIn("needs_review", call["schema"]["properties"])
         self.assertEqual(sorted(call["schema"]["required"]), sorted(call["schema"]["properties"]))
 
+    def test_each_prompt_reads_only_the_queued_fixes_of_one_task(self):
+        def fix(name):
+            return {"from": "APP-0009", "problem": f"{name} is stale.", "fix": f"Edit {name}."}
+
+        # APP-00010 starts with the ref of another task.
+        queued = {"APP-0001": ["Title", "Scope"], "APP-0002": [], "APP-00010": ["Link"]}
+        tasks = {ref: {"answers": [fix(n) for n in names]} for ref, names in queued.items()}
+        sections = {
+            ref: "".join(
+                f"- From the review of APP-0009: {n} is stale.\n  Change: Edit {n}.\n"
+                for n in names
+            )
+            for ref, names in queued.items()
+        }
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        fixes = Path(tmp.name) / "fixes.md"
+        fixes.write_text(load_script().fixes_text({"tasks": tasks}))
+        _, calls = self.run_loop(
+            {
+                "answers": revised(0, responses=[]),
+                "review r3": CHANGES,
+                "revise r3": revised(1),
+                "review r4": APPROVE,
+            },
+            resume={**self.LIGHT, "light": False},
+        )
+        for label in ("answers", "review r3", "revise r3"):
+            prompt = calls[label]["prompt"]
+            # The command is the only text that names the file.
+            self.assertEqual(prompt.count("fixes.md"), 1, label)
+            (command,) = re.findall(r"`(awk [^`]* /run/fixes\.md)`", prompt)
+            for ref, section in sections.items():
+                with self.subTest(label=label, ref=ref):
+                    done = subprocess.run(
+                        command.replace("<ref>", ref).replace("/run/fixes.md", str(fixes)),
+                        shell=True,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    self.assertEqual(done.stderr, "")
+                    expected = f"## {ref}\n\n{section}" if section else ""
+                    self.assertEqual(done.stdout.strip(), expected.strip())
+
     def test_a_light_launch_with_a_question_needs_the_user(self):
         result, _ = self.run_loop(
             {"answers": revised(0, responses=[], needs_review=False, questions=[QUESTION])},
