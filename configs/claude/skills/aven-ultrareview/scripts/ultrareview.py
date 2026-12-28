@@ -47,7 +47,9 @@ fix that the review of another task handed to the task is such an answer.
 
 An option of a question can name tasks to close, such as a duplicate of
 the task under review. The answer command closes those tasks when the
-user picks the option.
+user picks the option. A close ends the other open questions of the
+closed task. The script writes each of them into the task as a note and
+prints it, so that the caller can tell the user.
 
 A task that passed its review and then gets only such fixes takes a
 light launch. One reviser checks and applies the fixes, and no reviewer
@@ -166,6 +168,8 @@ CLOSE_STATUS = {
 KINDS = ("question", "close", "proposal", "issue")
 # The asks of a task that end when the task leaves the review.
 OWN = ("question", "close")
+# The outcome of each ask that a close of its task ends.
+BY_CLOSE = "the user closed the task"
 # The limits of one AskUserQuestion call. The asks command prints every
 # open ask, because one question can cover several of them.
 BATCH = 4
@@ -730,14 +734,24 @@ def sync_tasks(st):
     A task that someone closed becomes closed. An open task that someone
     moved to another project becomes noted, because the run reviews only
     the tasks of its own project. Each such task that aven still shows gets
-    a note for each answer that no launch applied.
+    a note for each answer that no launch applied. A close also ends the
+    open questions of the task. The task gets a note for each of them, and
+    a warning names each of them.
     """
     cfg = st["config"]
     for ref in in_state(st, "pending", "waiting"):
         full = shown(cfg["repo"], ref)
         if full is None or not is_open(full):
+            questions = asks_of(st, ref, kinds=("question",))
             if full is not None and not full["task"]["deleted"]:
                 note_answers(st, cfg["repo"], ref)
+                for ask in questions:
+                    note_unanswered(cfg["repo"], ask)
+            for ask in questions:
+                warn(
+                    f"{ref} closed outside the run, which ends the question {ask['id']}"
+                    f" without an answer. Tell the user: {json.dumps(ask['data']['question'])}"
+                )
             st["tasks"][ref]["state"] = "closed"
             for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
                 settle(ask, "the task closed outside the run")
@@ -972,6 +986,27 @@ def decision(text):
     return f"{DECISION} {text}"
 
 
+def unanswered(ask):
+    """What the note of a question ask says when it ends without an answer."""
+    d = ask["data"]
+    options = "; ".join(o["label"] for o in d["options"])
+    return (
+        f"the review asked a question that the user has not answered. {d['question']}"
+        f" Options: {options}"
+    )
+
+
+def note_unanswered(repo, ask):
+    """Write a question ask that ends without an answer into its task.
+
+    The ask records the note, so a second call of a command that failed
+    after this write does not write the note again.
+    """
+    if not ask.get("noted"):
+        aven_note(repo, ask["ref"], decision(unanswered(ask)))
+        ask["noted"] = True
+
+
 def option_of(ask, text):
     """The option of a question ask whose label an answer names, or None."""
     for option in ask["data"]["options"]:
@@ -986,20 +1021,30 @@ def close_task(st, repo, ref, kind, survivor, body, keep=()):
     The survivor is the task that remains open after the close of a
     duplicate. The run might not hold the closed task. keep holds the asks
     that the caller settles itself.
+
+    The close ends each other ask of the task except its issues. An open
+    question can still matter after the close, so the function writes it
+    into the task as a note and prints it. A Close ask or a Triage ask
+    decides only a field of the closed task, so it ends without a note.
     """
+    questions = [a for a in asks_of(st, ref, kinds=("question",)) if a not in keep]
     if kind == "duplicate":
         sh("aven", "related", "add", ref, survivor, cwd=repo, check=False)
     aven_note(repo, ref, decision(body))
     t = st["tasks"].get(ref)
     if t is not None:
         note_answers(st, repo, ref)
+    for ask in questions:
+        note_unanswered(repo, ask)
     sh("aven", "edit", ref, "--status", CLOSE_STATUS[kind], cwd=repo)
     if t is None:
         return
     t["state"] = "closed"
     for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
         if ask not in keep:
-            settle(ask, "the user closed the task")
+            settle(ask, BY_CLOSE)
+    for ask in questions:
+        print(f"ENDED {ask['id']} {ref} {json.dumps(ask['data']['question'])}")
 
 
 # Worktrees
@@ -2913,6 +2958,18 @@ def file_action(accepted):
     )
 
 
+def ended_action(asks):
+    """The action after a close ended question asks without an answer."""
+    ids = ", ".join(x["id"] for x in asks)
+    return (
+        f" The close ended {ids} without an answer. Tell the user the question of each"
+        " ENDED line. When the user already answered it in this dialog, do not run"
+        " `ultrareview.py answer` for it, but write the answer into its task with"
+        " `aven note`. When it still matters after the close, ask the user."
+        f" {reference('questions.md')} gives the steps."
+    )
+
+
 def option_closes(repo, picked, text):
     """The closes of the options that an answer names, by the ref of the task.
 
@@ -3011,7 +3068,8 @@ def cmd_answer(a):
 
     The label of an option with a closes list also closes each task of
     that list. The orchestrator cannot give such an answer, because only
-    the user closes a task.
+    the user closes a task. When a close ends other questions of a task, the
+    action tells the orchestrator to report them to the user.
     """
     repo = main_checkout()
     run = run_dir(repo)
@@ -3081,6 +3139,7 @@ def cmd_answer(a):
         asked = (a.asked or "").strip()
         seen = f" The user saw the question: {asked}" if asked else ""
         extras = []
+        others = [x for x in asks_of(st, kinds=("question",)) if x not in picked]
         # The closes come before the answers, because a write that fails
         # must leave each ask open for a second call.
         if kinds == {"question"} and not reason:
@@ -3092,6 +3151,8 @@ def cmd_answer(a):
                 extras.append(extra)
             how = " by the orchestrator" if reason else " again by the user" if overturned else ""
             print(f"ANSWER {ask['id']} {ask['state']}{how}")
+        if lost := [x for x in others if x.get("outcome") == BY_CLOSE]:
+            extras.append(ended_action(lost))
         if reason:
             extras.append(
                 " In your next message to the user, list each ask that you settled,"
@@ -3117,12 +3178,9 @@ def cmd_defer(a):
         check_unfinished(repo, picked)
         for ask in picked:
             ref, d = ask["ref"], ask["data"]
+            body = ""
             if ask["kind"] == "question":
-                options = "; ".join(o["label"] for o in d["options"])
-                body = (
-                    f"the review asked a question that the user has not answered."
-                    f" {d['question']} Options: {options}"
-                )
+                note_unanswered(repo, ask)
             elif ask["kind"] == "close":
                 body = (
                     f"the review proposed to close this task as {d['kind']}, and"
@@ -3144,7 +3202,8 @@ def cmd_defer(a):
                     f'the review reported "{d["title"]}", and the user has not'
                     f" decided whether to file it.\n\n{d['description']}"
                 )
-            aven_note(repo, ref, decision(body))
+            if body:
+                aven_note(repo, ref, decision(body))
             settle(ask, "deferred")
             print(f"deferred {ask['id']}")
         for ref in in_state(st, "waiting"):

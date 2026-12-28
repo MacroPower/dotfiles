@@ -195,6 +195,7 @@ your context. Record:
 - Each issue that you sent to an open task, with the task that reported
   it. `ultrareview.py file` writes the line of each task that it files.
 - Each answer in the user's own words, and what you did for it.
+- Each question that a close ended without an answer.
 - Each ask that you settled with `--orchestrator`, with its answer and
   your reason.
 - Each task that you noted by hand, with the reason.
@@ -207,8 +208,8 @@ End with a report that lists:
 - The reviewed tasks, each with its review count.
 - The closed tasks, each with the kind of the close.
 - The noted tasks, each with its reason. They wait for a later run.
-- The decisions of the user: each answer, each applied proposal, and each
-  deferred question.
+- The decisions of the user: each answer, each applied proposal, each
+  deferred question, and each question that a close ended.
 - The asks that you settled, each with its answer and your reason, so
   the user can overturn one.
 - The tasks that the run filed for issues, each with the task that

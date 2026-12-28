@@ -538,6 +538,11 @@ QUESTION = {
         {"label": "Fail", "description": "Fail at once.", "closes": []},
     ],
 }
+# The note of QUESTION when it ends without an answer.
+UNANSWERED = (
+    "Review decision: the review asked a question that the user has not answered."
+    " Should the client retry? Options: Retry; Fail"
+)
 # A question about a second task that covers a part of the task under
 # review. Its first option closes the second task.
 OVERLAP = {
@@ -805,6 +810,20 @@ class QueueTest(Case):
         self.assertEqual(self.states()["APP-0001"], "closed")
         self.assertEqual(self.asks(), [])
         self.assertIn("ended:", self.cmd("status"))
+
+    def test_a_close_outside_the_run_reports_the_open_questions(self):
+        for command in ("next", "asks"):
+            with self.subTest(command):
+                self.clean()
+                self.setUp()
+                self.started("APP-0001")
+                self.result("APP-0001", "needs-user", questions=[QUESTION])
+                self.change("APP-0001", status="done")
+                p = self.call(command)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn("ends the question A1 without an answer", p.stderr)
+                self.assertIn(json.dumps(QUESTION["question"]), p.stderr)
+                self.assertEqual(self.aven("APP-0001")["notes"], [UNANSWERED])
 
 
 class DependencyTest(Case):
@@ -2122,10 +2141,14 @@ class AskTest(Case):
             issues=[ISSUE],
         )
         self.assertEqual(self.states()["APP-0001"], "waiting")
-        self.cmd("answer", "A1", "Close")
+        out = self.cmd("answer", "A1", "Close")
         task = self.aven("APP-0001")
         self.assertEqual(task["status"], "done")
-        self.assertIn("Commit abc fixed it.", task["notes"][0])
+        # The proposal decides only a field of the closed task, so the
+        # close ends it without a note.
+        self.assertNotIn("ENDED", out)
+        (note,) = task["notes"]
+        self.assertIn("Commit abc fixed it.", note)
         self.assertEqual(self.states()["APP-0001"], "closed")
         # The issue ask outlives the task, and the proposal ask does not.
         self.assertEqual([a["kind"] for a in self.asks()], ["issue"])
@@ -2261,6 +2284,10 @@ class AskTest(Case):
         self.assertIn("ANSWER A2 settled\n", out)
         self.assertEqual(self.states(), {"APP-0001": "pending", "APP-0002": "closed"})
         self.assertEqual(self.asks(), [])
+        # The answer covers A2, so the close ends only A3 without an answer.
+        self.assertEqual(re.findall(r"^ENDED (\S+)", out, re.M), ["A3"])
+        self.assertIn("The close ended A3 without an answer.", out)
+        self.assertEqual(self.aven("APP-0002")["notes"].count(UNANSWERED), 1)
 
     def test_an_option_closes_an_inflight_task(self):
         self.overlap("APP-0002")
@@ -2281,9 +2308,66 @@ class AskTest(Case):
             "closes": [{"ref": "APP-0001", "kind": "invalid", "duplicate_of": ""}],
         }
         self.overlap(question={**QUESTION, "options": [option, QUESTION["options"][0]]})
-        self.cmd("answer", "A1", "Drop it")
+        out = self.cmd("answer", "A1", "Drop it")
         self.assertEqual(self.aven("APP-0001")["status"], "canceled")
         self.assertEqual(self.states()["APP-0001"], "closed")
+        self.assertNotIn("ENDED", out)
+        self.assertNotIn("without an answer", out)
+
+    def two_questions(self):
+        """A run with two questions of APP-0001, and an option of A1 closes it."""
+        option = {
+            "label": "Drop it",
+            "description": "Nobody uses it.",
+            "closes": [{"ref": "APP-0001", "kind": "invalid", "duplicate_of": ""}],
+        }
+        first = {
+            **QUESTION,
+            "question": "Does anyone use it?",
+            "options": [option, QUESTION["options"][0]],
+        }
+        self.started("APP-0001")
+        self.result("APP-0001", "needs-user", questions=[first, QUESTION])
+
+    def test_a_close_reports_the_other_questions_of_the_task(self):
+        self.two_questions()
+        out = self.cmd("answer", "A1", "Drop it")
+        self.assertIn(f"ENDED A2 APP-0001 {json.dumps(QUESTION['question'])}\n", out)
+        self.assertIn("The close ended A2 without an answer. Tell the user", out)
+        self.assertIn("Then: The run has ended.", out)
+        self.assertEqual(self.aven("APP-0001")["status"], "canceled")
+        self.assertIn(UNANSWERED, self.aven("APP-0001")["notes"])
+        self.assertEqual(self.asks(), [])
+
+    def test_a_question_answered_before_the_close_does_not_end(self):
+        self.two_questions()
+        self.cmd("answer", "A2", "Retry")
+        out = self.cmd("answer", "A1", "Drop it")
+        self.assertNotIn("ENDED", out)
+        self.assertNotIn("without an answer", out)
+        self.assertNotIn(UNANSWERED, self.aven("APP-0001")["notes"])
+
+    def test_a_failed_close_does_not_end_the_other_questions(self):
+        self.two_questions()
+        self.fail_file.write_text("edit")
+        self.assertIn("aven edit", self.refused("answer", "A1", "Drop it"))
+        self.assertEqual([a["id"] for a in self.asks()], ["A1", "A2"])
+        self.assertIn("ENDED A2", self.cmd("answer", "A1", "Drop it"))
+        self.assertEqual(self.aven("APP-0001")["notes"].count(UNANSWERED), 1)
+
+    def test_a_failed_close_leaves_one_note_of_an_unanswered_question(self):
+        for command in ("next", "defer"):
+            with self.subTest(command):
+                self.clean()
+                self.setUp()
+                self.two_questions()
+                self.fail_file.write_text("edit")
+                self.refused("answer", "A1", "Drop it")
+                if command == "next":
+                    self.change("APP-0001", status="canceled")
+                self.cmd(command)
+                self.assertEqual(self.asks(), [])
+                self.assertEqual(self.aven("APP-0001")["notes"].count(UNANSWERED), 1)
 
     def test_an_option_keeps_the_surviving_task_open(self):
         self.task("APP-0002", status="active")
@@ -2751,12 +2835,16 @@ class AskTest(Case):
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertIn(self.FIX_NOTE, self.aven("OTH-0001")["notes"])
 
+    def test_a_project_move_is_not_reported_as_a_close(self):
+        self.waiting(proposal={"status": "", "priority": "", "project": "other", "reason": "r"})
+        self.assertNotIn("The close ended", self.cmd("answer", "A2", "Apply"))
+
     def test_a_task_closed_outside_the_run_keeps_its_fix_as_a_note(self):
         self.fixed()
         self.change("APP-0001", status="done")
         self.cmd("next")
         self.assertEqual(self.states()["APP-0001"], "closed")
-        self.assertEqual(self.aven("APP-0001")["notes"], [self.FIX_NOTE])
+        self.assertEqual(self.aven("APP-0001")["notes"], [self.FIX_NOTE, UNANSWERED])
 
     def test_a_deleted_task_gets_no_note_of_its_fix(self):
         self.fixed()

@@ -30,13 +30,17 @@ same turn.
    says.
 3. Compare the other asks, and group them as the Merging section says.
 4. Write one question per group, as the Writing questions section says,
-   and call `AskUserQuestion` with at most 4 of them.
+   and call `AskUserQuestion` with at most 4 of them. Put the questions
+   of one task into the same dialog, together with each question of
+   another task that has an option to close that task. An answer that
+   closes the task ends the questions that you left for a later dialog.
 5. For each question, run `ultrareview.py answer <id>... '<answer>'` with
    the id of each ask that the question covered. Pass the label of the
    option that the user chose, or the text that the user typed in its
-   place. `answer` drops the `(Recommended)` mark from a label. When a
-   agent ends during the dialog, run `step` for it after the last
-   `answer`.
+   place. Record an answer that closes a task after the other answers of
+   the dialog, because the close ends each open question of that task.
+   `answer` drops the `(Recommended)` mark from a label. When an agent
+   ends during the dialog, run `step` for it after the last `answer`.
 6. Take the action of the last `answer` in the same turn, because a
    notification does not follow an answer. When the dialog left an ask
    open, that action sends you to `ultrareview.py status`. While asks are
@@ -84,6 +88,21 @@ The close also ends each open question, Close ask, and Triage ask of the
 closed task. Do not run `answer` for such an ask after the close. When a
 later answer also covers asks of other tasks, leave the id of the ended
 ask out of it.
+
+An ended question can still matter after the close, such as a question
+about a risk that the task does not cover. So `answer` writes each
+question that the close ended into the closed task as a note. It also
+prints an `ENDED` line with the id, the task, and the question. `next` and
+`asks` write the same note for a task that someone closed outside
+`answer`, and a warning gives the question. For each such question:
+
+1. Tell the user the question, and say that the close ended it.
+2. When the user already answered it in the same dialog, write the answer
+   into the closed task with
+   `aven note <ref> 'Review decision: the review asked: <question> The user answered: <answer>'`.
+3. When it still matters and the user has not answered it, ask it in a
+   dialog of its own. Write the answer into the closed task with the same
+   command, and do what the answer asks.
 
 `answer` reads a close only from the label. When the user decided in other
 words to close a task, or picked an option that you added, close that task
