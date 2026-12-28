@@ -49,7 +49,10 @@ An option of a question can name tasks to close, such as a duplicate of
 the task under review. The answer command closes those tasks when the
 user picks the option. A close ends the other open questions of the
 closed task. The script writes each of them into the task as a note and
-prints it, so that the caller can tell the user.
+prints it, so that the caller can tell the user. The script does the same
+for the open questions of a task that moves to another project or that the
+set command settles. Such a task remains open, so the script also reports
+its Close ask in this way.
 
 A task that passed its review and then gets only such fixes takes a
 light launch. One reviser checks and applies the fixes, and no reviewer
@@ -170,6 +173,8 @@ KINDS = ("question", "close", "proposal", "issue")
 OWN = ("question", "close")
 # The outcome of each ask that a close of its task ends.
 BY_CLOSE = "the user closed the task"
+# The outcome of each ask that a move of its task to another project ends.
+BY_MOVE = "the task moved to another project"
 # The limits of one AskUserQuestion call. The asks command prints every
 # open ask, because one question can cover several of them.
 BATCH = 4
@@ -735,8 +740,8 @@ def sync_tasks(st):
     moved to another project becomes noted, because the run reviews only
     the tasks of its own project. Each such task that aven still shows gets
     a note for each answer that no launch applied. A close also ends the
-    open questions of the task. The task gets a note for each of them, and
-    a warning names each of them.
+    open questions of the task, and a move also ends its Close ask. The task
+    gets a note for each of them, and a warning names each of them.
     """
     cfg = st["config"]
     for ref in in_state(st, "pending", "waiting"):
@@ -748,18 +753,17 @@ def sync_tasks(st):
                 for ask in questions:
                     note_unanswered(cfg["repo"], ask)
             for ask in questions:
-                warn(
-                    f"{ref} closed outside the run, which ends the question {ask['id']}"
-                    f" without an answer. Tell the user: {json.dumps(ask['data']['question'])}"
-                )
+                warn_ended(ask, "closed outside the run")
             st["tasks"][ref]["state"] = "closed"
             for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
                 settle(ask, "the task closed outside the run")
         elif project := moved_to(st, full):
             note_answers(st, cfg["repo"], ref)
+            note_open(st, cfg["repo"], ref)
             st["tasks"][ref]["state"] = "noted"
-            leave(st, ref, "the task moved to another project")
             warn(f"{ref} moved to the project {project}, so this run stops its review")
+            for ask in leave(st, ref, BY_MOVE):
+                warn_ended(ask, "moved to another project")
 
 
 # Asks
@@ -976,10 +980,27 @@ def note_answers(st, repo, ref):
             answer["noted"] = True
 
 
-def leave(st, ref, how):
-    """End the asks of a task that leaves the review."""
+def note_open(st, repo, ref):
+    """Write each open ask that leave() ends into its task as a note.
+
+    The writes can fail, so a caller runs this function before it changes
+    the state of the task.
+    """
     for ask in asks_of(st, ref, kinds=OWN):
+        note_unanswered(repo, ask)
+
+
+def leave(st, ref, how):
+    """End the asks of a task that leaves the review and remains open.
+
+    The function returns the asks that it ended. The caller writes them
+    into the task with note_open() before the call, and reports them after
+    it.
+    """
+    asks = asks_of(st, ref, kinds=OWN)
+    for ask in asks:
         settle(ask, how)
+    return asks
 
 
 def decision(text):
@@ -1000,9 +1021,20 @@ def note_decision(repo, ask, ref, text):
         written.append([ref, text])
 
 
+def close_as(d):
+    """The kind of a proposed close, with the surviving task of a duplicate."""
+    survivor = d.get("duplicate_of")
+    return d["kind"] + (f" of {survivor}" if survivor else "")
+
+
 def unanswered(ask):
-    """What the note of a question ask says when it ends without an answer."""
+    """What the note of a question or Close ask says when it ends without an answer."""
     d = ask["data"]
+    if ask["kind"] == "close":
+        return (
+            f"the review proposed to close this task as {close_as(d)}, and the user"
+            f" has not decided. {d['evidence']}"
+        )
     options = "; ".join(o["label"] for o in d["options"])
     return (
         f"the review asked a question that the user has not answered. {d['question']}"
@@ -1011,7 +1043,7 @@ def unanswered(ask):
 
 
 def note_unanswered(repo, ask):
-    """Write a question ask that ends without an answer into its task.
+    """Write a question or Close ask that ends without an answer into its task.
 
     The ask records the note, so a second call of a command that failed
     after this write does not write the note again.
@@ -1019,6 +1051,28 @@ def note_unanswered(repo, ask):
     if not ask.get("noted"):
         aven_note(repo, ask["ref"], decision(unanswered(ask)))
         ask["noted"] = True
+
+
+def ended_text(ask):
+    """The question of a question or Close ask, as the caller tells it to the user."""
+    d = ask["data"]
+    if ask["kind"] == "close":
+        return json.dumps(f"Close this task as {close_as(d)}? {d['evidence']}")
+    return json.dumps(d["question"])
+
+
+def print_ended(asks):
+    """Print each ask that a command ended without an answer."""
+    for ask in asks:
+        print(f"ENDED {ask['id']} {ask['ref']} {ended_text(ask)}")
+
+
+def warn_ended(ask, event):
+    """Name an ask that an event outside the run ended without an answer."""
+    warn(
+        f"{ask['ref']} {event}, which ends the question {ask['id']} without an answer."
+        f" Tell the user: {ended_text(ask)}"
+    )
 
 
 def option_of(ask, text):
@@ -1057,8 +1111,7 @@ def close_task(st, repo, ask, ref, kind, survivor, body, keep=()):
     for ended in asks_of(st, ref, kinds=(*OWN, "proposal")):
         if ended not in keep:
             settle(ended, BY_CLOSE)
-    for question in questions:
-        print(f"ENDED {question['id']} {ref} {json.dumps(question['data']['question'])}")
+    print_ended(questions)
 
 
 # Worktrees
@@ -2593,7 +2646,6 @@ def apply_result(st, run, repo, ref, res):
             t["state"], outcome = "pending", "pending, for one relaunch"
         else:
             t["state"], outcome = "noted", "noted"
-            leave(st, ref, "the review stopped after two errors")
     else:
         # The questions that the user gets from this result. A task
         # with one waits, and the launch after the answers also gets
@@ -2900,12 +2952,13 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
                 # The ref changes with the project, so the notes go
                 # to the task before the move.
                 note_answers(st, repo, ref)
+                note_open(st, repo, ref)
             sh("aven", "edit", ref, *flags, cwd=repo)
             if moved:
                 # The task left the project of the run, and its ref
                 # changed with the project.
                 t["state"] = "noted"
-                leave(st, ref, "the task moved to another project")
+                print_ended(leave(st, ref, BY_MOVE))
                 extra = (
                     f" {ref} moved to the project {d['project']}, so this run"
                     " stops its review. A run in that project reviews it."
@@ -2973,14 +3026,14 @@ def file_action(accepted):
     )
 
 
-def ended_action(asks):
-    """The action after a close ended question asks without an answer."""
+def ended_action(asks, event):
+    """The action after an event, such as a close, ended asks without an answer."""
     ids = ", ".join(x["id"] for x in asks)
     return (
-        f" The close ended {ids} without an answer. Tell the user the question of each"
+        f" The {event} ended {ids} without an answer. Tell the user the question of each"
         " ENDED line. When the user already answered it in this dialog, do not run"
         " `ultrareview.py answer` for it, but write the answer into its task with"
-        " `aven note`. When it still matters after the close, ask the user."
+        " `aven note`, and do what the answer asks. When it still matters, ask the user."
         f" {reference('questions.md')} gives the steps."
     )
 
@@ -3084,8 +3137,9 @@ def cmd_answer(a):
 
     The label of an option with a closes list also closes each task of
     that list. The orchestrator cannot give such an answer, because only
-    the user closes a task. When a close ends other questions of a task, the
-    action tells the orchestrator to report them to the user.
+    the user closes a task. When a close or a move to another project ends
+    other questions of a task, the action tells the orchestrator to report
+    them to the user.
     """
     repo = main_checkout()
     run = run_dir(repo)
@@ -3155,7 +3209,7 @@ def cmd_answer(a):
         asked = (a.asked or "").strip()
         seen = f" The user saw the question: {asked}" if asked else ""
         extras = []
-        others = [x for x in asks_of(st, kinds=("question",)) if x not in picked]
+        others = [x for x in asks_of(st, kinds=OWN) if x not in picked]
         # The closes come before the answers, because a write that fails
         # must leave each ask open for a second call.
         if kinds == {"question"} and not reason:
@@ -3167,8 +3221,14 @@ def cmd_answer(a):
                 extras.append(extra)
             how = " by the orchestrator" if reason else " again by the user" if overturned else ""
             print(f"ANSWER {ask['id']} {ask['state']}{how}")
-        if lost := [x for x in others if x.get("outcome") == BY_CLOSE]:
-            extras.append(ended_action(lost))
+        # A close ends the Close ask of its task without a report, as
+        # close_task() says.
+        if lost := [
+            x for x in others if x.get("outcome") == BY_CLOSE and x["kind"] == "question"
+        ]:
+            extras.append(ended_action(lost, "close"))
+        if lost := [x for x in others if x.get("outcome") == BY_MOVE]:
+            extras.append(ended_action(lost, "move"))
         if reason:
             extras.append(
                 " In your next message to the user, list each ask that you settled,"
@@ -3195,13 +3255,8 @@ def cmd_defer(a):
         for ask in picked:
             ref, d = ask["ref"], ask["data"]
             body = ""
-            if ask["kind"] == "question":
+            if ask["kind"] in OWN:
                 note_unanswered(repo, ask)
-            elif ask["kind"] == "close":
-                body = (
-                    f"the review proposed to close this task as {d['kind']}, and"
-                    f" the user has not decided. {d['evidence']}"
-                )
             elif ask["kind"] == "proposal":
                 body = (
                     f"the review proposed {proposal_text(d)}, and the user has not"
@@ -3239,15 +3294,20 @@ def cmd_set(a):
         if t["state"] in SETTLED:
             die(f"{ref} is already {t['state']}")
         note_answers(st, repo, ref)
+        note_open(st, repo, ref)
         # The run does not record this note, so it must be the last aven
         # write. When a write after it fails, a second call writes the
         # note again.
         aven_note(repo, ref, a.note)
-        leave(st, ref, "the caller noted the task")
+        lost = leave(st, ref, "the caller noted the task")
         t["state"] = "noted"
         drop_worktree(repo, worktree(run, ref))
+        print_ended(lost)
         print(f"noted {ref}")
-        print_action(st, batch_action(st))
+        then = batch_action(st)
+        if lost:
+            then = f"{ended_action(lost, 'set command').strip()} Then: {then}"
+        print_action(st, then)
 
 
 # Arguments

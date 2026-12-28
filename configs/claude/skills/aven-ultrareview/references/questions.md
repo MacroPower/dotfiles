@@ -33,14 +33,20 @@ same turn.
    and call `AskUserQuestion` with at most 4 of them. Put the questions
    of one task into the same dialog, together with each question of
    another task that has an option to close that task. An answer that
-   closes the task ends the questions that you left for a later dialog.
+   closes the task or moves it to another project ends the questions that
+   you left for a later dialog.
 5. For each question, run `ultrareview.py answer <id>... '<answer>'` with
    the id of each ask that the question covered. Pass the label of the
    option that the user chose, or the text that the user typed in its
-   place. Record an answer that closes a task after the other answers of
-   the dialog, because the close ends each open question of that task.
-   `answer` drops the `(Recommended)` mark from a label. When an agent
-   ends during the dialog, run `step` for it after the last `answer`.
+   place. `answer` drops the `(Recommended)` mark from a label. When an
+   agent ends during the dialog, run `step` for it after the last
+   `answer`.
+
+   When an answer closes a task or moves it to another project, record it
+   after the other answers of the dialog. Such an answer ends each open
+   question of the task. Record each answer that closes a task before each
+   answer that moves one. When both concern the same task, the close ends
+   the Triage ask, so do not run `answer` for the move.
 6. Take the action of the last `answer` in the same turn, because a
    notification does not follow an answer. When the dialog left an ask
    open, that action sends you to `ultrareview.py status`. While asks are
@@ -66,7 +72,7 @@ The script asks four kinds of question:
 | --- | --- | --- |
 | A question of the agents | The options that the agents wrote | The next launch of the task writes the decision into the task. An option with a `closes` list also closes each task of that list, as the Closes section says. |
 | Close | `Close`, `Keep open` | `Close` sets the task to `done` or `canceled`. `Keep open` sends the task through the review again as a valid task. |
-| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. After a move to another project, this run does not launch the task again. |
+| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. A move to another project ends the open questions of the task, and this run does not launch the task again. |
 | New issue | `Create and review`, `Skip` | `issues.md` gives your steps after `Create and review`. |
 
 `answer` records each decision in a note on the task, and the agents of a
@@ -89,20 +95,9 @@ closed task. Do not run `answer` for such an ask after the close. When a
 later answer also covers asks of other tasks, leave the id of the ended
 ask out of it.
 
-An ended question can still matter after the close, such as a question
-about a risk that the task does not cover. So `answer` writes each
-question that the close ended into the closed task as a note. It also
-prints an `ENDED` line with the id, the task, and the question. `next` and
-`asks` write the same note for a task that someone closed outside
-`answer`, and a warning gives the question. For each such question:
-
-1. Tell the user the question, and say that the close ended it.
-2. When the user already answered it in the same dialog, write the answer
-   into the closed task with
-   `aven note <ref> 'Review decision: the review asked: <question> The user answered: <answer>'`.
-3. When it still matters and the user has not answered it, ask it in a
-   dialog of its own. Write the answer into the closed task with the same
-   command, and do what the answer asks.
+The close can end a question that still matters, such as one about a risk
+that the task does not cover. Report each such question as the Ended
+questions section says.
 
 `answer` reads a close only from the label. When the user decided in other
 words to close a task, or picked an option that you added, close that task
@@ -117,6 +112,34 @@ by hand after `answer`:
    `aven related add <ref> <surviving-ref>`.
 4. Close the task with `aven edit <ref> --status done` when a commit
    already resolved it, and with `--status canceled` in every other case.
+
+## Ended questions
+
+These events end the open questions of a task without an answer:
+
+- A close of the task.
+- A move of the task to another project.
+- `ultrareview.py set <ref> noted`.
+
+The script writes each ended question into the task as a note. The command
+that ended it prints an `ENDED` line with the id, the task, and the
+question. When someone closed or moved the task outside the run, `next` or
+`asks` writes the note, and a warning gives the question. After a move or
+`set`, the task remains open, so the script also reports its Close ask in
+this way. It does not report the Close ask of a closed task.
+
+For each question that an `ENDED` line or a warning gives:
+
+1. Tell the user the question, and say what ended it.
+2. When the user already answered it in the same dialog, write the answer
+   into the task with
+   `aven note <ref> 'Review decision: the review asked: <question> The user answered: <answer>'`.
+   aven still finds a moved task by the ref that the line gives. Then do
+   what the answer asks. When the answer closes a task that is still open,
+   close that task by hand, as the Closes section says.
+3. When it still matters and the user has not answered it, ask it in a
+   dialog of its own. Write the answer into the task with the same command,
+   and do what the answer asks.
 
 ## Settling
 

@@ -2534,8 +2534,100 @@ class AskTest(Case):
         self.assertEqual(self.aven("OTH-0001")["project"], "other")
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertEqual(self.asks(), [])
+        self.assertIn(f"ENDED A1 APP-0001 {json.dumps(QUESTION['question'])}\n", out)
+        self.assertIn("The move ended A1 without an answer. Tell the user", out)
+        self.assertEqual(self.aven("OTH-0001")["notes"].count(UNANSWERED), 1)
 
     MOVE = {"status": "", "priority": "", "project": "other", "reason": "r"}
+    INVALID = {"kind": "invalid", "evidence": "No fault.", "duplicate_of": ""}
+    # The note of the Close ask of INVALID when it ends without an answer.
+    UNDECIDED = (
+        "Review decision: the review proposed to close this task as invalid, and the"
+        " user has not decided. No fault."
+    )
+    # The question of that ask, as the output gives it.
+    ASKED = json.dumps("Close this task as invalid? No fault.")
+
+    def test_a_project_move_reports_the_close_ask_of_the_task(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "close", close=self.INVALID, proposal=self.MOVE)
+        out = self.cmd("answer", "A2", "Apply")
+        self.assertIn(f"ENDED A1 APP-0001 {self.ASKED}\n", out)
+        self.assertIn("The move ended A1 without an answer.", out)
+        # The user can have picked Close in the same dialog.
+        self.assertIn("with `aven note`, and do what the answer asks.", out)
+        self.assertIn(self.UNDECIDED, self.aven("OTH-0001")["notes"])
+        self.assertEqual(self.asks(), [])
+
+    def test_an_ended_close_ask_names_the_surviving_task(self):
+        ends = {
+            "answer": ("answer", "A2", "Apply"),
+            "set": ("set", "APP-0001", "noted", "--note", "x"),
+        }
+        for name, command in ends.items():
+            with self.subTest(name):
+                self.clean()
+                self.setUp()
+                self.started("APP-0001")
+                close = {"kind": "duplicate", "evidence": "e", "duplicate_of": "APP-0009"}
+                self.result("APP-0001", "close", close=close, proposal=self.MOVE)
+                out = self.cmd(*command)
+                self.assertIn(
+                    'ENDED A1 APP-0001 "Close this task as duplicate of APP-0009? e"\n', out
+                )
+                ref = "OTH-0001" if name == "answer" else "APP-0001"
+                self.assertIn(
+                    "Review decision: the review proposed to close this task as duplicate"
+                    " of APP-0009, and the user has not decided. e",
+                    self.aven(ref)["notes"],
+                )
+
+    def test_a_close_ends_the_close_ask_of_the_task_without_a_report(self):
+        self.started("APP-0001", "APP-0002")
+        self.result("APP-0001", "needs-user", questions=[OVERLAP])
+        self.result("APP-0002", "close", close=self.INVALID)
+        out = self.cmd("answer", "A1", "Close APP-0002")
+        self.assertIn("CLOSE APP-0002 canceled\n", out)
+        self.assertNotIn("ENDED", out)
+        self.assertNotIn("without an answer", out)
+        self.assertNotIn(self.UNDECIDED, self.aven("APP-0002")["notes"])
+        self.assertEqual(self.asks(), [])
+
+    def test_a_question_answered_before_the_move_does_not_end(self):
+        self.waiting(proposal=self.MOVE)
+        self.cmd("answer", "A1", "Retry")
+        out = self.cmd("answer", "A2", "Apply")
+        self.assertNotIn("ENDED", out)
+        self.assertNotIn("without an answer", out)
+        self.assertNotIn(UNANSWERED, self.aven("OTH-0001")["notes"])
+
+    def test_a_failed_move_leaves_one_note_of_an_unanswered_question(self):
+        self.waiting(proposal=self.MOVE)
+        self.fail_file.write_text("edit")
+        self.assertIn("aven edit", self.refused("answer", "A2", "Apply"))
+        self.assertEqual([a["id"] for a in self.asks()], ["A1", "A2"])
+        self.assertIn("ENDED A1", self.cmd("answer", "A2", "Apply"))
+        self.assertEqual(self.aven("OTH-0001")["notes"].count(UNANSWERED), 1)
+
+    def test_a_move_outside_the_run_reports_the_open_asks(self):
+        ends = {
+            "needs-user": ({"questions": [QUESTION]}, QUESTION["question"], UNANSWERED),
+            "close": ({"close": self.INVALID}, json.loads(self.ASKED), self.UNDECIDED),
+        }
+        for status, (fields, question, note) in ends.items():
+            for command in ("next", "asks"):
+                with self.subTest(status=status, command=command):
+                    self.clean()
+                    self.setUp()
+                    self.started("APP-0001")
+                    self.result("APP-0001", status, **fields)
+                    self.move("APP-0001")
+                    p = self.call(command)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertIn("ends the question A1 without an answer", p.stderr)
+                    self.assertIn(json.dumps(question), p.stderr)
+                    self.assertEqual(self.aven("OTH-0001")["notes"], [note])
+                    self.assertEqual(self.asks(), [])
 
     def test_a_split_does_not_relaunch_a_task_that_moved(self):
         self.started("APP-0001")
@@ -2593,7 +2685,7 @@ class AskTest(Case):
         self.assertEqual(self.launches(p.stdout)[0], [])
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertEqual(self.asks(), [])
-        self.assertEqual(self.aven("OTH-0001")["notes"], [self.FIX_NOTE])
+        self.assertEqual(self.aven("OTH-0001")["notes"], [self.FIX_NOTE, UNANSWERED])
 
     def test_relaunch_refuses_a_task_that_moved(self):
         self.started("APP-0001")
@@ -2779,6 +2871,13 @@ class AskTest(Case):
             self.assertTrue(note.startswith("Review decision:"), note)
             self.assertIn("## Observed", note)
 
+    def test_defer_writes_a_close_ask_into_its_task(self):
+        self.started("APP-0001")
+        self.result("APP-0001", "close", close=self.INVALID)
+        self.assertIn("deferred A1\n", self.cmd("defer"))
+        self.assertEqual(self.aven("APP-0001")["notes"], [self.UNDECIDED])
+        self.assertEqual(self.states()["APP-0001"], "noted")
+
     def test_defer_takes_one_ask(self):
         self.waiting(issues=[ISSUE])
         self.cmd("defer", "a2")
@@ -2794,10 +2893,15 @@ class AskTest(Case):
 
     def test_set_noted_ends_the_asks_of_the_task(self):
         self.waiting()
-        self.cmd("set", "APP-0001", "noted", "--note", "the user dropped the review")
+        out = self.cmd("set", "APP-0001", "noted", "--note", "the user dropped the review")
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertEqual(self.asks(), [])
-        self.assertEqual(self.aven("APP-0001")["notes"], ["the user dropped the review"])
+        self.assertIn(f"ENDED A1 APP-0001 {json.dumps(QUESTION['question'])}\n", out)
+        self.assertIn("The set command ended A1 without an answer. Tell the user", out)
+        self.assertIn("Then: The run has ended.", out)
+        self.assertEqual(
+            self.aven("APP-0001")["notes"], [UNANSWERED, "the user dropped the review"]
+        )
 
     # The note of the fix that the review of APP-0002 hands to APP-0001.
     FIX_NOTE = (
@@ -2866,21 +2970,23 @@ class AskTest(Case):
         self.fixed()
         self.cmd("set", "APP-0001", "noted", "--note", "the user dropped the review")
         self.assertEqual(
-            self.aven("APP-0001")["notes"], [self.FIX_NOTE, "the user dropped the review"]
+            self.aven("APP-0001")["notes"],
+            [self.FIX_NOTE, UNANSWERED, "the user dropped the review"],
         )
 
     def test_a_failed_set_noted_leaves_one_note_of_each_text(self):
         self.fixed()
         args = ("set", "APP-0001", "noted", "--note", "the user dropped the review")
-        # The first note passes, and the second note fails.
-        self.fail_file.write_text("note 1")
+        # The first two notes pass, and the third note fails.
+        self.fail_file.write_text("note 2")
         self.assertIn("aven note", self.refused(*args))
         self.assertEqual(self.states()["APP-0001"], "waiting")
-        self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
+        self.assertEqual(self.aven("APP-0001")["notes"], [self.FIX_NOTE, UNANSWERED])
         self.cmd(*args)
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertCountEqual(
-            self.aven("APP-0001")["notes"], ["the user dropped the review", self.FIX_NOTE]
+            self.aven("APP-0001")["notes"],
+            ["the user dropped the review", self.FIX_NOTE, UNANSWERED],
         )
 
     def test_close_notes_a_fix_that_no_launch_applied(self):

@@ -97,7 +97,9 @@ Repeat until `ultrareview.py status` prints an `ended` line:
    describes the first agent of the task. It adds each task that joined the queue by itself. It holds a task back
    while a related task must settle first, and `status` names that task.
    It ends the review of a pending or waiting task that moved to another
-   project, and a warning names that task.
+   project, and a warning names that task. When a warning gives a question
+   that ended without an answer, follow the Ended questions section of
+   `questions.md`.
 2. Start one agent per `AGENT` line: call the Agent tool with exactly the
    fields of the object. The agent type is `aven-worker`. The prompt names
    the file that holds the assignment, so do not read that file, and do
@@ -144,7 +146,8 @@ These commands act on one task outside the loop:
 - `ultrareview.py add <ref>...` adds a task to the run, or reviews a
   settled task again when the user asks for it.
 - `ultrareview.py set <ref> noted --note '<reason>'` ends the review of a
-  task by hand, such as when the user tells you to drop it.
+  task by hand, such as when the user tells you to drop it. It also ends
+  the open questions of the task, and its action tells you to report them.
 
 ## Rules
 
@@ -195,7 +198,7 @@ your context. Record:
 - Each issue that you sent to an open task, with the task that reported
   it. `ultrareview.py file` writes the line of each task that it files.
 - Each answer in the user's own words, and what you did for it.
-- Each question that a close ended without an answer.
+- Each question that ended without an answer, with what ended it.
 - Each ask that you settled with `--orchestrator`, with its answer and
   your reason.
 - Each task that you noted by hand, with the reason.
@@ -209,7 +212,8 @@ End with a report that lists:
 - The closed tasks, each with the kind of the close.
 - The noted tasks, each with its reason. They wait for a later run.
 - The decisions of the user: each answer, each applied proposal, each
-  deferred question, and each question that a close ended.
+  deferred question, and each other question that ended without an
+  answer.
 - The asks that you settled, each with its answer and your reason, so
   the user can overturn one.
 - The tasks that the run filed for issues, each with the task that
