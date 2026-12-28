@@ -5,12 +5,12 @@ or when the user asks for the open questions.
 
 After `asks` prints a batch, the user is answering until no question is
 open. At every other time, the script says `ask` only when a question is
-open, no Workflow runs, and no task can start. So the run reviews every
+open, no agent runs, and no task can start. So the run reviews every
 task that it can before it stops for the user. While the run is paused,
-no task can start, so the script says `ask` after the last Workflow ends.
+no task can start, so the script says `ask` after the last agent ends.
 
 While the user is answering, the run keeps offering the open questions,
-even when Workflows run. An `ACTION` line that starts tasks also says to
+even when agents run. An `ACTION` line that starts tasks also says to
 run `asks` again. Start and launch those tasks, then run `asks` in the
 same turn.
 
@@ -35,7 +35,7 @@ same turn.
    the id of each ask that the question covered. Pass the label of the
    option that the user chose, or the text that the user typed in its
    place. `answer` drops the `(Recommended)` mark from a label. When a
-   Workflow ends during the dialog, run `result` for it after the last
+   agent ends during the dialog, run `step` for it after the last
    `answer`.
 6. Take the action of the last `answer` in the same turn, because a
    notification does not follow an answer. When the dialog left an ask
@@ -89,7 +89,7 @@ ask out of it.
 words to close a task, or picked an option that you added, close that task
 by hand after `answer`:
 
-1. When a Workflow runs for the task, wait until you ran `result` for it.
+1. When an agent of the task runs, wait until its review ends.
 2. Write the decision into the task with
    `aven note <ref> 'Review decision: the user closed this task as <kind>. <why>'`.
    For `<kind>`, give `fixed`, `duplicate of <surviving-ref>`, `invalid`, or

@@ -85,7 +85,7 @@ Two cases need more:
 
 | Event | Action |
 | --- | --- |
-| The pull request has a conflict with the base branch | Bring the base branch up to date as step 2 of the merge steps says. Sync the task with `ultraclose.py args <ref> --sync '<reason>'`. Land it again after its Workflow ends `approved` or `landable`. |
+| The pull request has a conflict with the base branch | Bring the base branch up to date as step 2 of the merge steps says. Sync the task with `ultraclose.py args <ref> --sync '<reason>'`. Land it again after its launch ends `approved` or `landable`. |
 | The user closes the pull request without a merge | Note the task with `ultraclose.py set <ref> noted --note '<reason>'`. When the user asks for the task again, relaunch it with `ultraclose.py args <ref>`. |
 | A relaunch of the task ends without a landing | Take the action of the result, which says what to do with the pull request. |
 

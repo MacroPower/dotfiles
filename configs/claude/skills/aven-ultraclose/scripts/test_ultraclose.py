@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Tests for ultraclose.py and close-task.js.
+"""Tests for ultraclose.py, close_task.py, and launch.py.
 
 The tests also check SKILL.md and its reference files against the
 scripts. SKILL.md tells the orchestrator to take the action that a
-command and a Workflow result give, and the references directory holds
+command gives, and the references directory holds
 each file that such an action names. SKILL.md also has the orchestrator
 run next after each set command that can let a task start.
 
 Run with: python3 test_ultraclose.py, which runs the tests in 4
 processes at the same time. The commands python3 test_ultraclose.py
 <Class.test>... and python3 -m unittest test_ultraclose run tests one
-after another in one process. The close-task.js tests run the script
-under Node, and they skip when node is not on PATH.
+after another in one process. The tests of the loop in close_task.py run
+it with scripted agents. No test starts an agent.
 """
 
 import ast
@@ -38,17 +38,27 @@ from pathlib import Path
 from unittest import mock
 
 SCRIPT = Path(__file__).with_name("ultraclose.py")
-WORKFLOW = Path(__file__).with_name("close-task.js")
+LOOP = Path(__file__).with_name("close_task.py")
+LAUNCH = Path(__file__).with_name("launch.py")
 SKILL = Path(__file__).parent.with_name("SKILL.md")
 REFERENCES = SKILL.with_name("references")
 # Claude Code keeps the first 5,000 tokens of a skill through a
 # compaction. A token of this prose takes more than 3.2 bytes, so a
 # SKILL.md of at most this many bytes survives whole.
 SKILL_BYTES = 16_000
-NODE = shutil.which("node")
-# The tests load ultraclose.py as a module, and Python must not leave the
-# compiled module beside the script.
+# The tests load the scripts as modules, and Python must not leave the
+# compiled modules beside them.
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(SCRIPT.parent))
+from close_task import close_task  # noqa: E402
+from launch import (  # noqa: E402
+    AGENT_TYPE,
+    STOPS as CAUSES,
+    Launch,
+    LaunchError,
+    begin,
+    faults,
+)
 
 
 def load_script():
@@ -478,15 +488,88 @@ def running_task(tmp, commits=1, flags=()):
     The flags go to init. The task branch holds the given number of
     commits. The args command resumes a task at a review round only when
     its branch holds a commit. Return the repository, the environment,
-    and the Workflow input that next printed for the task.
+    and the launch that next began for the task, as launches() returns it.
     """
     repo, env = launchable_repo(tmp)
     ultraclose("init", "--run", str(Path(tmp, "run")), *flags, cwd=repo, env=env)
     triage(tmp, repo, env, {"ref": REF})
-    launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
+    launch = launches(ultraclose("next", cwd=repo, env=env))[0]
     for n in range(commits):
         empty_commit(launch["task"]["wt"], env, f"wip {n}")
     return repo, env, launch
+
+
+def launches(text):
+    """The launch of each agent that a command printed.
+
+    The text is one agent or a list of agents. Each launch is the input of
+    the loop, which the directory of the task holds. The agent field of the
+    launch adds the agent itself.
+    """
+
+    def held(agent):
+        [assignment] = re.findall(r"/\S.*\.md(?=, and carry out)", agent["prompt"])
+        record = json.loads(Path(assignment).parent.with_name("launch.json").read_text())
+        return {**record["input"], "agent": agent}
+
+    printed = json.loads(text)
+    return held(printed) if isinstance(printed, dict) else [held(a) for a in printed]
+
+
+def input_of(launch):
+    """The fields of a launch that do not change from launch to launch of a task."""
+    return {k: v for k, v in launch.items() if k not in ("agent", "result")}
+
+
+# The model id that a transcript of a test names.
+MODEL_ID = "claude-fable-5-2"
+
+
+def transcript(tmp, agent, error=None):
+    """Write the transcript of an agent, and return its path.
+
+    The agent argument is what a command printed for the agent. The error is
+    the API error that ended the agent, or None for an agent that finished.
+    """
+    message = {"role": "assistant", "model": MODEL_ID}
+    rows = [
+        {"type": "user", "message": {"role": "user", "content": agent["prompt"]}},
+        {
+            "type": "assistant",
+            "message": {**message, "content": [{"type": "text", "text": "done"}]},
+        },
+    ]
+    if error:
+        content = [{"type": "text", "text": error}]
+        rows.append(
+            {
+                "type": "assistant",
+                "isApiErrorMessage": True,
+                "message": {**message, "model": "<synthetic>", "content": content},
+            }
+        )
+    handle, name = tempfile.mkstemp(dir=tmp, suffix=".output")
+    os.close(handle)
+    Path(name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return name
+
+
+def result_path(agent):
+    """The file to which an agent writes its result."""
+    [assignment] = re.findall(r"/\S.*\.md(?=, and carry out)", agent["prompt"])
+    return Path(assignment).with_suffix(".json")
+
+
+def ended(tmp, agent, result=None, error=None, ref=None, **cmd):
+    """End an agent with a result or an error, and return what step printed."""
+    if result is not None:
+        result_path(agent).write_text(json.dumps(result))
+    return ultraclose("step", ref or REF, transcript(tmp, agent, error), **cmd)
+
+
+def printed_object(out):
+    """The JSON object that a command printed above its ACTION line."""
+    return json.loads(out.partition("\nACTION ")[0])
 
 
 def triage(tmp, repo, env, *rows):
@@ -589,8 +672,10 @@ def earlier_skill(tmp, changed=SKILL.name):
             file.name: (file, skill / REFERENCES.name / file.name, "\nAn earlier step.\n")
             for file in REFERENCES.iterdir()
         },
-        WORKFLOW.name: (WORKFLOW, scripts / WORKFLOW.name, "\n// An earlier line.\n"),
-        SCRIPT.name: (SCRIPT, scripts / SCRIPT.name, "\n# An earlier line.\n"),
+        **{
+            file.name: (file, scripts / file.name, "\n# An earlier line.\n")
+            for file in (LOOP, LAUNCH, SCRIPT)
+        },
     }
     for name, (source, copy, line) in files.items():
         copy.write_text(source.read_text() + (line if name == changed else ""))
@@ -774,15 +859,15 @@ LANDED = (
 # The files that the orchestrator writes into a run directory. A new run
 # must start without the files of an earlier run.
 RUN_FILES = ("rules.md", "notes.md")
-# The roles of the agents of close-task.js. A --model flag with the
+# The roles of the agents of close_task.py. A --model flag with the
 # default role names the model of each role without a model of its own.
 ROLES = ("implementer", "sync", "reviewer", "fixer", "narrow")
 DEFAULT_ROLE = "default"
 # Two models that a --model flag can name.
-FABLE = "claude-fable-5-2"
-OPUS = "claude-opus-5-5"
+FABLE = "fable"
+OPUS = "opus"
 # A model that a config command names in place of the models of init.
-NEW = "claude-new-5-0"
+NEW = "haiku"
 # The shared glob of a configured run, and a file that the glob covers.
 GLOB = "*/tools/mcp/*"
 COVERED = "tools/mcp/render.go"
@@ -813,7 +898,7 @@ UNFINISHED = ("pending", "inflight", "approved", "proposed")
 FINISHED = ("landed", "noted", "closed")
 # The files of a task directory that hold the summary and the notes of the
 # change, by the key of the resume field that carries each one. The agents
-# of close-task.js write the files, and the args command reads them.
+# of close_task.py write the files, and the args command reads them.
 STORED_FILES = {"summary": "summary.txt", "notes": "notes.txt"}
 # The step timeout that a run starts with, in seconds.
 STEP_TIMEOUT = 3600
@@ -1052,8 +1137,9 @@ echo note >notes.txt
 # The Python program that prints the result of uncommitted() for the
 # working directory. The path of ultraclose.py follows the program.
 PRINT_UNCOMMITTED = """\
-import importlib.util, json, sys
+import importlib.util, json, os, sys
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
 spec = importlib.util.spec_from_file_location("ultraclose_script", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -1440,7 +1526,7 @@ class OriginTest(unittest.TestCase):
         copies = {"the same files": None, "the same files in another place": None}
         copies |= {
             f"another {file.name}": file.name
-            for file in (SKILL, *sorted(REFERENCES.iterdir()), WORKFLOW, SCRIPT)
+            for file in (SKILL, *sorted(REFERENCES.iterdir()), LOOP, LAUNCH, SCRIPT)
         }
         with tempfile.TemporaryDirectory() as tmp:
             versions = {
@@ -1688,7 +1774,7 @@ class ContinueTest(unittest.TestCase):
                 STALE,
                 False,
             )
-            for file in (SKILL, REFERENCES / "setup.md", WORKFLOW, SCRIPT)
+            for file in (SKILL, REFERENCES / "setup.md", LOOP, LAUNCH, SCRIPT)
         }
         for name, case in cases.items():
             changed, task_state, earlier, later, why, changes = case
@@ -1757,7 +1843,7 @@ class TakeOverTest(unittest.TestCase):
 
         The run holds one task per state of this class. Return the
         repository, an environment that names no session, the run
-        directory, and the Workflow input of the inflight task.
+        directory, and the launch of the inflight task.
         """
         repo, env = launchable_repo(tmp)
         earlier = in_session(env, "first")
@@ -1765,8 +1851,8 @@ class TakeOverTest(unittest.TestCase):
         configured_run(repo, earlier, first, script=earlier_skill(tmp))
         started = (self.INFLIGHT, self.APPROVED)
         triage(tmp, repo, earlier, *({"ref": ref} for ref in started))
-        launches = json.loads(ultraclose("next", cwd=repo, env=earlier))
-        launch = {t["task"]["ref"]: t for t in launches}[self.INFLIGHT]
+        started = launches(ultraclose("next", cwd=repo, env=earlier))
+        launch = {t["task"]["ref"]: t for t in started}[self.INFLIGHT]
         empty_commit(launch["task"]["wt"], env, "wip")
         Path(launch["task"]["dir"], "history.md").write_text(self.HISTORY)
         rest = {
@@ -1849,7 +1935,7 @@ class TakeOverTest(unittest.TestCase):
                 self.assertFalse((first / "tasks" / ref).exists(), ref)
                 self.assertTrue((second / "tasks" / ref / "task.md").is_file(), ref)
             # So the new run resumes the work of the task as its own.
-            relaunch = json.loads(ultraclose("args", self.INFLIGHT, cwd=repo, env=env))
+            relaunch = launches(ultraclose("args", self.INFLIGHT, cwd=repo, env=env))
             task = relaunch["task"]
             self.assertEqual(task["wt"], launch["task"]["wt"])
             self.assertEqual(task["dir"], str(second / "tasks" / self.INFLIGHT))
@@ -1858,7 +1944,7 @@ class TakeOverTest(unittest.TestCase):
             # The first run names a model for the reviewer, and the new run
             # names none. So the relaunch follows the session model.
             self.assertEqual(before["config"]["models"], {"reviewer": OPUS})
-            self.assertEqual(relaunch["models"], {})
+            self.assertNotIn("model", relaunch["agent"])
             self.assertEqual(status_values(repo, env, "setup"), [CONTINUE])
             # The batch continues from the first run, so status names
             # it for the report.
@@ -1961,7 +2047,7 @@ class TakeOverTest(unittest.TestCase):
             # second run before its end.
             third = Path(tmp, "third").resolve()
             last = in_session(env, "third")
-            other = earlier_skill(tmp, changed=WORKFLOW.name)
+            other = earlier_skill(tmp, changed=LOOP.name)
             ultraclose("init", "--run", str(third), cwd=repo, env=last, script=other)
             self.assertEqual(state_of(third)["replaces"], [str(second), str(first)])
             self.assertEqual(
@@ -2028,7 +2114,7 @@ class TakeOverTest(unittest.TestCase):
             status = ultraclose("status", cwd=repo, env=env)
             self.assertIn(stuck, status)
             self.assertIn(" noted=2 ", status)
-            self.assertEqual(json.loads(ultraclose("next", cwd=repo, env=env)), [])
+            self.assertEqual(launches(ultraclose("next", cwd=repo, env=env)), [])
             self.assertEqual(state_of(second)["tasks"][waiting]["state"], "pending")
             # Aven lists each noted task as open, but the new run holds
             # them, so untriaged prints neither.
@@ -2151,6 +2237,7 @@ class TakeOverTest(unittest.TestCase):
             wrapper = Path(tmp, "wrapper.py")
             wrapper.write_text(
                 "import importlib.util, sys\n"
+                f"sys.path.insert(0, {str(SCRIPT.parent)!r})\n"
                 f"spec = importlib.util.spec_from_file_location('u', {str(SCRIPT)!r})\n"
                 "script = importlib.util.module_from_spec(spec)\n"
                 "spec.loader.exec_module(script)\n"
@@ -2365,7 +2452,7 @@ class RunActionTest(unittest.TestCase):
             env = in_session(env, "first")
             started = finished("next", cwd=repo, env=env)
             self.assertEqual(len(json.loads(started.stdout)), 1)
-            self.assertIn("ACTION Launch one Workflow per object", started.stderr)
+            self.assertIn("ACTION Start one agent per object", started.stderr)
             idle = finished("next", cwd=repo, env=env)
             self.assertEqual(json.loads(idle.stdout), [])
             self.assertIn("ACTION No task started. Triage each task", idle.stderr)
@@ -2393,7 +2480,7 @@ class StatusTest(unittest.TestCase):
                 [
                     "--shared",
                     GLOB,
-                    # The line names the roles in the order of close-task.js
+                    # The line names the roles in the order of ROLES
                     # and the default last, whatever the order of the flags.
                     "--model",
                     f"{DEFAULT_ROLE}={OPUS}",
@@ -2652,7 +2739,7 @@ class ConfigTest(unittest.TestCase):
                 configured_run(repo, env, Path(tmp, "run"))
                 triage(tmp, repo, env, *({"ref": r, "files": [COVERED]} for r in refs))
                 ultraclose("config", *flags, cwd=repo, env=env)
-                started = json.loads(ultraclose("next", cwd=repo, env=env))
+                started = launches(ultraclose("next", cwd=repo, env=env))
                 self.assertEqual([t["task"]["ref"] for t in started], want)
 
 
@@ -2664,21 +2751,19 @@ def model_flags(models):
 class ModelTest(unittest.TestCase):
     """A run names the model that the agents of each role run on.
 
-    Each Workflow input carries the model of each role, and close-task.js
-    starts each agent on the model of its role. The agents of a role
-    without a model follow the session model.
+    Each agent that a command prints carries the model of its role. The
+    agents of a role without a model follow the session model.
     """
 
-    def test_input_names_model_of_each_role(self):
-        # name: (the models of the init flags, the models field of each
-        # Workflow input)
+    def models(self, config):
+        """The model of each role of a run with a config, as a command reads it."""
+        return load_script().models(config)
+
+    def test_flags_name_model_of_each_role(self):
+        # name: (the models of the init flags, the model of each role)
         cases = {
             "no flag": ({}, {}),
             "one role": ({"implementer": FABLE}, {"implementer": FABLE}),
-            "every role": (
-                {role: f"model-of-{role}" for role in ROLES},
-                {role: f"model-of-{role}" for role in ROLES},
-            ),
             "the default covers every role": (
                 {DEFAULT_ROLE: OPUS},
                 dict.fromkeys(ROLES, OPUS),
@@ -2700,15 +2785,15 @@ class ModelTest(unittest.TestCase):
         for name, (flagged, want) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env, launch = running_task(tmp, flags=model_flags(flagged))
-                self.assertEqual(launch["models"], want)
-                # A relaunch runs on the models of the run.
-                relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
-                self.assertEqual(relaunch["models"], want)
+                self.assertEqual(self.models(state_of(Path(tmp, "run"))["config"]), want)
+                self.assertEqual(launch["agent"].get("model"), want.get("implementer"))
+                # A relaunch starts with a reviewer, on the model of that role.
+                relaunch = launches(ultraclose("args", REF, cwd=repo, env=env))
+                self.assertEqual(relaunch["agent"].get("model"), want.get("reviewer"))
 
-    def test_config_changes_models_of_later_launches(self):
+    def test_config_changes_models(self):
         first = {"implementer": FABLE, DEFAULT_ROLE: OPUS}
-        # name: (the config flags, the models field of the next Workflow
-        # input)
+        # name: (the config flags, the model of each role)
         cases = {
             "no flag": ([], {**dict.fromkeys(ROLES, OPUS), "implementer": FABLE}),
             "a role gets a model of its own": (
@@ -2741,21 +2826,37 @@ class ModelTest(unittest.TestCase):
         }
         for name, (flags, want) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo, env, launch = running_task(tmp, flags=model_flags(first))
+                repo, env, _ = running_task(tmp, flags=model_flags(first))
                 ultraclose("config", *flags, cwd=repo, env=env)
-                relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
-                self.assertEqual(relaunch["models"], want)
-                # The rest of the input matches the first launch.
-                del relaunch["task"]["resume"]
-                self.assertEqual({**relaunch, "models": launch["models"]}, launch)
+                self.assertEqual(self.models(state_of(Path(tmp, "run"))["config"]), want)
+
+    def test_each_agent_of_a_launch_runs_on_the_model_of_its_role(self):
+        # A config change applies to the next agent of a running launch. A
+        # retry runs on the model of its role as well.
+        with tempfile.TemporaryDirectory() as tmp:
+            flags = model_flags({role: OPUS for role in ("implementer", "fixer")})
+            repo, env, launch = running_task(tmp, flags=flags)
+            cmd = {"cwd": repo, "env": env}
+            agent = launch["agent"]
+            self.assertEqual(agent["model"], OPUS)
+            agent = printed_object(ended(tmp, agent, **cmd))
+            self.assertEqual(
+                (agent["description"], agent["model"]), (f"impl {REF} retry", OPUS)
+            )
+            agent = printed_object(ended(tmp, agent, IMPLEMENTED, **cmd))
+            self.assertNotIn("model", agent)
+            ultraclose("config", f"--model=fixer={FABLE}", **cmd)
+            agent = printed_object(ended(tmp, agent, CHANGES, **cmd))
+            self.assertEqual((agent["description"], agent["model"]), (f"fix {REF} r1", FABLE))
 
     def test_refuses_model_flag_without_role_or_model_name(self):
         values = {
             "no model": "reviewer",
             "no role": f"={OPUS}",
-            "a role that close-task.js does not have": f"review={OPUS}",
+            "a role that the loop does not have": f"review={OPUS}",
             "a role in capitals": f"Reviewer={OPUS}",
             "a model of two words": "reviewer=claude opus",
+            "a model id": "reviewer=claude-opus-5-5",
         }
         for name, value in values.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -2802,12 +2903,12 @@ class ModelTest(unittest.TestCase):
             (run / "state.json").write_text(json.dumps(st))
             lines = ultraclose("status", cwd=repo, env=env).splitlines()
             self.assertIn("models: none", lines)
-            launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
-            self.assertEqual(launch["models"], {})
-            ultraclose("config", f"--model=reviewer={OPUS}", cwd=repo, env=env)
-            self.assertEqual(state_of(run)["config"]["models"], {"reviewer": OPUS})
-            relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
-            self.assertEqual(relaunch["models"], {"reviewer": OPUS})
+            launch = launches(ultraclose("next", cwd=repo, env=env))[0]
+            self.assertNotIn("model", launch["agent"])
+            ultraclose("config", f"--model=implementer={OPUS}", cwd=repo, env=env)
+            self.assertEqual(state_of(run)["config"]["models"], {"implementer": OPUS})
+            relaunch = launches(ultraclose("args", REF, cwd=repo, env=env))
+            self.assertEqual(relaunch["agent"]["model"], OPUS)
 
 
 class DiskTest(unittest.TestCase):
@@ -3508,7 +3609,7 @@ class SharedGlobTest(unittest.TestCase):
                     tmp, repo, env, *({"ref": r, "files": [file]} for r in refs)
                 )
                 self.assert_warns(stderr, [] if matched else [glob])
-                started = json.loads(ultraclose("next", cwd=repo, env=env))
+                started = launches(ultraclose("next", cwd=repo, env=env))
                 self.assertEqual(
                     [t["task"]["ref"] for t in started], refs if matched else refs[:1]
                 )
@@ -3670,10 +3771,10 @@ class DependencyTest(unittest.TestCase):
             aven_dependencies(env, first, unresolved=[second])
             aven_dependencies(env, second, blocks=[first])
             triage(tmp, repo, env, {"ref": first}, {"ref": second})
-            started = json.loads(ultraclose("next", cwd=repo, env=env))
+            started = launches(ultraclose("next", cwd=repo, env=env))
             self.assertEqual([t["task"]["ref"] for t in started], [second])
             ultraclose(*set_args(second, "landed"), cwd=repo, env=env)
-            started = json.loads(ultraclose("next", cwd=repo, env=env))
+            started = launches(ultraclose("next", cwd=repo, env=env))
             self.assertEqual([t["task"]["ref"] for t in started], [first])
 
     def test_triage_loads_no_row_when_aven_fails(self):
@@ -4677,7 +4778,7 @@ class QueueFilterTest(unittest.TestCase):
                 self.assertEqual(state_of(run), before)
                 # The noted task does not start.
                 ultraclose(*set_args(task, "noted"), cwd=repo, env=env)
-                self.assertEqual(json.loads(ultraclose("next", cwd=repo, env=env)), [])
+                self.assertEqual(launches(ultraclose("next", cwd=repo, env=env)), [])
 
     def test_triage_refuses_pending_tasks_that_run_holds_for_their_blockers(self):
         # The run holds two pending tasks. Then aven records an open
@@ -4718,7 +4819,7 @@ class QueueFilterTest(unittest.TestCase):
             # next leaves out each noted task.
             for ref in before["tasks"]:
                 ultraclose(*set_args(ref, "noted"), cwd=repo, env=env)
-            self.assertEqual(json.loads(ultraclose("next", cwd=repo, env=env)), [])
+            self.assertEqual(launches(ultraclose("next", cwd=repo, env=env)), [])
 
     def test_triage_keeps_tasks_that_run_holds(self):
         # The run holds a task that passed the filters when it joined.
@@ -4788,7 +4889,7 @@ class QueueFilterTest(unittest.TestCase):
             self.assertEqual(state_of(second)["tasks"], {})
             self.assertEqual(state_of(second)["replaces"], [str(first)])
             self.assertEqual(state_of(first)["tasks"], before)
-            self.assertEqual(json.loads(ultraclose("next", cwd=repo, env=env)), [])
+            self.assertEqual(launches(ultraclose("next", cwd=repo, env=env)), [])
             # Each task remains open in aven, and untriaged lists it
             # after a change of the filters lets it in.
             aven_listed_tasks(env, *({"ref": r, "labels": ["docs"]} for r in refs))
@@ -4841,8 +4942,8 @@ class QueueFilterTest(unittest.TestCase):
                 {r: t["state"] for r, t in state_of(first)["tasks"].items()},
                 {skipped: "pending"},
             )
-            launches = json.loads(ultraclose("next", cwd=repo, env=env))
-            self.assertEqual([t["task"]["ref"] for t in launches], [passing])
+            started = launches(ultraclose("next", cwd=repo, env=env))
+            self.assertEqual([t["task"]["ref"] for t in started], [passing])
 
     def test_init_moves_pending_task_that_earlier_run_started(self):
         # The earlier run started the task and set it back to pending, so
@@ -4874,8 +4975,8 @@ class QueueFilterTest(unittest.TestCase):
             self.assertEqual(state_of(second)["tasks"][REF]["state"], "pending")
             self.assertTrue((second / "tasks" / REF / "task.md").is_file())
             # The new run resumes the worktree of the task.
-            launches = json.loads(ultraclose("next", cwd=repo, env=env))
-            self.assertEqual([t["task"]["ref"] for t in launches], [REF])
+            started = launches(ultraclose("next", cwd=repo, env=env))
+            self.assertEqual([t["task"]["ref"] for t in started], [REF])
             self.assertEqual((wt / "work.txt").read_text(), "work\n")
 
     def test_init_moves_each_task_that_a_moved_task_waits_for(self):
@@ -4952,8 +5053,8 @@ class QueueFilterTest(unittest.TestCase):
                     sorted(state_of(second)["tasks"]), sorted(pending + noted)
                 )
                 self.assertEqual(state_of(first)["tasks"], {})
-                launches = json.loads(ultraclose("next", cwd=repo, env=env))
-                self.assertEqual([t["task"]["ref"] for t in launches], [skipped])
+                started = launches(ultraclose("next", cwd=repo, env=env))
+                self.assertEqual([t["task"]["ref"] for t in started], [skipped])
 
     def test_init_moves_blocker_that_aven_recorded_after_the_triage(self):
         # The earlier run took both tasks with no order. Then aven recorded
@@ -4992,8 +5093,8 @@ class QueueFilterTest(unittest.TestCase):
                 {r: t["after"] for r, t in tasks.items()},
                 {passing: [skipped], skipped: []},
             )
-            launches = json.loads(ultraclose("next", cwd=repo, env=env))
-            self.assertEqual([t["task"]["ref"] for t in launches], [skipped])
+            started = launches(ultraclose("next", cwd=repo, env=env))
+            self.assertEqual([t["task"]["ref"] for t in started], [skipped])
 
     def test_init_asks_aven_for_no_task_without_filters(self):
         # aven records a blocker of the pending task after its triage. An
@@ -5090,8 +5191,8 @@ class QueueFilterTest(unittest.TestCase):
                     sorted({row["ref"] for row in rows} - set(moved)),
                 )
                 if starts is not None:
-                    launches = json.loads(ultraclose("next", cwd=repo, env=env))
-                    self.assertEqual([t["task"]["ref"] for t in launches], starts)
+                    started = launches(ultraclose("next", cwd=repo, env=env))
+                    self.assertEqual([t["task"]["ref"] for t in started], starts)
 
     def test_init_leaves_pending_task_whose_chain_of_blockers_filters_leave_out(self):
         # The bug task APP-0001 waits for the bug task APP-0002, which no
@@ -5162,7 +5263,7 @@ class QueueFilterTest(unittest.TestCase):
                 self.assertEqual(sorted(state_of(second)["tasks"]), moved)
                 if stays:
                     self.assertEqual(
-                        json.loads(ultraclose("next", cwd=repo, env=env)), []
+                        launches(ultraclose("next", cwd=repo, env=env)), []
                     )
 
     def test_init_moves_task_that_starts_while_init_asks_aven(self):
@@ -5255,315 +5356,8 @@ class QueueFilterTest(unittest.TestCase):
             self.assertEqual(filters_line(repo, env), "--skip-label bug")
 
 
-def stale(copy):
-    copy.write_text("// an older close-task.js\n")
-
-
-def hard_linked(copy):
-    os.link(copy, copy.with_name("second-link.js"))
-
-
-def symlinked(copy):
-    target = copy.with_name("target.js")
-    copy.rename(target)
-    copy.symlink_to(target)
-
-
-def task_copy(run, ref):
-    """The copy of close-task.js that the Workflow of a task loads."""
-    return Path(run, "tasks", ref, "close-task.js")
-
-
-def copy_text(ref, title, source=WORKFLOW):
-    """The text of the copy of close-task.js that names one task.
-
-    The copy matches the source script, except for two lines of its meta.
-    The name line holds the ref, and the description line holds the
-    title. With the title None, the copy keeps the description of the
-    source.
-    """
-    lines = source.read_text().splitlines(keepends=True)
-    values = {"name": f"close {ref}", "description": title}
-    for n, (key, value) in enumerate(values.items(), 1):
-        if not lines[n].startswith(f"  {key}: "):
-            raise AssertionError(f"line {n + 1} of {source} does not hold the {key}")
-        if value is not None:
-            lines[n] = f"  {key}: {json.dumps(value)},\n"
-    return "".join(lines)
-
-
-def meta_of(script):
-    """The meta that Node reads from the text of a Workflow script.
-
-    Node runs the meta without the rest of the script, so a meta that
-    reads the input of the script fails.
-    """
-    meta, end, _ = script.partition("\n}\n")
-    program = meta.replace("export const meta", "const meta", 1) + end
-    p = subprocess.run(
-        [NODE, "-"],
-        input=program + "process.stdout.write(JSON.stringify(meta))\n",
-        capture_output=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return json.loads(p.stdout)
-
-
-class WorkflowCopyTest(unittest.TestCase):
-    """Each task launches from its own copy of close-task.js.
-
-    The meta of the copy names the task, so the Workflow list shows which
-    task each Workflow closes.
-    """
-
-    # The title that the triage helper gives a task.
-    TITLE = "t"
-    # A second task of the run.
-    OTHER = "APP-0002"
-    # The commands that print the Workflow input of the first task, each
-    # with the function that reads the input from the output.
-    LAUNCHES = {
-        "next": (["next"], lambda out: json.loads(out)[0]),
-        "args": (["args", REF], json.loads),
-    }
-    # Titles that must reach the description of the meta unchanged.
-    TITLES = {
-        "a plain title": "The list shows one name for every task",
-        "quotes": """It's a "quoted" `title`""",
-        "backslashes": "C:\\new\\table\\x41 and a last \\",
-        "an interpolation": "${args.run} #{x} $(id) \\1 \\g<0>",
-        "the end of a comment and of a script": "*/ }; // </script>",
-        "several lines": "one\ntwo\r\nthree",
-        "line separators": "one\u2028two\u2029three",
-        "control characters": "a\x00b\x1bc",
-        "characters outside ASCII": "na\u00efve \u65e5\u672c\u8a9e \U0001f600",
-    }
-    # Titles that hold no text. The Workflow tool refuses an empty
-    # description, so each copy keeps the description of close-task.js.
-    BLANK = {"an empty title": "", "a title of spaces": "   "}
-
-    def start_run(self, tmp, script=SCRIPT):
-        """Start a run with one pending task, and return the repo and the env."""
-        repo, env = launchable_repo(tmp)
-        run = Path(tmp, "run")
-        ultraclose("init", "--run", str(run), cwd=repo, env=env, script=script)
-        triage(tmp, repo, env, {"ref": REF})
-        return repo, env
-
-    def assert_loadable(self, copy, text):
-        """The Workflow tool loads only a regular file with one hard link."""
-        self.assertFalse(copy.is_symlink(), "the copy is a symlink")
-        self.assertTrue(copy.is_file(), "the copy is not a regular file")
-        self.assertEqual(copy.stat().st_nlink, 1)
-        self.assertEqual(copy.read_text(), text)
-
-    def installed_skill(self, tmp):
-        """Lay the scripts out as home-manager installs them.
-
-        The skill directory holds symlinks into a store, and each store
-        file has a second hard link, as Nix store optimisation leaves it.
-        """
-        store, skill = Path(tmp, "store"), Path(tmp, "skill")
-        store.mkdir()
-        skill.mkdir()
-        for source in (SCRIPT, WORKFLOW):
-            stored = store / source.name
-            shutil.copyfile(source, stored)
-            os.link(stored, store / f"{source.name}.link")
-            (skill / source.name).symlink_to(stored)
-        return skill / SCRIPT.name
-
-    def titled_copies(self, tmp):
-        """Start one task per title of TITLES and BLANK in one run.
-
-        Return the ref and the title of each task and the text of its
-        copy, by the name of the title.
-        """
-        titles = {**self.TITLES, **self.BLANK}
-        refs = {name: f"APP-{n:04}" for n, name in enumerate(titles)}
-        rows = [{"ref": refs[name], "title": title} for name, title in titles.items()]
-        repo, env = launchable_repo(tmp)
-        run = Path(tmp, "run")
-        limit = str(len(rows))
-        ultraclose("init", "--run", str(run), "--limit", limit, cwd=repo, env=env)
-        triage(tmp, repo, env, *rows)
-        started = json.loads(ultraclose("next", cwd=repo, env=env))
-        texts = {t["task"]["ref"]: Path(t["script"]).read_text() for t in started}
-        return {
-            name: (refs[name], title, texts[refs[name]])
-            for name, title in titles.items()
-        }
-
-    def test_next_writes_copy_of_each_task(self):
-        layouts = {
-            "plain files": lambda tmp: SCRIPT,
-            "symlinks to hard-linked store files": self.installed_skill,
-        }
-        for name, layout in layouts.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                script = layout(tmp)
-                repo, env = self.start_run(tmp, script)
-                triage(tmp, repo, env, {"ref": self.OTHER, "title": "u"})
-                run = Path(tmp, "run").resolve()
-                copies = {ref: task_copy(run, ref) for ref in (REF, self.OTHER)}
-                started = json.loads(
-                    ultraclose("next", cwd=repo, env=env, script=script)
-                )
-                # The script field of each input names the copy of its task.
-                self.assertEqual(
-                    {t["task"]["ref"]: Path(t["script"]) for t in started}, copies
-                )
-                self.assert_loadable(copies[REF], copy_text(REF, self.TITLE))
-                self.assert_loadable(copies[self.OTHER], copy_text(self.OTHER, "u"))
-                # The run holds no other copy of the script.
-                self.assertEqual(
-                    sorted(run.rglob("close-task.js*")), sorted(copies.values())
-                )
-
-    def test_launch_replaces_copy_that_workflow_refuses(self):
-        damages = {
-            "a missing copy": Path.unlink,
-            "a stale copy": stale,
-            "a copy with a second hard link": hard_linked,
-            "a symlink to a file that holds the text of the copy": symlinked,
-        }
-        for command, (args, workflow_input) in self.LAUNCHES.items():
-            for name, damage in damages.items():
-                with (
-                    self.subTest(f"{command} replaces {name}"),
-                    tempfile.TemporaryDirectory() as tmp,
-                ):
-                    repo, env = self.start_run(tmp)
-                    copy = task_copy(Path(tmp, "run").resolve(), REF)
-                    copy.parent.mkdir()
-                    copy.write_text(copy_text(REF, self.TITLE))
-                    damage(copy)
-                    task = workflow_input(ultraclose(*args, cwd=repo, env=env))
-                    # SKILL.md names the copy by the script field of the input.
-                    self.assertEqual(Path(task["script"]), copy)
-                    self.assert_loadable(copy, copy_text(REF, self.TITLE))
-
-    def test_launch_keeps_loadable_copy(self):
-        # Workflow refuses a script that a command replaces during the load.
-        # name: the commands that start the running task again
-        relaunches = {
-            "args": [["args", REF]],
-            "next": [set_args(REF, "noted"), ["set", REF, "pending"], ["next"]],
-        }
-        for name, commands in relaunches.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo, env, launch = running_task(tmp)
-                copy = Path(launch["script"])
-                before = copy.stat()
-                for command in commands:
-                    ultraclose(*command, cwd=repo, env=env)
-                after = copy.stat()
-                self.assertEqual(
-                    (after.st_ino, after.st_mtime_ns),
-                    (before.st_ino, before.st_mtime_ns),
-                )
-
-    def test_relaunch_follows_script_and_title(self):
-        # A later version of the skill changes close-task.js, and a later
-        # triage changes the title of the task.
-        with tempfile.TemporaryDirectory() as tmp:
-            script = self.installed_skill(tmp)
-            source = script.with_name("close-task.js")
-            repo, env = self.start_run(tmp, script)
-            launch = json.loads(ultraclose("next", cwd=repo, env=env, script=script))
-            copy = Path(launch[0]["script"])
-            self.assert_loadable(copy, copy_text(REF, self.TITLE))
-            with source.open("a") as f:
-                f.write("// a later line\n")
-            triage(tmp, repo, env, {"ref": REF, "title": "a later title"})
-            relaunch = json.loads(
-                ultraclose("args", REF, cwd=repo, env=env, script=script)
-            )
-            self.assertEqual(Path(relaunch["script"]), copy)
-            self.assertTrue(copy.read_text().endswith("// a later line\n"))
-            self.assert_loadable(copy, copy_text(REF, "a later title", source))
-
-    def test_launch_refuses_script_whose_meta_value_spans_lines(self):
-        # Each copy differs from close-task.js in one line per value. So
-        # the commands refuse a script whose value takes two lines.
-        # name: the two lines that replace the line of the value
-        splits = {
-            "after the key": lambda head, value: f"{head}:\n    {value}",
-            "inside the value": lambda head, value: f"{head}: 'a ' +\n    {value}",
-        }
-        # A task without a title keeps the description of close-task.js,
-        # and the commands refuse its script all the same.
-        titles = {"a title": self.TITLE, "an empty title": ""}
-        # A titled task that the next command picks after the first task.
-        later = "APP-9000"
-        cases = itertools.product(
-            self.LAUNCHES.items(),
-            enumerate(("name", "description"), 1),
-            splits.items(),
-            titles.items(),
-        )
-        for (command, (args, _)), (n, key), (split, join), (named, title) in cases:
-            with (
-                self.subTest(f"{command} with a {key} split {split} for {named}"),
-                tempfile.TemporaryDirectory() as tmp,
-            ):
-                script = self.installed_skill(tmp)
-                source = script.with_name("close-task.js")
-                lines = source.read_text().splitlines(keepends=True)
-                head, value = lines[n].split(": ", 1)
-                self.assertEqual(head, f"  {key}")
-                lines[n] = join(head, value)
-                source.write_text("".join(lines))
-                repo, env = launchable_repo(tmp)
-                run = Path(tmp, "run")
-                ultraclose(
-                    *("init", "--run", str(run), "--limit", "2"),
-                    cwd=repo,
-                    env=env,
-                    script=script,
-                )
-                rows = [{"ref": REF, "title": title}, {"ref": later, "title": "u"}]
-                triage(tmp, repo, env, *rows)
-                message = refused(*args, cwd=repo, env=env, script=script)
-                self.assertIn(
-                    f"the meta of close-task.js must hold its {key} on one line",
-                    message,
-                )
-                # The command fails before it starts any task.
-                tasks = state_of(run)["tasks"]
-                self.assertEqual(
-                    {ref: t["state"] for ref, t in tasks.items()},
-                    {REF: "pending", later: "pending"},
-                )
-                self.assertEqual(list(work_of(repo).glob("t-*")), [])
-                self.assertEqual(list(run.rglob("close-task.js*")), [])
-
-    def test_copy_differs_from_script_only_in_name_and_description(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for name, (ref, title, text) in self.titled_copies(tmp).items():
-                with self.subTest(name):
-                    kept = None if name in self.BLANK else title
-                    self.assertEqual(text, copy_text(ref, kept))
-                    # The Workflow tool refuses a script file that holds a
-                    # control character.
-                    self.assertNotRegex(text, r"[^\n -~]")
-
-    @unittest.skipUnless(NODE, "node is not on PATH")
-    def test_meta_of_copy_names_task(self):
-        source = meta_of(WORKFLOW.read_text())
-        with tempfile.TemporaryDirectory() as tmp:
-            for name, (ref, title, text) in self.titled_copies(tmp).items():
-                with self.subTest(name):
-                    description = source["description"] if name in self.BLANK else title
-                    self.assertEqual(
-                        meta_of(text),
-                        {**source, "name": f"close {ref}", "description": description},
-                    )
-
-
 class ArgsTest(unittest.TestCase):
-    """The args command prints the Workflow input that relaunches a task."""
+    """The args command begins a new launch of a task."""
 
     def test_resume_carries_stored_summary_and_notes(self):
         both = {"summary": "a summary\n", "notes": "a note\n"}
@@ -5633,13 +5427,16 @@ class ArgsTest(unittest.TestCase):
                 repo, env, launch = running_task(tmp, commits)
                 for key, text in files.items():
                     Path(launch["task"]["dir"], STORED_FILES[key]).write_text(text)
-                relaunch = json.loads(
+                relaunch = launches(
                     ultraclose("args", REF, *flags, cwd=repo, env=env)
                 )
                 self.assertEqual(relaunch["task"].get("resume"), want)
                 # The rest of the input matches the first launch.
                 relaunch["task"].pop("resume", None)
-                self.assertEqual(relaunch, launch)
+                self.assertEqual(input_of(relaunch), input_of(launch))
+                # Each launch of a task keeps a result file of its own.
+                self.assertTrue(launch["result"].endswith("/result-1.json"))
+                self.assertTrue(relaunch["result"].endswith("/result-2.json"))
 
 
 # The error of an agent that a usage limit stopped, as Claude Code 2.1
@@ -5652,62 +5449,273 @@ LOGIN = "Login expired \u00b7 Please run /login"
 BROKEN = "API Error: Connection error."
 
 
-def progress(*errors, model=FABLE):
-    """The workflowProgress list of the output file of a Workflow.
+class StepTest(unittest.TestCase):
+    """The step command takes a launch from one agent to the next one."""
 
-    One agent finished, and then one agent per error ran. An error of None
-    stands for an agent that finished.
-    """
-    rows = [{"type": "workflow_phase", "index": 1, "title": "Implement"}]
-    for n, error in enumerate((None, *errors), 1):
-        row = {
-            "type": "workflow_agent",
-            "index": n,
-            "label": f"agent {n}",
-            "model": model,
-            "state": "error" if error else "done",
+    # The action after each agent that the command prints.
+    START = (
+        "ACTION Start the agent, and pass each field of the object to the Agent tool as"
+        " it stands. Then end the turn.\n"
+    )
+
+    def test_a_launch_runs_from_its_first_agent_to_its_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            cmd = {"cwd": repo, "env": env}
+            out = ended(tmp, launch["agent"], IMPLEMENTED, **cmd)
+            self.assertTrue(out.endswith(self.START), out)
+            review = printed_object(out)
+            self.assertEqual(review["description"], f"review {REF} r1")
+            out = ended(tmp, review, APPROVE, **cmd)
+            result, _, action = out.partition("\nACTION ")
+            self.assertTrue(action.startswith(f"Land the task: run `ultraclose.py land {REF}"))
+            result = json.loads(result)
+            self.assertEqual((result["status"], result["ref"]), ("approved", REF))
+            self.assertEqual(result["defects"], IMPLEMENTED["defects"])
+            self.assertNotIn("action", result)
+            # The file command reads the entries from this file.
+            self.assertEqual(result["file"], launch["result"])
+            self.assertEqual(
+                json.loads(Path(result["file"]).read_text())["defects"], result["defects"]
+            )
+            # The launch has ended, and the task waits for the action. So
+            # another call prints the same result, such as in a new session.
+            self.assertEqual(ultraclose("step", REF, **cmd), out)
+            self.assertEqual(ended(tmp, review, **cmd), out)
+
+    def test_the_agent_reads_its_assignment_from_a_file(self):
+        # The orchestrator passes the object on, so the object holds only
+        # fields of the Agent tool and no text of the assignment.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            agent = launch["agent"]
+            self.assertEqual(set(agent), {"description", "subagent_type", "prompt"})
+            self.assertEqual(agent["description"], f"impl {REF}")
+            self.assertEqual(agent["subagent_type"], AGENT_TYPE)
+            file = result_path(agent)
+            self.assertLess(len(agent["prompt"]), 120 + len(str(file)))
+            text = file.with_suffix(".md").read_text()
+            call = next(close_task({k: v for k, v in launch.items() if k != "agent"}))
+            self.assertTrue(text.startswith(call.prompt.strip()))
+            schema = re.search(r"```json\n(.*?)\n```", text, re.DOTALL)[1]
+            self.assertEqual(json.loads(schema), call.schema)
+            # An agent must not learn that a review is the last one, and the
+            # label of a call can say so.
+            self.assertNotIn(call.label, text)
+            [check] = re.findall(r"run `(python3 .*?)`", text)
+
+            def checked():
+                p = subprocess.run(
+                    shlex.split(check), cwd=tmp, env=env, capture_output=True, text=True
+                )
+                return p.returncode, (p.stdout + p.stderr).strip()
+
+            self.assertEqual(checked(), (1, f"{file} does not exist"))
+            file.write_text("{")
+            self.assertIn("does not hold JSON", checked()[1])
+            file.write_text(json.dumps({**IMPLEMENTED, "status": "done", "notes": 1}))
+            self.assertEqual(
+                checked(),
+                (
+                    1,
+                    'the result.status must be one of "implemented", "abandoned",'
+                    ' "obsolete"\nthe result.notes must have the type string',
+                ),
+            )
+            file.write_text(json.dumps(IMPLEMENTED))
+            self.assertEqual(checked(), (0, "OK"))
+
+    def test_faults_of_a_result(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "n": {"type": "integer"},
+                "text": {"type": "string", "minLength": 1},
+                "items": {"type": "array", "minItems": 1, "items": {"type": "boolean"}},
+            },
+            "required": ["n"],
         }
-        rows.append({**row, "error": error} if error else row)
-    return rows
+        # name: (the value, its faults)
+        cases = {
+            "a value that matches": ({"n": 1, "text": "t", "items": [True]}, []),
+            "a field that the schema does not name": ({"n": 1, "x": None}, []),
+            "no required field": ({}, ["the result lacks the field n"]),
+            "another type": ([], ["the result must have the type object"]),
+            "a boolean as an integer": (
+                {"n": True},
+                ["the result.n must have the type integer"],
+            ),
+            "a blank text": ({"n": 1, "text": " "}, ["the result.text must not be empty"]),
+            "too few entries": (
+                {"n": 1, "items": []},
+                ["the result.items must hold at least 1 entries"],
+            ),
+            "a wrong entry": (
+                {"n": 1, "items": [True, 0]},
+                ["the result.items[1] must have the type boolean"],
+            ),
+        }
+        for name, (value, want) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(faults(value, schema), want)
+
+    def test_an_agent_without_a_valid_result_gets_one_retry(self):
+        # name: (the result that the agent wrote, the error that ended it)
+        cases = {
+            "no result": (None, None),
+            "an API error": (None, BROKEN),
+            "a result that does not match the schema": ({"status": "implemented"}, None),
+        }
+        for name, (result, error) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env, launch = running_task(tmp)
+                cmd = {"cwd": repo, "env": env}
+                retry = printed_object(ended(tmp, launch["agent"], result, error, **cmd))
+                self.assertEqual(retry["description"], f"impl {REF} retry")
+                self.assertNotEqual(retry["prompt"], launch["agent"]["prompt"])
+                out = ended(tmp, retry, result, error, **cmd)
+                ended_launch = printed_object(out)
+                self.assertEqual(ended_launch["status"], "error")
+                self.assertIn(f"run `ultraclose.py args {REF}`", out)
+                self.assertEqual(state_of(Path(tmp, "run"))["tasks"][REF]["state"], "inflight")
+
+    def test_a_result_counts_although_an_error_ended_the_agent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            out = ended(tmp, launch["agent"], IMPLEMENTED, LIMIT, cwd=repo, env=env)
+            self.assertEqual(printed_object(out)["description"], f"review {REF} r1")
+
+    def test_the_notification_of_another_agent_changes_nothing(self):
+        # Claude Code can notify the caller again about an agent that ended,
+        # and an agent of an earlier launch can still run.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            cmd = {"cwd": repo, "env": env}
+            review = printed_object(ended(tmp, launch["agent"], IMPLEMENTED, **cmd))
+            relaunch = launches(ultraclose("args", REF, **cmd))
+            before = Path(launch["task"]["dir"], "launch.json").read_text()
+            for name, agent in {"ended": launch["agent"], "earlier": review}.items():
+                with self.subTest(name):
+                    out = ended(tmp, agent, APPROVE, LIMIT, **cmd)
+                    self.assertIn("does not wait for that agent", out)
+                    self.assertIn("ACTION End the turn", out)
+            self.assertEqual(Path(launch["task"]["dir"], "launch.json").read_text(), before)
+            self.assertEqual(status_values(repo, env, "usage limit"), [])
+            self.assertEqual(
+                printed_object(ultraclose("step", REF, **cmd)), relaunch["agent"]
+            )
+
+    def test_an_interrupted_launch_continues_without_a_notification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            cmd = {"cwd": repo, "env": env}
+            # The agent did not finish, so a new session starts it again.
+            self.assertEqual(
+                printed_object(ultraclose("step", REF, **cmd)), launch["agent"]
+            )
+            # The agent finished before the session ended.
+            result_path(launch["agent"]).write_text(json.dumps(IMPLEMENTED))
+            review = printed_object(ultraclose("step", REF, **cmd))
+            self.assertEqual(review["description"], f"review {REF} r1")
+            self.assertEqual(printed_object(ultraclose("step", REF, **cmd)), review)
+
+    def test_an_output_file_without_a_transcript_needs_the_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            cmd = {"cwd": repo, "env": env}
+            file = Path(tmp, "empty.output")
+            file.touch()
+            message = refused("step", REF, str(file), **cmd)
+            self.assertIn("Run the command again with --error", message)
+            out = ultraclose("step", REF, str(file), "--error", f"failed: {LIMIT}", **cmd)
+            self.assertIn(StopTest.WAIT, out)
+            ultraclose("next", "--usage-reset", **cmd)
+            out = ultraclose("step", REF, str(file), "--error", "", **cmd)
+            self.assertEqual(printed_object(out)["description"], f"impl {REF} retry")
+            result_path(printed_object(out)).write_text(json.dumps(IMPLEMENTED))
+            out = ultraclose("step", REF, str(file), **cmd)
+            self.assertEqual(printed_object(out)["description"], f"review {REF} r1")
+
+    def test_refusals_change_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env, launch = running_task(tmp)
+            cmd = {"cwd": repo, "env": env}
+            run, record = Path(tmp, "run"), Path(launch["task"]["dir"], "launch.json")
+
+            def unchanged(message, *args):
+                before = state_of(run), record.exists() and record.read_text()
+                self.assertIn(message, refused("step", *args, **cmd))
+                after = state_of(run), record.exists() and record.read_text()
+                self.assertEqual(after, before)
+
+            unchanged("does not exist", REF, str(Path(tmp, "missing")))
+            unchanged("unknown task", "APP-0009")
+            text = record.read_text()
+            # Another version of the skill can start other agents.
+            held = json.loads(text)
+            other = {**held, "results": [{"label": "plan", "result": IMPLEMENTED}]}
+            record.write_text(json.dumps(other))
+            unchanged("another version of the skill started the launch", REF)
+            lacking = [{"label": f"impl {REF}", "result": {"status": "implemented"}}]
+            record.write_text(json.dumps({**held, "results": lacking}))
+            unchanged(f"Relaunch the task with ultraclose.py args {REF}", REF)
+            # The directory of a task moves to a new run.
+            moved = {**held, "input": {**held["input"], "run": "/earlier"}}
+            record.write_text(json.dumps(moved))
+            unchanged("it belongs to the run at /earlier", REF)
+            record.unlink()
+            unchanged("holds no launch.json", REF)
+            record.write_text(text)
+            ultraclose("set", REF, "approved", **cmd)
+            unchanged(f"{REF} is approved", REF, transcript(tmp, launch["agent"]))
+
+    def test_launches_of_an_earlier_version_with_too_many_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            given = self.given(tmp)
+            begin(Path(tmp), given)
+            record = json.loads(Path(tmp, "launch.json").read_text())
+            obsolete = {**IMPLEMENTED, "status": "obsolete"}
+            record["results"] = [
+                {"label": f"impl {REF}", "result": obsolete},
+                {"label": f"review {REF} r1", "result": APPROVE},
+            ]
+            Path(tmp, "launch.json").write_text(json.dumps(record))
+            with self.assertRaisesRegex(LaunchError, "another version"):
+                Launch(tmp, close_task)
+
+    def given(self, tmp):
+        """The input of a launch outside any run."""
+        task = {"ref": REF, "title": "t", "wt": "/wt", "branch": "b", "dir": tmp}
+        return {
+            "run": tmp,
+            "repo": "/repo",
+            "base": "main",
+            "pr": False,
+            "rounds": 2,
+            "task": task,
+        }
 
 
-def output_file(tmp, *errors, **fields):
-    """Write the output file of a Workflow of REF, and return its path.
-
-    The last agents of the Workflow failed with the errors. The fields
-    replace the fields of a result whose implementer returned nothing.
-    """
-    result = {
-        "ref": REF,
-        "status": "error",
-        "relaunch": f"ultraclose.py args {REF}",
-        **fields,
-    }
-    path = Path(tmp, "workflow.output")
-    path.write_text(json.dumps({"result": result, "workflowProgress": progress(*errors)}))
-    return str(path)
-
-
-class StoppedLaunchTest(unittest.TestCase):
+class StopTest(unittest.TestCase):
     """A usage limit or an expired login stops the launches of the run."""
 
     # The start of each action that holds the launches back.
-    WAIT = "Do not launch a Workflow, because a usage limit stopped an agent"
+    WAIT = "Do not start an agent, because a usage limit stopped an agent"
     RESET = "`ultraclose.py next --usage-reset`"
-    SIGN_IN = "Do not launch a Workflow, because an expired login stopped an agent"
+    SIGN_IN = "Do not start an agent, because an expired login stopped an agent"
     SIGNED_IN = "`ultraclose.py next --signed-in`"
-    STEP = "Relaunch each task that a usage limit or an expired login stopped"
 
     def action(self, repo, env):
         """The text of the ACTION line of status."""
         return ultraclose("status", cwd=repo, env=env).rpartition("\nACTION ")[2]
 
-    def test_only_a_limit_or_a_login_that_ends_the_launch_counts(self):
+    def test_texts_that_stop_a_run(self):
         # Each text of an error, with the cause that the script finds.
         texts = {
             LIMIT: "usageLimit",
             f"{LIMIT} \u00b7 out of usage credits": "usageLimit",
             "You've hit your limit": "usageLimit",
+            "You've reached your Fable 5 limit. Run /usage-credits to continue": "usageLimit",
             "You're out of usage credits. Run /usage-credits to keep using Fable": "usageLimit",
             "Usage limit reached": "usageLimit",
             LOGIN: "expiredLogin",
@@ -5722,24 +5730,17 @@ class StoppedLaunchTest(unittest.TestCase):
             "Context limit reached": None,
             BROKEN: None,
         }
-        stop_of = load_script().stop_of
         for text, cause in texts.items():
             with self.subTest(text):
-                stop = stop_of({"workflowProgress": progress("x", text)})
-                self.assertEqual(stop, cause and (cause, {"text": text, "model": FABLE}))
-        # The retry of the agent finished, so the error did not end the
-        # launch.
-        for text in (LIMIT, LOGIN):
-            self.assertIsNone(stop_of({"workflowProgress": progress(text, None)}))
-        self.assertIsNone(stop_of({}))
+                found = [key for key, pattern in CAUSES.items() if pattern.search(text)]
+                self.assertEqual(found[:1], [cause] if cause else [])
 
     def test_an_expired_login_stops_the_launches_until_the_user_signs_in(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo, env, _ = running_task(tmp)
+            repo, env, launch = running_task(tmp)
             triage(tmp, repo, env, {"ref": "APP-0001"})
-            file = output_file(tmp, LOGIN, LOGIN)
-            out = ultraclose("stopped", REF, file, cwd=repo, env=env)
-            self.assertIn("does not count as the one relaunch of the task", out)
+            out = ended(tmp, launch["agent"], error=LOGIN, cwd=repo, env=env)
+            self.assertIn(f"{REF} remains inflight, and it waits for the agent impl", out)
             action = out.rpartition("\nACTION ")[2].strip()
             for part in (self.SIGN_IN, LOGIN, "ask the user to run `/login`", self.SIGNED_IN):
                 self.assertIn(part, action)
@@ -5752,45 +5753,38 @@ class StoppedLaunchTest(unittest.TestCase):
             self.assertIn(self.SIGN_IN, refused("args", REF, cwd=repo, env=env))
             self.assertEqual(status_values(repo, env, "expired login"), [LOGIN])
             self.assertEqual(self.action(repo, env).strip(), action)
+            # The stopped agent starts again beside the pending task, and the
+            # stop does not count as an attempt of the agent.
             signed_in = finished("next", "--signed-in", cwd=repo, env=env)
-            [launch] = json.loads(signed_in.stdout)
-            self.assertEqual(launch["task"]["ref"], "APP-0001")
-            self.assertIn(self.STEP, signed_in.stderr)
-            self.assertIn(f"`ultraclose.py args {REF}`", signed_in.stderr)
+            stopped, pending = launches(signed_in.stdout)
+            self.assertEqual(stopped["agent"], launch["agent"])
+            self.assertEqual(pending["task"]["ref"], "APP-0001")
             self.assertEqual(status_values(repo, env, "expired login"), [])
-            ultraclose("args", REF, cwd=repo, env=env)
-            self.assertNotIn(self.STEP, self.action(repo, env))
+            self.assertEqual(
+                json.loads(finished("next", cwd=repo, env=env).stdout), []
+            )
 
     def test_a_usage_limit_outlasts_an_expired_login(self):
         # The check of the limit needs a login, so the login comes first,
         # whichever error the run recorded last.
         for errors in ((LIMIT, LOGIN), (LOGIN, LIMIT)):
             with self.subTest(errors), tempfile.TemporaryDirectory() as tmp:
-                repo, env, _ = running_task(tmp)
+                repo, env, launch = running_task(tmp)
                 for error in errors:
-                    file = output_file(tmp, error)
-                    out = ultraclose("stopped", REF, file, cwd=repo, env=env)
+                    out = ended(tmp, launch["agent"], error=error, cwd=repo, env=env)
                 self.assertIn(self.SIGN_IN, out)
                 signed_in = finished("next", "--signed-in", cwd=repo, env=env)
                 self.assertIn(self.WAIT, signed_in.stderr)
-                reset = finished("next", "--usage-reset", cwd=repo, env=env)
-                self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
+                [again] = launches(ultraclose("next", "--usage-reset", cwd=repo, env=env))
+                self.assertEqual(again["agent"], launch["agent"])
 
     def test_a_usage_limit_stops_the_launches_until_its_reset(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo, env, _ = running_task(tmp)
+            repo, env, launch = running_task(tmp)
             triage(tmp, repo, env, {"ref": "APP-0001"})
-            relaunch = f"ultraclose.py args {REF} --final"
-            out = ultraclose(
-                "stopped",
-                REF,
-                output_file(tmp, LIMIT, LIMIT, relaunch=relaunch),
-                cwd=repo,
-                env=env,
-            )
-            self.assertIn("does not count as the one relaunch of the task", out)
+            out = ended(tmp, launch["agent"], error=LIMIT, cwd=repo, env=env)
             action = out.rpartition("\nACTION ")[2].strip()
-            for part in (self.WAIT, LIMIT, f"on the model {FABLE}", self.RESET):
+            for part in (self.WAIT, LIMIT, f"on the model {MODEL_ID}", self.RESET):
                 self.assertIn(part, action)
             self.assertIn(str(REFERENCES / "resume.md"), action)
             # The pending task does not start, and the stopped task does
@@ -5801,95 +5795,57 @@ class StoppedLaunchTest(unittest.TestCase):
             before = state_of(Path(tmp, "run"))
             self.assertIn(self.WAIT, refused("args", REF, cwd=repo, env=env))
             self.assertEqual(state_of(Path(tmp, "run")), before)
+            self.assertIn(self.WAIT, ultraclose("step", REF, cwd=repo, env=env))
             self.assertEqual(
-                status_values(repo, env, "usage limit"), [f"{LIMIT} model={FABLE}"]
+                status_values(repo, env, "usage limit"), [f"{LIMIT} model={MODEL_ID}"]
             )
             status = ultraclose("status", cwd=repo, env=env)
-            self.assertRegex(status, rf"(?m)^inflight {REF} \S+ waits for its relaunch \|")
+            self.assertRegex(status, rf"(?m)^inflight {REF} \S+ waits for next \|")
             self.assertEqual(self.action(repo, env).strip(), action)
-            # The reset starts the pending task, and it names the relaunch
-            # of the stopped task until that relaunch.
             reset = finished("next", "--usage-reset", cwd=repo, env=env)
-            [launch] = json.loads(reset.stdout)
-            self.assertEqual(launch["task"]["ref"], "APP-0001")
-            self.assertIn("Launch one Workflow per object", reset.stderr)
-            for text in (reset.stderr, self.action(repo, env)):
-                self.assertIn(self.STEP, text)
-                self.assertIn(f"`{relaunch}`", text)
+            self.assertEqual(
+                [t["task"]["ref"] for t in launches(reset.stdout)], [REF, "APP-0001"]
+            )
+            self.assertIn("Start one agent per object", reset.stderr)
             self.assertEqual(status_values(repo, env, "usage limit"), [])
-            ultraclose("args", REF, "--final", cwd=repo, env=env)
             status = ultraclose("status", cwd=repo, env=env)
-            self.assertNotIn("waits for its relaunch", status)
-            self.assertNotIn(self.STEP, status)
+            self.assertNotIn("waits for next", status)
 
-    def test_the_reset_names_the_relaunch_when_no_task_starts(self):
+    def test_a_launch_that_goes_on_during_a_limit_waits_with_its_next_agent(self):
+        # A limit can cover one model only, so the agent of another task
+        # can finish after the run recorded the limit.
         with tempfile.TemporaryDirectory() as tmp:
-            repo, env, _ = running_task(tmp)
-            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=env)
-            reset = finished("next", "--usage-reset", cwd=repo, env=env)
-            self.assertEqual(json.loads(reset.stdout), [])
-            self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
-            self.assertNotIn("untriaged", reset.stderr)
+            repo, env, launch = running_task(tmp)
+            triage(tmp, repo, env, {"ref": "APP-0001"})
+            [other] = launches(ultraclose("next", cwd=repo, env=env))
+            ended(tmp, launch["agent"], error=LIMIT, cwd=repo, env=env)
+            out = ended(
+                tmp, other["agent"], IMPLEMENTED, ref="APP-0001", cwd=repo, env=env
+            )
+            self.assertIn("waits for the agent review APP-0001 r1", out)
+            self.assertIn(self.WAIT, out)
+            again = json.loads(ultraclose("next", "--usage-reset", cwd=repo, env=env))
+            self.assertEqual(
+                [a["description"] for a in again], ["review APP-0001 r1", f"impl {REF}"]
+            )
 
     def test_an_approved_task_lands_during_a_usage_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo, env, _ = running_task(tmp)
+            repo, env, launch = running_task(tmp)
             triage(tmp, repo, env, {"ref": "APP-0001"})
             ultraclose("set", "APP-0001", "approved", cwd=repo, env=env)
-            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=env)
+            ended(tmp, launch["agent"], error=LIMIT, cwd=repo, env=env)
             action = self.action(repo, env)
             self.assertTrue(action.startswith("Land each approved task"), action)
             self.assertIn(self.WAIT, action)
 
-    def test_a_noted_task_needs_no_relaunch_after_the_reset(self):
+    def test_a_noted_task_does_not_start_again_after_the_reset(self):
         with tempfile.TemporaryDirectory() as tmp:
-            repo, env, _ = running_task(tmp)
-            ultraclose("stopped", REF, output_file(tmp, LIMIT), cwd=repo, env=env)
+            repo, env, launch = running_task(tmp)
+            ended(tmp, launch["agent"], error=LIMIT, cwd=repo, env=env)
             ultraclose(*set_args(REF, "noted"), cwd=repo, env=env)
             reset = finished("next", "--usage-reset", cwd=repo, env=env)
-            self.assertNotIn(self.STEP, reset.stderr)
-
-    def test_another_end_of_a_launch_changes_nothing(self):
-        # name: (the errors of the last agents, the fields of the result)
-        cases = {
-            "another error": ((BROKEN, BROKEN), {}),
-            "a result that no agent failure ended": (
-                (LIMIT,),
-                {"status": "rejected", "relaunch": None},
-            ),
-        }
-        for name, (errors, fields) in cases.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
-                repo, env, _ = running_task(tmp)
-                before = state_of(Path(tmp, "run"))
-                file = output_file(tmp, *errors, **fields)
-                out = ultraclose("stopped", REF, file, cwd=repo, env=env)
-                self.assertEqual(
-                    out,
-                    "ACTION Neither a usage limit nor an expired login stopped the"
-                    f" Workflow of {REF}. Take the rest of the action of its result.\n",
-                )
-                self.assertEqual(state_of(Path(tmp, "run")), before)
-
-    def test_stopped_refuses_a_file_or_a_task_that_does_not_fit(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, env, _ = running_task(tmp)
-
-            def refusal(file):
-                return refused("stopped", REF, file, cwd=repo, env=env)
-
-            before = state_of(Path(tmp, "run"))
-            self.assertIn("does not exist", refusal(str(Path(tmp, "missing"))))
-            other = output_file(tmp, LIMIT, ref="APP-0001")
-            self.assertIn("does not hold the result", refusal(other))
-            empty = Path(tmp, "empty.output")
-            empty.write_text("")
-            self.assertIn("does not hold JSON", refusal(str(empty)))
-            self.assertEqual(state_of(Path(tmp, "run")), before)
-            ultraclose("set", REF, "approved", cwd=repo, env=env)
-            before = state_of(Path(tmp, "run"))
-            self.assertIn(f"{REF} is approved", refusal(output_file(tmp, LIMIT)))
-            self.assertEqual(state_of(Path(tmp, "run")), before)
+            self.assertEqual(json.loads(reset.stdout), [])
 
     def test_a_new_run_takes_the_usage_limit_and_the_expired_login(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5898,22 +5854,36 @@ class StoppedLaunchTest(unittest.TestCase):
             first = str(Path(tmp, "first"))
             ultraclose("init", "--run", first, cwd=repo, env=earlier, script=script)
             triage(tmp, repo, earlier, {"ref": REF})
-            ultraclose("next", cwd=repo, env=earlier)
+            [launch] = launches(ultraclose("next", cwd=repo, env=earlier))
             for error in (LIMIT, LOGIN):
-                file = output_file(tmp, error)
-                ultraclose("stopped", REF, file, cwd=repo, env=earlier)
+                ended(tmp, launch["agent"], error=error, cwd=repo, env=earlier)
             later = in_session(env, "second")
             second = str(Path(tmp, "second"))
             ultraclose("init", "--run", second, cwd=repo, env=later)
             self.assertIn(self.SIGN_IN, self.action(repo, later))
             signed_in = finished("next", "--signed-in", cwd=repo, env=later)
             self.assertIn(self.WAIT, signed_in.stderr)
+            # The launch names the directory of the earlier run, so only the
+            # args command starts the task again.
             reset = finished("next", "--usage-reset", cwd=repo, env=later)
-            self.assertIn(f"`ultraclose.py args {REF}`", reset.stderr)
+            self.assertEqual(json.loads(reset.stdout), [])
+            self.assertIn(
+                f"Relaunch the task with ultraclose.py args {REF}",
+                refused("step", REF, cwd=repo, env=later),
+            )
+            relaunch = launches(ultraclose("args", REF, cwd=repo, env=later))
+            self.assertEqual(Path(relaunch["run"]).name, "second")
+
+
+def result_file(tmp, **fields):
+    """Write the result of a launch of REF as step does, and return its path."""
+    path = Path(tmp, "result.json")
+    path.write_text(json.dumps({"ref": REF, "status": "approved", **fields}))
+    return str(path)
 
 
 class FileTest(unittest.TestCase):
-    """The file command files the entries of a Workflow result as aven tasks."""
+    """The file command files the entries of the result of a launch as aven tasks."""
 
     MISC = "APP-0100"
     EPIC = "APP-0200"
@@ -5927,14 +5897,14 @@ class FileTest(unittest.TestCase):
     FEAT = {"title": "Add a flag", "type": "feat", "description": "Another summary."}
 
     def reported(self, tmp, *flags, **fields):
-        """A run whose task reported entries, and the output file of its Workflow."""
+        """A run whose task reported entries, and the file of its result."""
         repo, env, _ = running_task(tmp, flags=flags)
         aven_labels(env, "fix", "feat")
         aven_listed_tasks(
             env, {"ref": self.MISC, "title": "Miscellaneous", "is_epic": True}
         )
         fields = {"defects": [self.FIX, self.FEAT], "followups": [], **fields}
-        return repo, env, output_file(tmp, status="approved", **fields)
+        return repo, env, result_file(tmp, **fields)
 
     def filing(self, env):
         """The arguments of each aven command that files, labels, or links a task."""
@@ -6101,7 +6071,7 @@ class FileTest(unittest.TestCase):
             before = self.filing(env)
             self.assertEqual(before, self.filed("APP-N001", self.FIX))
             # The result of a relaunch lists the entry at another place.
-            again = output_file(tmp, defects=[self.FEAT, self.FIX])
+            again = result_file(tmp, defects=[self.FEAT, self.FIX])
             out = ultraclose("file", REF, again, "D2", cwd=repo, env=env)
             self.assertEqual(
                 out.strip(), "KEPT APP-N001, which an earlier call filed for D2"
@@ -6149,7 +6119,7 @@ class FileTest(unittest.TestCase):
                     )
             with self.subTest("the result of another task"):
                 message = refused("file", "APP-0001", file, "D1", cwd=repo, env=env)
-                self.assertIn("does not hold the result of a Workflow", message)
+                self.assertIn("does not hold the result of a launch", message)
             self.assertEqual(self.filing(env), [])
             self.assertEqual(self.notes(tmp), [])
 
@@ -6223,7 +6193,7 @@ class StoredTextTest(unittest.TestCase):
                 # stores its text. The next relaunch resumes at a review
                 # round.
                 empty_commit(launch["task"]["wt"], env, "wip of the launch")
-                relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
+                relaunch = launches(ultraclose("args", REF, cwd=repo, env=env))
                 resume = relaunch["task"]["resume"]
                 self.assertEqual(
                     {key: resume[key] for key in STORED_FILES},
@@ -6464,7 +6434,7 @@ class LeftoverTest(unittest.TestCase):
                 if end is renamed:
                     self.assertEqual(self.ahead(repo, env, KEPT), commits)
                 # The task starts on a new branch from the base branch.
-                launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
+                launch = launches(ultraclose("next", cwd=repo, env=env))[0]
                 self.assertEqual(launch["task"]["ref"], REF)
                 self.assertEqual(self.ahead(repo, env, BRANCH), 0)
                 self.assertEqual(
@@ -6604,7 +6574,7 @@ class LeftoverTest(unittest.TestCase):
             # Only a pending task starts, so next ignores the leftover
             # work of a task in another state.
             ultraclose(*set_args(REF, "noted"), cwd=repo, env=env)
-            started = json.loads(ultraclose("next", cwd=repo, env=env))
+            started = launches(ultraclose("next", cwd=repo, env=env))
             self.assertEqual([t["task"]["ref"] for t in started], [OTHER])
             self.assertEqual(self.ahead(repo, env, BRANCH), 1)
 
@@ -6612,7 +6582,7 @@ class LeftoverTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rows = ({"ref": OTHER}, {"ref": REF})
             repo, env, _, _ = self.second_run(tmp, rows=rows)
-            launch = json.loads(ultraclose("args", OTHER, cwd=repo, env=env))
+            launch = launches(ultraclose("args", OTHER, cwd=repo, env=env))
             self.assertEqual(launch["task"]["ref"], OTHER)
             self.assertIn(OWN_WORK, refused("args", REF, cwd=repo, env=env))
 
@@ -6656,7 +6626,7 @@ class LeftoverTest(unittest.TestCase):
             self.assertEqual(state_of(run)["tasks"][REF]["state"], "pending")
             self.assertEqual(self.ahead(repo, env, BRANCH), 0)
             failing.unlink()
-            launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
+            launch = launches(ultraclose("next", cwd=repo, env=env))[0]
             self.assertEqual(launch["task"]["ref"], REF)
             self.assertTrue(Path(launch["task"]["wt"]).is_dir())
 
@@ -6675,7 +6645,7 @@ class LeftoverTest(unittest.TestCase):
             with unwritable_dir(work_of(repo)):
                 self.assertIn("git worktree add", refused("next", cwd=repo, env=env))
             self.assertEqual(self.ahead(repo, env, BRANCH), 0)
-            launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
+            launch = launches(ultraclose("next", cwd=repo, env=env))[0]
             self.assertEqual(launch["task"]["ref"], REF)
             self.assertEqual(
                 git("branch", "--show-current", cwd=launch["task"]["wt"], env=env),
@@ -6780,7 +6750,7 @@ class LeftoverTest(unittest.TestCase):
                 if started:
                     self.assertIn(OWN_WORK, refused("next", cwd=repo, env=env))
                 else:
-                    launched = json.loads(ultraclose("next", cwd=repo, env=env))
+                    launched = launches(ultraclose("next", cwd=repo, env=env))
                     self.assertEqual([t["task"]["ref"] for t in launched], [REF])
 
     def test_run_after_lost_state_file(self):
@@ -6804,7 +6774,7 @@ class LeftoverTest(unittest.TestCase):
                 if resumes:
                     # The run treats the directory of the task as its own,
                     # so it resumes the branch and the worktree.
-                    started = json.loads(ultraclose("next", cwd=repo, env=env))
+                    started = launches(ultraclose("next", cwd=repo, env=env))
                     self.assertEqual([t["task"]["ref"] for t in started], [REF])
                     self.assertEqual(started[0]["task"]["wt"], launch["task"]["wt"])
                 else:
@@ -7038,7 +7008,7 @@ class LandCase(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "branch", cwd=repo, env=env)
         ultraclose("init", "--run", str(run), *flags, cwd=repo, env=env)
         triage(tmp, repo, env, {"ref": REF})
-        task = json.loads(ultraclose("next", cwd=repo, env=env))[0]["task"]
+        task = launches(ultraclose("next", cwd=repo, env=env))[0]["task"]
         Path(task["wt"], self.FILE).write_text("a\n")
         git("add", "-A", cwd=task["wt"], env=env)
         git("commit", "-q", "--no-verify", "-m", "wip", cwd=task["wt"], env=env)
@@ -7266,7 +7236,7 @@ class LandCase(unittest.TestCase):
 
     def next_refs(self, repo, env):
         """Run the next command, and return the refs of the tasks that start."""
-        started = json.loads(ultraclose("next", cwd=repo, env=env))
+        started = launches(ultraclose("next", cwd=repo, env=env))
         return [t["task"]["ref"] for t in started]
 
     def action(self, lines):
@@ -7435,15 +7405,13 @@ class LandTest(LandCase):
             triage(tmp, repo, env, {"ref": stopped})
             self.assertEqual(self.next_refs(repo, env), [stopped])
             self.add_other(tmp, repo, env)
-            file = output_file(
-                tmp, LIMIT, ref=stopped, relaunch=f"ultraclose.py args {stopped}"
-            )
-            ultraclose("stopped", stopped, file, cwd=repo, env=env)
+            agent = printed_object(ultraclose("step", stopped, cwd=repo, env=env))
+            ended(tmp, agent, error=LIMIT, ref=stopped, cwd=repo, env=env)
             status, lines = self.land(repo, env, "--next", stderr=subprocess.STDOUT)
             self.assertEqual(status, 0, lines)
             listed, action = self.after_result(lines)
             self.assertEqual(listed, "[]")
-            self.assertTrue(action.startswith(f"ACTION {StoppedLaunchTest.WAIT}"), action)
+            self.assertTrue(action.startswith(f"ACTION {StopTest.WAIT}"), action)
             self.assertEqual(
                 self.task_states(tmp),
                 {REF: "landed", stopped: "inflight", self.OTHER: "pending"},
@@ -7477,41 +7445,34 @@ class LandTest(LandCase):
                     git("log", "-1", "--format=%s", cwd=repo, env=env),
                     self.SUBJECT,
                 )
-                # The list of Workflow inputs follows the RESULT line.
-                started = json.loads("\n".join(listed))
+                # The list of agents follows the RESULT line.
+                started = launches("\n".join(listed))
                 self.assertEqual([t["task"]["ref"] for t in started], others)
                 self.assertEqual(
                     self.task_states(tmp),
                     {REF: "landed", **dict.fromkeys(others, "inflight")},
                 )
-                # Each input names a task that is ready for its Workflow,
-                # as an input of the next command does.
+                # Each agent has a task that is ready for it, as an agent of
+                # the next command does.
                 run = Path(tmp, "run").resolve()
                 for t in started:
                     self.assertTrue(Path(t["task"]["wt"], ".git").exists())
                     self.assertTrue(Path(t["task"]["dir"], "task.md").exists())
                     self.assertEqual(Path(t["run"]), run)
-                    # The landing writes the copy of close-task.js that the
-                    # Workflow of the task loads.
-                    copy = Path(t["script"])
-                    self.assertEqual(copy, task_copy(run, self.OTHER))
-                    self.assertEqual(copy.read_text(), copy_text(self.OTHER, "t"))
+                    self.assertEqual(t["agent"]["description"], f"impl {self.OTHER}")
 
     def test_next_after_landing_names_models(self):
-        # The input of a task that a landing starts names the models of
-        # the run, as an input of the next command does.
+        # The agent of a task that a landing starts runs on the model of the
+        # run, as an agent of the next command does.
         with tempfile.TemporaryDirectory() as tmp:
             flags = model_flags({"implementer": FABLE, DEFAULT_ROLE: OPUS})
             repo, env = self.start_task(tmp, *flags)
             self.add_other(tmp, repo, env, after=[REF])
             status, lines = self.land(repo, env, "--next")
             self.assertEqual(status, 0, lines)
-            started = json.loads("\n".join(self.after_result(lines)))
+            started = launches("\n".join(self.after_result(lines)))
             self.assertEqual([t["task"]["ref"] for t in started], [self.OTHER])
-            self.assertEqual(
-                started[0]["models"],
-                {**dict.fromkeys(ROLES, OPUS), "implementer": FABLE},
-            )
+            self.assertEqual(started[0]["agent"]["model"], FABLE)
 
     def test_landing_starts_no_task(self):
         # A next command can start the second task after each landing.
@@ -7671,7 +7632,7 @@ class LandTest(LandCase):
                 )
                 # Only a landing with --next prints a list.
                 self.assertEqual(bool(listed), bool(flags), lines)
-                inputs = json.loads("\n".join(listed) or "[]")
+                inputs = launches("\n".join(listed) or "[]")
                 self.assertEqual([t["task"]["ref"] for t in inputs], started)
                 self.assertEqual(
                     self.task_states(tmp),
@@ -7790,7 +7751,7 @@ class LandTest(LandCase):
                 )
                 # Only a landing with --next prints a list.
                 self.assertEqual(bool(listed), bool(flags), lines)
-                inputs = json.loads("\n".join(listed) or "[]")
+                inputs = launches("\n".join(listed) or "[]")
                 self.assertEqual([t["task"]["ref"] for t in inputs], started)
                 self.assertEqual(
                     self.task_states(tmp),
@@ -8043,7 +8004,7 @@ class LandTest(LandCase):
                 p.wait(timeout=60)
             self.assertEqual(p.returncode, 0, output.read_text())
             lines = output.read_text().splitlines()
-            started = json.loads("\n".join(self.after_result(lines)))
+            started = launches("\n".join(self.after_result(lines)))
             self.assertEqual([t["task"]["ref"] for t in started], [self.OTHER])
 
     def test_health(self):
@@ -9402,7 +9363,7 @@ class TargetTest(LandCase):
             self.assertEqual(git("rev-parse", "main", cwd=repo, env=env), main)
             # The next task starts from the target as well, and its input
             # names the target as the base branch.
-            [launch] = json.loads("\n".join(self.after_result(lines)))
+            [launch] = launches("\n".join(self.after_result(lines)))
             self.assertEqual((launch["base"], launch["pr"]), (RELEASE, False))
             self.assertEqual(launch["task"]["branch"], f"task/{self.OTHER}")
             self.assertEqual(
@@ -9878,8 +9839,8 @@ class PullRequestTest(LandCase):
                 self.assertEqual(self.next_refs(repo, env), [])
                 status, lines = self.land(repo, env, "--next")
                 self.assertEqual((status, lines[1]), (0, self.RESULT), lines)
-                # The list of Workflow inputs follows the RESULT line.
-                started = json.loads("\n".join(lines[2:]))
+                # The list of agents follows the RESULT line.
+                started = launches("\n".join(lines[2:]))
                 refs = [t["task"]["ref"] for t in started]
                 self.assertEqual(refs, [self.OTHER] if starts else [])
                 if starts:
@@ -9889,7 +9850,7 @@ class PullRequestTest(LandCase):
                 self.assertEqual(self.next_refs(repo, env), [])
                 self.merge(repo, env)
                 ultraclose("merged", REF, cwd=repo, env=env)
-                [launch] = json.loads(ultraclose("next", cwd=repo, env=env))
+                [launch] = launches(ultraclose("next", cwd=repo, env=env))
                 self.assertEqual(launch["task"]["ref"], self.OTHER)
                 self.assertTrue(Path(launch["task"]["wt"], self.FILE).exists())
 
@@ -9929,8 +9890,7 @@ class PullRequestTest(LandCase):
                 )
                 # The ACTION line gives the repair of the worktree first, and
                 # it says that the merged command fails until git removes the
-                # worktree. The list of Workflow inputs follows the RESULT
-                # line.
+                # worktree. The list of agents follows the RESULT line.
                 self.assertEqual(rest[1], self.RESULT)
                 action = rest[0].removeprefix("ACTION ")
                 self.assertTrue(
@@ -9938,11 +9898,11 @@ class PullRequestTest(LandCase):
                         kept_worktree(wt, clone)
                         + f"Until the worktree goes, ultraclose.py merged {REF} fails,"
                         f" because the worktree has the branch {HEAD} checked out, and"
-                        " git deletes no such branch. Launch one Workflow per object"
+                        " git deletes no such branch. Start one agent per object"
                     ),
                     lines,
                 )
-                started = json.loads("\n".join(rest[2:]))
+                started = launches("\n".join(rest[2:]))
                 self.assertEqual([t["task"]["ref"] for t in started], [self.OTHER])
                 # The task waits as proposed on the branch of the pull
                 # request, git kept the worktree, and the land command refuses
@@ -10159,7 +10119,7 @@ class PullRequestTest(LandCase):
             with self.subTest(task_state), tempfile.TemporaryDirectory() as tmp:
                 repo, env = self.propose(tmp)
                 relaunch = ("args", REF, "--sync", "a conflict")
-                launch = json.loads(ultraclose(*relaunch, cwd=repo, env=env))
+                launch = launches(ultraclose(*relaunch, cwd=repo, env=env))
                 # The task records no pull request before opened.
                 self.assertNotIn("pr", launch["task"])
                 self.assertTrue(self.worktree(repo).exists())
@@ -10222,7 +10182,7 @@ class PullRequestTest(LandCase):
             ultraclose("opened", REF, URL, cwd=repo, env=env)
             reason = "the pull request has a conflict"
             relaunch = ultraclose("args", REF, "--sync", reason, cwd=repo, env=env)
-            launch = json.loads(relaunch)
+            launch = launches(relaunch)
             # The task starts again on the branch of the pull request, and
             # its input names that pull request.
             self.assertEqual((launch["pr"], launch["task"]["branch"]), (True, HEAD))
@@ -10260,7 +10220,7 @@ class PullRequestTest(LandCase):
             repo, env = self.propose(tmp)
             ultraclose("opened", REF, URL, cwd=repo, env=env)
             ultraclose(*set_args(REF, "noted"), cwd=repo, env=env)
-            launch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
+            launch = launches(ultraclose("args", REF, cwd=repo, env=env))
             self.assertEqual(launch["task"]["branch"], HEAD)
             self.commit(launch["task"]["wt"], env, "b.txt")
             status, lines = self.land(repo, env)
@@ -10423,7 +10383,7 @@ class PullRequestTest(LandCase):
                 # The run drops the record of the branch, and the task
                 # starts on a new branch from the base branch.
                 self.assertEqual(state_of(third), {**before, "left": {}})
-                launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
+                launch = launches(ultraclose("next", cwd=repo, env=env))[0]
                 self.assertEqual(launch["task"]["branch"], f"task/{REF}")
                 self.assertEqual(branches(work_clone(repo), env), [kept, "main", f"task/{REF}"])
 
@@ -10618,7 +10578,7 @@ class SkillChangeTest(LandCase):
     def switch(self, script, name=SKILL.name):
         """Install another version of one file of the skill of a script."""
         with open(script.parent.parent / name, "a") as f:
-            f.write("\nAnother version.\n")
+            f.write("\n# Another version.\n")
 
     def printed(self, *args, cwd, env, script):
         """What a command that must pass prints to both of its outputs."""
@@ -10651,21 +10611,22 @@ class SkillChangeTest(LandCase):
             self.switch(script)
             rows = Path(tmp, "rows.json")
             rows.write_text(json.dumps([{"ref": OTHER, "title": "t", "files": []}]))
-            limit = output_file(tmp, LIMIT)
-            broken = Path(tmp, "broken")
-            broken.mkdir()
+            agent = launches(ultraclose("args", REF, cwd=repo, env=env))["agent"]
+            broken = transcript(tmp, {"prompt": "another agent"})
+            limit = transcript(tmp, agent, LIMIT)
             # Each command, with the start of its action. A compaction can
             # drop the text that the session read after the first line, so
             # each later line repeats the instruction.
             steps = [
                 (["status"], "End the turn"),
-                (["stopped", REF, output_file(broken, BROKEN)], "Neither a usage limit"),
+                (["step", REF, broken], "End the turn"),
                 (["triage", str(rows)], "Run ultraclose.py next, which"),
-                (["next"], "Launch one Workflow per object"),
+                (["next"], "Start one agent per object"),
                 (["next"], "No task started."),
-                (["stopped", REF, limit], "Do not launch a Workflow"),
-                (["next"], "Do not launch a Workflow"),
-                (["next", "--usage-reset"], "Relaunch each task"),
+                (["step", REF, limit], "Do not start an agent"),
+                (["next"], "Do not start an agent"),
+                (["next", "--usage-reset"], "Start one agent per object"),
+                (["step", REF], "Start the agent"),
                 (["land", REF], "Run ultraclose.py next, which"),
                 (["opened", REF, URL], "Tell the user that"),
             ]
@@ -10720,7 +10681,7 @@ class SkillChangeTest(LandCase):
         cases = {
             "SKILL.md": (SKILL.name, True),
             "a reference file": (f"{REFERENCES.name}/landing.md", True),
-            "the Workflow script": (f"scripts/{WORKFLOW.name}", False),
+            "the loop": (f"scripts/{LOOP.name}", False),
         }
         for name, (file, named) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -10899,11 +10860,11 @@ class OtherRepoTest(LandCase):
         argument says whether it commits one in the other repository. The
         task directory holds the message of each repository that the task
         changes. Return the repository, the other repository, the
-        environment, and the Workflow input of the task.
+        environment, and the launch of the task.
         """
         repo, other, env = self.make_run(tmp, *flags)
         triage(tmp, repo, env, {"ref": REF, "repos": {OTHER_REPO: [self.THEIRS]}})
-        launch = json.loads(ultraclose("next", cwd=repo, env=env))[0]
+        launch = launches(ultraclose("next", cwd=repo, env=env))[0]
         task = launch["task"]
         [theirs_task] = task["repos"]
         for wanted, wt, file in (
@@ -11233,7 +11194,7 @@ class OtherRepoTest(LandCase):
                     {"ref": REF, "repos": {OTHER_REPO: [f"{other}/{self.THEIRS}"]}},
                     {"ref": self.OTHER, "files": files, "repos": {OTHER_REPO: theirs}},
                 )
-                launched = json.loads(ultraclose("next", cwd=repo, env=env))
+                launched = launches(ultraclose("next", cwd=repo, env=env))
                 # The scheduler takes the pending tasks in the order of
                 # their refs, so the second task starts first.
                 refs = [x["task"]["ref"] for x in launched]
@@ -11276,7 +11237,7 @@ class OtherRepoTest(LandCase):
     def test_args_resumes_task_with_commit_only_in_other_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, other, env, _ = self.start(tmp, own=False)
-            launch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
+            launch = launches(ultraclose("args", REF, cwd=repo, env=env))
             self.assertEqual(launch["task"]["resume"]["round"], 1)
 
     def test_landing_proposes_task_in_each_repository(self):
@@ -11471,7 +11432,7 @@ class OtherRepoTest(LandCase):
                     # No branch of the task holds a commit, so the relaunch
                     # starts at the implementer.
                     self.assertIn("The relaunch starts from main at the implementer.", lines[-2])
-                    relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
+                    relaunch = launches(ultraclose("args", REF, cwd=repo, env=env))
                     self.assertNotIn("resume", relaunch["task"])
                     continue
                 reason = (
@@ -11485,13 +11446,13 @@ class OtherRepoTest(LandCase):
                     " resumes at a review round. Sync the task with ultraclose.py"
                     f" args {REF} --sync {shlex.quote(reason)} The relaunch cuts a"
                     f" new branch task/{REF} from main there. Land the task after"
-                    " its Workflow ends approved or landable.",
+                    " its launch ends approved or landable.",
                     lines[-2],
                 )
                 self.assertNotIn("at the implementer", lines[-2])
                 # The sync relaunch cuts the branch from the base branch and
                 # gives its reason to the sync agent.
-                relaunch = json.loads(ultraclose("args", REF, "--sync", reason, cwd=repo, env=env))
+                relaunch = launches(ultraclose("args", REF, "--sync", reason, cwd=repo, env=env))
                 self.assertEqual(relaunch["task"]["resume"]["sync"], reason)
                 self.assertTrue(Path(wt).exists())
                 ahead = git("rev-list", "--count", f"main..task/{REF}", cwd=clone, env=env)
@@ -11522,7 +11483,7 @@ class OtherRepoTest(LandCase):
 
         unchanged = (
             "The branches of the task hold no change of their own. Read the"
-            " summary and the notes of the Workflow result of the task. When they"
+            " summary and the notes of the last result of the task. When they"
             " say that the task does not need a change, close the task:"
             f" ultraclose.py set {REF} closed --note '<evidence>'."
         )
@@ -11531,7 +11492,7 @@ class OtherRepoTest(LandCase):
             """Reset the worktrees, and check that the relaunch starts at the implementer."""
             for wt in wts:
                 git("-C", wt, "reset", "-q", "--hard", "main", cwd=repo, env=env)
-            launch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
+            launch = launches(ultraclose("args", REF, cwd=repo, env=env))
             self.assertNotIn("resume", launch["task"])
 
         # name: (whether the branch of the repository of the run holds
@@ -11560,7 +11521,7 @@ class OtherRepoTest(LandCase):
             repo, other, env, _ = self.start(tmp, theirs=False)
             self.land(repo, env)
             ultraclose("opened", REF, URL, cwd=repo, env=env)
-            launch = json.loads(ultraclose("args", REF, "--sync", "review", cwd=repo, env=env))
+            launch = launches(ultraclose("args", REF, "--sync", "review", cwd=repo, env=env))
             wt, wt_theirs = launch["task"]["wt"], launch["task"]["repos"][0]["wt"]
             git("rm", "-q", self.FILE, cwd=wt, env=env)
             git("commit", "-q", "--no-verify", "-m", "revert", cwd=wt, env=env)
@@ -11631,7 +11592,7 @@ class OtherRepoTest(LandCase):
             repo, other, env, _ = self.start(tmp, theirs=False)
             self.land(repo, env)
             ultraclose("opened", REF, URL, cwd=repo, env=env)
-            launch = json.loads(ultraclose("args", REF, "--sync", "review", cwd=repo, env=env))
+            launch = launches(ultraclose("args", REF, "--sync", "review", cwd=repo, env=env))
             wt, [theirs] = launch["task"]["wt"], launch["task"]["repos"]
             git("rm", "-q", self.FILE, cwd=wt, env=env)
             git("commit", "-q", "--no-verify", "-m", "revert", cwd=wt, env=env)
@@ -11651,7 +11612,7 @@ class OtherRepoTest(LandCase):
         the run. The opened argument names each repository whose pull
         request the run records, and the empty name stands for the
         repository of the run. Return the repository, the other
-        repository, the environment, and the Workflow input of the
+        repository, the environment, and the launch of the
         relaunch.
         """
         repo, other, env, _ = self.start(tmp, own=own)
@@ -11661,7 +11622,7 @@ class OtherRepoTest(LandCase):
             ultraclose("opened", REF, self.THEIR_URL, *flags, cwd=repo, env=env)
         if own and "" in opened:
             ultraclose("opened", REF, URL, cwd=repo, env=env)
-        launch = json.loads(ultraclose("args", REF, "--sync", "review", cwd=repo, env=env))
+        launch = launches(ultraclose("args", REF, "--sync", "review", cwd=repo, env=env))
         return repo, other, env, launch
 
     # The pull request of the task in the other repository, and the branch
@@ -12031,7 +11992,7 @@ class OtherRepoTest(LandCase):
         ultraclose("config", "--repo", "y=main", cwd=repo, env=env)
         rows = {OTHER_REPO: [self.THEIRS], "y": ["y.txt"]}
         triage(tmp, repo, env, {"ref": REF, "repos": rows})
-        task = json.loads(ultraclose("next", cwd=repo, env=env))[0]["task"]
+        task = launches(ultraclose("next", cwd=repo, env=env))[0]["task"]
         # (the worktree, the file that the task changes there, the message
         # file, the subject of the message)
         changes = [(task["wt"], self.FILE, Path(task["dir"], "msg.txt"), self.SUBJECT)]
@@ -12191,7 +12152,7 @@ class OtherRepoTest(LandCase):
             self.assertNotIn(f"task/{REF}", branches(work_clone(repo), env))
             # The sync starts the landed task again in the repository of the
             # run alone, because the change in the other repository merged.
-            relaunch = json.loads(ultraclose("args", REF, "--sync", "pin", cwd=repo, env=env))
+            relaunch = launches(ultraclose("args", REF, "--sync", "pin", cwd=repo, env=env))
             self.assertNotIn("repos", relaunch["task"])
             self.assertEqual(relaunch["task"]["resume"]["sync"], "pin")
             self.assertTrue(Path(relaunch["task"]["wt"]).exists())
@@ -12239,7 +12200,7 @@ class OtherRepoTest(LandCase):
             self.assertIn(f"task/{REF}", branches(clone, env))
             out = ultraclose("leftover", REF, cwd=repo, env=env)
             self.assertIn(f"renamed the branch task/{REF} in {clone} to kept/{REF}-", out)
-            self.assertEqual(len(json.loads(ultraclose("next", cwd=repo, env=env))), 1)
+            self.assertEqual(len(launches(ultraclose("next", cwd=repo, env=env))), 1)
 
     def test_leftover_moves_pull_request_branch_of_other_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -12508,7 +12469,7 @@ class LandActionTest(LandCase):
     # The action that syncs the task.
     SYNC = (
         f"Sync the task: relaunch it with ultraclose.py args {REF} --sync"
-        " '<reason and failing output>', and land it again after its Workflow"
+        " '<reason and failing output>', and land it again after its launch"
         " ends approved or landable."
     )
     # The commands that an action names for a task that must not land again.
@@ -12540,7 +12501,7 @@ class LandActionTest(LandCase):
 
     def test_action_of_landed_task(self):
         launch = (
-            "Launch one Workflow per object of the list that follows the RESULT line"
+            "Start one agent per object of the list that follows the RESULT line"
         )
         run_next = (
             "Run ultraclose.py next, which starts each task that this landing"
@@ -12830,7 +12791,7 @@ class LandActionTest(LandCase):
                 f" ultraclose.py args {REF} --sync '<a reason that asks for the"
                 " commit message of the whole change>'. The sync agent then"
                 " writes the message, and a reviewer checks it. Land the task"
-                " again after its Workflow ends approved or landable.",
+                " again after its launch ends approved or landable.",
             ),
             "a task ref in the commit message": (
                 ref_in_message,
@@ -13352,10 +13313,10 @@ class LandActionTest(LandCase):
                         f"{lost} The branch {branch} is gone as well, so relaunch"
                         f" the task with ultraclose.py args {REF}. The relaunch"
                         " starts from main at the implementer. Land the task after"
-                        " its Workflow ends approved or landable.",
+                        " its launch ends approved or landable.",
                     )
                     git("worktree", "prune", cwd=clone, env=env)
-                    launch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
+                    launch = launches(ultraclose("args", REF, cwd=repo, env=env))
                     self.assertNotIn("resume", launch["task"])
 
     def killed_at(self, tmp, env, command):
@@ -13519,7 +13480,7 @@ class LandActionTest(LandCase):
             """The start of the action for a branch without a change."""
             return (
                 f"{branch} holds no change of its own. Read the summary and the"
-                " notes of the Workflow result of the task. When they say that"
+                " notes of the last result of the task. When they say that"
                 " the task does not need a change, close the task: ultraclose.py"
                 f" set {REF} closed --note '<evidence>'."
             )
@@ -13564,7 +13525,7 @@ class LandActionTest(LandCase):
             )
             # After the reset, the relaunch starts at the implementer.
             git("reset", "-q", "--hard", "main", cwd=wt, env=env)
-            launch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
+            launch = launches(ultraclose("args", REF, cwd=repo, env=env))
             self.assertNotIn("resume", launch["task"])
             self.assertEqual(
                 self.action(self.failed(repo, env, "EMPTY")),
@@ -13789,15 +13750,14 @@ class SkillTest(unittest.TestCase):
         landing = " ".join(skill_section("Landing").split())
         self.assertIn("Take the action that the `ACTION` line gives.", landing)
         loop = " ".join(skill_section("Loop").split())
-        self.assertIn(
-            "take the action that the `action` field of the result gives.", loop
-        )
+        self.assertIn("Then take the action that its `ACTION` line gives.", loop)
 
     def test_skill_lists_each_command_that_prints_an_action(self):
         # The list tells the orchestrator which output holds its next step.
-        _, listed = skill_section("Tools").split("\nBoth tools print what you do next")
-        item = listed.split("\n- ", 2)[1]
-        self.assertEqual(set(re.findall(r"`([a-z]+)`", item)), action_commands())
+        [listed] = re.findall(
+            r"\n(`status`.*?) prints one when", skill_section("Tools"), re.DOTALL
+        )
+        self.assertEqual(set(re.findall(r"`([a-z]+)`", listed)), action_commands())
 
     def test_skill_and_script_name_the_reference_files(self):
         files = {path.name for path in REFERENCES.iterdir()}
@@ -13842,7 +13802,7 @@ class SkillTest(unittest.TestCase):
         if not others:
             self.skipTest("no other skill sits beside this skill")
         skill = r"\b[Ss]kills?\b"
-        for source in (SKILL, *sorted(REFERENCES.iterdir()), WORKFLOW, SCRIPT):
+        for source in (SKILL, *sorted(REFERENCES.iterdir()), LOOP, LAUNCH, SCRIPT):
             flat = flat_source(source)
             for name in others:
                 with self.subTest(source.name, skill=name):
@@ -13866,26 +13826,12 @@ class SkillTest(unittest.TestCase):
         named = set(re.findall(r"`set <ref> ([a-z]+)`", loop_step_one()))
         self.assertEqual(freeing - named, set())
 
-    def test_resume_file_tells_a_headless_run_to_allow_workflow(self):
-        # Workflow asks the user to review each script before it runs it.
-        # Nobody answers that review in a headless session, so each launch
-        # fails there unless the command line allows Workflow. The flag
-        # takes each later word as a tool name, so the example puts the
-        # prompt before the flag.
-        resume = reference("resume.md")
-        self.assertIn(
-            "`Review dynamic workflow before running`", " ".join(resume.split())
-        )
-        self.assertRegex(
-            resume, r'claude -p "/aven-ultraclose[^"]*" --allowedTools Workflow\n'
-        )
-
     def test_resume_file_tells_how_to_check_a_usage_limit(self):
         resume = " ".join(reference("resume.md").split())
         self.assertIn("## Usage limits", resume)
-        self.assertIn("ultraclose.py stopped <ref> <output-file>", resume)
         self.assertIn("run `ultraclose.py next --usage-reset`", resume)
-        # The reset names only the tasks that the limit stopped.
+        # Only the args command needs a record, because next starts each
+        # stopped agent again.
         self.assertIn("record its full command in `notes.md`", resume)
         self.assertIn("run each relaunch that you recorded in step 1", resume)
         self.assertIn("the model that the `usage limit` line names", resume)
@@ -13896,46 +13842,37 @@ class SkillTest(unittest.TestCase):
         self.assertIn("Ask the user to run `/login`", resume)
         self.assertIn("run `ultraclose.py next --signed-in`", resume)
 
-    def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
-        # A refused launch leaves its task inflight with no Workflow. The
-        # resumed session keeps its id, so the session line of status does
-        # not send the orchestrator to the steps for an interrupted run. So
-        # resume.md gives the resume command, with the prompt before the
-        # flag, and says how to launch each task whose launch failed.
-        resume = reference("resume.md")
-        self.assertRegex(
-            resume, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
-        )
-        prose = " ".join(resume.split())
-        self.assertIn("`session` line of `ultraclose.py status`", prose)
-        self.assertIn("launch each object whose launch failed again", prose)
-        self.assertIn("run `ultraclose.py args <ref>` for the task", prose)
-        self.assertIn("start `ultraclose.py watch` again", prose)
+    def test_resume_file_tells_how_to_continue_an_interrupted_run(self):
+        resume = " ".join(reference("resume.md").split())
+        self.assertIn("Run `ultraclose.py step <ref>` for each inflight task", resume)
+
+    def test_text_names_the_agent_type_and_no_workflow(self):
+        # The agents run through the Agent tool. The Workflow tool relays
+        # the messages of the user to its agents, so its rules must not
+        # return with an edit.
+        for file in (SKILL, *sorted(REFERENCES.iterdir()), LOOP, LAUNCH, SCRIPT):
+            with self.subTest(file.name):
+                self.assertNotIn("Workflow", file.read_text())
+        self.assertIn(f"`{AGENT_TYPE}`", SKILL.read_text())
+
+    def test_both_skills_hold_the_same_launch_module(self):
+        other = SKILL.parent.with_name("aven-ultrareview") / "scripts" / LAUNCH.name
+        if not other.is_file():
+            self.skipTest("the other skill does not sit beside this skill")
+        self.assertEqual(other.read_text(), LAUNCH.read_text())
+
+    def test_agent_type_has_a_definition(self):
+        agents = SKILL.parents[2] / "agents"
+        if not agents.is_dir():
+            self.skipTest("the agents do not sit beside the skills")
+        head = (agents / f"{AGENT_TYPE}.md").read_text().split("\n---\n")[0]
+        self.assertIn(f"\nname: {AGENT_TYPE}\n", head)
+        # Each agent can start agents of its own.
+        self.assertNotIn("disallowedTools", head)
 
 
-# The Workflow tool runs the body of close-task.js inside an async
-# function, and passes it the input and an agent function. The driver
-# does the same under Node with scripted agents. It reads the input and
-# one result per agent label from standard input. It prints the result of
-# the script and each agent call.
-DRIVER_HEAD = """\
-const scenario = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
-const calls = []
-const scripted = async (prompt, opts) => {
-  const { label, schema, model } = opts
-  calls.push({ label, prompt, schema, model, options: Object.keys(opts).sort() })
-  if (!(label in scenario.agents)) throw new Error(`no result for ${label}`)
-  return scenario.agents[label]
-}
-const workflow = async (args, agent, log) => {
-"""
-DRIVER_TAIL = """
-}
-workflow(scenario.args, scripted, () => {}).then(result => {
-  process.stdout.write(JSON.stringify({ result, calls }))
-})
-"""
-
+# The file that keeps the result of a launch outside any run.
+RESULT = f"/run/tasks/{REF}/result-1.json"
 FINDING = {
     "severity": "major",
     "location": "a.py:1",
@@ -13968,8 +13905,8 @@ def described(author):
 # and the two values of a task whose agents stored nothing.
 STORED = described("the earlier launch")
 UNSTORED = {"summary": "", "notes": ""}
-# The resume field of the input that `ultraclose.py args` prints for a
-# task with one finished round, without and with --sync.
+# The resume field of the input of a launch that `ultraclose.py args`
+# begins for a task with one finished round, without and with --sync.
 RELAUNCH = {"round": 2, "lastRound": 6, **STORED}
 SYNC = {"round": 2, "lastRound": 3, "sync": "the merge conflicts", **STORED}
 
@@ -14031,98 +13968,71 @@ def fixed(n, gave_up=False, withdrawn=(), merge=""):
     }
 
 
-@unittest.skipUnless(NODE, "node is not on PATH")
-class WorkflowCase(unittest.TestCase):
-    """The base of each test that runs close-task.js under Node."""
+class LoopCase(unittest.TestCase):
+    """The base of each test that runs close_task() with scripted agents."""
 
     def label(self, short):
-        """Turn a short label such as "fix r1" into the label of the script."""
+        """Turn a short label such as "fix r1" into the label of the loop."""
         kind, _, rest = short.partition(" ")
         return f"{kind} {REF} {rest}".strip()
 
-    def run_workflow(
-        self,
-        agents,
-        rounds=6,
-        resume=None,
-        args=None,
-        models=None,
-        landing=None,
-        pull=None,
+    def run_loop(
+        self, agents, rounds=6, resume=None, args=None, landing=None, pull=None
     ):
-        """Run close-task.js with scripted agents.
+        """Run close_task() with scripted agents.
 
         The agents argument maps each short agent label to the result of
-        that agent, in the order that the script must call them. The args
-        argument holds the input of the script as `ultraclose.py` printed
-        it, and the driver then runs the copy of the script that the input
-        names. Without it, the input names a task outside any run, with
-        the given rounds and resume field. That input holds the rounds
-        field only when the rounds argument is not None, and the models
-        field only when the models argument is not None. The landing
-        argument holds the pr field of that input and the branch of its
-        task, and the input holds neither field without it. The pull
-        argument holds the pull request that the task of that input
-        records, and the task holds no pr field without it. Return the
-        result of the script and each agent call by short label. Each call
-        holds the label, the prompt, the schema, and the sorted names of
-        the options of the agent. It holds the model only when the call
-        has one.
+        that agent, in the order that the loop must yield them. The args
+        argument holds the input of a launch, as launches() returns it.
+        Without it, the input names a task outside any run, with the given
+        rounds and resume field. The landing argument holds the pr field of
+        that input and the branch of its task. The pull argument holds the
+        pull request that the task of that input records. Return the result
+        of the loop and each call by short label. Each call holds the label,
+        the role, the prompt, and the schema of its agent.
         """
+        proposes, branch = landing or (False, f"task/{REF}")
         task = {
             "ref": REF,
             "title": "t",
             "wt": "/repo/wt",
+            "branch": branch,
             "dir": f"/run/tasks/{REF}",
+            **({"resume": resume} if resume else {}),
+            **({"pr": pull} if pull else {}),
         }
-        if resume:
-            task["resume"] = resume
-        if pull:
-            task["pr"] = pull
         outside = {
             "run": "/run",
             "repo": "/repo",
             "base": "main",
+            "pr": proposes,
+            "rounds": rounds,
+            "result": RESULT,
             "task": task,
         }
-        if rounds is not None:
-            outside["rounds"] = rounds
-        if models is not None:
-            outside["models"] = models
-        if landing is not None:
-            outside["pr"], task["branch"] = landing
-        scenario = {
-            "args": args or outside,
-            "agents": {self.label(short): r for short, r in agents.items()},
-        }
-        script = Path(args["script"]) if args else WORKFLOW
-        body = script.read_text().replace("export const meta", "const meta", 1)
-        with tempfile.TemporaryDirectory() as tmp:
-            driver = Path(tmp, "driver.js")
-            driver.write_text(DRIVER_HEAD + body + DRIVER_TAIL)
-            p = subprocess.run(
-                [NODE, str(driver)],
-                input=json.dumps(scenario),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        self.assertEqual(p.returncode, 0, p.stderr)
-        ran = json.loads(p.stdout)
-        self.assertEqual([c["label"] for c in ran["calls"]], list(scenario["agents"]))
-        return ran["result"], dict(zip(agents, ran["calls"]))
+        scripted = {self.label(short): r for short, r in agents.items()}
+        steps, calls = close_task(args or outside), []
+        try:
+            call = next(steps)
+            while True:
+                calls.append(vars(call))
+                self.assertIn(call.label, scripted, [c["label"] for c in calls])
+                result = scripted[call.label]
+                if result is not None:
+                    self.assertEqual(faults(result, call.schema), [], call.label)
+                call = steps.send(result)
+        except StopIteration as end:
+            value = end.value
+        self.assertEqual([c["label"] for c in calls], list(scripted))
+        return value, dict(zip(agents, calls))
 
-    def every_agent(self, models=None, landing=None):
-        """Return one call of each agent that the script starts, by short
-        label.
+    def every_agent(self, landing=None):
+        """Return one call of each agent that the loop yields, by short label.
 
-        The models argument holds the models field of the input, or None
-        for an input without the field. The landing argument holds the pr
-        field of the input and the branch of its task, or None for an
-        input without the two fields.
+        The landing argument is the one of run_loop().
         """
         # The first run reaches every agent except the sync agent.
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 "impl": IMPLEMENTED,
                 "review r1": CHANGES,
@@ -14131,20 +14041,18 @@ class WorkflowCase(unittest.TestCase):
                 "narrow": NARROWED,
             },
             rounds=1,
-            models=models,
             landing=landing,
         )
-        _, synced = self.run_workflow(
+        _, synced = self.run_loop(
             {"sync": SYNCED, "review r2": APPROVE},
             resume=SYNC,
-            models=models,
             landing=landing,
         )
         calls["sync"] = synced["sync"]
         return calls
 
 
-class WorkflowRulesTest(WorkflowCase):
+class LoopRulesTest(LoopCase):
     """The ground rules that the prompt of every agent carries."""
 
     def test_every_new_task_names_a_type_out_of_the_track_issue_types(self):
@@ -14181,24 +14089,6 @@ class WorkflowRulesTest(WorkflowCase):
         # The defects of the implementer, the sync agent, the fixer, and the
         # narrowing agent, and the followups of the narrowing agent.
         self.assertEqual(fields, 5)
-
-    def test_every_agent_learns_who_handles_user_messages(self):
-        calls = self.every_agent()
-        self.assertEqual(
-            set(calls),
-            {"impl", "sync", "review r1", "fix r1", "review final", "narrow"},
-        )
-        # The rule says who handles a message of the user, and what a
-        # relayed message does not change.
-        rule = (
-            "The orchestrator of this run reads and handles every message "
-            "that the user sends during the run",
-            "does not cancel, replace, or narrow your assignment",
-        )
-        for label, call in calls.items():
-            with self.subTest(label):
-                for sentence in rule:
-                    self.assertIn(sentence, call["prompt"])
 
     def test_every_agent_learns_how_many_commands_to_run_at_once(self):
         calls = self.every_agent()
@@ -14274,7 +14164,6 @@ class WorkflowRulesTest(WorkflowCase):
         # rules name, the sentence that the rules hold, the sentence that
         # they leave out)
         cases = {
-            "an input without the fields": (None, f"task/{REF}", commits, proposes),
             "a run that commits on its base branch": (
                 (False, f"task/{REF}"),
                 f"task/{REF}",
@@ -14408,7 +14297,6 @@ class WorkflowRulesTest(WorkflowCase):
         # name: (the landing argument of every_agent, the branch that the
         # rules name, whether the run proposes pull requests)
         cases = {
-            "an input without the fields": (None, f"task/{REF}", False),
             "a run that commits on its base branch": (
                 (False, f"task/{REF}"),
                 f"task/{REF}",
@@ -14455,162 +14343,27 @@ class WorkflowRulesTest(WorkflowCase):
                     self.assertNotIn("wip", rule)
 
 
-class WorkflowModelTest(WorkflowCase):
-    """Each agent runs on the model that the input names for its role."""
+class LoopRoleTest(LoopCase):
+    """Each call names the role that selects the model of its agent."""
 
-    # The role of each agent, by the first word of its label.
-    ROLE = {
-        "impl": "implementer",
-        "sync": "sync",
-        "review": "reviewer",
-        "fix": "fixer",
-        "narrow": "narrow",
-    }
-    # The options that the call of every agent carries.
-    OPTIONS = ["label", "phase", "schema"]
-
-    def assert_models(self, calls, models):
-        """Each call carries the model of its role, by short label.
-
-        An agent call without a model option follows the session model.
-        So the call of a role without a model carries no such option.
-        """
-        for label, call in calls.items():
-            with self.subTest(label):
-                want = models.get(self.ROLE[label.split()[0]])
-                self.assertEqual(call.get("model"), want)
-                named = ["model"] if want else []
-                self.assertEqual(call["options"], sorted(self.OPTIONS + named))
-
-    def test_each_agent_runs_on_model_of_its_role(self):
-        # name: the models field of the input, or None for an input
-        # without the field
-        cases = {
-            "an input without the field": None,
-            "no role": {},
-            "every role": {role: f"model-of-{role}" for role in ROLES},
-            "the implementer": {"implementer": FABLE},
-            "the reviewer and the fixer": {"reviewer": OPUS, "fixer": FABLE},
-            "the sync agent and the narrowing agent": {"sync": OPUS, "narrow": FABLE},
+    def test_each_call_has_the_role_of_its_agent(self):
+        roles = {
+            "impl": "implementer",
+            "sync": "sync",
+            "review r1": "reviewer",
+            "review final": "reviewer",
+            "fix r1": "fixer",
+            "narrow": "narrow",
         }
-        for name, models in cases.items():
-            with self.subTest(name):
-                calls = self.every_agent(models)
-                self.assertEqual(
-                    set(calls),
-                    {"impl", "sync", "review r1", "fix r1", "review final", "narrow"},
-                )
-                self.assert_models(calls, models or {})
-
-    def test_retry_runs_on_model_of_its_role(self):
-        models = {"implementer": FABLE, "reviewer": OPUS}
-        _, calls = self.run_workflow(
-            {
-                "impl": None,
-                "impl retry": IMPLEMENTED,
-                "review r1": None,
-                "review r1 retry": CHANGES,
-                "fix r1": None,
-                "fix r1 retry": fixed(1),
-                "review r2": APPROVE,
-            },
-            models=models,
-        )
-        self.assert_models(calls, models)
-
-    def test_agents_run_on_models_of_run(self):
-        # The input that `ultraclose.py` prints carries the models of the
-        # run config to the agents of the copy of the script. So a
-        # relaunch runs on the models of the run, and on each model that
-        # the config command changed.
-        with tempfile.TemporaryDirectory() as tmp:
-            flags = model_flags({"implementer": FABLE, DEFAULT_ROLE: OPUS})
-            repo, env, launch = running_task(tmp, flags=flags)
-            first = {**dict.fromkeys(ROLES, OPUS), "implementer": FABLE}
-            agents = {"impl": IMPLEMENTED, "review r1": CHANGES, "fix r1": fixed(1)}
-            _, calls = self.run_workflow({**agents, "review r2": APPROVE}, args=launch)
-            self.assert_models(calls, first)
-            ultraclose("config", "--model=reviewer=", cwd=repo, env=env)
-            ultraclose("config", f"--model=fixer={FABLE}", cwd=repo, env=env)
-            relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
-            _, calls = self.run_workflow(
-                {"review r1": CHANGES, "fix r1": fixed(1), "review r2": APPROVE},
-                args=relaunch,
-            )
-            self.assert_models(calls, {**first, "fixer": FABLE})
-            ultraclose("config", f"--model={DEFAULT_ROLE}=", cwd=repo, env=env)
-            relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
-            _, calls = self.run_workflow(
-                {"review r1": CHANGES, "fix r1": fixed(1), "review r2": APPROVE},
-                args=relaunch,
-            )
-            self.assert_models(calls, {"implementer": FABLE, "fixer": FABLE})
-
-    def test_final_relaunch_runs_narrowing_agent_on_corrected_model(self):
-        # A narrowing agent that returns nothing ends its task as
-        # unconverged, not as error. After a config command corrects the
-        # model of the narrow role, args --final relaunches the task. The
-        # narrowing agent of the relaunch runs on the corrected model.
-        with tempfile.TemporaryDirectory() as tmp:
-            wrong = "claude-opsu-5-5"
-            flags = ["--rounds=1", *model_flags({"narrow": wrong})]
-            repo, env, launch = running_task(tmp, flags=flags)
-            capped = {"review r1": CHANGES, "fix r1": fixed(1), "review final": CHANGES}
-            result, calls = self.run_workflow(
-                {"impl": IMPLEMENTED, **capped, "narrow": None, "narrow retry": None},
-                args=launch,
-            )
-            self.assertEqual(result["status"], "unconverged")
-            self.assertIn("the narrowing agent returned nothing", result["notes"])
-            self.assert_models(calls, {"narrow": wrong})
-            ultraclose("config", f"--model=narrow={OPUS}", cwd=repo, env=env)
-            relaunch = json.loads(ultraclose("args", REF, "--final", cwd=repo, env=env))
-            result, calls = self.run_workflow(
-                {**capped, "narrow": NARROWED}, args=relaunch
-            )
-            self.assertEqual(result["status"], "landable")
-            self.assert_models(calls, {"narrow": OPUS})
-
-    def test_sync_relaunch_runs_sync_agent_on_corrected_model(self):
-        # A sync agent that returns nothing ends its task as error. Then a
-        # config command corrects the model of the sync role. Only a
-        # relaunch with the --sync reason starts a sync agent, and that
-        # agent runs on the corrected model. A relaunch without the reason
-        # starts with the review of the unsynced branch.
-        reason = "the merge conflicts"
-        with tempfile.TemporaryDirectory() as tmp:
-            wrong = "claude-opsu-5-5"
-            repo, env, _ = running_task(tmp, flags=model_flags({"sync": wrong}))
-            launch = json.loads(
-                ultraclose("args", REF, "--sync", reason, cwd=repo, env=env)
-            )
-            result, calls = self.run_workflow(
-                {"sync": None, "sync retry": None}, args=launch
-            )
-            self.assertEqual(result["status"], "error")
-            self.assertIn("the sync agent returned nothing", result["notes"])
-            self.assert_models(calls, {"sync": wrong})
-            ultraclose("config", f"--model=sync={OPUS}", cwd=repo, env=env)
-            relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
-            _, calls = self.run_workflow({"review r1": APPROVE}, args=relaunch)
-            self.assertNotIn("sync", calls)
-            relaunch = json.loads(
-                ultraclose("args", REF, "--sync", reason, cwd=repo, env=env)
-            )
-            result, calls = self.run_workflow(
-                {"sync": SYNCED, "review r1": APPROVE}, args=relaunch
-            )
-            self.assertEqual(result["status"], "approved")
-            self.assertIn(reason, calls["sync"]["prompt"])
-            self.assert_models(calls, {"sync": OPUS})
+        found = {label: call["role"] for label, call in self.every_agent().items()}
+        self.assertEqual(found, roles)
+        self.assertEqual(set(roles.values()), set(ROLES))
 
 
-class WorkflowActionTest(WorkflowCase):
+class LoopActionTest(LoopCase):
     """Each result names the action that the orchestrator takes.
 
-    The action field holds the `ultraclose.py` command of the status. For
-    an agent that returned nothing, it names the model that the run gives
-    the role of that agent.
+    The action field holds the `ultraclose.py` command of the status.
     """
 
     LAND = (
@@ -14619,8 +14372,7 @@ class WorkflowActionTest(WorkflowCase):
     )
     FILE = (
         "File each entry of followups as an aven task: run"
-        f" `ultraclose.py file {REF} <output-file> F1` with the path that the"
-        " <output-file> tag of the notification names. When the command fails,"
+        f" `ultraclose.py file {REF} {RESULT} F1`. When the command fails,"
         " repair the cause that its error names, and run it again. Then land the"
         f" task: run `ultraclose.py land {REF} --next` in a background Bash call."
     )
@@ -14643,32 +14395,15 @@ class WorkflowActionTest(WorkflowCase):
         " findings in the note, and do not count the review rounds there. Do not"
         " force the task through."
     )
-    # The start of the action of each result that ends a launch because an
-    # agent returned nothing.
-    CHECK = (
-        f"First run `ultraclose.py stopped {REF} <output-file>` with the path that"
-        " the <output-file> tag of the notification names. When its ACTION line"
-        " names a usage limit or an expired login, take only that action."
-        " Otherwise take the action that follows. "
-    )
-    # The rest of the action of an error result, with the command of the
-    # relaunch, and the end of that action.
-    RELAUNCH = "elaunch the task one time: run `{}`, and launch the object"
-    SECOND = (
-        " that it prints from the path in its script field. If that relaunch"
-        f" ends in error as well, note the task with `{NOTE_COMMAND}`."
-    )
-    # What an action says about the model of a role, with the model and
-    # the role.
-    MODEL = (
-        "The run names the model {} for the {} role. Check that Workflow can run"
-        " that model, and correct a wrong model with the --model flag of"
-        " `ultraclose.py config`. "
+    # The action of an error result, with the command of the relaunch.
+    RELAUNCH = (
+        "Relaunch the task one time: run `{}`, and start the agent that it prints. If"
+        f" that relaunch ends in error as well, note the task with `{NOTE_COMMAND}`."
     )
 
     def test_result_names_action_of_its_status(self):
         first_fix = {"impl": IMPLEMENTED, "review r1": CHANGES, "fix r1": fixed(1)}
-        # name: (run_workflow arguments, status, action)
+        # name: (run_loop arguments, status, action)
         cases = {
             "the first review approves": (
                 {"agents": {"impl": IMPLEMENTED, "review r1": APPROVE}},
@@ -14744,51 +14479,15 @@ class WorkflowActionTest(WorkflowCase):
                         "review final retry": None,
                     },
                     "rounds": 1,
-                    "models": {"reviewer": OPUS},
                 },
                 "unconverged",
-                self.CHECK + self.NOTE,
+                self.NOTE,
             ),
         }
         for name, (kwargs, status, action) in cases.items():
             with self.subTest(name):
-                result, _ = self.run_workflow(**kwargs)
+                result, _ = self.run_loop(**kwargs)
                 self.assertEqual((result["status"], result["action"]), (status, action))
-                # Only a result whose agent returned nothing names the
-                # relaunch that follows a usage limit.
-                self.assertEqual(
-                    result.get("relaunch"),
-                    f"ultraclose.py args {REF}" if self.CHECK in action else None,
-                )
-
-    def test_result_starts_with_action_status_and_ref(self):
-        # The notification of a Workflow shows only the first 8000
-        # characters of its result.
-        long = {**IMPLEMENTED, "summary": "s" * 9000, "notes": "n" * 9000}
-        # name: (run_workflow arguments, status)
-        cases = {
-            "a result with the action of its status": (
-                {"agents": {"impl": long, "review r1": APPROVE}},
-                "approved",
-            ),
-            "a result with fields and an action of its own": (
-                {
-                    "agents": {
-                        "impl": long,
-                        "review r1": CHANGES,
-                        "fix r1": None,
-                        "fix r1 retry": None,
-                    }
-                },
-                "error",
-            ),
-        }
-        for name, (kwargs, status) in cases.items():
-            with self.subTest(name):
-                result, _ = self.run_workflow(**kwargs)
-                self.assertGreater(len(result["summary"]), 8000)
-                self.assertEqual(list(result)[:3], ["action", "status", "ref"])
-                self.assertEqual((result["status"], result["ref"]), (status, REF))
 
     def test_action_names_pull_request_of_task(self):
         # The relaunch of a proposed task works on the branch of its pull
@@ -14808,11 +14507,11 @@ class WorkflowActionTest(WorkflowCase):
         }
         for name, (review, status, action) in cases.items():
             with self.subTest(name):
-                result, _ = self.run_workflow(
+                result, _ = self.run_loop(
                     {"review r2": review}, resume=RELAUNCH, pull=URL
                 )
                 self.assertEqual((result["status"], result["action"]), (status, action))
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"impl": {**IMPLEMENTED, "status": "obsolete"}}, pull=URL
         )
         self.assertEqual(result["action"], close + self.CLOSE)
@@ -14821,12 +14520,10 @@ class WorkflowActionTest(WorkflowCase):
         plain = f"ultraclose.py args {REF}"
         sync = f"{plain} --sync '{SYNC['sync']}'"
         first_fix = {"impl": IMPLEMENTED, "review r1": CHANGES}
-        # name: (run_workflow arguments, the role of the agent that
-        # returned nothing, the command of the relaunch)
+        # name: (run_loop arguments, the command of the relaunch)
         cases = {
             "the implementer": (
                 {"agents": {"impl": None, "impl retry": None}},
-                "implementer",
                 plain,
             ),
             "a reviewer": (
@@ -14837,161 +14534,99 @@ class WorkflowActionTest(WorkflowCase):
                         "review r1 retry": None,
                     }
                 },
-                "reviewer",
                 plain,
             ),
             "a fixer": (
                 {"agents": {**first_fix, "fix r1": None, "fix r1 retry": None}},
-                "fixer",
                 plain,
             ),
             "the sync agent": (
                 {"agents": {"sync": None, "sync retry": None}, "resume": SYNC},
-                "sync",
                 sync,
             ),
         }
-        for name, (kwargs, role, relaunch) in cases.items():
-            # The run names a model for the role, of its own or as the
-            # default model, or it names none.
-            for models in ({}, {role: OPUS}, {"implementer": FABLE, "narrow": FABLE}):
-                with self.subTest(name, models=models):
-                    result, _ = self.run_workflow(**kwargs, models=models)
-                    end = self.RELAUNCH.format(relaunch) + self.SECOND
-                    if role in models:
-                        action = self.MODEL.format(models[role], role) + "Then r" + end
-                    else:
-                        action = "R" + end
-                    self.assertEqual(
-                        (result["status"], result["action"], result["relaunch"]),
-                        ("error", self.CHECK + action, relaunch),
-                    )
-
-    def test_action_of_narrowing_agent_that_returned_nothing(self):
-        agents = {
-            "impl": IMPLEMENTED,
-            "review r1": CHANGES,
-            "fix r1": fixed(1),
-            "review final": CHANGES,
-            "narrow": None,
-            "narrow retry": None,
-        }
-        # The note follows only a model that is right, because a relaunch
-        # starts a new Workflow of the task.
-        final = (
-            "When the model was wrong, relaunch the task after you correct it:"
-            f" run `ultraclose.py args {REF} --final`, and do not note the task."
-            " When the model is right, do not relaunch the task, and note it"
-            " instead"
-        )
-        # name: (the models of the run, the action)
-        cases = {
-            "a run without a model": ({}, self.NOTE),
-            "a model for another role": ({"reviewer": OPUS}, self.NOTE),
-            "a model for the narrow role": (
-                {"narrow": FABLE},
-                self.MODEL.format(FABLE, "narrow")
-                + final
-                + self.NOTE.removeprefix("Note the task"),
-            ),
-        }
-        for name, (models, action) in cases.items():
+        for name, (kwargs, relaunch) in cases.items():
             with self.subTest(name):
-                result, _ = self.run_workflow(agents, rounds=1, models=models)
+                result, _ = self.run_loop(**kwargs)
                 self.assertEqual(
-                    (result["status"], result["action"], result["relaunch"]),
-                    (
-                        "unconverged",
-                        self.CHECK + action,
-                        f"ultraclose.py args {REF} --final",
-                    ),
+                    (result["status"], result["action"]),
+                    ("error", self.RELAUNCH.format(relaunch)),
                 )
 
-    def test_stopped_command_takes_the_result_of_the_script(self):
-        # The stopped command reads the result from the output file, as
-        # the script returned it.
-        with tempfile.TemporaryDirectory() as tmp:
-            repo, env, launch = running_task(tmp)
-            result, _ = self.run_workflow({"impl": None, "impl retry": None}, args=launch)
-            file = output_file(tmp, LIMIT, LIMIT, **result)
-            ultraclose("stopped", REF, file, cwd=repo, env=env)
-            reset = finished("next", "--usage-reset", cwd=repo, env=env)
-            self.assertIn(f"`{result['relaunch']}`", reset.stderr)
+    def test_action_of_narrowing_agent_that_returned_nothing(self):
+        result, _ = self.run_loop(
+            {
+                "impl": IMPLEMENTED,
+                "review r1": CHANGES,
+                "fix r1": fixed(1),
+                "review final": CHANGES,
+                "narrow": None,
+                "narrow retry": None,
+            },
+            rounds=1,
+        )
+        self.assertEqual((result["status"], result["action"]), ("unconverged", self.NOTE))
+        self.assertIn("the narrowing agent returned nothing", result["notes"])
 
-    def test_relaunch_of_stopped_sync_agent_keeps_the_reason(self):
-        # The relaunch can wait days for the reset, so the action holds the
-        # reason that started the sync agent, quoted for a shell.
+    def relaunch(self, result):
+        """The arguments of the args command that the action of a result names."""
+        [command] = re.findall(r"run `(ultraclose\.py args .*?)`, and", result["action"], re.S)
+        return shlex.split(command)
+
+    def test_relaunch_of_sync_agent_keeps_the_reason(self):
+        # The relaunch can wait for days, so the action holds the reason that
+        # started the sync agent, quoted for a shell.
         reason = "main's merge conflicts in app.py:\nsay \"hi\" $HOME 'twice'"
         with tempfile.TemporaryDirectory() as tmp:
             repo, env, _ = running_task(tmp)
-            launch = json.loads(
+            launch = launches(
                 ultraclose("args", REF, "--sync", reason, cwd=repo, env=env)
             )
-            result, _ = self.run_workflow({"sync": None, "sync retry": None}, args=launch)
-            file = output_file(tmp, LIMIT, LIMIT, **result)
-            ultraclose("stopped", REF, file, cwd=repo, env=env)
-            reset = finished("next", "--usage-reset", cwd=repo, env=env)
-            command = result["relaunch"]
-            self.assertIn(f"`{command}`", reset.stderr)
-            self.assertEqual(
-                shlex.split(command), ["ultraclose.py", "args", REF, "--sync", reason]
-            )
-            relaunch = ultraclose(*shlex.split(command)[1:], cwd=repo, env=env)
-            self.assertEqual(json.loads(relaunch)["task"]["resume"]["sync"], reason)
+            result, _ = self.run_loop({"sync": None, "sync retry": None}, args=launch)
+            command = self.relaunch(result)
+            self.assertEqual(command, ["ultraclose.py", "args", REF, "--sync", reason])
+            relaunch = launches(ultraclose(*command[1:], cwd=repo, env=env))
+            self.assertEqual(relaunch["task"]["resume"]["sync"], reason)
 
-    def test_relaunch_of_stopped_final_launch_keeps_the_flag(self):
+    def test_relaunch_of_final_launch_keeps_the_flag(self):
         # A plain relaunch gives the task each round up to the five of the
         # run.
         nothing = {"review r3": None, "review r3 retry": None}
-        cycle = {"review r3": CHANGES, "fix r3": fixed(3)}
-        # name: (the flags of the launch, the agents, whether the fixer
-        # recorded its round, the flags of the relaunch)
+        # name: (the flags of the launch, the agents, the flags of the
+        # relaunch)
         cases = {
-            "reviewer": (["--final"], nothing, False, ["--final"]),
+            "reviewer": (["--final"], nothing, ["--final"]),
             "fixer": (
                 ["--final"],
                 {"review r3": CHANGES, "fix r3": None, "fix r3 retry": None},
-                False,
-                ["--final"],
-            ),
-            "final reviewer": (
-                ["--final"],
-                {**cycle, "review final": None, "review final retry": None},
-                True,
                 ["--final"],
             ),
             "sync agent": (
                 ["--final", "--sync", "the merge conflicts"],
                 {"sync": None, "sync retry": None},
-                False,
                 ["--final", "--sync", "the merge conflicts"],
             ),
-            "reviewer of a plain launch": ([], nothing, False, []),
+            "reviewer of a plain launch": ([], nothing, []),
         }
-        for name, (flags, agents, recorded, expected) in cases.items():
+        for name, (flags, agents, expected) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 repo, env, first = running_task(tmp, flags=("--rounds", "5"))
                 history = Path(first["task"]["dir"], "history.md")
                 # The section of a sync agent is not a round.
                 history.write_text("## Round 1\n\n## Sync\n\n## Round 2\n")
-                launch = json.loads(ultraclose("args", REF, *flags, cwd=repo, env=env))
-                result, _ = self.run_workflow(agents, args=launch)
-                if recorded:
-                    history.write_text(history.read_text() + "\n## Round 3\n")
-                command = shlex.split(result["relaunch"])
+                launch = launches(ultraclose("args", REF, *flags, cwd=repo, env=env))
+                result, _ = self.run_loop(agents, args=launch)
+                command = self.relaunch(result)
                 self.assertEqual(command, ["ultraclose.py", "args", REF, *expected])
-                file = output_file(tmp, LIMIT, LIMIT, **result)
-                ultraclose("stopped", REF, file, cwd=repo, env=env)
-                finished("next", "--usage-reset", cwd=repo, env=env)
-                relaunch = json.loads(ultraclose(*command[1:], cwd=repo, env=env))
+                relaunch = launches(ultraclose(*command[1:], cwd=repo, env=env))
                 resume = relaunch["task"]["resume"]
-                self.assertEqual(resume["round"], 4 if recorded else 3)
+                self.assertEqual(resume["round"], 3)
                 self.assertEqual(
                     resume["lastRound"], resume["round"] if expected else 5
                 )
 
 
-class WorkflowRegressionTest(WorkflowCase):
+class LoopRegressionTest(LoopCase):
     """What a reviewer reports as a regression."""
 
     def test_reviewers_learn_what_a_regression_is(self):
@@ -15022,11 +14657,11 @@ class WorkflowRegressionTest(WorkflowCase):
                     self.assertIn(sentence, field)
 
 
-class WorkflowHistoryTest(WorkflowCase):
+class LoopHistoryTest(LoopCase):
     """What a fixer records in history.md."""
 
     def test_fixers_learn_how_to_start_each_entry(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 "impl": IMPLEMENTED,
                 "review r1": CHANGES,
@@ -15043,7 +14678,7 @@ class WorkflowHistoryTest(WorkflowCase):
         self.assertIn("such as `1. [minor] a.py:1`", prompt)
 
 
-class WorkflowMergeTest(WorkflowCase):
+class LoopMergeTest(LoopCase):
     """The merge of the base branch that a fixer makes, and its review."""
 
     MERGE = "0123abcd merged main with a conflict in a.py"
@@ -15065,7 +14700,7 @@ class WorkflowMergeTest(WorkflowCase):
         for name, review in cases.items():
             with self.subTest(name):
                 bounded = review is MINOR_ONLY
-                _, calls = self.run_workflow(
+                _, calls = self.run_loop(
                     {
                         "impl": IMPLEMENTED,
                         "review r1": review,
@@ -15110,7 +14745,7 @@ class WorkflowMergeTest(WorkflowCase):
         # A fixer reports each merge that history.md does not name. The full
         # review after the sync covers the merge of the sync agent, so that
         # agent names the merge there.
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {"sync": SYNCED, "review r2": APPROVE}, resume=SYNC
         )
         prompt = calls["sync"]["prompt"]
@@ -15184,7 +14819,7 @@ class WorkflowMergeTest(WorkflowCase):
             ),
         }
         for name, (agents, rounds, covers) in cases.items():
-            _, calls = self.run_workflow(agents, rounds=rounds)
+            _, calls = self.run_loop(agents, rounds=rounds)
             for label, call in calls.items():
                 with self.subTest(f"{name}, {label}"):
                     prompt = call["prompt"]
@@ -15196,33 +14831,13 @@ class WorkflowMergeTest(WorkflowCase):
                         self.assertEqual(text in prompt, covers.get(label, False))
 
 
-class WorkflowRoundCapTest(WorkflowCase):
-    """The round that ends the review loop."""
-
-    def test_input_without_rounds_caps_at_second_round(self):
-        # run_workflow fails when the script calls other agents than these.
-        result, _ = self.run_workflow(
-            {
-                "impl": IMPLEMENTED,
-                "review r1": CHANGES,
-                "fix r1": fixed(1),
-                "review r2": CHANGES,
-                "fix r2": fixed(2),
-                "review final": APPROVE,
-            },
-            rounds=None,
-        )
-        self.assertEqual(result["status"], "approved")
-        self.assertTrue(result["boundedReview"])
-
-
 MINOR = {**FINDING, "severity": "minor"}
 MINOR_ONLY = {**CHANGES, "findings": [MINOR]}
 # The sentence of the prompt of a fixer in a bounded cycle.
 EXACT = "Keep this pass minimal"
 
 
-class WorkflowMinorRoundTest(WorkflowCase):
+class LoopMinorRoundTest(LoopCase):
     """A round whose findings are all minor and none a regression.
 
     Such a round starts the bounded cycle before the cap. Each other
@@ -15234,7 +14849,7 @@ class WorkflowMinorRoundTest(WorkflowCase):
     MINOR_ROUND = {"impl": IMPLEMENTED, "review r1": MINOR_ONLY, "fix r1": fixed(1)}
 
     def test_minor_round_starts_bounded_cycle(self):
-        result, calls = self.run_workflow({**self.MINOR_ROUND, "review r1 bounded": APPROVE})
+        result, calls = self.run_loop({**self.MINOR_ROUND, "review r1 bounded": APPROVE})
         self.assertEqual(result["status"], "approved")
         self.assertTrue(result["boundedReview"])
         self.assertEqual(result["rounds"], 2)
@@ -15243,7 +14858,7 @@ class WorkflowMinorRoundTest(WorkflowCase):
         self.assertIn("1. [minor] a.py:1", calls["review r1 bounded"]["prompt"])
 
     def test_minor_findings_of_bounded_review_land(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {**self.MINOR_ROUND, "review r1 bounded": MINOR_ONLY, "narrow": NARROWED}
         )
         self.assertEqual(result["status"], "landable")
@@ -15261,7 +14876,7 @@ class WorkflowMinorRoundTest(WorkflowCase):
         }
         for name, findings in cases.items():
             with self.subTest(name):
-                result, calls = self.run_workflow(
+                result, calls = self.run_loop(
                     {
                         "impl": IMPLEMENTED,
                         "review r1": {**CHANGES, "findings": findings},
@@ -15331,7 +14946,7 @@ class WorkflowMinorRoundTest(WorkflowCase):
         }
         for name, (agents, status, fields) in cases.items():
             with self.subTest(name):
-                result, calls = self.run_workflow({**self.MINOR_ROUND, **agents})
+                result, calls = self.run_loop({**self.MINOR_ROUND, **agents})
                 self.assertEqual(result["status"], status)
                 for key, value in fields.items():
                     self.assertEqual(result[key], value, key)
@@ -15343,7 +14958,7 @@ class WorkflowMinorRoundTest(WorkflowCase):
                     )
 
     def test_bounded_reviewer_that_returns_nothing_leads_to_full_review(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 **self.MINOR_ROUND,
                 "review r1 bounded": None,
@@ -15358,7 +14973,7 @@ class WorkflowMinorRoundTest(WorkflowCase):
     def test_minor_round_at_cap_runs_final_cycle(self):
         # The bounded review at the cap keeps the label of the final
         # review, and an open finding that is no regression lands.
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "impl": IMPLEMENTED,
                 "review r1": CHANGES,
@@ -15374,7 +14989,7 @@ class WorkflowMinorRoundTest(WorkflowCase):
         self.assertEqual(result["findings"], [FINDING])
 
 
-class WorkflowReviewScopeTest(WorkflowCase):
+class LoopReviewScopeTest(LoopCase):
     """How much of the change each reviewer reviews.
 
     A reviewer of the loop reviews the whole diff. The final reviewer
@@ -15417,7 +15032,7 @@ class WorkflowReviewScopeTest(WorkflowCase):
         # sentence that asks for a review of the whole diff.
         loop = {"history", "rebuttals", "afresh"}
         final = {"history", "rebuttals", "bounded"}
-        # name: (run_workflow arguments, label: the notes of the prompt)
+        # name: (run_loop arguments, label: the notes of the prompt)
         cases = {
             "a cap at the first round": (
                 {
@@ -15465,7 +15080,7 @@ class WorkflowReviewScopeTest(WorkflowCase):
             ),
         }
         for name, (kwargs, want) in cases.items():
-            _, calls = self.run_workflow(**kwargs)
+            _, calls = self.run_loop(**kwargs)
             for label, carried in want.items():
                 prompt = calls[label]["prompt"]
                 for note, text in notes.items():
@@ -15473,7 +15088,7 @@ class WorkflowReviewScopeTest(WorkflowCase):
                         self.assertEqual(text in prompt, note in carried)
 
 
-class WorkflowResultTest(WorkflowCase):
+class LoopResultTest(LoopCase):
     """The summary, the notes, and the defects of a result.
 
     The summary and the notes follow the last change. A relaunch starts
@@ -15484,7 +15099,7 @@ class WorkflowResultTest(WorkflowCase):
     def test_result_describes_last_change(self):
         first_fix = {"impl": IMPLEMENTED, "review r1": CHANGES, "fix r1": fixed(1)}
         rejected = {"summary": fixed(1)["summary"], "notes": REJECT["reject_reason"]}
-        # name: (run_workflow arguments, status, the summary and the notes)
+        # name: (run_loop arguments, status, the summary and the notes)
         cases = {
             "the first review approves": (
                 {"agents": {"impl": IMPLEMENTED, "review r1": APPROVE}},
@@ -15641,7 +15256,7 @@ class WorkflowResultTest(WorkflowCase):
         }
         for name, (kwargs, status, want) in cases.items():
             with self.subTest(name):
-                result, _ = self.run_workflow(**kwargs)
+                result, _ = self.run_loop(**kwargs)
                 self.assertEqual(
                     (result["status"], result["summary"], result["notes"]),
                     (status, want["summary"], want["notes"]),
@@ -15653,14 +15268,14 @@ class WorkflowResultTest(WorkflowCase):
         # carries both to the next launch.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env, launch = running_task(tmp)
-            _, calls = self.run_workflow(
+            _, calls = self.run_loop(
                 {"impl": IMPLEMENTED, "review r1": APPROVE}, args=launch
             )
             self.assertIn(store_step(launch["task"]["dir"]), calls["impl"]["prompt"])
             for key, name in STORED_FILES.items():
                 Path(launch["task"]["dir"], name).write_text(IMPLEMENTED[key] + "\n")
-            relaunch = json.loads(ultraclose("args", REF, cwd=repo, env=env))
-            result, _ = self.run_workflow({"review r1": APPROVE}, args=relaunch)
+            relaunch = launches(ultraclose("args", REF, cwd=repo, env=env))
+            result, _ = self.run_loop({"review r1": APPROVE}, args=relaunch)
             self.assertEqual(
                 (result["status"], result["summary"], result["notes"]),
                 ("approved", IMPLEMENTED["summary"], IMPLEMENTED["notes"]),
@@ -15669,7 +15284,7 @@ class WorkflowResultTest(WorkflowCase):
     def test_agents_receive_last_summary_and_notes(self):
         both, review = ["summary", "notes"], ["summary"]
         fix_round = {"review r2": CHANGES, "fix r2": fixed(2), "review r3": APPROVE}
-        # name: (run_workflow arguments, label: (the author whose words
+        # name: (run_loop arguments, label: (the author whose words
         # the prompt carries, the fields))
         cases = {
             "a first launch": (
@@ -15714,7 +15329,7 @@ class WorkflowResultTest(WorkflowCase):
         }
         authors = [STORED, IMPLEMENTED, SYNCED, fixed(1), fixed(2), NARROWED]
         for name, (kwargs, want) in cases.items():
-            _, calls = self.run_workflow(**kwargs)
+            _, calls = self.run_loop(**kwargs)
             for label, (author, fields) in want.items():
                 with self.subTest(f"{name}, {label}"):
                     prompt = calls[label]["prompt"]
@@ -15728,7 +15343,7 @@ class WorkflowResultTest(WorkflowCase):
                             self.assertNotIn(other["notes"], prompt)
 
     def test_reviewer_receives_report_of_sync_agent(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {"sync": SYNCED, "review r2": APPROVE}, resume=SYNC
         )
         # The summary of the sync agent describes the whole change, so its
@@ -15779,7 +15394,7 @@ class WorkflowResultTest(WorkflowCase):
         first_fix = {"impl": IMPLEMENTED, "review r1": CHANGES, "fix r1": fixed(1)}
         second_fix = {**first_fix, "review r2": CHANGES}
         relaunched_fix = {"review r2": CHANGES, "fix r2": fixed(2)}
-        # name: (run_workflow arguments, status, the agents whose defects
+        # name: (run_loop arguments, status, the agents whose defects
         # the result lists)
         cases = {
             "the first review approves": (
@@ -15943,14 +15558,14 @@ class WorkflowResultTest(WorkflowCase):
         }
         for name, (kwargs, status, authors) in cases.items():
             with self.subTest(name):
-                result, _ = self.run_workflow(**kwargs)
+                result, _ = self.run_loop(**kwargs)
                 self.assertEqual(
                     (result["status"], result["defects"]),
                     (status, [defect(author) for author in authors]),
                 )
 
     def test_agents_receive_defects_so_far(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 "impl": IMPLEMENTED,
                 "review r1": CHANGES,
@@ -16006,7 +15621,7 @@ class WorkflowResultTest(WorkflowCase):
         fix_round = {"review r2": CHANGES, "fix r2": fixed(2), "review r3": APPROVE}
         synced = {"sync": SYNCED, **fix_round}
         nothing = {"summary": "none", "notes": "none"}
-        # name: (run_workflow arguments, the agent, the summary and the
+        # name: (run_loop arguments, the agent, the summary and the
         # notes that it receives, the agents whose defects it receives or
         # None for an agent that receives no defects)
         cases = {
@@ -16043,7 +15658,7 @@ class WorkflowResultTest(WorkflowCase):
         }
         for name, (kwargs, label, want, reporters) in cases.items():
             with self.subTest(name):
-                _, calls = self.run_workflow(**kwargs)
+                _, calls = self.run_loop(**kwargs)
                 prompt = calls[label]["prompt"]
                 self.assertIn(
                     f"The summary of the change so far:\n{want['summary']}\n", prompt
@@ -16055,8 +15670,7 @@ class WorkflowResultTest(WorkflowCase):
                     self.assertIn(listed(*reporters), prompt)
 
 
-@unittest.skipUnless(NODE, "node is not on PATH")
-class WorkflowOtherRepoTest(WorkflowCase):
+class LoopOtherRepoTest(LoopCase):
     """The prompts of a task that changes other repositories name each worktree."""
 
     # The other repository of the task, as ultraclose.py names it in the
@@ -16074,7 +15688,7 @@ class WorkflowOtherRepoTest(WorkflowCase):
     THEIR_URL = "https://github.com/example/x/pull/3"
 
     def args(self, resume=None, pull=None, theirs=None):
-        """The Workflow input of a task that changes the other repository.
+        """The input of a launch of a task that changes the other repository.
 
         The resume argument holds the resume field of the task. The pull
         argument holds the pull request that the task records in the
@@ -16098,12 +15712,12 @@ class WorkflowOtherRepoTest(WorkflowCase):
             "base": "main",
             "pr": True,
             "rounds": 1,
-            "script": str(WORKFLOW),
+            "result": RESULT,
             "task": task,
         }
 
     def test_every_agent_learns_each_worktree(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 "impl": IMPLEMENTED,
                 "review r1": CHANGES,
@@ -16113,7 +15727,7 @@ class WorkflowOtherRepoTest(WorkflowCase):
             },
             args=self.args(),
         )
-        _, synced = self.run_workflow(
+        _, synced = self.run_loop(
             {"sync": SYNCED, "review r2": APPROVE}, args=self.args(resume=SYNC)
         )
         calls["sync"] = synced["sync"]
@@ -16176,7 +15790,7 @@ class WorkflowOtherRepoTest(WorkflowCase):
         }
         for name, (status, words) in cases.items():
             with self.subTest(name):
-                result, _ = self.run_workflow(
+                result, _ = self.run_loop(
                     {"impl": {**IMPLEMENTED, "status": status}},
                     args=self.args(pull=URL, theirs=self.THEIR_URL),
                 )

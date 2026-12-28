@@ -4,7 +4,7 @@ Each test copies taskfiles/py/Taskfile.yaml into temporary worktrees. It
 writes a fake for each test file that the Taskfile lists, and it runs
 the test task there. Each fake of a slow test records that it ran. HOME
 names a temporary directory, so no test reads or writes the records of
-the user. The tests skip without `task`, `node`, or `yq` on PATH.
+the user. The tests skip without `task` or `yq` on PATH.
 
 Run with: python3 test_slow_records.py.
 """
@@ -20,6 +20,7 @@ from pathlib import Path
 TASKFILE = Path(__file__).resolve().with_name("Taskfile.yaml")
 SKILLS = Path("configs/claude/skills")
 SOURCE = SKILLS / "aven-ultraclose/SKILL.md"
+AGENT = Path("configs/claude/agents/aven-worker.md")
 CACHE = "Library/Caches" if sys.platform == "darwin" else ".cache"
 
 # The fake runs the code of the file `during`, when its worktree holds one.
@@ -44,7 +45,6 @@ def listed(name: str) -> list[str]:
 
 
 @unittest.skipIf(shutil.which("task") is None, "task is not on PATH")
-@unittest.skipIf(shutil.which("node") is None, "node is not on PATH")
 @unittest.skipIf(shutil.which("yq") is None, "yq is not on PATH")
 class SlowRecordsTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -63,6 +63,7 @@ class SlowRecordsTest(unittest.TestCase):
         files.update(
             {
                 str(SOURCE): "text\n",
+                str(AGENT): "text\n",
                 str(SKILLS / "track-issue/SKILL.md"): "text\n",
                 "devbox.lock": "{}\n",
                 "taskfiles/py/Taskfile.yaml": TASKFILE.read_text(),
@@ -122,6 +123,7 @@ class SlowRecordsTest(unittest.TestCase):
         self.ran(tree)
         changes = {
             "lock": lambda: (tree / "devbox.lock").write_text("{ }\n"),
+            "agent": lambda: (tree / AGENT).write_text("changed\n"),
             "content": lambda: (tree / SKILLS / "track-issue/SKILL.md").write_text("changed\n"),
             "new file": lambda: (tree / SKILLS / "aven-ultrareview/.new").touch(),
             "rename": lambda: (tree / SOURCE).rename(tree / SOURCE.with_name("OTHER.md")),

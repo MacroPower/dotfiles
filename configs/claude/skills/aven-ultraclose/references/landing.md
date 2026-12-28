@@ -7,7 +7,7 @@ another repository adds the name of that repository, such as
 `logs/<ref>.x.check.log`.
 
 To sync a task, relaunch it with the reason, and land it again after its
-Workflow ends `approved` or `landable`:
+launch ends `approved` or `landable`:
 
 ```sh
 ultraclose.py args <ref> --sync '<reason and failing output>'

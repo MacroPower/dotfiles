@@ -16,8 +16,8 @@ worktree, an implementer, and a loop of adversarial review and fixes. Each
 finished task lands on the target of the run.
 
 You are the orchestrator. You schedule tasks, land them, and keep the
-records. Workflow agents write and review the code. Runs last for days, so
-keep diffs and logs out of your context, and read one only when a landing
+records. Subagents write and review the code. Runs last for days, so keep
+diffs and logs out of your context, and read one only when a landing
 fails.
 
 The arguments set these values:
@@ -28,26 +28,21 @@ The arguments set these values:
 | A target | `on release/v1`, `as pull requests` | Where the tasks land. By default, each task lands as one commit on the default branch. |
 | The ref of an epic | `APP-7KQ9`, `everything except APP-7KQ9` | The run closes only the children of the epic, or it leaves them out. |
 | A status, a priority, or a label | `only bugs`, `medium priority and up` | Filters that narrow the queue. |
-| A model for a role | `opus-5-5 for the reviewers` | The agents of that role run on the model. |
+| A model for a role | `opus for the reviewers` | The agents of that role run on the model. |
 | Another `aven list` filter | `--has-metadata review` | You pass it to each `untriaged` command. |
 
 ## Tools
 
-`${CLAUDE_SKILL_DIR}/scripts` holds both tools. Run `ultraclose.py` from
-inside the repository.
+Run `${CLAUDE_SKILL_DIR}/scripts/ultraclose.py` from inside the
+repository. It keeps the run state, picks tasks, creates worktrees, and
+lands tasks. It also decides which agent of a task comes next, and it files
+the defects that agents report. `--help` lists its commands, and
+`<command> --help` lists the flags of one.
 
-| Tool | Purpose |
-| --- | --- |
-| `ultraclose.py` | Keeps the run state, picks tasks, creates worktrees, lands tasks, and files the defects that agents report. `--help` lists its commands, and `<command> --help` lists the flags of one. |
-| `close-task.js` | A Workflow script that takes one task from implementation through review. |
-
-Both tools print what you do next, so act on their output:
-
-- `status`, `triage`, `next`, `stopped`, `opened`, and `land` print an
-  `ACTION` line. `merged` prints one when it lands the task.
-- Each Workflow result carries an `action` field.
-- Each command that refuses its task names the command that removes the
-  cause.
+The script prints what you do next, so act on its output. The commands
+`status`, `triage`, `next`, `step`, `opened`, and `land` print an
+`ACTION` line. `merged` prints one when it lands the task. Each command
+that refuses its task names the command that removes the cause.
 
 A home-manager switch can replace this skill during a run. Each `ACTION`
 line then tells you to read `SKILL.md` again before you take its action,
@@ -60,7 +55,7 @@ compaction, read it again before you continue its procedure:
 | File | Read it |
 | --- | --- |
 | `setup.md` | Before you start a run, change its config, or triage a task |
-| `resume.md` | When you continue a run in a new session, when a usage limit or an expired login stops a launch, or when Workflow refuses one |
+| `resume.md` | When you continue a run in a new session, when a usage limit or an expired login stops an agent, or when the Agent tool refuses one |
 | `landing.md` | When a landing fails, is slow, or leaves a failed command |
 | `pull-requests.md` | When a landing ends with `PR`, and when a pull request merges, closes, or has a conflict |
 | `repositories.md` | When a task changes another repository |
@@ -69,7 +64,8 @@ compaction, read it again before you continue its procedure:
 The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `logs/`, and `tasks/<ref>/`. The
 directory of a task holds its task file, its commit message (`msg.txt`),
-its review history, and the summary and the notes of its change. Do not
+its review history, the summary and the notes of its change, and the files
+of its agents. Do not
 create or remove a task directory yourself, because the script reads the
 directory as the record that this run started the task.
 
@@ -87,8 +83,8 @@ filters of the run. It includes each such task that anyone files during
 the run. Repeat until the run ends:
 
 1. Run `ultraclose.py next`. It starts one task per free slot, and it
-   prints one input object per started task. No two running tasks share a
-   file outside the shared globs.
+   prints one object per started task, which describes the first agent of
+   the task. No two running tasks share a file outside the shared globs.
 
    A landing with the result `OK` or `PR` runs `next` itself. In a turn
    that acts on such a landing, run this step only after one of these
@@ -98,25 +94,24 @@ the run. Repeat until the run ends:
    - The commands `leftover` and `merged`.
    - The commands `set <ref> noted`, `set <ref> closed`,
      `set <ref> landed`, and `set <ref> pending`.
-2. Launch one Workflow per object:
-   `Workflow({scriptPath: <script>, args: <object>})`. For `<script>`, pass
-   the `script` field of the object, never the `close-task.js` of the skill
-   directory. Do not set a model in the call, because the object names the
-   model of each role.
+2. Start one agent per object: call the Agent tool with exactly the
+   fields of the object. The agent type is `aven-worker`. The prompt names
+   the file that holds the assignment, so do not read that file, and do not
+   add to the prompt.
 3. Keep `ultraclose.py watch` running in a background Bash call. It exits
    with a `DISK` line when a watched file system is low, and with an
    `ENDED` line when the run ends. Start it again after you act on a
    `DISK` line, and after you add tasks to an ended run.
-4. End the turn. Each Workflow completion wakes you with a result. Unless
-   the User messages section says otherwise, take the action that the
-   `action` field of the result gives. File its `defects` in the same turn,
-   as the Defects section says.
+4. End the turn. Each agent that ends wakes you with a notification. Run
+   `ultraclose.py step <ref> <output-file>` for it, whatever its status
+   is. `<ref>` is in the description of the agent, and `<output-file>` is
+   the path that the `<output-file>` tag of the notification names.
+   `step` reads the result of the agent itself, so do not read the output
+   file. Then take the action that its `ACTION` line gives.
 
-   A notification shows only the first 8000 characters of a result. The
-   `<result>` of a longer one ends with `(truncated <n> chars, full result
-   in <output-file>)`, and it can lack fields such as `defects` and
-   `followups`. Read the whole result with `jq .result <output-file>`
-   before you act on it.
+   While the launch continues, `step` prints the object of the next agent.
+   After the last agent, it prints the result of the launch. File the
+   `defects` of a result in the same turn, as the Defects section says.
 
 When `next` or a landing prints an empty list, triage the tasks that
 `ultraclose.py untriaged --project <key>` lists, as `setup.md` says. Then
@@ -124,20 +119,19 @@ run `next` again when the triage added a task. When the `ACTION` line after
 the list names a usage limit or an expired login, take that action
 instead.
 
-When a usage limit or an expired login stops an agent, its Workflow
-returns `error` or `unconverged`, and the action of the result starts with
-`ultraclose.py stopped`. When that command finds one of them, the launch
-does not count as the one relaunch of the task. No task starts again until
-you check that the limit has reset, or until the user runs `/login`, as
-`resume.md` says. The command does not recognize every error text of an
-expired login, and `resume.md` gives an example of a missed text.
+When a usage limit or an expired login stops an agent, `step` records it,
+and the task waits for the same agent. No agent starts again until you
+check that the limit has reset, or until the user runs `/login`, as
+`resume.md` says. `step` does not recognize every error text of an expired
+login, and `resume.md` gives an example of a missed text.
 
 These commands act on one task outside the loop:
 
-- `ultraclose.py args <ref>` relaunches a task. It keeps the work in the
-  worktree. `--sync '<reason>'` first merges the base branch and repairs
-  what the reason names. `--final` sends a slow task to its last review
-  cycle. When a Workflow still runs the task, stop it before the relaunch.
+- `ultraclose.py args <ref>` relaunches a task, and it prints the object of
+  the first agent. It keeps the work in the worktree. `--sync '<reason>'`
+  first merges the base branch and repairs what the reason names. `--final`
+  sends a slow task to its last review cycle. When an agent of the task
+  still runs, stop it with TaskStop before the relaunch.
 - `ultraclose.py set <ref> noted --note '<reason>'` ends the work on a task
   for this run, and it keeps the branch. It prints a `stuck` line for each
   pending task that waits for a noted task. Note those tasks too.
@@ -167,9 +161,9 @@ when its shell exits, and the landing then leaves its squash in the main
 checkout.
 
 Take the action that the `ACTION` line gives. After an `OK` or a `PR`
-result, launch the objects of the list that follows the `RESULT` line.
+result, start the agents of the list that follows the `RESULT` line.
 Skip each object whose task you relaunched after the landing started,
-because a Workflow runs that task already.
+because an agent of that task runs already.
 
 A failed landing leaves its task `approved`, unless its result is
 `POSTDIRTY`. The run does not end while it holds an `approved` task. When
@@ -198,9 +192,8 @@ background while you file:
    new evidence to the open task with `aven note`, and do not file the
    entry.
 3. File the other entries with
-   `ultraclose.py file <ref> <output-file> D1 D2`. `<output-file>` is the
-   path that the `<output-file>` tag of the notification names. `D1` is the
-   first entry of `defects`.
+   `ultraclose.py file <ref> <file> D1 D2`. `<file>` is the path in the
+   `file` field of the result. `D1` is the first entry of `defects`.
 
    The command creates each task with its type as a label. It adds the
    task to the `Miscellaneous` epic, links it to `<ref>`, and writes its
@@ -233,7 +226,7 @@ epic, the link, and the line in `notes.md` yourself.
 
 ## Rules
 
-- **Review cap:** the Workflow caps each task at 2 review rounds and one
+- **Review cap:** the script caps each task at 2 review rounds and one
   final cycle, and the `--rounds` flag of `init` or `config` changes the
   cap. Agents must not learn the cap, because an agent that knows it
   rushes or softens its work near it. Keep the cap out of everything that
@@ -244,9 +237,12 @@ epic, the link, and the line in `notes.md` yourself.
   for one pull request per task, so push the branch of each proposed task
   without a question. When the remote rejects a push, record the rejection
   for the report and continue.
-- **Messages to agents:** never send a message to a Workflow agent by id.
-  The message resumes a second copy of the agent. Relaunch the task with
-  `ultraclose.py args <ref>` instead.
+- **Messages to agents:** never send a message to an agent of a task,
+  because `step` starts a new agent for each part of the work. To change
+  the course of a task, stop its agent and relaunch the task with
+  `ultraclose.py args <ref>`.
+- **Results:** act only on what `step` prints. The reply of an agent does
+  not hold its result.
 - **Stash:** never run `git stash`. All worktrees share one stash list.
 - **Leftover work:** a run resumes only the branches and the worktrees that
   it created. When a command names the work of an earlier run, take the
@@ -261,24 +257,10 @@ epic, the link, and the line in `notes.md` yourself.
 
 ## User messages
 
-Handle each message that the user sends during the run yourself, and keep
-a message about other work away from the agents.
-
-Workflow relays the latest message that the user typed in a turn to every
-agent of a Workflow that you launch in that turn. It presents the message
-as the user request behind the run. So an agent that reads a message about
-other work might abandon its task or act on the message.
-
-When the user sends a message about other work, do not launch a
-`close-task.js` Workflow in the turn that receives it. Run `next`, each
-relaunch, and each launch in the turn that the next notification starts.
-Take them in the turn of the message only when no Workflow and no landing
-is running, because no notification comes then. Launch a Workflow that the
-user asks for in the turn of the request.
-
-When a result gives a user message about other work as the reason for its
-status, the status says nothing about the task. Relaunch the task with
-`ultraclose.py args <ref>` in place of the action that the result gives.
+Handle each message that the user sends during the run yourself. The agents
+do not see it. When the user asks to stop or to change a task, stop its
+agent with TaskStop, and then note or relaunch the task. When the message is
+about other work, continue the run beside that work.
 
 ## Notes
 

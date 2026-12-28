@@ -2,42 +2,42 @@
 
 ## Interrupted run
 
-After a model switch or in a new session, run `ultrareview.py status`.
-When it prints an `expired login` line, first take the steps of the
-Expired login section. When it prints a `usage limit` line, check the limit
-first, as the Usage limits section says. The Workflows of an earlier
-session do not run any more. Relaunch each inflight task with
-`ultrareview.py relaunch <ref>`, and launch the script of the `LAUNCH`
-line that it prints, as the Loop section of `SKILL.md` says. The agents
-find the earlier rounds in `history.md`.
+In a new session, run `ultrareview.py status`. When it prints an
+`expired login` line, first take the steps of the Expired login section.
+When it prints a `usage limit` line, check the limit first, as the Usage
+limits section says.
 
-Then take the `ACTION` line of `status`, and continue the loop.
+The agents of an earlier session do not run any more. So run
+`ultrareview.py step <ref>` for each inflight task, without an output file.
+When the agent of the task wrote its result before it stopped, the command
+takes the result. Otherwise it prints the same agent again. Start the agent
+of each `AGENT` line.
 
-When the run is paused, relaunch the inflight tasks as well, because their
+Skip each task whose agent `next` printed in this session, because that
+agent runs already. When `step` says that the launch
+cannot continue, run the `ultrareview.py relaunch` command that it names.
+
+Then run `ultrareview.py status` again, take its `ACTION` line, and continue
+the loop.
+
+When the run is paused, continue the inflight tasks as well, because their
 reviews started before the pause. When the user already asked to continue
-the run, run `ultrareview.py resume` after the relaunches, and take its
+the run, run `ultrareview.py resume` after these steps, and take its
 action.
 
 ## Usage limits
 
 Claude Code ends an agent that reaches a usage limit with an error such as
-`You've hit your weekly limit`. `result` finds that error in the output
-file. It then does these things:
-
-- It stores the questions, the proposal, the issues, and the fixes of the
-  agents that finished. A task with a question waits for the user.
-- It returns a task without a question to pending. The launch does not
-  count as an error, so the task keeps its one relaunch.
-- It keeps the finished rounds. The next launch starts at the round of the
-  agent that the limit stopped. It does not apply an answer or a fix that
-  the task already holds.
-- It records the limit. `status` prints it in the `usage limit` line, and
-  `next` does not start a task.
+`You've hit your weekly limit`. `step` finds that error in the transcript
+of the agent, and it records the limit. The task remains inflight, and its
+review waits for the same agent, so no finished work is lost. The stop does
+not count as an error of the task. `status` prints the limit in the
+`usage limit` line. `next` does not start a task, and `step` does not print
+an agent.
 
 Take these steps:
 
-1. Do not launch a Workflow. Run `result` for each other Workflow that
-   ends.
+1. Do not start an agent. Run `step` for each other agent that ends.
 2. Tell the user the text of the limit, which often names the time of the
    reset. To continue without the user, start one background command that
    sleeps until a few minutes after that time. Then end the turn.
@@ -47,70 +47,66 @@ Take these steps:
    limit can cover one model only, so an agent on another model does not
    check it.
 4. When the agent replies, run `ultrareview.py next --usage-reset`, and
-   take its action. In a new session, first relaunch each inflight task,
-   as the Interrupted run section says.
+   take its action. The command prints the agent of each task that the
+   limit stopped. In a new session, the action also names each other
+   inflight task, and you continue those as the Interrupted run section
+   says.
 5. When the limit stops the agent as well, go back to step 2.
 
 ## Expired login
 
 When the login of Claude Code expires, each running agent ends with an
-error such as `Login expired`. `result` finds that error in the output
-file. It keeps the same parts of the result as after a usage limit, and
-the launch does not count as an error. It records the expired login.
-`status` prints it in the `expired login` line, and `next` does not start
-a task.
+error such as `Login expired`. `step` finds that error as it finds a usage
+limit, and it records the expired login. The review waits for the same
+agent, and the stop does not count as an error of the task. `status` prints
+the login in the `expired login` line. `next` does not start a task, and
+`step` does not print an agent.
 
-`result` does not recognize every error text of an expired login. For
+`step` does not recognize every error text of an expired login. For
 example, it misses `Login expired · Run /login to sign in again, or
-re-authenticate your Anthropic profile`.
+re-authenticate your Anthropic profile`. After such an error, `step` prints
+the retry of the agent, and the run does not record the login. When a
+notification names such an error, do not start the retry. Ask the user to
+run `/login`. After the user signs in, run `ultrareview.py step <ref>`
+without an output file, and start the agent that it prints.
 
-A launch that ends with such an error counts as an error of the task. The
-`ACTION` line does not name the login, and the run does not record it.
+The login does not renew itself, and an agent that starts before the user
+signs in fails the same way. Take these steps:
 
-The login does not renew itself, and a launch before the user signs in
-fails the same way. Take these steps:
-
-1. Do not launch a Workflow. Run `result` for each other Workflow that
-   ends.
+1. Do not start an agent. Run `step` for each other agent that ends.
 2. Ask the user to run `/login`, and end the turn. When the user already
    signed in after the error, skip this step.
 3. After the user signs in, run `ultrareview.py next --signed-in`, and take
-   its action. In a new session, first relaunch each inflight task, as the
-   Interrupted run section says, unless `status` also prints a `usage
-   limit` line.
+   its action. The command prints the agent of each task that the login
+   stopped. In a new session, the action also names each other inflight
+   task.
 
 When `status` also prints a `usage limit` line, the action of step 3 names
-that limit. Then take the steps of the Usage limits section. In a new
-session, relaunch the inflight tasks only after the agent of that section
-replies, because an earlier relaunch fails at the limit.
+that limit. Then take the steps of the Usage limits section.
 
-## Refused launches
+## Refused agents
 
-Workflow asks the user to review each script before it runs it.
-Interactive sessions show that review for each launch. In a headless
-session, such as one that `claude -p` starts, nobody can answer the
-review. So each launch there fails at once with the error `Review dynamic
-workflow before running`.
+The Agent tool refuses an agent in these cases. The task remains inflight,
+and `ultrareview.py step <ref>` prints its `AGENT` line again:
 
-When a launch fails with that error, stop launching Workflows. Tell the
-user to resume the session with `--allowedTools Workflow` after the
-prompt. The flag takes each word after it as a tool name, so the prompt
-must come before it:
+- **`Concurrent subagent limit reached`:** the session runs as many
+  subagents as `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` allows. The agents
+  that an `aven-worker` agent starts count toward that number. Start the
+  agent after another agent ends. When the limit of the run is higher than
+  that number, lower it with `ultrareview.py config --limit <N>`.
+- **An unknown agent type `aven-worker`:** the session started before the
+  home-manager switch that installed the agent. Ask the user to start a new
+  session, and continue the run there.
 
-```sh
-claude -p --resume <session> "continue the run" --allowedTools Workflow
-```
+## Headless sessions
 
-For `<session>`, give the session id that the `session` line of
-`ultrareview.py status` names. The resumed session keeps that id. Each
-task whose launch failed is still inflight, and no Workflow runs it. After
-the resume, launch the script of each `LAUNCH` line whose launch failed
-again. When your context no longer holds the line of such a task, run
-`ultrareview.py relaunch <ref>` for the task, and launch the script of the
-line that it prints.
-
-A headless run that starts with the flag does not fail this way:
+A session that `claude -p` starts waits for its subagents, but it stops them
+10 minutes after its last turn. Set `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`
+to 0 in the environment of the command to remove that limit:
 
 ```sh
-claude -p "/aven-ultrareview 3" --allowedTools Workflow
+CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 claude -p "/aven-ultrareview 3"
 ```
+
+No one answers a question in such a session, so end the turn with a report
+when only questions remain.

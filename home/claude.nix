@@ -4145,6 +4145,7 @@ in
     };
 
     dotfiles.claude.agents = {
+      aven-worker.source = ../configs/claude/agents/aven-worker.md;
       implementation-reviewer-code.source = ../configs/claude/agents/implementation-reviewer-code.md;
       implementation-reviewer-docs.source = ../configs/claude/agents/implementation-reviewer-docs.md;
       plan-reviewer.source = ../configs/claude/agents/plan-reviewer.md;

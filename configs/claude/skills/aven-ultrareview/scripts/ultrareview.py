@@ -13,7 +13,7 @@ of one host does not exist on another host that mounts the same
 repository.
 
 A run reviews aven tasks and changes only those tasks. The agents of
-review-task.js edit the description, the title, the labels, and the
+review_task.py edit the description, the title, the labels, and the
 links of a task. This script writes the rest: the review marker, the
 notes, and each field that the user decides.
 
@@ -25,28 +25,21 @@ review per task, so each approval of a task in one run writes the same
 count. A task whose latest review did not end in an approval loses the
 marker.
 
-The next and relaunch commands write a copy of review-task.js into the
-directory of each task that they start. The copy holds the input of the
-launch, because a Workflow script cannot read a file. So the caller does
-not print or pass the text of the task. The commands print one LAUNCH
-line per task, with its ref and the path of its copy. Pass that path to
-the Workflow tool as scriptPath, without args. The meta of the copy names
-its task, so the Workflow list shows which task each Workflow reviews.
-The tool refuses the script in the skill directory after Nix store
-optimisation hard-links it.
+Each task runs in launches. A launch is a chain of subagents that run one
+after another, such as a reviewer and a reviser. The loop of
+review_task.py decides which agent comes next, and launch.py keeps the
+state of the launch in the directory of the task. The next and relaunch
+commands begin a launch, and they print one AGENT line per task. The line
+holds the input of the Agent tool for the first agent. The caller starts
+that agent, and Claude Code notifies the caller when it ends. The step
+command then records the result of the agent and prints the AGENT line of
+the next one. Each agent reads its assignment from a file and writes its
+result to a file, so neither text enters the context of the caller.
 
-The result command reads the result of each Workflow from the output
-file that the completion notification of the Workflow names. The
-Workflow returns only the ref, the status, and the start of the reason
-for the status, so the notification remains short. The log in the output
-file holds the whole result. A home-manager switch can install another
-version of the skill while a Workflow runs. So the command also reads a
-whole result that the script returned instead of logging it. When it
-cannot read the result of such a Workflow, its error says that the
-launch came from another version. The command applies the result. Each
-decision that belongs to the user becomes an ask. The asks command prints
-the open asks as data, the caller writes the questions of one
-AskUserQuestion call from them, and the answer command applies each
+After the last agent of a launch, the step command applies the result of
+the launch. Each decision that belongs to the user becomes an ask. The
+asks command prints the open asks as data, the caller writes the questions
+of one AskUserQuestion call from them, and the answer command applies each
 answer. The defer command ends asks without an answer and writes each one
 into its task as a note. Each command that settles a task without a
 launch also writes into the task each answer that no launch applied. A
@@ -77,22 +70,27 @@ to the run, and writes a line to notes.md. It records each task that it
 creates at once, with the type and the epic. So a second call after an
 error finishes that task and does not create another one.
 
-A launch ends in an error when one of its agents returns nothing twice.
-The result command still stores the questions, the proposal, the issues,
-and the fixes of the agents that finished, and the task gets one
-relaunch. A launch that a usage limit or an expired login stops does not
-count as an error of its task. After a usage limit, the next command
-starts a task again only with --usage-reset, and the action says how to
-check that the limit has reset. After an expired login, it starts a task
-again only with --signed-in, and the action says to ask the user to run
-/login. The result command does not recognize every error text of an
-expired login, as the comment of EXPIRED_LOGIN says. A launch with
-another text counts as an error of its task.
+A launch ends in an error when one of its agents returns no valid result
+twice. The step command still stores the questions, the proposal, the
+issues, and the fixes of the agents that finished, and the task gets one
+relaunch. An agent that a usage limit or an expired login stops does not
+count. The launch then waits for the same agent, and the task remains
+inflight. After a usage limit, the next command starts an agent again only
+with --usage-reset, and the action says how to check that the limit has
+reset. After an expired login, it starts an agent again only with
+--signed-in, and the action says to ask the user to run /login. The step
+command does not recognize every error text of an expired login, as the
+comment of EXPIRED_LOGIN in launch.py says. An agent with another text
+counts as an agent that returned nothing.
+
+A launch outlives its session. In a new session, the step command without
+an output file prints the agent that the launch waits for again, unless
+that agent wrote its result before the earlier session ended.
 
 The pause command records in state.json that the user paused the run. The
 next command then does not start a task, and relaunch takes only an
 inflight task. So the reviews that already started can finish. The caller
-still records their results and asks the open questions. Each ACTION line
+still runs step for their agents and asks the open questions. Each ACTION line
 says that the run is paused, and it names the resume command, which ends
 the pause.
 
@@ -122,6 +120,9 @@ import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+import launch
+from review_task import DECISION, ORCHESTRATOR, review_task
+
 STATES = ("pending", "inflight", "waiting", "reviewed", "closed", "noted")
 # The states of a task that the run has finished with.
 SETTLED = ("reviewed", "closed", "noted")
@@ -130,14 +131,7 @@ AVEN_OPEN = ("inbox", "backlog", "todo", "active")
 # The statuses of the queue of a run without a --status filter. An
 # active task has an implementer, so the queue leaves it out.
 QUEUED = ("inbox", "backlog", "todo")
-WORKFLOW = "review-task.js"
-# The line of review-task.js that the copy of a task replaces with the
-# input of its launch.
-LAUNCH = "const LAUNCH = null"
-# The start of each log line of a Workflow that holds a part of its
-# result. review-task.js writes those lines, so update both together.
-RESULT_LOG = "RESULT "
-# The roles of review-task.js that take a model of their own. The
+# The roles of review_task.py that take a model of their own. The
 # challenger runs on the model of the reviewer role.
 ROLES = ("reviewer", "reviser")
 # The role whose model the agents of every other role run on, when
@@ -161,33 +155,8 @@ WORK = "work"
 SESSION = "CLAUDE_CODE_SESSION_ID"
 # The metadata key that counts the reviews that a task has passed.
 MARKER = "review"
-RESULTS = ("approved", "needs-user", "close", "unconverged", "error")
-# The texts with which Claude Code ends an agent at a usage limit, such
-# as "You've hit your weekly limit".
-USAGE_LIMIT = re.compile(
-    r"\bhit your\b.*\blimit\b|\bout of (usage credits|extra usage)\b|\busage limit reached\b",
-    re.I,
-)
-# Texts with which Claude Code ends an agent whose login does not
-# work, such as "Login expired" or "Login reached its time limit". Such
-# a login does not renew itself, so the user must sign in. A session of
-# `claude -p` writes other texts than an interactive session, such as
-# "Failed to authenticate: OAuth session expired and could not be
-# refreshed". The pattern does not match every text of an expired login.
-# It misses the "Login expired" text that names an Anthropic profile. A
-# launch that ends with such a text counts as an error of its task.
-EXPIRED_LOGIN = re.compile(
-    r"\bplease run /login\b|\blogin reached its time limit\b"
-    r"|\bfailed to authenticate: .*\b(session|login) expired\b"
-    r"|\boauth token revoked\b|\boauth (access )?token has expired\b",
-    re.I,
-)
-# The causes that stop every launch of the run, by the field of
-# state.json that records each one. stop_action() names the login first,
-# because the check of a usage limit needs a login.
-STOPS = {"expiredLogin": EXPIRED_LOGIN, "usageLimit": USAGE_LIMIT}
 # The aven status that a close of each kind sets. The QUESTION and CLOSE
-# schemas of review-task.js list the same kinds, so update both together.
+# schemas of review_task.py list the same kinds, so update both together.
 CLOSE_STATUS = {
     "fixed": "done",
     "duplicate": "canceled",
@@ -202,14 +171,6 @@ OWN = ("question", "close")
 BATCH = 4
 HEADER = 12
 OPTIONS = (2, 4)
-# The opening of each note that records a decision of the user. The
-# reviewer prompt of review-task.js names it, so update both together.
-DECISION = "Review decision:"
-# The opening of each note that records an answer that the orchestrator
-# gave from the context of its session. The user did not see the
-# question, so the note must not read as a decision of the user. The
-# prompts of review-task.js name it, so update both together.
-ORCHESTRATOR = "Orchestrator answer:"
 CREATE = "Create and review"
 SKIP = "Skip"
 CLOSE = "Close"
@@ -218,7 +179,7 @@ APPLY = "Apply"
 KEEP = "Keep"
 # The Conventional Commits types that can label a task. Each issue names
 # one, and the file command puts that label on the task of the issue.
-# The ISSUE schema of review-task.js lists the same types, so update both
+# The ISSUE schema of review_task.py lists the same types, so update both
 # together.
 TYPES = ("feat", "fix", "docs", "refactor", "perf", "test", "build", "ci", "chore")
 # The epic of each project that holds its standalone tasks. The
@@ -755,7 +716,7 @@ def new_task(title, priority):
         # agents of a later launch do not raise them again.
         "asked": [],
         "reported": [],
-        # The aven writes of the result that the result command has
+        # The aven writes of the result that the step command has
         # finished, so a second call does not repeat one.
         "applied": [],
         "snapshot": False,
@@ -1140,11 +1101,11 @@ def add_worktree(st, run, ref):
     return wt
 
 
-# Workflow input
+# Launches
 
 
 def models(cfg):
-    """The model of each role of review-task.js that has one.
+    """The model of each role of review_task.py that has one.
 
     A role without a model of its own takes the default model of the
     run. The result leaves out each role that then has no model, so the
@@ -1170,88 +1131,26 @@ def role_models(held_models, flags):
     return merged
 
 
-def script_path(run, ref):
-    """The copy of review-task.js that the Workflow of a task loads."""
-    return run / "tasks" / ref / WORKFLOW
+def held_launch(run, ref):
+    """The launch of an inflight task, which must be able to continue."""
+    try:
+        return launch.Launch(run / "tasks" / ref, review_task)
+    except launch.LaunchError as e:
+        die(
+            f"the launch of {ref} cannot continue: {e}. Start a new launch with"
+            f" `ultrareview.py relaunch {ref}`"
+        )
 
 
-def js_literal(value):
-    """A JavaScript literal of a value, for the script of a Workflow.
-
-    JSON is JavaScript with the same value, and json.dumps escapes every
-    character outside ASCII. The Workflow tool refuses a script with a
-    control character, and json.dumps does not escape DEL. The tool also
-    refuses a script that calls Date.now(), Math.random(), or an empty
-    new Date(). The text of a task can name such a call, so the literal
-    escapes the first letter of Date and of Math.
-    """
-    return re.sub(
-        r"Date|Math|\x7f",
-        lambda m: f"\\u{ord(m[0][0]):04x}{m[0][1:]}",
-        json.dumps(value),
-    )
+def print_agent(st, held_by):
+    """Print the AGENT line of the agent that a launch waits for."""
+    script = skill_dir() / "scripts" / "launch.py"
+    print(f"AGENT {json.dumps(held_by.agent(models(st['config']), script))}")
 
 
-def task_script(launch):
-    """The text of review-task.js with the input and the meta of one launch.
-
-    The Workflow list shows the name and the description of the meta.
-    The Workflow tool reads the meta as a literal, so the script cannot
-    build either value from its input. The name line of the result holds
-    the ref, and the description line holds the title. The tool refuses
-    an empty description, so a task without a title keeps the description
-    of review-task.js.
-    """
-    ref, title = launch["task"]["ref"], launch["task"]["title"]
-    source = Path(__file__).with_name(WORKFLOW).read_text(encoding="utf-8")
-    # The meta is the first statement of the script, and its last line
-    # is the first line that holds only a closing brace.
-    meta, end, body = source.partition("\n}\n")
-    lines = meta.split("\n")
-    index = {}
-    for key in ("name", "description"):
-        found = [
-            n
-            for n, line in enumerate(lines)
-            if line.startswith(f"  {key}: ") and line.endswith(",")
-        ]
-        if len(found) != 1:
-            die(f"the meta of {WORKFLOW} must hold its {key} on one line")
-        index[key] = found[0]
-    lines[index["name"]] = f"  name: {js_literal(f'review {ref}')},"
-    if title.strip():
-        lines[index["description"]] = f"  description: {js_literal(title)},"
-    if body.count(f"\n{LAUNCH}\n") != 1:
-        die(f"{WORKFLOW} must hold the line {LAUNCH!r} one time")
-    body = body.replace(
-        f"\n{LAUNCH}\n", f"\nconst LAUNCH = {js_literal(launch)}\n"
-    )
-    return "\n".join(lines) + end + body
-
-
-def install_workflow(copy, launch):
-    """Write the copy of review-task.js that the Workflow of a launch loads.
-
-    The Workflow tool refuses a script file that has more than one hard
-    link. The skill directory holds symlinks into the Nix store, where
-    store optimisation can add a hard link to a file in the middle of a
-    run. The copy in the task directory is a regular file with one link.
-    """
-    script = task_script(launch).encode()
-    loadable = (
-        copy.is_file()
-        and not copy.is_symlink()
-        and copy.stat().st_nlink == 1
-        and copy.read_bytes() == script
-    )
-    if not loadable:
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        # A rename gives the copy a new inode, so the links of the old
-        # file do not carry to it.
-        tmp = copy.with_name(f"{WORKFLOW}.tmp")
-        tmp.unlink(missing_ok=True)
-        tmp.write_bytes(script)
-        tmp.replace(copy)
+def stopped_tasks(st):
+    """The inflight tasks whose agent waits for the end of a usage limit or a login."""
+    return [r for r in in_state(st, "inflight") if st["tasks"][r].get("stopped")]
 
 
 def launch_rounds(cfg, t):
@@ -1281,15 +1180,19 @@ def launch_rounds(cfg, t):
 
 
 def launch_input(st, run, ref, wt):
-    """The input of review-task.js for the next launch of a task.
+    """The input of review_task() for the next launch of a task.
 
     The resume object passes the answers of the user, the answers of the
     orchestrator, and the routed fixes of the task in lists of their own.
     In one list, the agents read each fix or each answer of the
     orchestrator as an answer of the user and credit the user with it.
     Later reviews then quote that claim as a decision of the user. The
-    light field tells the script that the reviser of the fixes decides
+    light field tells the loop that the reviser of the fixes decides
     whether a reviewer reads the task.
+
+    The input does not hold the models of the run. print_agent() reads
+    them for each agent, so a config change applies to the next agent of a
+    launch that runs.
     """
     cfg, t = st["config"], st["tasks"][ref]
     task = {"ref": ref, "title": t["title"], "dir": str(run / "tasks" / ref), "wt": str(wt)}
@@ -1320,17 +1223,16 @@ def launch_input(st, run, ref, wt):
         "repo": cfg["repo"],
         "base": cfg["base"],
         "rounds": launch_rounds(cfg, t),
-        "models": models(cfg),
         "task": task,
     }
 
 
 def start(st, run, ref):
-    """Start one launch of a task, and print its LAUNCH line.
+    """Start one launch of a task, and print the AGENT line of its first agent.
 
     The launch does not write an aven field. The first launch of a task in
     the run reads the count of the task, and a later launch keeps that
-    count. The result command sets the marker to the count plus 1, so the
+    count. The step command sets the marker to the count plus 1, so the
     run adds at most one review to the task.
     """
     cfg, t = st["config"], st["tasks"][ref]
@@ -1360,15 +1262,15 @@ def start(st, run, ref):
         t["count"] = count_of(full)
     t["marked"] = MARKER in (full.get("metadata") or {})
     wt = add_worktree(st, run, ref)
-    copy = script_path(run, ref)
-    install_workflow(copy, launch_input(st, run, ref, wt))
+    launch.begin(d, launch_input(st, run, ref, wt))
+    t.pop("stopped", None)
     for answer in t["answers"]:
         answer["sent"] = True
     t["applied"] = []
     t["launches"] += 1
     t["state"] = "inflight"
     t["startedAt"] = time.time()
-    print(f"LAUNCH {ref} {copy}")
+    print_agent(st, held_launch(run, ref))
 
 
 # Actions
@@ -1382,40 +1284,27 @@ def ended(st):
     )
 
 
-def stop_action(st, relaunch=False):
-    """The action while a cause of STOPS stops the launches of the run, or None.
-
-    With relaunch, another session started the inflight tasks, and the
-    caller relaunches them after the cause ends. While the state holds
-    both causes, the action for the login does not name the relaunches,
-    because they fail at the usage limit. The next command then gives
-    the action for the limit, which names them.
-    """
-    login, limit = st.get("expiredLogin"), st.get("usageLimit")
-    then = "run"
-    if relaunch and not (login and limit):
-        then = (
-            "and the session that started the inflight tasks has ended, relaunch each"
-            " of them with `ultrareview.py relaunch <ref>`, and launch the script of"
-            " each LAUNCH line. Then run"
-        )
-    if login:
+def stop_action(st):
+    """The action while a cause of STOPS stops the launches of the run, or None."""
+    if login := st.get("expiredLogin"):
         return (
-            "Do not launch a Workflow, because an expired login stopped an agent with"
+            "Do not start an agent, because an expired login stopped an agent with"
             f" the error `{login['text']}`. When the user has not signed in since that"
             " error, ask the user to run `/login`, and end the turn. After the user"
-            f" signs in, {then} `ultrareview.py next --signed-in`, and take its action."
+            " signs in, run `ultrareview.py next --signed-in`, and take its action."
             f" {reference('resume.md')} gives the steps."
         )
+    limit = st.get("usageLimit")
     if not limit:
         return None
     model = f" on the model {limit['model']}" if limit["model"] else ""
     return (
-        "Do not launch a Workflow, because a usage limit stopped an agent with the"
+        "Do not start an agent, because a usage limit stopped an agent with the"
         f" error `{limit['text']}`. Tell the user. After the limit resets, start one"
-        f" agent{model} that uses no tool and replies `ok`. When it replies, {then}"
-        " `ultrareview.py next --usage-reset`. When the limit stops the agent as well,"
-        f" wait and check again. {reference('resume.md')} gives the steps."
+        f" agent{model} that uses no tool and replies `ok`. When it replies, run"
+        " `ultrareview.py next --usage-reset`, and take its action. When the limit"
+        f" stops the agent as well, wait and check again. {reference('resume.md')}"
+        " gives the steps."
     )
 
 
@@ -1445,34 +1334,35 @@ def action(st):
     starts each task that can start and then asks again, whether or not a
     task is inflight.
 
-    After a usage limit or an expired login stopped a launch, no task can
+    After a usage limit or an expired login stopped an agent, no agent can
     start. The caller then takes the action of stop_action(). While the
     user is answering, the caller asks first.
 
-    While the run is paused, no task can start, whether or not a usage
-    limit or an expired login is recorded.
+    While the run is paused, no task can start. A launch that a usage limit
+    or an expired login stopped started before the pause, so its agent
+    still starts again after the cause ends.
     """
     cfg = st["config"]
-    inflight = in_state(st, "inflight")
+    inflight, stopped = in_state(st, "inflight"), stopped_tasks(st)
     free = cfg["limit"] - len(inflight)
     stop = stop_action(st)
-    if (
+    can_start = (
         free > 0
         and not st.get("paused")
-        and not (stop and answering(st))
         and (next(startable(st), None) or unheld(st))
-    ):
+    )
+    if (stopped or can_start) and not (stop and answering(st)):
         if stop:
             return stop
         return (
-            "Run `ultrareview.py next`, and launch one Workflow per LAUNCH line"
+            "Run `ultrareview.py next`, and start one agent per AGENT line"
             f" that it prints.{ask_again(st)}"
         )
-    if inflight and not answering(st):
+    running = len(inflight) - len(stopped)
+    if running and not answering(st):
         return (
-            f"End the turn. {len(inflight)} Workflow"
-            f"{'s run' if len(inflight) > 1 else ' runs'}, and the notification of"
-            " each Workflow wakes you."
+            f"End the turn. {running} {'agents run' if running > 1 else 'agent runs'},"
+            " and the notification of each agent wakes you."
         )
     if asks_of(st):
         then = (
@@ -1491,7 +1381,7 @@ def action(st):
         )
     if st.get("paused") and not ended(st):
         return (
-            "Tell the user that no Workflow runs and that the rest of the queue waits"
+            "Tell the user that no agent runs and that the rest of the queue waits"
             " for the end of the pause. Then end the turn."
         )
     return "The run has ended. Write the report."
@@ -1525,19 +1415,20 @@ def elsewhere(st):
 def status_action(st):
     """What the caller does next, when another session can hold the run.
 
-    The Workflows of another session ended with it, so the caller
-    relaunches each inflight task before it takes the action of the run.
-    That action waits for a notification that never comes. A relaunch
-    during a usage limit or with an expired login fails, so the caller
-    first takes the steps for a recorded one.
+    The agents of another session ended with it, so the caller continues
+    each inflight task before it takes the action of the run. That action
+    waits for a notification that never comes. No agent can start during a
+    usage limit or with an expired login, so the caller first takes the
+    steps for a recorded one.
     """
     if not (elsewhere(st) and in_state(st, "inflight")):
         return action(st)
-    if stop := stop_action(st, relaunch=True):
+    if stop := stop_action(st):
         return stop
     return (
         "Another session started the inflight tasks. When that session"
-        f" has ended, relaunch each of them as {reference('resume.md')} says."
+        " has ended, run `ultrareview.py step <ref>` for each of them, and start"
+        f" the agent that it prints, as {reference('resume.md')} says."
         f" Then: {action(st)}"
     )
 
@@ -1782,6 +1673,8 @@ def print_status(run, st):
         for ref in order(st, in_state(st, state)):
             t = st["tasks"][ref]
             ran = f" {span(now - t['startedAt'])}" if state == "inflight" else ""
+            if ref in stopped_tasks(st):
+                ran += " (waits for next)"
             after = blocker(st, ref) if state == "pending" else None
             wait = f" (waits for {after})" if after else ""
             print(f"{state} {ref}{ran} {json.dumps(t['title'])}{wait}")
@@ -2254,7 +2147,7 @@ def cmd_pause(a):
     """Record that the user paused the run.
 
     Another session can have started the inflight tasks, and status tells
-    the caller to relaunch them as long as that session holds the run. So
+    the caller to continue them as long as that session holds the run. So
     pause and resume leave the session in the state unchanged, and they
     print the action of status.
     """
@@ -2276,11 +2169,12 @@ def cmd_resume(a):
 
 
 def cmd_next(a):
-    """Start one task per free slot.
+    """Start one task per free slot, and each agent that a stop held back.
 
-    In a new session, status_action() names the relaunches of the inflight
-    tasks only while the state names the earlier session. So while a cause
-    of STOPS delays those relaunches, the command does not claim the run.
+    In a new session, status_action() names the inflight tasks only while
+    the state names the earlier session. So while a cause of STOPS keeps
+    the caller from continuing them, the command does not claim the run.
+    Otherwise the action of the command names them.
     """
     repo = main_checkout()
     run = run_dir(repo)
@@ -2292,27 +2186,51 @@ def cmd_next(a):
             st.pop("expiredLogin", None)
         sync_tasks(st)
         stop = stop_action(st)
+        left = ""
+        if elsewhere(st) and in_state(st, "inflight"):
+            held_back = stopped_tasks(st)
+            refs = [r for r in order(st, in_state(st, "inflight")) if r not in held_back]
+            if refs:
+                left = (
+                    f" Another session started {', '.join(refs)}. When that session has"
+                    " ended, run `ultrareview.py step <ref>` for each of them, and start"
+                    " the agent that it prints."
+                )
         if not (stop and elsewhere(st) and in_state(st, "inflight")):
             st["session"] = session() or st["session"]
         for row in unheld(st):
             st["tasks"][row["ref"]] = new_task(row["title"], row["priority"])
-        free = cfg["limit"] - len(in_state(st, "inflight"))
         launched = 0
+        for ref in [] if stop else order(st, stopped_tasks(st)):
+            print_agent(st, held_launch(run, ref))
+            del st["tasks"][ref]["stopped"]
+            launched += 1
+        free = cfg["limit"] - len(in_state(st, "inflight"))
         if free > 0 and not stop and not st.get("paused"):
             for ref in startable(st):
                 start(st, run, ref)
                 launched += 1
-                if launched == free:
+                free -= 1
+                if not free:
                     break
         if launched:
             then = ask_again(st) or " Then end the turn."
             print_action(
                 st,
-                "Launch one Workflow per LAUNCH line, with the path of the"
-                f" line as scriptPath and without args.{then}",
+                "Start one agent per AGENT line, and pass each field of its object to"
+                f" the Agent tool as it stands.{left}{then}",
             )
+        elif left and not stop:
+            print_action(st, f"{left.strip()} Then: {action(st)}")
         else:
             print_action(st, status_action(st))
+
+
+# What the caller does with the one AGENT line of a command.
+START = (
+    "Start the agent of the AGENT line, and pass each field of its object to the Agent"
+    " tool as it stands."
+)
 
 
 def cmd_relaunch(a):
@@ -2331,26 +2249,22 @@ def cmd_relaunch(a):
                 " relaunch takes only an inflight task. When the user asks to"
                 " continue the run, run resume"
             )
+        if stop := stop_action(st):
+            die(f"{ref} cannot start yet, so the command changed nothing. {stop}")
         start(st, run, ref)
-        print_action(
-            st,
-            "Launch one Workflow, with the path of the LAUNCH line as"
-            f" scriptPath and without args.{ask_again(st)}",
-        )
+        print_action(st, START + ask_again(st))
 
 
 def typed(issue):
     """Give an issue of a result a type out of TYPES, or no type.
 
-    The ISSUE schema of review-task.js requires the type, and agents still
-    return issues without it. Some of them put the type in a Conventional
-    Commits prefix of the title, such as `fix(scan): ...`, or a scope in
-    the type, such as `docs(claude)`. The title loses its prefix, and an
-    issue without a valid type takes the type of that prefix or drops
-    its scope. An issue that still has no type of TYPES loses its type
-    field, and the orchestrator picks the type when it files the task. A
-    missing type never refuses the result, because the refusal leaves
-    the task inflight.
+    The ISSUE schema of review_task.py requires the type. An agent can
+    still put the type in a Conventional Commits prefix of the title, such
+    as `fix(scan): ...`, or a scope in the type, such as `docs(claude)`.
+    The title loses its prefix, and an issue without a valid type takes
+    the type of that prefix or drops its scope. An issue that still has no
+    type of TYPES loses its type field, and the orchestrator picks the
+    type when it files the task.
     """
     kind = re.fullmatch(r"\s*([a-z]+)(\([^)]*\))?!?\s*", str(issue.get("type") or ""))
     found = kind[1] if kind and kind[1] in TYPES else None
@@ -2363,169 +2277,6 @@ def typed(issue):
         issue["type"] = found
     else:
         issue.pop("type", None)
-
-
-def same_version(copy):
-    """Whether the copy of a launch matches the installed review-task.js.
-
-    A home-manager switch can install another version of the skill after
-    the launch. The function compares the text after the line that holds
-    the input of the launch. A copy without that line comes from another
-    version.
-    """
-
-    def code(path):
-        text = path.read_text(encoding="utf-8") if path.is_file() else ""
-        _, _, rest = text.partition(f"\n{LAUNCH.removesuffix('null')}")
-        return rest.partition("\n")[2]
-
-    return code(copy) == code(Path(__file__).with_name(WORKFLOW))
-
-
-def whole_result(path, wrapper, returned, copy):
-    """The result that review-task.js wrote to its log in parts.
-
-    Each part is one log line that starts with RESULT_LOG. The returned
-    object gives the count of characters of the whole text, so a log
-    that lost a part does not pass for the result.
-
-    A returned object with the findings field is the whole result.
-    Versions of review-task.js that do not log the result return that
-    object, and a Workflow of such a version can complete after an update
-    of the skill. The caller can also convert the result of any other
-    version to that form, and the error for such a version says how. The
-    copy argument is the script of the launch, which tells whether another
-    version wrote the result.
-    """
-    if "findings" in returned:
-        return returned
-    text = "".join(
-        line.removeprefix(RESULT_LOG)
-        for line in wrapper.get("logs") or []
-        if line.startswith(RESULT_LOG)
-    )
-    if len(text) != returned.get("characters"):
-        ref = returned["ref"]
-        if not same_version(copy):
-            die(
-                f"the launch of {ref} came from another version of the skill, and this"
-                f" version cannot read its result in {path}. The Workflow finished, so"
-                " do not launch the task again yet. Look for the whole result in that file."
-                " When the file holds it, write a copy of the file with the whole result"
-                " as the object under the `result` key. That object must hold a"
-                " `findings` field, so add an empty list when the result has none. Then"
-                f" run `ultrareview.py result {ref} <copy>`. When the file does not"
-                f" hold it, run `ultrareview.py relaunch {ref}`"
-            )
-        die(
-            f"the log of {path} holds {len(text)} characters of the result, and the"
-            f" result has {returned.get('characters')}. Launch the task again with"
-            f" `ultrareview.py relaunch {ref}`"
-        )
-    return json.loads(text)
-
-
-def stop_of(wrapper):
-    """The usage limit or the expired login that stopped a Workflow, or None.
-
-    The cause field of the value holds a key of STOPS.
-
-    review-task.js learns only that an agent returned nothing. The output
-    file lists the agents of the Workflow in the order of their start,
-    each with its model and its error. review-task.js ends after the
-    failed retry of an agent. So the last agent of the list failed only
-    when its failure ended the review.
-    """
-    agents = [
-        p
-        for p in wrapper.get("workflowProgress") or []
-        if isinstance(p, dict) and p.get("type") == "workflow_agent"
-    ]
-    last = agents[-1] if agents else {}
-    text = str(last.get("error") or "")
-    if last.get("state") != "error":
-        return None
-    for cause, pattern in STOPS.items():
-        if pattern.search(text):
-            model = str(last.get("model") or "")
-            return {"cause": cause, "text": clip(text, 200), "model": model}
-    return None
-
-
-def load_result(path, ref, copy):
-    """Read and check the result in the output file of a Workflow.
-
-    The copy argument is the script that the Workflow ran.
-
-    Claude Code writes the output file when a Workflow completes. The
-    file holds a wrapper object, with the value that the script returned
-    under its result key and the log of the script under its logs key.
-    A Workflow that fails or that someone stops leaves the file empty.
-    Return None when the file does not hold a result.
-
-    A usage limit or an expired login that stopped the Workflow comes back
-    in the stop field, and the status is then error. The script returns
-    unconverged when its final reviewer or the last challenger returns
-    nothing. After such a stop, a relaunch can still finish that review.
-    """
-    if not path.is_file():
-        die(
-            f"{path} does not exist. Pass the path that the <output-file> tag"
-            " of the Workflow notification names"
-        )
-    text = path.read_text()
-    if not text.strip():
-        return None
-    try:
-        wrapper = json.loads(text)
-    except json.JSONDecodeError as e:
-        die(f"{path} does not hold JSON: {e}")
-    res = wrapper.get("result") if isinstance(wrapper, dict) else None
-    if not isinstance(res, dict):
-        return None
-    if res.get("status") not in RESULTS:
-        die(f"{path} must hold a result whose status is one of {', '.join(RESULTS)}")
-    if str(res.get("ref", "")).lower() != ref.lower():
-        die(f"{path} holds the result of {res.get('ref')}, not of {ref}")
-    res = whole_result(path, wrapper, res, copy)
-    if res["status"] in ("error", "unconverged") and (stop := stop_of(wrapper)):
-        res["status"], res["stop"] = "error", stop
-    status = res["status"]
-    questions = res.get("questions") or []
-    for q in questions:
-        options = q.get("options") or []
-        if not q.get("question") or not (OPTIONS[0] <= len(options) <= OPTIONS[1]):
-            die(
-                f"each question of {path} must hold its text and"
-                f" {OPTIONS[0]} to {OPTIONS[1]} options"
-            )
-        if any(not plain(o.get("label") or "") for o in options):
-            die(f"each option of {path} must hold a label")
-        for close in (c for o in options for c in o.get("closes") or []):
-            if not close.get("ref") or close.get("kind") not in CLOSE_STATUS:
-                die(
-                    f"each task that an option of {path} closes must hold its ref and"
-                    f" a kind out of {', '.join(CLOSE_STATUS)}"
-                )
-    if status == "needs-user" and not questions:
-        die(f"{path} has the status needs-user and no question")
-    if status == "close":
-        close = res.get("close") or {}
-        if close.get("kind") not in CLOSE_STATUS or not close.get("evidence"):
-            die(
-                f"the close of {path} must hold a kind out of"
-                f" {', '.join(CLOSE_STATUS)} and its evidence"
-            )
-        if close["kind"] == "duplicate" and not close.get("duplicate_of"):
-            die(f"the duplicate close of {path} must name the task that survives")
-    for issue in res.get("issues") or []:
-        if not issue.get("title") or not issue.get("description"):
-            die(f"each issue of {path} must hold a title and a description")
-        typed(issue)
-    for fix in res.get("fixes") or []:
-        if not fix.get("ref") or not fix.get("problem") or not fix.get("fix"):
-            die(f"each fix of {path} must hold a ref, a problem, and a fix")
-    return res
 
 
 def proposal_of(res, full):
@@ -2644,194 +2395,213 @@ def hand_fixes(st, repo, ref, res, step):
         )
 
 
-def cmd_result(a):
+def cmd_step(a):
+    """Record how the last agent of a launch ended, and print what follows.
+
+    Without an output file, no notification of the agent exists, such as
+    after an interrupted session. The command then records the result only
+    when the agent wrote one, and otherwise it prints the same agent again.
+    """
     repo = main_checkout()
     run = run_dir(repo)
     with edited(run) as st:
         ref = held(st, a.ref)
         t = st["tasks"][ref]
-        d = run / "tasks" / ref
         if t["state"] != "inflight":
             die(
-                f"{ref} is {t['state']}, and result takes only an inflight task."
+                f"{ref} is {t['state']}, and step takes only an inflight task."
                 " An earlier command already applied the result of its last"
-                " launch or ended its review"
+                " launch or ended its review, so do not act on the notification"
             )
-        path = Path(a.output_file)
-        res = load_result(path, ref, script_path(run, ref))
-        if res is None:
-            # The error counter bounds the relaunches of a Workflow that
-            # fails every time, so the launch counts as an error.
-            warn(
-                f"{path} does not hold a result, so the launch of {ref} counts"
-                " as an error"
-            )
-            res = {"ref": ref, "status": "error"}
-        # The output file lies in the directory of another session, so the
-        # run keeps a copy of the result of each launch.
-        (d / f"result-{t['launches']}.json").write_text(json.dumps(res, indent=1) + "\n")
-        status = res["status"]
-        summary = (res.get("summary") or "").strip()
-        notes = (res.get("notes") or "").strip()
+        current = held_launch(run, ref)
+        took = None
+        try:
+            if a.output_file:
+                took = current.take(Path(a.output_file), a.error)
+            else:
+                current.finished()
+        except launch.LaunchError as e:
+            die(str(e))
+        if not current.call:
+            apply_result(st, run, repo, ref, current.value)
+            return
+        if isinstance(took, str):
+            print(f"{ref}: {took}, so the command changed nothing")
+            print_action(st)
+            return
+        if isinstance(took, dict):
+            st[took["cause"]] = {"text": took["text"], "model": took["model"]}
+        if stop_action(st):
+            t["stopped"] = True
+            print(f"{ref} remains inflight, and it waits for the agent {current.call.label}")
+            print_action(st)
+            return
+        t.pop("stopped", None)
+        print_agent(st, current)
+        print_action(st, START + (ask_again(st) or " Then end the turn."))
 
-        def step(name, write):
-            """Run one aven write of the result, one time per launch."""
-            if name not in t["applied"]:
-                write()
-                t["applied"].append(name)
 
-        def unmark():
-            if t["marked"]:
-                sh("aven", "edit", ref, "--remove-metadata", MARKER, cwd=repo)
+def apply_result(st, run, repo, ref, res):
+    """Write the result of a launch into the run and into aven, and print it.
 
-        full = shown(repo, ref)
-        if full is None and status != "error":
-            die(f"aven does not know the task {ref}")
-        original = d / "before-description.md"
-        if (
-            full is not None
-            and not t["snapshot"]
-            and original.is_file()
-            and original.read_text().strip()
-            and original.read_text().strip() != (full.get("description") or "").strip()
-        ):
+    A failed aven command ends the command before it saves the run, and the
+    next step command applies the result again.
+    """
+    t = st["tasks"][ref]
+    d = run / "tasks" / ref
+    for issue in res.get("issues") or []:
+        typed(issue)
+    status = res["status"]
+    summary = (res.get("summary") or "").strip()
+    notes = (res.get("notes") or "").strip()
+
+    def step(name, write):
+        """Run one aven write of the result, one time per launch."""
+        if name not in t["applied"]:
+            write()
+            t["applied"].append(name)
+
+    def unmark():
+        if t["marked"]:
+            sh("aven", "edit", ref, "--remove-metadata", MARKER, cwd=repo)
+
+    full = shown(repo, ref)
+    if full is None and status != "error":
+        die(f"aven does not know the task {ref}")
+    original = d / "before-description.md"
+    if (
+        full is not None
+        and not t["snapshot"]
+        and original.is_file()
+        and original.read_text().strip()
+        and original.read_text().strip() != (full.get("description") or "").strip()
+    ):
+        step(
+            "snapshot",
+            lambda: aven_note(
+                repo,
+                ref,
+                "The review rewrote the description of this task. The"
+                f" description before the review:\n\n{original.read_text()}",
+            ),
+        )
+        t["snapshot"] = True
+    unsent = [x for x in t["answers"] if not x.get("sent")]
+
+    if status == "error":
+        # The questions of the agents that finished. The relaunch
+        # waits for their answers, because the agents of a relaunch do
+        # not raise an earlier question again.
+        questions = res.get("questions") or []
+        again = bool(questions or t["errors"] + 1 < 2)
+        # The round of the agent that failed. The relaunch repeats that
+        # round, because history.md holds the rounds before it.
+        reached = max(int(res.get("rounds") or 0), t["round"])
+        # Whether an agent of the launch changed the task and no
+        # reviewer read the change.
+        unread = bool(res.get("applied")) or reached > t["round"]
+        if unread and full is not None:
+            step("unmark", unmark)
+        if res.get("applied"):
+            # The task holds the answers that the launch got, so the
+            # next launch does not apply them again.
+            t["answers"] = unsent
+        if not again:
             step(
-                "snapshot",
+                "note",
                 lambda: aven_note(
                     repo,
                     ref,
-                    "The review rewrote the description of this task. The"
-                    f" description before the review:\n\n{original.read_text()}",
+                    "The review stopped, because two launches in a row ended"
+                    f" without a result. {notes}".strip(),
                 ),
             )
-            t["snapshot"] = True
-        unsent = [x for x in t["answers"] if not x.get("sent")]
-
-        if status == "error":
-            stop = res.get("stop")
-            # The questions of the agents that finished. The relaunch
-            # waits for their answers, because the agents of a relaunch do
-            # not raise an earlier question again.
-            questions = res.get("questions") or []
-            again = bool(stop or questions or t["errors"] + 1 < 2)
-            # The round of the agent that failed. The relaunch repeats that
-            # round, because history.md holds the rounds before it.
-            reached = max(int(res.get("rounds") or 0), t["round"])
-            # Whether an agent of the launch changed the task and no
-            # reviewer read the change.
-            unread = bool(res.get("applied")) or reached > t["round"]
-            if unread and full is not None:
-                step("unmark", unmark)
-            if res.get("applied"):
-                # The task holds the answers that the launch got, so the
-                # next launch does not apply them again.
-                t["answers"] = unsent
-            if not again:
-                step(
-                    "note",
-                    lambda: aven_note(
-                        repo,
-                        ref,
-                        "The review stopped, because two launches in a row ended"
-                        f" without a result. {notes}".strip(),
-                    ),
-                )
-                note_answers(st, repo, ref)
-            raise_asks(st, d, ref, res, questions, full)
-            hand_fixes(st, repo, ref, res, step)
-            if stop:
-                st[stop["cause"]] = {"text": stop["text"], "model": stop["model"]}
-            else:
-                t["errors"] += 1
-            for answer in t["answers"]:
-                answer.pop("sent", None)
-            t["round"] = reached
-            if unread:
-                t["full"] = True
-            if unread or not again:
-                t["passed"] = False
-            if questions:
-                t["state"], outcome = "waiting", "waiting for the user"
-            elif stop:
-                until = (
-                    "the user signs in"
-                    if stop["cause"] == "expiredLogin"
-                    else "the usage limit resets"
-                )
-                t["state"], outcome = "pending", f"pending, until {until}"
-            elif again:
-                t["state"], outcome = "pending", "pending, for one relaunch"
-            else:
-                t["state"], outcome = "noted", "noted"
-                leave(st, ref, "the review stopped after two errors")
+            note_answers(st, repo, ref)
+        raise_asks(st, d, ref, res, questions, full)
+        hand_fixes(st, repo, ref, res, step)
+        t["errors"] += 1
+        for answer in t["answers"]:
+            answer.pop("sent", None)
+        t["round"] = reached
+        if unread:
+            t["full"] = True
+        if unread or not again:
+            t["passed"] = False
+        if questions:
+            t["state"], outcome = "waiting", "waiting for the user"
+        elif again:
+            t["state"], outcome = "pending", "pending, for one relaunch"
         else:
-            # The questions that the user gets from this result. A task
-            # with one waits, and the launch after the answers also gets
-            # each answer that no launch has applied.
-            questions = []
-            if status in ("needs-user", "unconverged"):
-                questions = res.get("questions") or []
-            # An answer that arrived during the launch needs a launch
-            # of its own, so the task does not settle before it.
-            again = (
-                bool(unsent) and not questions and status in ("approved", "unconverged")
+            t["state"], outcome = "noted", "noted"
+            leave(st, ref, "the review stopped after two errors")
+    else:
+        # The questions that the user gets from this result. A task
+        # with one waits, and the launch after the answers also gets
+        # each answer that no launch has applied.
+        questions = []
+        if status in ("needs-user", "unconverged"):
+            questions = res.get("questions") or []
+        # An answer that arrived during the launch needs a launch
+        # of its own, so the task does not settle before it.
+        again = (
+            bool(unsent) and not questions and status in ("approved", "unconverged")
+        )
+        # Fixes from the reviews of other tasks do not undo an
+        # approval. The task passes now, and a light launch then
+        # applies them.
+        passed = status == "approved" and all(x.get("from") for x in unsent)
+        if passed:
+            count = t["count"] + 1
+            step(
+                "marker",
+                lambda: sh(
+                    "aven", "edit", ref, "--metadata", f"{MARKER}={count}", cwd=repo
+                ),
             )
-            # Fixes from the reviews of other tasks do not undo an
-            # approval. The task passes now, and a light launch then
-            # applies them.
-            passed = status == "approved" and all(x.get("from") for x in unsent)
-            if passed:
-                count = t["count"] + 1
-                step(
-                    "marker",
-                    lambda: sh(
-                        "aven", "edit", ref, "--metadata", f"{MARKER}={count}", cwd=repo
-                    ),
+            # A final review can settle the task with minor findings,
+            # and no reviser applies them, so the note keeps them.
+            verdict = (
+                f"Review {count} still stands after the fixes from the reviews of"
+                " other tasks."
+                if res.get("unreviewed")
+                else f"Review {count} passed."
+            )
+            body = f"{verdict} {summary}".strip()
+            if res.get("findings"):
+                body += (
+                    "\n\nThe final review left these minor findings open:"
+                    f"\n\n{findings_text(res)}"
                 )
-                # A final review can settle the task with minor findings,
-                # and no reviser applies them, so the note keeps them.
-                verdict = (
-                    f"Review {count} still stands after the fixes from the reviews of"
-                    " other tasks."
-                    if res.get("unreviewed")
-                    else f"Review {count} passed."
-                )
-                body = f"{verdict} {summary}".strip()
-                if res.get("findings"):
-                    body += (
-                        "\n\nThe final review left these minor findings open:"
-                        f"\n\n{findings_text(res)}"
-                    )
-                step("note", lambda: aven_note(repo, ref, body))
-            else:
-                step("unmark", unmark)
-            if status == "unconverged" and not again:
-                body = (
-                    "The review did not converge, so the task has open findings."
-                    f" {notes}".rstrip() + f"\n\n{findings_text(res)}"
-                ).strip()
-                step("note", lambda: aven_note(repo, ref, body))
-            raise_asks(st, d, ref, res, questions, full)
-            hand_fixes(st, repo, ref, res, step)
-            t["answers"] = unsent
-            t["errors"] = 0
-            t["round"] = max(int(res.get("rounds") or 0) + 1, t["round"])
-            t["full"] = False
-            t["passed"] = passed
-            if again and passed:
-                t["state"], outcome = "pending", "pending, for the new fixes"
-            elif again:
-                t["state"], outcome = "pending", "pending, for the new answers"
-            elif status == "approved":
-                t["state"], outcome = "reviewed", f"reviewed {MARKER}={t['count'] + 1}"
-            elif status == "unconverged" and not questions:
-                t["state"], outcome = "noted", "noted, with its open findings"
-            else:
-                t["state"], outcome = "waiting", "waiting for the user"
-        t["applied"] = []
-        drop_worktree(repo, worktree(run, ref))
-        print(f"RESULT {ref} {outcome}")
-        print_action(st)
+            step("note", lambda: aven_note(repo, ref, body))
+        else:
+            step("unmark", unmark)
+        if status == "unconverged" and not again:
+            body = (
+                "The review did not converge, so the task has open findings."
+                f" {notes}".rstrip() + f"\n\n{findings_text(res)}"
+            ).strip()
+            step("note", lambda: aven_note(repo, ref, body))
+        raise_asks(st, d, ref, res, questions, full)
+        hand_fixes(st, repo, ref, res, step)
+        t["answers"] = unsent
+        t["errors"] = 0
+        t["round"] = max(int(res.get("rounds") or 0) + 1, t["round"])
+        t["full"] = False
+        t["passed"] = passed
+        if again and passed:
+            t["state"], outcome = "pending", "pending, for the new fixes"
+        elif again:
+            t["state"], outcome = "pending", "pending, for the new answers"
+        elif status == "approved":
+            t["state"], outcome = "reviewed", f"reviewed {MARKER}={t['count'] + 1}"
+        elif status == "unconverged" and not questions:
+            t["state"], outcome = "noted", "noted, with its open findings"
+        else:
+            t["state"], outcome = "waiting", "waiting for the user"
+    t["applied"] = []
+    drop_worktree(repo, worktree(run, ref))
+    print(f"RESULT {ref} {outcome}")
+    print_action(st)
 
 
 def cmd_asks(a):
@@ -3179,8 +2949,8 @@ def check_survivor(repo, ask, ref, survivor, closing, instead):
 def close_options(st, run, repo, picked, text, closing, seen):
     """Close each task of option_closes, and return the extra action.
 
-    A close also ends the review of an inflight task, whose Workflow can
-    still run.
+    A close also ends the review of an inflight task, whose agent can still
+    run.
     """
     extra = ""
     for ref, (ask, option, kind, survivor) in closing.items():
@@ -3202,8 +2972,8 @@ def close_options(st, run, repo, picked, text, closing, seen):
         if inflight:
             drop_worktree(repo, worktree(run, ref))
             extra += (
-                f" The Workflow of {ref} can still run. Do not run `ultrareview.py"
-                " result` for it, because the task is closed."
+                f" The agent of {ref} can still run. When it ends, do not run"
+                " `ultrareview.py step` for it, because the task is closed."
             )
     # An answer in other words can still decide a close, and only the
     # orchestrator can read it.
@@ -3416,17 +3186,20 @@ def positive(text):
 
 def role_model(text):
     role, sep, model = text.partition("=")
-    if not sep or role not in (*ROLES, DEFAULT_ROLE):
+    model = model.strip()
+    if not sep or role not in (*ROLES, DEFAULT_ROLE) or model not in (*launch.MODELS, ""):
         raise argparse.ArgumentTypeError(
             f"{text!r} is not ROLE=MODEL with a role out of"
-            f" {', '.join((*ROLES, DEFAULT_ROLE))}"
+            f" {', '.join((*ROLES, DEFAULT_ROLE))}, and a model out of"
+            f" {', '.join(launch.MODELS)}. The Agent tool takes no model id"
         )
-    return role, model.strip()
+    return role, model
 
 
 MODEL_HELP = (
     "the model of the agents of one role, out of reviewer, reviser, and default."
-    " An empty MODEL removes the model of the role"
+    f" MODEL is one of {', '.join(launch.MODELS)}. An empty MODEL removes the model of"
+    " the role"
 )
 
 
@@ -3556,19 +3329,35 @@ def main():
     s = sub.add_parser("resume", help="end the pause of the run")
     s.set_defaults(fn=cmd_resume)
 
-    s = sub.add_parser("relaunch", help="start one pending or inflight task again")
+    s = sub.add_parser("relaunch", help="start a new launch of one pending or inflight task")
     s.add_argument("ref")
     s.set_defaults(fn=cmd_relaunch)
 
-    s = sub.add_parser("result", help="apply the Workflow result of one task")
+    s = sub.add_parser(
+        "step",
+        help="continue the launch of a task after its agent ended",
+        description="Record how the agent of an inflight task ended, and print the next"
+        " agent of the launch. After the last agent, apply the result of the launch. An"
+        " agent without a valid result gets one retry. When a usage limit or an expired"
+        " login stopped the agent, the launch waits for the same agent, and next prints"
+        " it again.",
+    )
     s.add_argument("ref")
     s.add_argument(
         "output_file",
+        nargs="?",
         metavar="output-file",
-        help="the output file that the <output-file> tag of the Workflow"
-        " notification names",
+        help="the path that the <output-file> tag of the notification names. Leave it"
+        " out when no notification comes, such as in a new session. The command then"
+        " prints the same agent again unless that agent wrote its result",
     )
-    s.set_defaults(fn=cmd_result)
+    s.add_argument(
+        "--error",
+        metavar="TEXT",
+        help="the error that the notification names, for an output file that holds no"
+        " transcript",
+    )
+    s.set_defaults(fn=cmd_step)
 
     s = sub.add_parser("asks", help="print the open asks for AskUserQuestion")
     s.add_argument("ids", nargs="*", metavar="ID", help="the default is every open ask")

@@ -38,7 +38,7 @@ in step 3.
    must hold the upgrade before step 3.
 3. Run `ultraclose.py init --run <scratchpad>/ultraclose --limit <N>` with
    the flags that the Flags section names. Before you replace a run with
-   unfinished tasks, stop each Workflow that still runs one of them.
+   unfinished tasks, stop each agent that still works on one of them.
 
    Act on the output of `init` as the Init output section says.
 4. Write `rules.md` in the run directory, as the Rules section says.
@@ -68,11 +68,13 @@ what step 2 found:
   each task that someone adds to the epic during the run.
 
 - **Models:** pass `--model <role>=<model>` for each role that the
-  arguments name, with the id of the model, such as `claude-opus-5-5` for
-  `opus-5-5`. Pass the `default` role for a model that the arguments give
-  to every other agent. So `fable-5-2 for the implementer and opus-5-5
-  elsewhere` becomes
-  `--model implementer=claude-fable-5-2 --model default=claude-opus-5-5`.
+  arguments name. The model is `fable`, `haiku`, `opus`, or `sonnet`,
+  because the Agent tool does not take a model id. When the arguments name a
+  version, such as `opus-5-5`, tell the user that the run uses the version
+  that the alias selects. Pass the `default` role for a model that the
+  arguments give to every other agent. So `fable for the implementer and
+  opus elsewhere` becomes
+  `--model implementer=fable --model default=opus`.
 - **`--check '<command>'`:** the full check of the project, unless the
   commit hook already runs it. Always pass it for a `pr` target.
 - **`--health '<command>'`:** a fast command that fails when a service of
@@ -142,12 +144,12 @@ Every agent reads `rules.md`, so state each rule as an instruction:
 - A section for each other repository of the run, named after it, with
   the rules of this list for that repository.
 
-Do not write these rules, because the Workflow prompts hold them:
+Do not write these rules, because the assignments of the agents hold them:
 
-- **Where to report a fault outside the task:** the prompts ask for it in
+- **Where to report a fault outside the task:** the assignments ask for it in
   `defects`. Agents put `rules.md` above their defaults, so a rule that
   sends the fault to `notes` hides it in prose.
-- **How to commit:** the prompts send each agent to the skills of its
+- **How to commit:** the assignments send each agent to the skills of its
   session that cover committing. They also forbid commit hooks, pushes,
   pull requests, and task refs in messages.
 - **The review cap:** agents must not learn it.
@@ -155,8 +157,9 @@ Do not write these rules, because the Workflow prompts hold them:
 ## Memory
 
 All agents of the run share the memory and the CPUs of one machine. The
-Workflow prompts allow each agent at most two build, test, or probe
-commands at the same time. So a run with a limit of 5 can run 10 of them,
+assignments allow each agent at most two build, test, or probe
+commands at the same time, and the commands of the agents that it starts
+count toward these two. So a run with a limit of 5 can run 10 of them,
 and the check and the hooks of a landing run beside them. Each task that
 you relaunch after a failed landing adds one agent beyond the limit.
 
@@ -217,7 +220,8 @@ covers a file of a task that you have not triaged yet.
 
 `ultraclose.py config` changes the config of the run, and `config --help`
 lists its flags. A change applies to the commands that start after it, so a
-running Workflow and a queued landing keep their values. The target is
+queued landing keeps its values. A model applies to each agent that
+starts after the command. The target is
 fixed, because each task starts from its base branch.
 
 The filter flags of one dimension replace every filter of that dimension.

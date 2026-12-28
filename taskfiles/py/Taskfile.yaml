@@ -29,10 +29,11 @@ vars:
     configs/claude/skills/aven-ultrareview/scripts/test_ultrareview.py
   # The command that prints the hash of the sources of the slow tests. It
   # covers the name and the content of each file of the skills that the
-  # tests read, and devbox.lock, which pins the tools. It also covers the
-  # name of each other skill, because test_ultraclose.py checks that its
-  # skill names none of them. The paths are relative, so equal sources
-  # have the same hash in every worktree.
+  # tests read, the definition of the agent that the skills start, and
+  # devbox.lock, which pins the tools. It also covers the name of each
+  # other skill, because test_ultraclose.py checks that its skill names
+  # none of them. The paths are relative, so equal sources have the same
+  # hash in every worktree.
   SLOW_HASH: >-
     set -o pipefail;
     {
@@ -40,7 +41,7 @@ vars:
     | LC_ALL=C sort
     &&
     find {{.SKILLS_DIR}}/aven-ultraclose {{.SKILLS_DIR}}/aven-ultrareview
-    {{.SKILLS_DIR}}/track-issue devbox.lock
+    {{.SKILLS_DIR}}/track-issue configs/claude/agents/aven-worker.md devbox.lock
     -type f ! -path '*/__pycache__/*' -print0
     | LC_ALL=C sort -z | xargs -0 sha256sum;
     } | sha256sum | cut -c1-64
@@ -79,11 +80,6 @@ tasks:
         sh: "{{.SLOW_HASH}}"
       RECORDS: >-
         $HOME/{{if eq OS "darwin"}}Library/Caches{{else}}.cache{{end}}/dotfiles-checks/{{base .FILE}}
-    # The tests skip the cases of the workflow scripts without node, and a
-    # run that skips them must not count as a pass.
-    preconditions:
-      - sh: command -v node
-        msg: "node is not on PATH. Run the task through devbox."
     status:
       - test -f "{{.RECORDS}}/{{.HASH}}"
     cmds:

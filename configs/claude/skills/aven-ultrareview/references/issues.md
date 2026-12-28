@@ -10,7 +10,7 @@ a repository. Faults in the text of another aven task are not issues.
 Such faults include a wrong claim in its description, a stale title, and
 an epic description that misses a child. A task whose only work is to edit
 another task is never worth filing. So the agents report such a fault as a
-fix, and the user never gets a question about it. `result` hands each fix
+fix, and the user never gets a question about it. `step` hands each fix
 to the task that it names and prints a `FIX` line:
 
 - Tasks of the run get the fix in their next launch, and its reviser
@@ -37,7 +37,7 @@ the same fault twice. Do not edit it.
 
 When a question about an issue still names a fault in the text of another
 task, do not file a task for it. Apply the fix to that task yourself when
-no Workflow runs for it, or pass that task to `add --issue` so that its
+no agent of it runs, or pass that task to `add --issue` so that its
 next reviser applies the fix.
 
 After the answer `Create and review`, the `ACTION` line gives the title

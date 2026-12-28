@@ -21,8 +21,8 @@ repairs the form of the task and answers its open questions. An
 implementer can then act on the task without a design decision of its own.
 
 You are the orchestrator. You schedule tasks, record each result, and ask
-the user. Workflow agents read the code, run the tests, and edit the
-tasks. Runs can last for days, so keep task text and findings out of your
+the user. Subagents read the code, run the tests, and edit the tasks.
+Runs can last for days, so keep task text and findings out of your
 context.
 
 The arguments set these values:
@@ -33,18 +33,16 @@ The arguments set these values:
 | Task refs | `APP-7KQ9 APP-7KQ0` | The run reviews only these tasks. |
 | The ref of an epic | `APP-7KQ1` | The run reviews only the children of the epic. |
 | A status, a priority, or a label | `only bugs` | One filter per dimension narrows the queue. |
-| A model for a role | `opus-5-5 for the reviewers` | The agents of that role run on the model. |
+| A model for a role | `opus for the reviewers` | The agents of that role run on the model. |
 | A pass | `a second round` | The run reviews each task again. |
 
 ## Tools
 
-`${CLAUDE_SKILL_DIR}/scripts` holds both tools. Run `ultrareview.py` from
-inside the repository.
-
-| Tool | Purpose |
-| --- | --- |
-| `ultrareview.py` | Keeps the run state, starts tasks, writes the review marker and the notes, stores each question for the user, and files the accepted issues. `--help` lists its commands, and `<command> --help` lists the flags of one. |
-| `review-task.js` | A Workflow script that takes one task through review and revision. |
+Run `${CLAUDE_SKILL_DIR}/scripts/ultrareview.py` from inside the
+repository. It keeps the run state, starts tasks, and decides which agent
+of a task comes next. It also writes the review marker and the notes,
+stores each question for the user, and files the accepted issues. `--help`
+lists its commands, and `<command> --help` lists the flags of one.
 
 Each command of `ultrareview.py` that changes the run ends with an
 `ACTION` line. Take the action that the line gives. The script reads the
@@ -62,15 +60,15 @@ compaction, read it again before you continue its procedure:
 | `setup.md` | Before you start a run |
 | `questions.md` | Before you ask the user the open questions |
 | `issues.md` | Before you file the task of an accepted issue |
-| `resume.md` | When another session ran the run, when a usage limit or an expired login stops a launch, or when Workflow refuses one |
+| `resume.md` | When another session ran the run, when a usage limit or an expired login stops an agent, or when the Agent tool refuses one |
 
 The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `fixes.md`, and `tasks/<ref>/`. The
 script writes `fixes.md`, which lists the queued fixes to the text of
 tasks, as `issues.md` says. The directory of a task holds the task as it
 was before the review (`before.md`), the history of its findings
-(`history.md`), and each issue that its agents reported
-(`issues/<n>.md`).
+(`history.md`), each issue that its agents reported (`issues/<n>.md`), and
+the files of its agents.
 
 ## Start
 
@@ -95,55 +93,54 @@ Run `ultrareview.py status`, and act on what it prints:
 Repeat until `ultrareview.py status` prints an `ended` line:
 
 1. Run `ultrareview.py next`. It starts at most one task per free slot,
-   and it prints one `LAUNCH <ref> <script>` line per started task. It
-   adds each task that joined the queue by itself. It holds a task back
+   and it prints one `AGENT <object>` line per started task, which
+   describes the first agent of the task. It adds each task that joined the queue by itself. It holds a task back
    while a related task must settle first, and `status` names that task.
    It ends the review of a pending or waiting task that moved to another
    project, and a warning names that task.
-2. Launch one Workflow per `LAUNCH` line:
-   `Workflow({scriptPath: "<script>"})`. For `<script>`, pass the path of
-   the line, never the `review-task.js` of the skill directory. The script
-   of the line holds the input of its launch, so do not read it, and do
-   not pass `args`. Do not set a model in the call.
-3. End the turn. Each Workflow completion wakes you with a notification.
-   When the `ACTION` line of `next` says to run `asks` instead, follow
+2. Start one agent per `AGENT` line: call the Agent tool with exactly the
+   fields of the object. The agent type is `aven-worker`. The prompt names
+   the file that holds the assignment, so do not read that file, and do
+   not add to the prompt.
+3. End the turn. Each agent that ends wakes you with a notification. When
+   the `ACTION` line of `next` says to run `asks` instead, follow
    `questions.md`.
-4. For each completion notification of a task, run
-   `ultrareview.py result <ref> <output-file>` with the path that the
-   `<output-file>` tag of the notification names. Then take the action
-   that it prints. A notification with the status `failed` does not hold
-   a `<result>`, and you run the same command for it. The `<result>` of a
-   notification holds only the status and the start of the reason for it.
-   Before you run `result`, check the `reason` field as the User messages
-   section says. `result` reads the whole result from the output file, so
-   read that file yourself only when an error of `result` tells you to.
+4. For each notification of an agent, run
+   `ultrareview.py step <ref> <output-file>`, whatever its status is.
+   `<ref>` is in the description of the agent, and `<output-file>` is the
+   path that the `<output-file>` tag of the notification names. `step`
+   reads the result of the agent itself, so do not read the output file.
+   Then take the action that it prints.
 
-`result` writes the marker and the notes of the task, stores each question
-for the user, and sets the state of the task. Do not copy a result into a
-note yourself, and do not act on its status in another way. A waiting task
-does not hold a slot, so the run continues with the other tasks.
+While the review continues, `step` prints the `AGENT` line of the next
+agent. After the last agent, it writes the marker and the notes of the
+task, stores each question for the user, and sets the state of the task. Do
+not copy a result into a note yourself, and do not act on it in another
+way. A waiting task does not hold a slot, so the run continues with the
+other tasks.
 
-When a usage limit stops an agent, `result` keeps what the finished agents
-returned, and the launch does not count as an error of the task. The
-`ACTION` line then says to stop launching. `next` starts a task again only
-after you check that the limit has reset and pass `--usage-reset`, as
-`resume.md` says. An expired login stops the run in the same way. Then ask
-the user to run `/login`, and pass `--signed-in` after the user signs in.
-`result` does not recognize every error text of an expired login, and
-`resume.md` gives an example of a missed text.
+When a usage limit stops an agent, `step` records the limit, and the review
+waits for the same agent. The `ACTION` line then says not to start an
+agent. `next` starts agents again only after you check that the limit has
+reset and pass `--usage-reset`, as `resume.md` says. An expired login stops
+the run in the same way. Then ask the user to run `/login`, and pass
+`--signed-in` after the user signs in. `step` does not recognize every
+error text of an expired login, and `resume.md` gives an example of a
+missed text.
 
 When the user asks to pause the run or to stop starting reviews, run
-`ultrareview.py pause`. The Workflows that run can finish, and you still
-run `result` for each one and ask the open questions. `next` does not
+`ultrareview.py pause`. The reviews that run can finish, so you still run
+`step` for each agent, start the next one, and ask the open questions. `next` does not
 start a task, and each `ACTION` line says that the run is paused. The
 pause outlives the session. When the user asks to continue, run
 `ultrareview.py resume`, and take its action.
 
 These commands act on one task outside the loop:
 
-- `ultrareview.py relaunch <ref>` starts an inflight task again, and
-  prints the `LAUNCH` line of its new Workflow. It also takes a pending
-  task when the run is not paused.
+- `ultrareview.py relaunch <ref>` starts the review of an inflight task
+  over, and it prints the `AGENT` line of the first agent. When an agent of
+  the task still runs, stop it with TaskStop first. The command also takes
+  a pending task when the run is not paused.
 - `ultrareview.py add <ref>...` adds a task to the run, or reviews a
   settled task again when the user asks for it.
 - `ultrareview.py set <ref> noted --note '<reason>'` ends the review of a
@@ -166,39 +163,28 @@ These commands act on one task outside the loop:
 - **Issues:** the agents report each fault outside their task, and they do
   not file a task. The user decides whether an issue becomes a task, and
   `ultrareview.py file` files the task, as `issues.md` says.
-- **Round cap:** the Workflow caps each launch at 2 review rounds, and the
+- **Round cap:** the script caps each launch at 2 review rounds, and the
   `--rounds` flag of `init` or `config` changes the cap. Agents must not
   learn the cap, because an agent that knows it rushes or softens its work
   near it. Keep the cap out of everything that agents read: `rules.md` and
   each note on a task.
-- **Messages to agents:** never send a message to a Workflow agent by id.
-  The message resumes a second copy of the agent. Relaunch the task with
-  `ultrareview.py relaunch <ref>` instead.
-- **Edits by hand:** do not edit a task while its Workflow runs, because
+- **Messages to agents:** never send a message to an agent of a task,
+  because `step` starts a new agent for each part of the review. To change
+  the course of a review, stop its agent and relaunch the task with
+  `ultrareview.py relaunch <ref>`.
+- **Edits by hand:** do not edit a task while an agent of it runs, because
   the agents edit its description under a hash guard. Tell the user the
   same when they ask about an inflight task.
-- **A result without a task:** `result` refuses a task that is not
-  inflight. An earlier command already applied the result of that launch
-  or ended the review of the task, so do not act on it.
+- **An agent without a task:** `step` refuses a task that is not inflight.
+  An earlier command already applied the result of that review or ended
+  it, so do not act on the notification.
 
 ## User messages
 
-Handle each message that the user sends during the run yourself, and keep
-a message about other work away from the agents.
-
-Workflow relays the latest message that the user typed in a turn to every
-agent of a Workflow that you launch in that turn. It presents the message
-as the user request behind the run. So when the user sends a message
-about other work, do not launch a `review-task.js` Workflow in the turn
-that receives it. Run `ultrareview.py next` and launch its Workflows in
-the turn that the next notification starts. Launch in the turn of the
-message only when no Workflow is running, because no notification comes
-then.
-
-When the `reason` field of a notification names a user message about other
-work, the status says nothing about the task, whatever the status is. Do
-not run `result` for it. Relaunch the task with
-`ultrareview.py relaunch <ref>`.
+Handle each message that the user sends during the run yourself. The agents
+do not see it. When the user asks to drop a task, stop its agent with
+TaskStop, and then note the task. When the message is about other work,
+continue the run beside that work.
 
 ## Notes
 

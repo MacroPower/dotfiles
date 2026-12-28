@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for ultrareview.py and review-task.js.
+"""Tests for ultrareview.py, review_task.py, and launch.py.
 
 The tests also check SKILL.md and its reference files against the
 scripts. SKILL.md tells the orchestrator to take the action that each
 command prints, and it names each command of ultrareview.py.
 
-Run with: python3 test_ultrareview.py. The review-task.js tests run the
-script under Node, and they skip when node is not on PATH.
+Run with: python3 test_ultrareview.py. The tests of the loop in
+review_task.py run it with scripted agents. No test starts an agent.
 """
 
 import importlib.util
@@ -23,17 +23,42 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("ultrareview.py")
-WORKFLOW = Path(__file__).with_name("review-task.js")
+LOOP = Path(__file__).with_name("review_task.py")
+LAUNCH = Path(__file__).with_name("launch.py")
 SKILL = Path(__file__).parent.with_name("SKILL.md")
 REFERENCES = SKILL.with_name("references")
 # Claude Code keeps the first 5,000 tokens of a skill through a
 # compaction. A token of this prose takes more than 3.2 bytes, so a
 # SKILL.md of at most this many bytes survives whole.
 SKILL_BYTES = 16_000
-NODE = shutil.which("node")
-# The tests run ultrareview.py as a command, and Python must not leave a
-# compiled module beside the script.
+# The tests load the scripts as modules, and Python must not leave the
+# compiled modules beside them.
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(SCRIPT.parent))
+from launch import AGENT_TYPE, STOPS, faults  # noqa: E402
+from review_task import DECISION, ORCHESTRATOR, review_task  # noqa: E402
+
+# A program that runs a command of the script of its first argument with a
+# loop that returns the result in the file of its second argument. So a
+# test applies a result without the agents that lead to it.
+CANNED = """
+import json, runpy, sys
+from pathlib import Path
+
+script, result, *sys.argv[1:] = sys.argv[1:]
+sys.path.insert(0, str(Path(script).parent))
+import review_task
+
+
+def loop(given):
+    return json.loads(Path(result).read_text())
+    yield
+
+
+review_task.review_task = loop
+sys.argv[0] = script
+runpy.run_path(script, run_name="__main__")
+"""
 
 # The environment variable in which Claude Code names the session of each
 # command that it runs.
@@ -382,49 +407,106 @@ class Case(unittest.TestCase):
         return json.loads(body), action.strip()
 
     def launches(self, text):
-        """The input of each launch and the action that next or relaunch printed.
+        """The launch of each agent and the action that next or relaunch printed.
 
-        The copy of review-task.js in the task directory holds the input
-        of its launch.
+        Each launch is the input of the loop, which the directory of the
+        task holds. The agent field of the launch adds the agent itself.
         """
         *lines, last = text.splitlines()
         self.assertTrue(last.startswith("ACTION "), text)
         inputs = []
         for line in lines:
-            kind, ref, script = line.split(" ", 2)
-            self.assertEqual(kind, "LAUNCH")
-            (literal,) = re.findall(
-                r"^const LAUNCH = (.*)$", Path(script).read_text(), re.M
-            )
-            inputs.append(json.loads(literal))
-            self.assertEqual(inputs[-1]["task"]["ref"], ref)
+            kind, _, agent = line.partition(" ")
+            self.assertEqual(kind, "AGENT")
+            agent = json.loads(agent)
+            file = self.result_path(agent).parent.with_name("launch.json")
+            inputs.append({**json.loads(file.read_text())["input"], "agent": agent})
+            self.assertIn(inputs[-1]["task"]["ref"], agent["description"])
         return inputs, last.removeprefix("ACTION ")
 
     def launch(self):
         return self.launches(self.cmd("next"))[0]
 
-    def result(self, ref, status, **fields):
-        """Write the result of one Workflow, and apply it."""
-        return self.cmd("result", ref, str(self.write_result(ref, status, **fields)))
+    def result_path(self, agent):
+        """The file to which an agent writes its result."""
+        [assignment] = re.findall(r"/\S.*\.md(?=, and carry out)", agent["prompt"])
+        return Path(assignment).with_suffix(".json")
 
     def write_result(self, ref, status, **fields):
-        """Write the output file of one Workflow, and return its path."""
+        """The command that applies a result of the launch of a task."""
         res = {"ref": ref, "status": status, "rounds": 1, "summary": "s", **fields}
-        return self.write_output(json.dumps(wrapped(res)))
+        handle, name = tempfile.mkstemp(dir=self.tmp, suffix=".json")
+        os.close(handle)
+        Path(name).write_text(json.dumps(res))
+        return ref, name
 
-    def stopped(self, ref, *errors, status="error", **fields):
-        """Apply the result of a Workflow whose last agents failed with errors."""
-        value = wrapped({"ref": ref, "status": status, "rounds": 1, "summary": "s", **fields})
-        value["workflowProgress"] = progress(ref, *errors)
-        return self.cmd("result", ref, str(self.write_output(json.dumps(value))))
+    def apply(self, written):
+        """Run step for a launch that ended with a result of write_result()."""
+        ref, name = written
+        return subprocess.run(
+            [sys.executable, "-c", CANNED, str(self.script), name, "step", ref],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
-    def write_output(self, text):
-        """Write an output file outside the run, as Claude Code does, and return its path."""
-        outputs = self.tmp / "outputs"
-        outputs.mkdir(exist_ok=True)
-        path = outputs / f"w{len(list(outputs.iterdir())) + 1}.output"
-        path.write_text(text)
-        return path
+    def applied(self, written):
+        p = self.apply(written)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def not_applied(self, written):
+        p = self.apply(written)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        return p.stderr
+
+    def result(self, ref, status, **fields):
+        """End the launch of a task with a result, and apply it."""
+        return self.applied(self.write_result(ref, status, **fields))
+
+    def transcript(self, agent, error=None):
+        """Write the transcript of an agent, and return its path.
+
+        The error is the API error that ended the agent, or None for an
+        agent that finished.
+        """
+        rows = [
+            {"type": "user", "message": {"role": "user", "content": agent["prompt"]}},
+            {"type": "assistant", "message": {"model": MODEL_ID, "content": []}},
+        ]
+        if error:
+            content = [{"type": "text", "text": error}]
+            message = {"model": "<synthetic>", "content": content}
+            rows.append(
+                {"type": "assistant", "isApiErrorMessage": True, "message": message}
+            )
+        handle, name = tempfile.mkstemp(dir=self.tmp, suffix=".output")
+        os.close(handle)
+        Path(name).write_text("".join(json.dumps(row) + "\n" for row in rows))
+        return name
+
+    def ended(self, ref, agent, result=None, error=None):
+        """End an agent with a result or an error, and return what step printed."""
+        if result is not None:
+            self.result_path(agent).write_text(json.dumps(result))
+        return self.cmd("step", ref, self.transcript(agent, error))
+
+    def waiting(self, ref):
+        """The agent that the launch of a task waits for."""
+        (launch,), _ = self.launches(self.cmd("step", ref))
+        return launch["agent"]
+
+    def stopped(self, ref, error):
+        """End the agent of a task with the error of a usage limit or a login."""
+        files = self.run / "tasks" / ref / "agents"
+        # A command writes the assignment of an agent before it prints it.
+        assignment = max(
+            files.glob("*.md"), key=lambda f: [int(n) for n in f.stem.split("-")]
+        )
+        prompt = f"Read the whole file {assignment}, and carry out the assignment."
+        return self.cmd("step", ref, self.transcript({"prompt": prompt}, error))
 
     def started(self, *refs, flags=()):
         """A run that holds the given tasks as inflight."""
@@ -434,17 +516,8 @@ class Case(unittest.TestCase):
         self.launch()
 
 
-# The fields of the output file of a Workflow beside its result.
-WRAPPER = {
-    "agentCount": 2,
-    "logs": [],
-    "summary": "Dynamic workflow completed",
-    "totalTokens": 1000,
-    "totalToolCalls": 10,
-    "workflowProgress": [],
-}
-
-
+# The model id that a transcript of a test names.
+MODEL_ID = "claude-fable-5-2"
 # The error of an agent that a usage limit stopped, as Claude Code 2.1
 # writes it.
 LIMIT = "You've hit your Fable limit \u00b7 resets Dec 24, 8am (America/New_York)"
@@ -453,55 +526,12 @@ LIMIT = "You've hit your Fable limit \u00b7 resets Dec 24, 8am (America/New_York
 LOGIN = "Login expired \u00b7 Please run /login"
 
 
-def progress(ref, *errors):
-    """The workflowProgress list of an output file.
-
-    A reviewer and a reviser finished, and one more agent failed with each
-    error. An error of None stands for an agent that finished.
-    """
-    rows = [{"type": "workflow_phase", "index": 1, "title": "Review"}]
-    for n, error in enumerate((None, None, *errors), 1):
-        row = {
-            "type": "workflow_agent",
-            "index": n,
-            "label": f"agent {n} {ref}",
-            "model": "claude-fable-5-2",
-            "state": "error" if error else "done",
-        }
-        rows.append({**row, "error": error} if error else row)
-    return rows
-
-
-def wrapped(res):
-    """The value of an output file whose script returned the given result.
-
-    The log holds the result in two parts, between lines of other kinds.
-    """
-    text = json.dumps(res)
-    half = len(text) // 2
-    return {
-        **WRAPPER,
-        "logs": [
-            f"{res['ref']}: round 1 has 1 findings",
-            f"RESULT {text[:half]}",
-            f"RESULT {text[half:]}",
-        ],
-        "result": {
-            "action": "a",
-            "ref": res["ref"],
-            "status": res["status"],
-            "reason": "",
-            "characters": len(text),
-        },
-    }
-
-
 QUESTION = {
     "header": "Retry",
     "question": "Should the client retry?",
     "options": [
-        {"label": "Retry", "description": "Retry three times."},
-        {"label": "Fail", "description": "Fail at once."},
+        {"label": "Retry", "description": "Retry three times.", "closes": []},
+        {"label": "Fail", "description": "Fail at once.", "closes": []},
     ],
 }
 # A question about a second task that covers a part of the task under
@@ -793,9 +823,9 @@ class DependencyTest(Case):
         )
         objects, action = self.launches(self.cmd("next"))
         self.assertEqual(objects, [])
-        self.assertIn("End the turn. 2 Workflows run", action)
+        self.assertIn("End the turn. 2 agents run", action)
         self.result("APP-0003", "approved")
-        self.assertIn("End the turn. 1 Workflow runs", self.cmd("status"))
+        self.assertIn("End the turn. 1 agent runs", self.cmd("status"))
         self.assertIn("ultrareview.py next", self.result("APP-0001", "approved"))
         self.assertEqual(self.refs(self.launch()), ["APP-0002"])
 
@@ -807,7 +837,7 @@ class DependencyTest(Case):
         # to APP-0001 only when next skips the held task before it
         # counts.
         self.assertEqual(self.refs(self.launch()), ["APP-0001"])
-        self.assertIn("End the turn. 1 Workflow runs", self.cmd("status"))
+        self.assertIn("End the turn. 1 agent runs", self.cmd("status"))
 
     def test_a_dependency_that_waits_for_the_user_holds_back_its_dependent(self):
         self.task("APP-0001")
@@ -880,26 +910,23 @@ class AddTest(Case):
 
 
 class LaunchTest(Case):
-    def test_the_copy_of_the_script_holds_the_input_of_the_launch(self):
+    def test_next_prints_the_first_agent_of_each_launch(self):
         self.task("APP-0001", title='A "quoted" title')
-        self.init("--rounds", "4", "--model", "reviewer=m1", "--model", "default=m2")
-        out = self.cmd("next")
-        (o,), _ = self.launches(out)
+        self.init("--rounds", "4", "--model", "reviewer=opus", "--model", "default=fable")
+        (o,), action = self.launches(self.cmd("next"))
         self.assertEqual(o["rounds"], 4)
         self.assertEqual(o["base"], "main")
-        self.assertEqual(o["models"], {"reviewer": "m1", "reviser": "m2"})
+        self.assertEqual(o["task"]["title"], 'A "quoted" title')
         self.assertNotIn("resume", o["task"])
-        copy = Path(o["task"]["dir"]) / WORKFLOW.name
-        self.assertTrue(out.startswith(f"LAUNCH APP-0001 {copy}\n"), out)
-        self.assertEqual(copy.stat().st_nlink, 1)
-        self.assertFalse(copy.is_symlink())
-        text = copy.read_text()
-        self.assertIn('  name: "review APP-0001",', text)
-        self.assertIn('  description: "A \\"quoted\\" title",', text)
+        self.assertIn("pass each field of its object to the Agent tool", action)
+        agent = o["agent"]
         self.assertEqual(
-            re.sub(r"(?m)^const LAUNCH = .*$", "const LAUNCH = null", text).split("\n}\n", 1)[1],
-            WORKFLOW.read_text().split("\n}\n", 1)[1],
+            set(agent), {"description", "subagent_type", "model", "prompt"}
         )
+        self.assertEqual(agent["description"], "review APP-0001 r1")
+        self.assertEqual((agent["subagent_type"], agent["model"]), (AGENT_TYPE, "opus"))
+        text = self.result_path(agent).with_suffix(".md").read_text()
+        self.assertIn("You are an adversarial reviewer of one tracked task.", text)
         wt = Path(o["task"]["wt"])
         self.assertEqual(wt.name, "review-APP-0001")
         self.assertEqual((wt / "f").read_text(), "x\n")
@@ -922,24 +949,11 @@ class LaunchTest(Case):
         for command in (("next",), ("relaunch", "APP-0002")):
             with self.subTest(command=command):
                 out = self.cmd(*command)
-                self.assertLess(len(out.replace(str(self.tmp), "")), 400, out)
+                self.assertLess(len(out.replace(str(self.tmp), "")), 500, out)
                 self.assertNotIn("title of", out)
                 (o,), action = self.launches(out)
                 self.assertEqual(o["task"]["resume"]["fixes"][0]["fix"], "f" * 5000)
-                self.assertIn("scriptPath and without args", action)
-
-    def test_the_script_does_not_name_a_clock_of_the_task_text(self):
-        # The Workflow tool refuses a script with a control character or
-        # with a call that differs from run to run.
-        title = "Date.now() and Math.random() in \\Date \u2028 \x7f `${x}` café"
-        self.task("APP-0001", title=title)
-        self.init()
-        out = self.cmd("next")
-        (o,), _ = self.launches(out)
-        self.assertEqual(o["task"]["title"], title)
-        text = Path(o["task"]["dir"], WORKFLOW.name).read_text()
-        for refused in ("Date", "Math", "\x7f", "\u2028"):
-            self.assertNotIn(refused, text)
+                self.assertIn("to the Agent tool as it stands", action)
 
     def test_a_launch_writes_no_status(self):
         self.started("APP-0001")
@@ -972,95 +986,67 @@ class LaunchTest(Case):
         self.assertFalse((wt / "left").exists())
         self.assertTrue((wt / "g").exists())
 
-    def test_status_in_another_session_says_to_relaunch_the_inflight_tasks(self):
-        # The Workflows of the first session ended with it, so its inflight
+    def test_status_in_another_session_says_to_continue_the_inflight_tasks(self):
+        # The agents of the first session ended with it, so its inflight
         # tasks never wake the second session.
         self.task("APP-0001")
         self.env[SESSION] = "first"
         self.init()
-        self.launch()
+        (first,) = self.launch()
         self.assertNotIn("Another session", self.cmd("status"))
         self.env[SESSION] = "second"
         action = self.cmd("status").rpartition("\nACTION ")[2]
         self.assertIn("Another session started the inflight tasks.", action)
+        self.assertIn("run `ultrareview.py step <ref>` for each of them", action)
         self.assertIn(str(REFERENCES / "resume.md"), action)
-        self.cmd("relaunch", "APP-0001")
+        self.assertEqual(self.waiting("APP-0001"), first["agent"])
         self.assertNotIn("Another session", self.cmd("status"))
 
-    def test_status_in_another_session_checks_a_usage_limit_before_the_relaunches(self):
-        # The task that the limit stopped is pending and can start, or it
-        # waits for the user and leaves only the inflight task.
-        for fields in ({}, {"questions": [QUESTION]}):
-            with self.subTest(fields=fields):
-                self.setUp()
-                self.env[SESSION] = "first"
-                self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
-                self.stopped("APP-0001", LIMIT, LIMIT, **fields)
-                self.assertEqual(
-                    self.states(),
-                    {"APP-0001": "waiting" if fields else "pending", "APP-0002": "inflight"},
-                )
-                self.env[SESSION] = "second"
-                action = self.cmd("status").rpartition("\nACTION ")[2]
-                self.assertTrue(action.startswith("Do not launch a Workflow"), action)
-                self.assertIn(LIMIT, action)
-                relaunch = action.index("`ultrareview.py relaunch <ref>`")
-                self.assertLess(action.index("replies `ok`"), relaunch)
-                self.assertLess(relaunch, action.index("`ultrareview.py next --usage-reset`"))
-
-    def test_status_in_another_session_asks_for_a_login_before_the_relaunches(self):
-        self.env[SESSION] = "first"
-        self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
-        self.stopped("APP-0001", LOGIN, LOGIN)
-        self.env[SESSION] = "second"
-        action = self.cmd("status").rpartition("\nACTION ")[2]
-        self.assertTrue(action.startswith("Do not launch a Workflow"), action)
-        relaunch = action.index("`ultrareview.py relaunch <ref>`")
-        self.assertLess(action.index("run `/login`"), relaunch)
-        self.assertLess(relaunch, action.index("`ultrareview.py next --signed-in`"))
-
-    def test_another_session_checks_a_usage_limit_between_a_login_and_the_relaunches(self):
-        # A relaunch right after the sign-in fails at the recorded limit.
-        for paused in (False, True):
-            with self.subTest(paused=paused):
-                self.setUp()
-                self.env[SESSION] = "first"
-                refs = ("APP-0001", "APP-0002", "APP-0003")
-                self.started(*refs, flags=("--limit", "3"))
-                self.stopped("APP-0001", LIMIT, LIMIT)
-                self.stopped("APP-0002", LOGIN, LOGIN)
-                if paused:
-                    self.cmd("pause")
-                self.env[SESSION] = "second"
-                # A next command without a flag does not change the steps.
-                for command in ("status", "next", "status"):
-                    action = self.cmd(command).rpartition("ACTION ")[2]
-                    self.assertIn("run `/login`", action)
-                    self.assertIn("`ultrareview.py next --signed-in`", action)
-                    self.assertNotIn("`ultrareview.py relaunch", action)
-                for command in (("next", "--signed-in"), ("status",)):
-                    action = self.cmd(*command).rpartition("ACTION ")[2]
-                    self.assertEqual(self.state()["session"], "first")
-                    relaunch = action.index("`ultrareview.py relaunch <ref>`")
-                    self.assertLess(action.index("replies `ok`"), relaunch)
-                    self.assertLess(
-                        relaunch, action.index("`ultrareview.py next --usage-reset`")
-                    )
-                self.cmd("relaunch", "APP-0003")
-                launched, _ = self.launches(self.cmd("next", "--usage-reset"))
-                self.assertEqual(len(launched), 0 if paused else 2)
-                self.assertEqual(self.state()["session"], "second")
+    def test_another_session_checks_a_stop_before_it_continues_the_tasks(self):
+        # An agent fails at a recorded limit and with an expired login. So
+        # the session first waits for the end of each of them.
+        for errors, flags in (
+            ((LIMIT,), ["--usage-reset"]),
+            ((LOGIN,), ["--signed-in"]),
+            ((LIMIT, LOGIN), ["--signed-in", "--usage-reset"]),
+        ):
+            for paused in (False, True):
+                with self.subTest(errors=errors, paused=paused):
+                    self.setUp()
+                    self.env[SESSION] = "first"
+                    refs = ("APP-0001", "APP-0002")
+                    self.started(*refs, flags=("--limit", "2"))
+                    for error in errors:
+                        self.stopped("APP-0001", error)
+                    if paused:
+                        self.cmd("pause")
+                    self.env[SESSION] = "second"
+                    # A next command without a flag does not change the steps.
+                    for command in ("status", "next", "status"):
+                        action = self.cmd(command).rpartition("ACTION ")[2]
+                        self.assertIn("Do not start an agent", action)
+                        self.assertNotIn("ultrareview.py step", action)
+                    for flag in flags:
+                        self.assertEqual(self.state()["session"], "first")
+                        launched, action = self.launches(self.cmd("next", flag))
+                    # The stopped agent starts again, and the action names the
+                    # other task, because no notification comes for it.
+                    self.assertEqual([o["task"]["ref"] for o in launched], ["APP-0001"])
+                    self.assertIn("Another session started APP-0002.", action)
+                    self.assertIn("`ultrareview.py step <ref>`", action)
+                    self.assertEqual(self.state()["session"], "second")
+                    self.waiting("APP-0002")
 
     def test_next_in_another_session_records_that_session(self):
         # Without the record, status in the second session asks for a
-        # second Workflow of each task that the session started.
+        # second agent of each task that the session started.
         for flags in ((), ("--signed-in",)):
             with self.subTest(flags=flags):
                 self.setUp()
                 self.env[SESSION] = "first"
                 self.started("APP-0001")
                 if flags:
-                    self.stopped("APP-0001", LOGIN, LOGIN)
+                    self.stopped("APP-0001", LOGIN)
                 else:
                     self.result("APP-0001", "approved")
                     self.task("APP-0002")
@@ -1075,6 +1061,85 @@ class LaunchTest(Case):
         self.result("APP-0001", "approved")
         self.assertIn("is reviewed", self.refused("relaunch", "APP-0001"))
 
+    def test_relaunch_starts_over_and_refuses_during_a_stop(self):
+        self.started("APP-0001")
+        self.stopped("APP-0001", LIMIT)
+        self.assertIn("a usage limit stopped", self.refused("relaunch", "APP-0001"))
+        ((again,), _) = self.launches(self.cmd("next", "--usage-reset"))
+        ((over,), _) = self.launches(self.cmd("relaunch", "APP-0001"))
+        self.assertIn("/1-1.md", again["agent"]["prompt"])
+        self.assertIn("/2-1.md", over["agent"]["prompt"])
+
+
+class StepTest(Case):
+    """The step command takes a launch from one agent to its result."""
+
+    def test_a_launch_runs_from_its_first_agent_to_its_result(self):
+        self.task("APP-0001")
+        self.init("--model", "reviser=opus")
+        (launch,) = self.launch()
+        (o,), action = self.launches(self.ended("APP-0001", launch["agent"], CHANGES))
+        self.assertTrue(action.startswith("Start the agent of the AGENT line"), action)
+        self.assertTrue(action.endswith("Then end the turn."), action)
+        self.assertEqual(o["agent"]["description"], "revise APP-0001 r1")
+        self.assertEqual(o["agent"]["model"], "opus")
+        out = self.ended("APP-0001", o["agent"], revised(1, summary="It holds."))
+        (o,), _ = self.launches(out)
+        self.assertNotIn("model", o["agent"])
+        out = self.ended("APP-0001", o["agent"], APPROVE)
+        self.assertIn("RESULT APP-0001 reviewed review=1", out)
+        self.assertIn("ACTION The run has ended.", out)
+        self.assertEqual(self.aven("APP-0001")["notes"], ["Review 1 passed. It holds."])
+        d = self.run / "tasks" / "APP-0001"
+        res = json.loads((d / "result-1.json").read_text())
+        self.assertEqual((res["status"], res["rounds"]), ("approved", 2))
+        # The task has settled, so another notification changes nothing.
+        file = self.transcript(o["agent"])
+        self.assertIn("takes only an inflight task", self.refused("step", "APP-0001", file))
+        self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
+
+    def test_an_agent_without_a_valid_result_gets_one_retry(self):
+        # name: (the result that the agent wrote, the error that ended it)
+        cases = {
+            "no result": (None, None),
+            "an API error": (None, "API Error: Connection error."),
+            "a result that does not match the schema": ({"verdict": "approve"}, None),
+        }
+        for name, (result, error) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.started("APP-0001")
+                agent = self.waiting("APP-0001")
+                (o,), _ = self.launches(self.ended("APP-0001", agent, result, error))
+                self.assertEqual(o["agent"]["description"], "review APP-0001 r1 retry")
+                out = self.ended("APP-0001", o["agent"], result, error)
+                self.assertIn("RESULT APP-0001 pending, for one relaunch", out)
+                self.assertEqual(self.aven("APP-0001")["notes"], [])
+
+    def test_the_notification_of_an_earlier_launch_changes_nothing(self):
+        self.started("APP-0001")
+        earlier = self.waiting("APP-0001")
+        self.cmd("relaunch", "APP-0001")
+        out = self.ended("APP-0001", earlier, APPROVE, LIMIT)
+        self.assertIn("does not wait for that agent", out)
+        self.assertIn("ACTION End the turn. 1 agent runs", out)
+        self.assertNotIn("usage limit", self.cmd("status"))
+
+    def test_step_refuses_a_missing_file_and_a_launch_it_cannot_continue(self):
+        self.started("APP-0001")
+        missing = self.tmp / "missing.output"
+        err = self.refused("step", "APP-0001", str(missing))
+        self.assertIn(f"{missing} does not exist", err)
+        self.assertIn("<output-file> tag", err)
+        record = self.run / "tasks" / "APP-0001" / "launch.json"
+        held = json.loads(record.read_text())
+        held["results"] = [{"label": "plan", "result": {}}]
+        record.write_text(json.dumps(held))
+        err = self.refused("step", "APP-0001")
+        self.assertIn("another version of the skill started the launch", err)
+        self.assertIn("`ultrareview.py relaunch APP-0001`", err)
+        self.assertEqual(self.states()["APP-0001"], "inflight")
+
 
 class ResultTest(Case):
     def test_an_approval_sets_the_marker_and_adds_a_note(self):
@@ -1082,19 +1147,13 @@ class ResultTest(Case):
         self.init("--pass", "2")
         self.launch()
         fields = {"rounds": 1, "summary": "The fix holds."}
-        output = self.write_result("APP-0001", "approved", **fields)
-        out = self.cmd("result", "APP-0001", str(output))
+        out = self.result("APP-0001", "approved", **fields)
         self.assertIn("RESULT APP-0001 reviewed review=2", out)
         task = self.aven("APP-0001")
         self.assertEqual(task["metadata"]["review"], "2")
         self.assertEqual(task["notes"], ["Review 2 passed. The fix holds."])
         self.assertEqual(task["status"], "todo")
         d = self.run / "tasks" / "APP-0001"
-        self.assertEqual(
-            json.loads((d / "result-1.json").read_text()),
-            {"ref": "APP-0001", "status": "approved", **fields},
-        )
-        self.assertTrue(output.is_file())
         self.assertFalse((d / "review-APP-0001").exists())
         self.assertIn("ended:", self.cmd("status"))
 
@@ -1132,149 +1191,13 @@ class ResultTest(Case):
         self.result("APP-0001", "unconverged", findings=[FINDING])
         self.assertNotIn("review", self.aven("APP-0001")["metadata"])
 
-    def test_result_takes_a_task_one_time(self):
-        self.started("APP-0001")
-        self.result("APP-0001", "approved")
-        output = self.write_result("APP-0001", "approved")
-        self.assertIn(
-            "takes only an inflight task", self.refused("result", "APP-0001", str(output))
-        )
-        self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
-
-    def test_result_refuses_the_file_of_another_task(self):
-        self.started("APP-0001", "APP-0002")
-        output = self.write_result("APP-0001", "approved")
-        self.assertIn("not of APP-0002", self.refused("result", "APP-0002", str(output)))
-        self.assertEqual(self.states()["APP-0002"], "inflight")
-
-    def test_result_refuses_a_missing_file_and_a_bad_status(self):
-        self.started("APP-0001")
-        missing = self.tmp / "missing.output"
-        err = self.refused("result", "APP-0001", str(missing))
-        self.assertIn(f"{missing} does not exist", err)
-        self.assertIn("<output-file> tag", err)
-        output = self.write_result("APP-0001", "landed")
-        self.assertIn("status is one of", self.refused("result", "APP-0001", str(output)))
-        output = self.write_result("APP-0001", "needs-user")
-        self.assertIn("no question", self.refused("result", "APP-0001", str(output)))
-        self.assertEqual(self.states()["APP-0001"], "inflight")
-
-    def test_result_refuses_a_file_without_json(self):
-        self.started("APP-0001")
-        output = self.write_output('{"result": ')
-        self.assertIn(
-            f"{output} does not hold JSON", self.refused("result", "APP-0001", str(output))
-        )
-        self.assertEqual(self.states()["APP-0001"], "inflight")
-        self.assertFalse((self.run / "tasks" / "APP-0001" / "result-1.json").exists())
-
-    def test_result_refuses_a_log_that_lost_a_part_of_the_result(self):
-        self.started("APP-0001")
-        value = wrapped({"ref": "APP-0001", "status": "approved", "summary": "s"})
-        del value["logs"][1]
-        output = self.write_output(json.dumps(value))
-        err = self.refused("result", "APP-0001", str(output))
-        self.assertIn(f"the log of {output} holds", err)
-        self.assertNotIn("another version", err)
-        self.assertIn("`ultrareview.py relaunch APP-0001`", err)
-        self.assertEqual(self.states()["APP-0001"], "inflight")
-
-    def test_result_applies_a_whole_result_that_the_script_returned(self):
-        # A Workflow of an earlier version of the skill returns its whole
-        # result and does not log it.
-        self.started("APP-0001")
-        res = {
-            "action": "a",
-            "ref": "APP-0001",
-            "status": "approved",
-            "rounds": 1,
-            "summary": "The task is sound.",
-            "findings": [],
-        }
-        output = self.write_output(json.dumps({**WRAPPER, "result": res}))
-        out = self.cmd("result", "APP-0001", str(output))
-        self.assertIn("RESULT APP-0001 reviewed review=1", out)
-        (note,) = self.aven("APP-0001")["notes"]
-        self.assertIn("The task is sound.", note)
-
-    def test_result_names_a_launch_of_another_version_of_the_skill(self):
-        self.started("APP-0001")
-        copy = self.run / "tasks" / "APP-0001" / "review-task.js"
-        value = wrapped({"ref": "APP-0001", "status": "approved", "summary": "s"})
-        value["logs"] = []
-        output = self.write_output(json.dumps(value))
-        # A copy without the LAUNCH line comes from a version that took
-        # its input from the args of the Workflow call.
-        for text in (copy.read_text() + "// Another version.\n", "const T = args.task\n"):
-            with self.subTest(text=text[-30:]):
-                copy.write_text(text)
-                err = self.refused("result", "APP-0001", str(output))
-                self.assertIn("came from another version of the skill", err)
-                self.assertIn("do not launch the task again yet", err)
-                self.assertIn("`findings`", err)
-                self.assertEqual(self.states()["APP-0001"], "inflight")
-        # The error tells the caller to convert the file to this form.
-        value["result"] = {"ref": "APP-0001", "status": "approved", "findings": []}
-        output = self.write_output(json.dumps(value))
-        out = self.cmd("result", "APP-0001", str(output))
-        self.assertIn("RESULT APP-0001 reviewed review=1", out)
-
-    def test_an_output_file_without_a_result_counts_as_an_error(self):
-        # A Workflow that fails leaves its output file empty, and a
-        # Workflow that returns nothing writes a wrapper without a result.
-        self.started("APP-0001")
-        empty = self.write_output("")
-        p = self.call("result", "APP-0001", str(empty))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn(f"{empty} does not hold a result", p.stderr)
-        self.assertIn("RESULT APP-0001 pending, for one relaunch", p.stdout)
-        self.assertIn("ACTION", p.stdout)
-        self.assertEqual(self.aven("APP-0001")["notes"], [])
-        d = self.run / "tasks" / "APP-0001"
-        self.assertEqual(json.loads((d / "result-1.json").read_text())["status"], "error")
-        self.assertFalse((d / "review-APP-0001").exists())
-        self.launch()
-        bare = self.write_output(json.dumps(WRAPPER))
-        out = self.cmd("result", "APP-0001", str(bare))
-        self.assertIn("RESULT APP-0001 noted", out)
-        self.assertEqual(self.states()["APP-0001"], "noted")
-        (note,) = self.aven("APP-0001")["notes"]
-        self.assertIn("two launches in a row ended without a result", note)
-
-    def test_an_output_file_whose_result_is_no_object_counts_as_an_error(self):
-        # JSON that is not an object, and a result that is not an object,
-        # do not hold a result either.
-        self.started("APP-0001", "APP-0002")
-        for ref, text in (
-            ("APP-0001", "[]"),
-            ("APP-0002", json.dumps({**WRAPPER, "result": "x"})),
-        ):
-            output = self.write_output(text)
-            p = self.call("result", ref, str(output))
-            self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn(f"{output} does not hold a result", p.stderr)
-            self.assertIn(f"RESULT {ref} pending, for one relaunch", p.stdout)
-        self.launch()
-        output = self.write_output(json.dumps({**WRAPPER, "result": None}))
-        p = self.call("result", "APP-0001", str(output))
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn(f"{output} does not hold a result", p.stderr)
-        self.assertIn("RESULT APP-0001 noted", p.stdout)
-        self.assertEqual(self.states()["APP-0001"], "noted")
-
-    def test_the_help_of_result_names_the_output_file(self):
-        p = self.call("result", "--help")
-        self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertRegex(p.stdout, r"usage: .* result \[-h\] ref output-file")
-        self.assertNotIn("--file", p.stdout)
-
     def test_a_second_call_after_a_failed_write_repeats_no_write(self):
         self.started("APP-0001")
         output = self.write_result("APP-0001", "approved")
         self.fail_file.write_text("note")
-        self.assertIn("aven note", self.refused("result", "APP-0001", str(output)))
+        self.assertIn("aven note", self.not_applied(output))
         self.assertEqual(self.states()["APP-0001"], "inflight")
-        self.cmd("result", "APP-0001", str(output))
+        self.applied(output)
         marker = [argv for argv in self.ran("edit") if "--metadata" in argv]
         self.assertEqual(len(marker), 1)
         self.assertEqual(len(self.aven("APP-0001")["notes"]), 1)
@@ -1377,29 +1300,25 @@ class ResultTest(Case):
         self.assertEqual(self.states()["APP-0001"], "noted")
         self.assertIn("two launches in a row", self.aven("APP-0001")["notes"][0])
 
-    def test_a_usage_limit_does_not_count_as_an_error(self):
-        self.started("APP-0001")
-        for _ in range(3):
-            out = self.stopped("APP-0001", LIMIT, LIMIT, notes="the reviewer returned nothing")
-            self.assertIn("RESULT APP-0001 pending, until the usage limit resets", out)
-            self.assertEqual(self.state()["tasks"]["APP-0001"]["errors"], 0)
-            self.launches(self.cmd("next", "--usage-reset"))
-        self.result("APP-0001", "error")
-        self.assertEqual(self.states()["APP-0001"], "pending")
-        self.assertEqual(self.aven("APP-0001")["notes"], [])
+    def test_a_stop_does_not_count_as_an_error(self):
+        for error, flag in ((LIMIT, "--usage-reset"), (LOGIN, "--signed-in")):
+            with self.subTest(error=error):
+                self.setUp()
+                self.started("APP-0001")
+                agent = self.waiting("APP-0001")
+                for _ in range(3):
+                    out = self.stopped("APP-0001", error)
+                    self.assertIn(
+                        "APP-0001 remains inflight, and it waits for the agent review", out
+                    )
+                    self.assertIn("(waits for next)", self.cmd("status"))
+                    (o,), _ = self.launches(self.cmd("next", flag))
+                    self.assertEqual(o["agent"], agent)
+                self.assertEqual(self.state()["tasks"]["APP-0001"]["errors"], 0)
+                self.assertNotIn("(waits for next)", self.cmd("status"))
+                self.assertEqual(self.aven("APP-0001")["notes"], [])
 
-    def test_an_expired_login_does_not_count_as_an_error(self):
-        self.started("APP-0001")
-        for _ in range(3):
-            out = self.stopped("APP-0001", LOGIN, LOGIN, notes="the reviewer returned nothing")
-            self.assertIn("RESULT APP-0001 pending, until the user signs in", out)
-            self.assertEqual(self.state()["tasks"]["APP-0001"]["errors"], 0)
-            self.launches(self.cmd("next", "--signed-in"))
-        self.result("APP-0001", "error")
-        self.assertEqual(self.states()["APP-0001"], "pending")
-        self.assertEqual(self.aven("APP-0001")["notes"], [])
-
-    def test_only_a_limit_or_a_login_that_ends_the_review_stops_the_launches(self):
+    def test_texts_that_stop_a_run(self):
         # Each text of an error, with the cause that the script finds.
         texts = {
             LIMIT: "usageLimit",
@@ -1418,30 +1337,20 @@ class ResultTest(Case):
             "OAuth token revoked \u00b7 Please run /login": "expiredLogin",
             "Context limit reached": None,
         }
-        stop_of = load_script().stop_of
         for text, cause in texts.items():
             with self.subTest(text=text):
-                stop = stop_of({"workflowProgress": progress("APP-0001", "x", text)})
-                self.assertEqual(
-                    stop,
-                    cause and {"cause": cause, "text": text, "model": "claude-fable-5-2"},
-                )
-        # The retry of the agent finished, so the error did not end the review.
-        for text in (LIMIT, LOGIN):
-            self.assertIsNone(
-                stop_of({"workflowProgress": progress("APP-0001", text, None)})
-            )
-        self.assertIsNone(stop_of({}))
+                found = [key for key, pattern in STOPS.items() if pattern.search(text)]
+                self.assertEqual(found[:1], [cause] if cause else [])
 
     def test_a_usage_limit_stops_the_launches_until_its_reset(self):
         self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
         self.task("APP-0003")
-        out = self.stopped("APP-0001", LIMIT, LIMIT)
+        out = self.stopped("APP-0001", LIMIT)
         action = out.rpartition("\nACTION ")[2]
-        self.assertTrue(action.startswith("Do not launch a Workflow"), action)
+        self.assertTrue(action.startswith("Do not start an agent"), action)
         for part in (LIMIT, "on the model claude-fable-5-2", "`ultrareview.py next --usage-reset`"):
             self.assertIn(part, action)
-        # A result of another Workflow and a plain next change nothing.
+        # The result of another launch and a plain next change nothing.
         self.assertIn(action, self.result("APP-0002", "approved"))
         self.assertEqual(self.launches(self.cmd("next")), ([], action.strip()))
         status = self.cmd("status")
@@ -1454,13 +1363,13 @@ class ResultTest(Case):
     def test_an_expired_login_stops_the_launches_until_the_user_signs_in(self):
         self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
         self.task("APP-0003")
-        out = self.stopped("APP-0001", LOGIN, LOGIN)
+        out = self.stopped("APP-0001", LOGIN)
         action = out.rpartition("\nACTION ")[2]
-        self.assertTrue(action.startswith("Do not launch a Workflow"), action)
+        self.assertTrue(action.startswith("Do not start an agent"), action)
         for part in (LOGIN, "ask the user to run `/login`", "`ultrareview.py next --signed-in`"):
             self.assertIn(part, action)
         self.assertIn(str(REFERENCES / "resume.md"), action)
-        self.assertIn(action, self.stopped("APP-0002", LOGIN, LOGIN))
+        self.assertIn(action, self.stopped("APP-0002", LOGIN))
         # The reset of a usage limit does not renew the login.
         for flags in ([], ["--usage-reset"]):
             self.assertEqual(self.launches(self.cmd("next", *flags)), ([], action.strip()))
@@ -1478,8 +1387,8 @@ class ResultTest(Case):
             with self.subTest(first=first):
                 self.setUp()
                 self.started("APP-0001", "APP-0002", flags=("--limit", "2"))
-                self.stopped("APP-0001", first, first)
-                out = self.stopped("APP-0002", second, second)
+                self.stopped("APP-0001", first)
+                out = self.stopped("APP-0002", second)
                 self.assertIn("`ultrareview.py next --signed-in`", out)
                 launched, action = self.launches(self.cmd("next", "--signed-in"))
                 self.assertEqual(launched, [])
@@ -1491,25 +1400,17 @@ class ResultTest(Case):
         self.started("APP-0001", "APP-0002")
         self.result("APP-0001", "needs-user", questions=[QUESTION], issues=[ISSUE])
         self.cmd("asks")
-        self.assertIn("ultrareview.py asks", self.stopped("APP-0002", LIMIT, LIMIT))
+        self.assertIn("ultrareview.py asks", self.stopped("APP-0002", LIMIT))
         self.cmd("answer", "A1", "Retry")
-        self.assertIn("ACTION Do not launch", self.cmd("answer", "A2", "Skip"))
+        self.assertIn("ACTION Do not start", self.cmd("answer", "A2", "Skip"))
 
     def test_an_error_stores_what_the_finished_agents_returned(self):
-        self.stores("Connection error.")
-
-    def test_a_usage_limit_keeps_what_the_finished_agents_returned(self):
-        self.stores(LIMIT)
-
-    def stores(self, error):
-        """Check a launch whose reviewer of round 2 failed with an error."""
         fix = {"ref": "APP-0002", "problem": "The title is stale.", "fix": "Retitle it."}
         self.started("APP-0001", "APP-0002")
         self.change("APP-0001", description="rewritten")
-        out = self.stopped(
+        out = self.result(
             "APP-0001",
-            error,
-            error,
+            "error",
             rounds=2,
             questions=[QUESTION],
             issues=[ISSUE],
@@ -1523,7 +1424,7 @@ class ResultTest(Case):
         self.assertIn("description before the review", note)
         self.cmd("answer", "A1", "Retry")
         self.assertEqual(self.states()["APP-0001"], "pending")
-        (o,), _ = self.launches(self.cmd("next", "--usage-reset"))
+        (o,), _ = self.launches(self.cmd("next"))
         resume = o["task"]["resume"]
         self.assertEqual(resume["round"], 2)
         self.assertEqual(len(resume["answers"]), 1)
@@ -1534,9 +1435,7 @@ class ResultTest(Case):
 
     def test_the_proposal_of_an_error_outlives_a_relaunch_without_one(self):
         self.started("APP-0001")
-        self.stopped("APP-0001", LIMIT, LIMIT, rounds=2, proposal=self.PROPOSAL)
-        self.launches(self.cmd("next", "--usage-reset"))
-        self.result("APP-0001", "error", rounds=2)
+        self.result("APP-0001", "error", rounds=2, proposal=self.PROPOSAL)
         self.launch()
         out = self.result("APP-0001", "approved", rounds=2)
         self.assertEqual([(a["id"], a["kind"]) for a in self.asks()], [("A1", "proposal")])
@@ -1544,8 +1443,8 @@ class ResultTest(Case):
 
     def test_a_later_proposal_replaces_the_proposal_of_an_error(self):
         self.started("APP-0001")
-        self.stopped("APP-0001", LIMIT, LIMIT, rounds=2, proposal=self.PROPOSAL)
-        self.launches(self.cmd("next", "--usage-reset"))
+        self.result("APP-0001", "error", rounds=2, proposal=self.PROPOSAL)
+        self.launch()
         self.result("APP-0001", "approved", proposal={**self.PROPOSAL, "priority": "low"})
         (ask,) = self.asks()
         self.assertEqual((ask["id"], ask["data"]["priority"]), ("A2", "low"))
@@ -1572,8 +1471,8 @@ class ResultTest(Case):
         del db["tasks"]["APP-0001"]
         db["log"] = []
         self.db_path.write_text(json.dumps(db))
-        out = self.stopped(
-            "APP-0001", LIMIT, LIMIT, rounds=2, issues=[ISSUE], proposal=self.PROPOSAL
+        out = self.result(
+            "APP-0001", "error", rounds=2, issues=[ISSUE], proposal=self.PROPOSAL
         )
         self.assertIn("RESULT APP-0001 pending", out)
         self.assertEqual(self.states()["APP-0001"], "pending")
@@ -1596,24 +1495,29 @@ class ResultTest(Case):
         self.launch()
         self.result("APP-0001", "error", rounds=1)
         self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "1"})
+        self.setUp()
+        self.task("APP-0001", metadata={"review": "1"})
+        self.init("--pass", "2")
         self.launch()
-        self.stopped("APP-0001", LIMIT, LIMIT, rounds=2)
+        self.result("APP-0001", "error", rounds=2)
         self.assertEqual(self.aven("APP-0001")["metadata"], {})
-        self.launches(self.cmd("next", "--usage-reset"))
+        self.launch()
         self.result("APP-0001", "approved", rounds=2)
         self.assertEqual(self.aven("APP-0001")["metadata"], {"review": "2"})
 
     def test_a_usage_limit_in_the_final_review_keeps_the_review_open(self):
-        # review-task.js returns unconverged when the final reviewer
-        # returns nothing.
-        self.started("APP-0001")
-        out = self.stopped(
-            "APP-0001", LIMIT, LIMIT, status="unconverged", rounds=3, findings=[FINDING]
-        )
-        self.assertIn("RESULT APP-0001 pending, until the usage limit resets", out)
+        # A final reviewer that returned nothing ends a launch as
+        # unconverged. A limit does not end the launch.
+        self.task("APP-0001")
+        self.init("--rounds", "1")
+        (o,) = self.launch()
+        (o,), _ = self.launches(self.ended("APP-0001", o["agent"], CHANGES))
+        (o,), _ = self.launches(self.ended("APP-0001", o["agent"], revised(1)))
+        self.assertEqual(o["agent"]["description"], "review APP-0001 final")
+        self.stopped("APP-0001", LIMIT)
         self.assertEqual(self.aven("APP-0001")["notes"], [])
-        (o,), _ = self.launches(self.cmd("next", "--usage-reset"))
-        self.assertEqual(o["task"]["resume"]["round"], 3)
+        (again,), _ = self.launches(self.cmd("next", "--usage-reset"))
+        self.assertEqual(again["agent"], o["agent"])
 
     def test_two_errors_note_a_fix_that_no_launch_applied(self):
         self.started("APP-0001", "APP-0002")
@@ -1698,7 +1602,7 @@ class ResultTest(Case):
         (stuck / "f").write_text("x\n")
         os.chmod(stuck, stat.S_IRUSR | stat.S_IXUSR)
         output = self.write_result("APP-0001", "approved")
-        p = self.call("result", "APP-0001", str(output))
+        p = self.apply(output)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("cannot remove the worktree", p.stderr)
         self.assertEqual(self.states()["APP-0001"], "reviewed")
@@ -1738,7 +1642,10 @@ class AskTest(Case):
         first, second, issue = batch["asks"][:3]
         self.assertEqual(first["kind"], "question")
         self.assertEqual(first["question"], QUESTION["question"])
-        self.assertEqual(first["options"], QUESTION["options"])
+        # The view leaves out the empty closes of an option.
+        self.assertEqual(
+            [{**o, "closes": []} for o in first["options"]], QUESTION["options"]
+        )
         # The view keeps the header of the agents, and the orchestrator
         # writes a header that fits the dialog.
         self.assertEqual(second["header"], long["header"])
@@ -2059,10 +1966,10 @@ class AskTest(Case):
         batch, _ = self.objects(self.cmd("asks"))
         self.assertEqual(batch["ids"], ["A5"])
         action = self.answers(("A5", "Skip"))
-        self.assertIn("End the turn. 1 Workflow runs", action)
+        self.assertIn("End the turn. 1 agent runs", action)
         self.assertNotIn("ultrareview.py asks", action)
 
-    def test_the_action_after_a_batch_asks_again_while_workflows_run(self):
+    def test_the_action_after_a_batch_asks_again_while_agents_run(self):
         self.asked(inflight=["APP-0002"])
         action = self.answers(*((f"A{n}", "Skip") for n in (2, 3, 4)))
         self.assertEqual(action.strip(), self.REST)
@@ -2070,7 +1977,7 @@ class AskTest(Case):
         self.assertEqual(action.strip(), self.REST)
         self.assertIn("ultrareview.py next", self.cmd("status"))
         self.cmd("next")
-        # No task can start now, and two Workflows run.
+        # No task can start now, and two agents run.
         self.assertIn("ACTION ask:", self.cmd("status"))
 
     def test_a_full_limit_does_not_stop_the_questions(self):
@@ -2146,7 +2053,7 @@ class AskTest(Case):
         out = self.cmd("relaunch", "APP-0002")
         self.assertIn("ultrareview.py asks` again in the same turn", out)
 
-    def test_an_ask_after_the_last_answer_waits_for_the_workflows(self):
+    def test_an_ask_after_the_last_answer_waits_for_the_agents(self):
         self.started("APP-0001", "APP-0002", "APP-0003")
         self.result("APP-0001", "approved", issues=[ISSUE])
         self.cmd("asks")
@@ -2154,15 +2061,15 @@ class AskTest(Case):
         out = self.result(
             "APP-0002", "approved", issues=[{**ISSUE, "title": "another"}]
         )
-        self.assertIn("ACTION End the turn. 1 Workflow runs", out)
+        self.assertIn("ACTION End the turn. 1 agent runs", out)
 
-    def test_an_ask_after_a_dismissed_dialog_waits_for_the_workflows(self):
+    def test_an_ask_after_a_dismissed_dialog_waits_for_the_agents(self):
         self.asked(inflight=["APP-0002", "APP-0003"])
         self.cmd("defer")
         out = self.result(
             "APP-0002", "approved", issues=[{**ISSUE, "title": "another"}]
         )
-        self.assertIn("ACTION End the turn. 1 Workflow runs", out)
+        self.assertIn("ACTION End the turn. 1 agent runs", out)
 
     def test_a_run_that_has_not_asked_does_not_ask_again(self):
         self.task("APP-0001")
@@ -2358,9 +2265,9 @@ class AskTest(Case):
         self.assertTrue(wt.exists())
         out = self.cmd("answer", "A1", "Close APP-0002")
         self.assertFalse(wt.exists())
-        self.assertIn("Do not run `ultrareview.py result` for it", out)
+        self.assertIn("do not run `ultrareview.py step` for it", out)
         self.assertEqual(self.states()["APP-0002"], "closed")
-        self.assertIn("ended its review", self.refused("result", "APP-0002", str(output)))
+        self.assertIn("ended its review", self.not_applied(output))
         self.assertEqual(self.aven("APP-0002")["metadata"], {})
 
     def test_an_option_closes_the_task_under_review(self):
@@ -2428,20 +2335,6 @@ class AskTest(Case):
         # The user can overturn the answer with the option that closes.
         self.assertIn("CLOSE APP-0002", self.cmd("answer", "A1", "Close APP-0002"))
         self.assertEqual(self.aven("APP-0002")["status"], "canceled")
-
-    def test_result_refuses_a_label_that_holds_only_the_mark(self):
-        self.started("APP-0001")
-        close, keep = OVERLAP["options"]
-        question = {**OVERLAP, "options": [{**close, "label": "(Recommended)"}, keep]}
-        output = self.write_result("APP-0001", "needs-user", questions=[question])
-        self.assertIn("must hold a label", self.refused("result", "APP-0001", str(output)))
-
-    def test_result_refuses_a_close_of_an_option_without_its_kind(self):
-        self.started("APP-0001")
-        option = {**OVERLAP["options"][0], "closes": [{"ref": "APP-0002"}]}
-        question = {**OVERLAP, "options": [option, OVERLAP["options"][1]]}
-        output = self.write_result("APP-0001", "needs-user", questions=[question])
-        self.assertIn("must hold its ref and a kind", self.refused("result", "APP-0001", str(output)))
 
     def test_keep_open_relaunches_the_task_with_the_decision(self):
         self.started("APP-0001")
@@ -2673,16 +2566,6 @@ class AskTest(Case):
         self.assertEqual(self.asks(), [])
         self.assertNotIn("APP-0009", self.states())
         self.assertIn("Apply this fix: Name it.", self.aven("APP-0009")["notes"][-1])
-
-    def test_a_fix_without_its_change_is_refused(self):
-        self.started("APP-0001")
-        output = self.write_result(
-            "APP-0001", "approved", fixes=[{"ref": "APP-0002", "problem": "p"}]
-        )
-        self.assertIn(
-            "must hold a ref, a problem, and a fix",
-            self.refused("result", "APP-0001", str(output)),
-        )
 
     def test_an_issue_takes_its_type_from_the_title_or_the_scope(self):
         untyped = {k: v for k, v in ISSUE.items() if k != "type"}
@@ -3716,7 +3599,7 @@ class PauseTest(Case):
         self.assertTrue(out.startswith("paused the run\n"), out)
         self.assertTrue(self.action(out).startswith("Tell the user"), out)
         out = self.cmd("next")
-        self.assertNotIn("LAUNCH ", out)
+        self.assertNotIn("AGENT ", out)
         self.assertTrue(self.action(out).startswith("Tell the user"), out)
         self.assertEqual(self.states(), {"APP-0001": "pending"})
         status = self.cmd("status")
@@ -3732,7 +3615,7 @@ class PauseTest(Case):
         self.task("APP-0003")
         self.action(self.cmd("pause"))
         out = self.result("APP-0001", "needs-user", questions=[QUESTION, QUESTION])
-        self.assertTrue(self.action(out).startswith("End the turn. 1 Workflow runs"), out)
+        self.assertTrue(self.action(out).startswith("End the turn. 1 agent runs"), out)
         # No task can start, so the last result leads to the questions.
         out = self.result("APP-0002", "approved", issues=[ISSUE])
         self.assertTrue(self.action(out).startswith("ask:"), out)
@@ -3747,7 +3630,7 @@ class PauseTest(Case):
         self.assertTrue(self.action(out).startswith("Tell the user"), out)
         out = self.cmd("set", "APP-0004", "noted", "--note", "dropped")
         self.assertTrue(self.action(out).startswith("Tell the user"), out)
-        self.assertNotIn("LAUNCH ", self.cmd("next"))
+        self.assertNotIn("AGENT ", self.cmd("next"))
         self.cmd("resume")
         self.assertEqual(
             [o["task"]["ref"] for o in self.launch()], ["APP-0001", "APP-0003"]
@@ -3766,23 +3649,25 @@ class PauseTest(Case):
         self.cmd("add", "APP-0002")
         self.cmd("pause")
         out = self.cmd("relaunch", "APP-0001")
-        self.assertIn("LAUNCH APP-0001 ", out)
-        self.assertTrue(self.action(out).startswith("Launch one Workflow"), out)
+        self.assertIn('review APP-0001 ', out)
+        self.assertTrue(self.action(out).startswith("Start the agent"), out)
         self.assertIn("the run is paused", self.refused("relaunch", "APP-0002"))
         self.assertEqual(self.states()["APP-0002"], "pending")
         self.cmd("resume")
-        self.assertIn("LAUNCH APP-0002 ", self.cmd("relaunch", "APP-0002"))
+        self.assertIn('review APP-0002 ', self.cmd("relaunch", "APP-0002"))
 
-    def test_a_usage_limit_during_a_pause_waits_for_resume(self):
+    def test_a_usage_limit_during_a_pause_keeps_the_launch(self):
+        # The launch started before the pause, so its agent starts again
+        # after the reset. The pending task waits for the end of the pause.
         self.started("APP-0001")
+        self.task("APP-0002")
         self.cmd("pause")
-        out = self.stopped("APP-0001", LIMIT, LIMIT)
-        self.assertTrue(self.action(out).startswith("Tell the user"), out)
-        self.assertIn("\nACTION Do not launch a Workflow", self.cmd("resume"))
-        self.cmd("pause")
-        # The reset of the limit does not end the pause.
-        self.assertNotIn("LAUNCH ", self.cmd("next", "--usage-reset"))
-        self.assertIn("ultrareview.py next", self.cmd("resume"))
+        out = self.stopped("APP-0001", LIMIT)
+        self.assertTrue(self.action(out).startswith("Do not start an agent"), out)
+        out = self.cmd("next", "--usage-reset")
+        self.assertEqual(out.count("AGENT {"), 1)
+        self.assertIn("review APP-0001 ", out)
+        self.assertTrue(self.action(out).startswith("Start one agent"), out)
 
     def test_pause_and_resume_in_another_session_keep_the_relaunches(self):
         self.env[SESSION] = "first"
@@ -3816,7 +3701,7 @@ class SkillChangeTest(Case):
         super().setUp()
         self.skill = self.tmp / "skill"
         (self.skill / "scripts").mkdir(parents=True)
-        for path in (SCRIPT, WORKFLOW):
+        for path in (SCRIPT, LOOP, LAUNCH):
             shutil.copy(path, self.skill / "scripts")
         shutil.copy(SKILL, self.skill)
         shutil.copytree(REFERENCES, self.skill / "references")
@@ -3853,8 +3738,8 @@ class SkillChangeTest(Case):
         version = self.version(status)
         self.assertIn(" Then: Run `ultrareview.py next`", status)
         out = self.cmd("next")
-        self.assertIn("LAUNCH APP-0001 ", out)
-        self.assertIn(" Then: Launch one Workflow per LAUNCH line", out)
+        self.assertIn('review APP-0001 ', out)
+        self.assertIn(" Then: Start one agent per AGENT line", out)
         # A compaction can drop the text that the session read after the
         # first line, so each later line repeats the instruction.
         self.assertEqual(self.version(out), version)
@@ -3899,9 +3784,8 @@ class SkillChangeTest(Case):
     def test_a_change_of_the_scripts_alone_does_not_change_the_text(self):
         self.task("APP-0001")
         self.init()
-        (self.skill / "scripts" / WORKFLOW.name).write_text(
-            f"{WORKFLOW.read_text()}// Another version.\n"
-        )
+        with open(self.skill / "scripts" / LOOP.name, "a") as f:
+            f.write("# Another version.\n")
         self.assertNotIn(self.NOTICE, self.cmd("status"))
 
     def test_a_new_session_loaded_the_installed_version(self):
@@ -3952,33 +3836,15 @@ class SkillChangeTest(Case):
         self.version(self.cmd("status"))
 
 
-# The Workflow tool runs the body of review-task.js inside an async
-# function, and passes it an agent function and a log function. The driver
-# does the same under Node with scripted agents. It reads one result per
-# agent label from standard input. It prints the value that the script
-# returns, the log, and each agent call.
-DRIVER_HEAD = """\
-const scenario = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
-const calls = []
-const scripted = async (prompt, opts) => {
-  const { label, schema, model, phase } = opts
-  calls.push({ label, prompt, schema, model, phase })
-  if (!(label in scenario.agents)) throw new Error(`no result for ${label}`)
-  return scenario.agents[label]
-}
-const logs = []
-const workflow = async (agent, log) => {
-"""
-DRIVER_TAIL = """
-}
-workflow(scripted, line => logs.push(line)).then(result => {
-  process.stdout.write(JSON.stringify({ result, logs, calls }))
-})
-"""
-
 REF = "APP-0001"
 NO_CLOSE = {"kind": "", "evidence": "", "duplicate_of": ""}
-APPROVE = {"verdict": "approve", "findings": [], "close": NO_CLOSE, "issues": []}
+APPROVE = {
+    "verdict": "approve",
+    "findings": [],
+    "close": NO_CLOSE,
+    "issues": [],
+    "fixes": [],
+}
 CHANGES = {**APPROVE, "verdict": "changes", "findings": [FINDING]}
 NITS = {**APPROVE, "verdict": "changes", "findings": [MINOR]}
 CLOSE = {
@@ -3999,6 +3865,7 @@ def revised(n, **fields):
         "questions": [],
         "proposal": NO_PROPOSAL,
         "issues": [],
+        "fixes": [],
         **fields,
     }
 
@@ -4011,72 +3878,57 @@ def load_script():
     return script
 
 
-@unittest.skipUnless(NODE, "node is not on PATH")
-class WorkflowTest(unittest.TestCase):
-    def run_workflow(self, agents, rounds=3, resume=None, models=None, wt="/run/wt"):
-        """Run the copy of review-task.js of one launch with scripted agents.
+class LoopTest(unittest.TestCase):
+    def run_loop(self, agents, rounds=3, resume=None):
+        """Run review_task() with scripted agents.
 
         The agents argument maps each short agent label to the result of
-        that agent, in the order that the script must call them. Return
-        the result that ultrareview.py reads from the output file, and
-        each agent call by short label. The returned attribute holds the
-        value that the script returned, and the logs attribute its log.
+        that agent, in the order that the loop must yield them. Return the
+        result of the loop and each call by short label.
         """
-        script = load_script()
-        task = {"ref": REF, "title": "t", "dir": f"/run/tasks/{REF}"}
-        if wt:
-            task["wt"] = wt
-        if resume:
-            task["resume"] = resume
-        launch = {
+        given = {
             "run": "/run",
             "repo": "/repo",
             "base": "main",
             "rounds": rounds,
-            "task": task,
+            "task": {
+                "ref": REF,
+                "title": "t",
+                "dir": f"/run/tasks/{REF}",
+                "wt": "/run/wt",
+                **({"resume": resume} if resume else {}),
+            },
         }
-        if models is not None:
-            launch["models"] = models
 
         def label(short):
             kind, _, rest = short.partition(" ")
             return f"{kind} {REF} {rest}".strip()
 
-        scenario = {"agents": {label(s): r for s, r in agents.items()}}
-        body = script.task_script(launch).replace("export const meta", "const meta", 1)
-        with tempfile.TemporaryDirectory() as tmp:
-            driver = Path(tmp, "driver.js")
-            driver.write_text(DRIVER_HEAD + body + DRIVER_TAIL)
-            p = subprocess.run(
-                [NODE, str(driver)],
-                input=json.dumps(scenario),
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(p.returncode, 0, p.stderr)
-            ran = json.loads(p.stdout)
-            self.returned, self.logs = ran["result"], ran["logs"]
-            output = Path(tmp, "w1.output")
-            output.write_text(
-                json.dumps({**WRAPPER, "logs": self.logs, "result": self.returned})
-            )
-            result = script.load_result(output, REF, WORKFLOW)
-        self.assertEqual([c["label"] for c in ran["calls"]], list(scenario["agents"]))
-        return result, dict(zip(agents, ran["calls"]))
+        scripted = {label(short): r for short, r in agents.items()}
+        steps, calls = review_task(given), []
+        try:
+            call = next(steps)
+            while True:
+                calls.append(vars(call))
+                self.assertIn(call.label, scripted, [c["label"] for c in calls])
+                result = scripted[call.label]
+                if result is not None:
+                    self.assertEqual(faults(result, call.schema), [], call.label)
+                call = steps.send(result)
+        except StopIteration as end:
+            value = end.value
+        self.assertEqual([c["label"] for c in calls], list(scripted))
+        return value, dict(zip(agents, calls))
 
     def test_a_review_without_findings_approves(self):
-        result, calls = self.run_workflow({"review r1": APPROVE})
+        result, calls = self.run_loop({"review r1": APPROVE})
         self.assertEqual(result["status"], "approved")
         self.assertEqual(result["rounds"], 1)
         self.assertEqual(result["findings"], [])
-        action = self.returned["action"]
-        self.assertIn(f"ultrareview.py result {REF} <output-file>", action)
-        self.assertIn("<output-file> tag of the Workflow notification", action)
-        self.assertEqual(calls["review r1"]["phase"], "Review")
+        self.assertEqual(calls["review r1"]["role"], "reviewer")
 
     def test_findings_go_to_a_reviser_and_then_to_a_new_reviewer(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {"review r1": CHANGES, "revise r1": revised(1), "review r2": APPROVE}
         )
         self.assertEqual(result["status"], "approved")
@@ -4093,7 +3945,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("summary by reviser 1", calls["review r2"]["prompt"])
 
     def test_open_questions_end_the_review_as_needs_user(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": CHANGES,
                 "revise r1": revised(1, questions=[QUESTION]),
@@ -4105,7 +3957,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("1. Should the client retry?", calls["review r2"]["prompt"])
 
     def test_the_closes_of_an_option_reach_the_result_and_the_next_agents(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": CHANGES,
                 "revise r1": revised(1, questions=[OVERLAP]),
@@ -4125,7 +3977,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(kind["enum"], list(load_script().CLOSE_STATUS))
 
     def test_a_later_reviser_can_settle_a_question(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "review r1": CHANGES,
                 "revise r1": revised(1, questions=[QUESTION]),
@@ -4138,25 +3990,24 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["questions"], [])
 
     def test_an_upheld_close_ends_the_review(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {"review r1": CLOSE, "challenge r1": {"upheld": True, "evidence": "e"}}
         )
         self.assertEqual(result["status"], "close")
         self.assertEqual(result["close"]["kind"], "fixed")
-        self.assertEqual(calls["challenge r1"]["phase"], "Challenge")
         self.assertIn("Commit abc.", calls["challenge r1"]["prompt"])
 
     def test_the_challenger_credits_the_user_only_with_decisions(self):
         # The challenger writes into the history, so it follows the same
         # rule as the reviewers and the revisers.
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {"review r1": CLOSE, "challenge r1": {"upheld": True, "evidence": "e"}}
         )
         self.assertIn("Credit the user only with", calls["challenge r1"]["prompt"])
         self.assertIn("Never write that the user decided", calls["challenge r1"]["prompt"])
 
     def test_a_refuted_close_without_findings_gets_another_round(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": CLOSE,
                 "challenge r1": {"upheld": False, "evidence": "the bug still shows"},
@@ -4171,7 +4022,7 @@ class WorkflowTest(unittest.TestCase):
         # only reproduces the fault must not keep the task open, because
         # the user decides whether the work is worth its cost.
         wontfix = {"kind": "wontfix", "evidence": "Nobody meets it.", "duplicate_of": ""}
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": {**CLOSE, "close": wontfix},
                 "challenge r1": {"upheld": True, "evidence": "e"},
@@ -4187,7 +4038,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(kind["enum"], ["", *load_script().CLOSE_STATUS])
 
     def test_the_reviewer_and_the_reviser_share_the_rule_for_a_solution(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 "review r1": CHANGES,
                 "revise r1": revised(1),
@@ -4207,7 +4058,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn(simplify, calls["revise r2"]["prompt"])
 
     def test_a_refuted_close_with_findings_goes_to_the_reviser(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "review r1": {**CLOSE, "findings": [FINDING]},
                 "challenge r1": {"upheld": False, "evidence": "e"},
@@ -4218,7 +4069,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["status"], "approved")
 
     def test_the_cap_runs_one_bounded_review(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": CHANGES,
                 "revise r1": revised(1),
@@ -4233,10 +4084,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("Keep this pass minimal", calls["revise r2"]["prompt"])
         self.assertNotIn("Keep this pass minimal", calls["revise r1"]["prompt"])
         self.assertIn("This review is narrow", calls["review final"]["prompt"])
-        self.assertEqual(calls["revise r2"]["phase"], "Final")
 
     def test_open_findings_at_the_cap_do_not_converge(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"review r1": CHANGES, "revise r1": revised(1), "review final": CHANGES},
             rounds=1,
         )
@@ -4244,39 +4094,37 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["findings"], [FINDING])
 
     def test_a_round_with_only_minor_findings_settles_after_its_reviser(self):
-        result, calls = self.run_workflow({"review r1": NITS, "revise r1": revised(1)})
+        result, calls = self.run_loop({"review r1": NITS, "revise r1": revised(1)})
         self.assertEqual(result["status"], "approved")
         self.assertEqual(result["rounds"], 1)
         self.assertEqual(result["findings"], [])
         self.assertIn("Keep this pass minimal", calls["revise r1"]["prompt"])
         self.assertIn("1. [minor] Proposed solution", calls["revise r1"]["prompt"])
-        self.assertEqual(calls["revise r1"]["phase"], "Revise")
 
     def test_a_capped_round_with_only_minor_findings_skips_the_final_review(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {"review r1": NITS, "revise r1": revised(1)}, rounds=1
         )
         self.assertEqual(result["status"], "approved")
         self.assertEqual(result["rounds"], 1)
         self.assertIn("Keep this pass minimal", calls["revise r1"]["prompt"])
-        self.assertEqual(calls["revise r1"]["phase"], "Final")
 
     def test_a_minor_only_round_with_a_question_needs_the_user(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"review r1": NITS, "revise r1": revised(1, questions=[QUESTION])}
         )
         self.assertEqual(result["status"], "needs-user")
 
     def test_a_major_finding_beside_a_minor_one_buys_another_round(self):
         both = {**CHANGES, "findings": [FINDING, MINOR]}
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {"review r1": both, "revise r1": revised(1), "review r2": APPROVE}
         )
         self.assertNotIn("Keep this pass minimal", calls["revise r1"]["prompt"])
         self.assertIn("2. [minor] Proposed solution", calls["revise r1"]["prompt"])
 
     def test_minor_findings_at_the_final_review_settle_the_task(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"review r1": CHANGES, "revise r1": revised(1), "review final": NITS},
             rounds=1,
         )
@@ -4285,7 +4133,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["findings"], [MINOR])
 
     def test_a_refuted_close_with_minor_findings_gets_another_round(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": {**CLOSE, "findings": [MINOR]},
                 "challenge r1": {"upheld": False, "evidence": "e"},
@@ -4298,11 +4146,11 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_close_at_the_cap_needs_a_challenger(self):
         agents = {"review r1": CHANGES, "revise r1": revised(1), "review final": CLOSE}
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {**agents, "challenge final": {"upheld": True, "evidence": "e"}}, rounds=1
         )
         self.assertEqual(result["status"], "close")
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {**agents, "challenge final": {"upheld": False, "evidence": "still open"}},
             rounds=1,
         )
@@ -4311,7 +4159,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_close_without_its_proof_does_not_close_or_approve(self):
         unproven = {**APPROVE, "verdict": "close"}
-        result, calls = self.run_workflow({"review r1": unproven, "review r2": APPROVE})
+        result, calls = self.run_loop({"review r1": unproven, "review r2": APPROVE})
         self.assertEqual(result["status"], "approved")
         self.assertIn("gave no complete proof", calls["review r2"]["prompt"])
         unnamed = {
@@ -4319,19 +4167,19 @@ class WorkflowTest(unittest.TestCase):
             "verdict": "close",
             "close": {"kind": "duplicate", "evidence": "e", "duplicate_of": ""},
         }
-        result, _ = self.run_workflow({"review r1": unnamed}, rounds=1)
+        result, _ = self.run_loop({"review r1": unnamed}, rounds=1)
         self.assertEqual(result["status"], "unconverged")
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"review r1": CHANGES, "revise r1": revised(1), "review final": unnamed},
             rounds=1,
         )
         self.assertEqual(result["status"], "unconverged")
 
     def test_a_question_keeps_2_to_4_options(self):
-        option = {"label": "x", "description": "d"}
+        option = {"label": "x", "description": "d", "closes": []}
         many = {**QUESTION, "options": [option] * 6}
         one = {**QUESTION, "options": [option]}
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "review r1": CHANGES,
                 "revise r1": revised(1, questions=[many, one]),
@@ -4341,7 +4189,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual([len(q["options"]) for q in result["questions"]], [4])
 
     def test_a_reviser_that_gives_up_ends_the_review(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"review r1": CHANGES, "revise r1": revised(1, gave_up=True, notes="why")}
         )
         self.assertEqual(result["status"], "unconverged")
@@ -4349,98 +4197,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["findings"], [FINDING])
 
     def test_an_agent_that_returns_nothing_gets_one_retry(self):
-        result, _ = self.run_workflow({"review r1": None, "review r1 retry": APPROVE})
+        result, _ = self.run_loop({"review r1": None, "review r1 retry": APPROVE})
         self.assertEqual(result["status"], "approved")
-        result, _ = self.run_workflow(
-            {"review r1": None, "review r1 retry": None}, models={"reviewer": "m1"}
+        result, _ = self.run_loop(
+            {"review r1": None, "review r1 retry": None}
         )
         self.assertEqual(result["status"], "error")
         self.assertIn("the reviewer of round 1 returned nothing", result["notes"])
-        self.assertEqual(self.returned["reason"], result["notes"])
-        self.assertIn("names the model m1", self.returned["action"])
-
-    def test_a_long_result_reaches_the_command_through_the_log(self):
-        # The Workflow notification repeats what the script returns, so
-        # the script returns little and logs the whole result.
-        findings = [{**FINDING, "evidence": "é \u2028\U0001f600\n" * 1000}] * 4
-        notes = "The user asked for other work. " * 100
-        result, _ = self.run_workflow(
-            {
-                "review r1": {**CHANGES, "findings": findings},
-                "revise r1": revised(1, gave_up=True, notes=notes),
-            }
-        )
-        self.assertEqual(result["findings"], findings)
-        self.assertEqual(result["notes"], notes)
-        self.assertEqual(result["status"], "unconverged")
-        self.assertEqual(self.returned["status"], "unconverged")
-        self.assertEqual(self.returned["ref"], REF)
-        self.assertEqual(self.returned["reason"], notes[:300])
-        self.assertLess(len(json.dumps(self.returned)), 1000)
-        # The result command takes a value with this field as the whole result.
-        self.assertNotIn("findings", self.returned)
-        parts = [line for line in self.logs if line.startswith("RESULT ")]
-        self.assertGreater(len(parts), 1)
-        # Claude Code 2.1 stored a log line of 10,039 characters whole.
-        self.assertLessEqual(max(map(len, self.logs)), 10_000)
-        self.assertTrue(all(line.isascii() for line in parts))
-
-    def test_the_returned_value_holds_the_reason_for_each_status(self):
-        # The orchestrator reads the reason there, to see whether an agent
-        # stopped for a message of the user about other work.
-        why = "The user asked for other work, so I did not review the task. "
-        text = why * 10
-        close = {**CLOSE["close"], "evidence": text}
-        upheld = {"upheld": True, "evidence": "e"}
-        final = {**CHANGES, "findings": [{**FINDING, "problem": text}]}
-        unproven = {**final, "verdict": "close"}
-        for status, prefix, agents in (
-            ("approved", "", {"review r1": NITS, "revise r1": revised(1, summary=text)}),
-            (
-                "close",
-                "",
-                {"review r1": {**CLOSE, "close": close}, "challenge r1": upheld},
-            ),
-            (
-                "needs-user",
-                "",
-                {
-                    "review r1": NITS,
-                    "revise r1": revised(1, questions=[{**QUESTION, "question": text}]),
-                },
-            ),
-            (
-                "unconverged",
-                "",
-                {"review r1": CHANGES, "revise r1": revised(1), "review final": final},
-            ),
-            (
-                "unconverged",
-                "A reviewer proposed to close the task and gave no complete proof. ",
-                {
-                    "review r1": CHANGES,
-                    "revise r1": revised(1),
-                    "review final": unproven,
-                },
-            ),
-        ):
-            with self.subTest(status=status, prefix=prefix):
-                result, _ = self.run_workflow(agents, rounds=1)
-                self.assertEqual(result["status"], status)
-                self.assertEqual(self.returned["reason"], (prefix + text)[:300])
-                self.assertNotIn("reason", result)
-
-    def test_the_script_without_a_launch_refuses_to_run(self):
-        body = WORKFLOW.read_text().replace("export const meta", "const meta", 1)
-        p = subprocess.run(
-            [NODE, "-"],
-            input=f"(async () => {{\n{body}\n}})()",
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("Launch the copy of this script", p.stderr)
 
     def test_a_resume_applies_the_answers_first(self):
         resume = {
@@ -4449,7 +4212,7 @@ class WorkflowTest(unittest.TestCase):
             "asked": ["Should the client retry?"],
             "reported": ["Docs name a removed flag"],
         }
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "answers": revised(0, responses=[], issues=[ISSUE]),
                 "review r4": CHANGES,
@@ -4475,7 +4238,7 @@ class WorkflowTest(unittest.TestCase):
             "asked": [],
             "reported": [],
         }
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {"answers": revised(0, responses=[]), "review r3": APPROVE},
             resume=resume,
         )
@@ -4509,7 +4272,7 @@ class WorkflowTest(unittest.TestCase):
     }
 
     def test_a_light_launch_settles_without_a_reviewer(self):
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {"answers": revised(0, responses=[], needs_review=False)}, resume=self.LIGHT
         )
         self.assertEqual(result["status"], "approved")
@@ -4529,7 +4292,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sorted(call["schema"]["required"]), sorted(call["schema"]["properties"]))
 
     def test_a_light_launch_with_a_question_needs_the_user(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"answers": revised(0, responses=[], needs_review=False, questions=[QUESTION])},
             resume=self.LIGHT,
         )
@@ -4539,7 +4302,7 @@ class WorkflowTest(unittest.TestCase):
         answers = {"answers": revised(0, responses=[], needs_review=False, gave_up=True)}
         for light in (True, False):
             with self.subTest(light=light):
-                result, calls = self.run_workflow(
+                result, calls = self.run_loop(
                     answers, resume={**self.LIGHT, "light": light}
                 )
                 self.assertEqual(result["status"], "unconverged")
@@ -4547,7 +4310,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(list(calls), ["answers"])
 
     def test_a_launch_whose_later_reviser_gives_up_had_a_reviewer(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "answers": revised(0, responses=[]),
                 "review r3": CHANGES,
@@ -4559,7 +4322,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("unreviewed", result)
 
     def test_a_light_launch_whose_fix_changes_the_work_gets_a_reviewer(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"answers": revised(0, responses=[], needs_review=True), "review r3": APPROVE},
             resume=self.LIGHT,
         )
@@ -4568,7 +4331,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["rounds"], 3)
 
     def test_an_error_says_whether_the_task_holds_the_answers(self):
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "answers": revised(0, responses=[], needs_review=True),
                 "review r3": None,
@@ -4578,7 +4341,7 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(result["status"], "error")
         self.assertTrue(result["applied"])
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {"answers": None, "answers retry": None}, resume=self.LIGHT
         )
         self.assertEqual(result["status"], "error")
@@ -4586,7 +4349,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_an_error_keeps_what_the_finished_agents_returned(self):
         fix = {"ref": "APP-0002", "problem": "p", "fix": "f"}
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "review r1": {**CHANGES, "issues": [ISSUE], "fixes": [fix]},
                 "revise r1": revised(1, questions=[QUESTION]),
@@ -4600,7 +4363,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(result["fixes"], [fix])
 
     def test_a_launch_that_is_not_light_does_not_offer_to_skip_the_review(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {"answers": revised(0, responses=[]), "review r3": APPROVE},
             resume={**self.LIGHT, "light": False},
         )
@@ -4618,7 +4381,7 @@ class WorkflowTest(unittest.TestCase):
             "asked": ["Should the client retry?"],
             "reported": [],
         }
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {"answers": revised(0, responses=[]), "review r2": APPROVE},
             resume=resume,
         )
@@ -4640,7 +4403,7 @@ class WorkflowTest(unittest.TestCase):
             "asked": ["Should the client retry?"],
             "reported": [],
         }
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {"answers": revised(0, responses=[]), "review r2": APPROVE},
             resume=resume,
         )
@@ -4657,7 +4420,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("Answer: Twice", fixes)
 
     def test_the_cap_counts_from_the_first_round_of_the_launch(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 "review r4": CHANGES,
                 "revise r4": revised(4),
@@ -4673,7 +4436,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_issues_of_every_agent_reach_the_result_one_time(self):
         other = {**ISSUE, "title": "Second issue", "split": True}
-        result, _ = self.run_workflow(
+        result, _ = self.run_loop(
             {
                 "review r1": {**CHANGES, "issues": [ISSUE]},
                 "revise r1": revised(1, issues=[other, {**ISSUE, "title": ISSUE["title"].upper()}]),
@@ -4685,7 +4448,7 @@ class WorkflowTest(unittest.TestCase):
     def test_the_fixes_to_other_tasks_reach_the_result_one_time(self):
         fix = {"ref": "APP-0002", "problem": "The title names the fix.", "fix": "Retitle it."}
         own = {"ref": "app-0001", "problem": "p", "fix": "f"}
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": {**CHANGES, "fixes": [fix, own]},
                 "revise r1": revised(1, fixes=[fix]),
@@ -4697,7 +4460,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_proposal_reaches_the_result_and_the_next_reviewer(self):
         proposal = {"status": "", "priority": "high", "project": "", "reason": "r"}
-        result, calls = self.run_workflow(
+        result, calls = self.run_loop(
             {
                 "review r1": CHANGES,
                 "revise r1": revised(1, proposal=proposal),
@@ -4707,25 +4470,25 @@ class WorkflowTest(unittest.TestCase):
             }
         )
         self.assertEqual(result["proposal"], proposal)
-        self.assertIn('"priority":"high"', calls["review r2"]["prompt"])
+        self.assertIn('"priority": "high"', calls["review r2"]["prompt"])
 
-    def test_each_role_runs_on_its_model(self):
-        _, calls = self.run_workflow(
+    def test_each_agent_has_a_role(self):
+        _, calls = self.run_loop(
             {
                 "review r1": CLOSE,
                 "challenge r1": {"upheld": False, "evidence": "e"},
                 "review r2": CHANGES,
                 "revise r2": revised(2),
                 "review r3": APPROVE,
-            },
-            models={"reviewer": "m1"},
+            }
         )
-        self.assertEqual(calls["review r1"]["model"], "m1")
-        self.assertEqual(calls["challenge r1"]["model"], "m1")
-        self.assertNotIn("model", calls["revise r2"])
+        # The challenger runs on the model of the reviewer role.
+        self.assertEqual(calls["review r1"]["role"], "reviewer")
+        self.assertEqual(calls["challenge r1"]["role"], "reviewer")
+        self.assertEqual(calls["revise r2"]["role"], "reviser")
 
     def test_no_prompt_states_the_cap(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {"review r1": CHANGES, "revise r1": revised(1), "review r2": APPROVE},
             rounds=37,
         )
@@ -4734,11 +4497,11 @@ class WorkflowTest(unittest.TestCase):
             self.assertNotIn("last round", call["prompt"])
 
     def test_the_prompts_name_the_worktree(self):
-        _, calls = self.run_workflow({"review r1": APPROVE})
+        _, calls = self.run_loop({"review r1": APPROVE})
         self.assertIn("/run/wt is a throwaway checkout of main", calls["review r1"]["prompt"])
 
     def test_every_schema_requires_each_of_its_properties(self):
-        _, calls = self.run_workflow(
+        _, calls = self.run_loop(
             {
                 "review r1": CLOSE,
                 "challenge r1": {"upheld": False, "evidence": "e"},
@@ -4754,10 +4517,26 @@ class WorkflowTest(unittest.TestCase):
 
     def test_each_issue_names_a_type_that_the_script_accepts(self):
         script = load_script()
-        _, calls = self.run_workflow({"review r1": APPROVE})
+        _, calls = self.run_loop({"review r1": APPROVE})
         issue = calls["review r1"]["schema"]["properties"]["issues"]["items"]
         self.assertEqual(issue["properties"]["type"]["enum"], list(script.TYPES))
         self.assertNotIn("Conventional Commits subject", issue["properties"]["title"]["description"])
+
+    def test_an_agent_repairs_a_question_that_the_user_cannot_answer(self):
+        # AskUserQuestion shows the text and the labels, and the answer
+        # command closes the tasks that an option names.
+        _, calls = self.run_loop({"review r1": NITS, "revise r1": revised(1)})
+        schema = calls["revise r1"]["schema"]
+        option = QUESTION["options"][0]
+        close = {"ref": "APP-0002", "kind": "gone", "duplicate_of": ""}
+        for question in (
+            {**QUESTION, "question": ""},
+            {**QUESTION, "options": [{**option, "label": " "}]},
+            {**QUESTION, "options": [{**option, "closes": [close]}]},
+            {**QUESTION, "options": [{**option, "closes": [{**close, "ref": "", "kind": "fixed"}]}]},
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(len(faults(revised(1, questions=[question]), schema)), 1)
 
 
 def reference(name):
@@ -4766,7 +4545,7 @@ def reference(name):
 
 
 class SkillTest(unittest.TestCase):
-    """SKILL.md, its reference files, and the two scripts agree."""
+    """SKILL.md, its reference files, and the scripts agree."""
 
     def test_the_skill_survives_a_compaction(self):
         self.assertLessEqual(len(SKILL.read_bytes()), SKILL_BYTES)
@@ -4796,43 +4575,34 @@ class SkillTest(unittest.TestCase):
 
     def test_each_command_that_an_action_names_exists(self):
         named = set(re.findall(r"ultrareview\.py ([a-z]+)", SCRIPT.read_text()))
-        named |= set(re.findall(r"ultrareview\.py ([a-z]+)", WORKFLOW.read_text()))
+        named |= set(re.findall(r"`ultrareview\.py ([a-z]+)", LOOP.read_text()))
         for path in (SKILL, *REFERENCES.iterdir()):
             named |= set(re.findall(r"ultrareview\.py ([a-z]+)", path.read_text()))
         self.assertLessEqual(named, set(self.commands()))
 
-    def test_both_scripts_open_a_note_and_a_part_the_same_way(self):
-        for name in ("DECISION", "ORCHESTRATOR", "RESULT_LOG"):
-            with self.subTest(name=name):
-                python = re.search(rf'^{name} = "(.*)"$', SCRIPT.read_text(), re.M).group(1)
-                js = re.search(rf"^const {name} = '(.*)'$", WORKFLOW.read_text(), re.M).group(1)
-                self.assertEqual(python, js)
+    def test_text_names_the_agent_type_and_no_workflow(self):
+        # The agents run through the Agent tool. The Workflow tool relays
+        # the messages of the user to its agents, so its rules must not
+        # return with an edit.
+        for file in (SKILL, *sorted(REFERENCES.iterdir()), LOOP, LAUNCH, SCRIPT):
+            with self.subTest(file.name):
+                self.assertNotIn("Workflow", file.read_text())
+        self.assertIn(f"`{AGENT_TYPE}`", SKILL.read_text())
 
-    def test_the_skill_and_both_scripts_cap_a_launch_at_2_rounds(self):
-        python = re.search(
+    def test_questions_file_names_the_openings_of_the_notes(self):
+        questions = reference("questions.md")
+        for opening in (DECISION, ORCHESTRATOR):
+            with self.subTest(opening):
+                self.assertIn(opening, questions)
+
+    def test_the_skill_and_the_script_cap_a_launch_at_2_rounds(self):
+        script = re.search(
             r'"--rounds", type=positive, default=(\d+)', SCRIPT.read_text()
-        ).group(1)
-        js = re.search(
-            r"^const ROUNDS = LAUNCH\.rounds \|\| (\d+)$", WORKFLOW.read_text(), re.M
         ).group(1)
         skill = re.search(
             r"caps each launch at (\d+) review rounds", SKILL.read_text()
         ).group(1)
-        self.assertEqual((python, js, skill), ("2", "2", "2"))
-
-    def test_resume_file_tells_a_headless_run_to_allow_workflow(self):
-        # Workflow asks the user to review each script before it runs it.
-        # Nobody answers that review in a headless session, so each launch
-        # fails there unless the command line allows Workflow. The flag
-        # takes each later word as a tool name, so the example puts the
-        # prompt before the flag.
-        resume = reference("resume.md")
-        self.assertIn(
-            "`Review dynamic workflow before running`", " ".join(resume.split())
-        )
-        self.assertRegex(
-            resume, r'claude -p "/aven-ultrareview[^"]*" --allowedTools Workflow\n'
-        )
+        self.assertEqual((script, skill), ("2", "2"))
 
     def test_resume_file_tells_how_to_check_a_usage_limit(self):
         resume = " ".join(reference("resume.md").split())
@@ -4845,24 +4615,10 @@ class SkillTest(unittest.TestCase):
         self.assertIn("## Expired login", resume)
         self.assertIn("Ask the user to run `/login`", resume)
         self.assertIn("run `ultrareview.py next --signed-in`", resume)
-        self.assertIn("only after the agent of that section replies", resume)
 
-    def test_resume_file_tells_how_to_go_on_after_a_refused_launch(self):
-        # A refused launch leaves its task inflight with no Workflow. The
-        # resumed session keeps its id, so the session line of status does
-        # not send the orchestrator to the steps for an interrupted run. So
-        # resume.md gives the resume command, with the prompt before the
-        # flag, and says how to launch each task whose launch failed.
-        resume = reference("resume.md")
-        self.assertRegex(
-            resume, r'claude -p --resume <[^>]+> "[^"]*" --allowedTools Workflow\n'
-        )
-        prose = " ".join(resume.split())
-        self.assertIn("`session` line of `ultrareview.py status`", prose)
-        self.assertIn(
-            "launch the script of each `LAUNCH` line whose launch failed again", prose
-        )
-        self.assertIn("run `ultrareview.py relaunch <ref>` for the task", prose)
+    def test_resume_file_tells_how_to_continue_an_interrupted_run(self):
+        resume = " ".join(reference("resume.md").split())
+        self.assertIn("run `ultrareview.py step <ref>` for each inflight task", resume)
 
     def test_every_action_line_comes_from_print_action(self):
         # print_action names the pause of the run, so a line that another

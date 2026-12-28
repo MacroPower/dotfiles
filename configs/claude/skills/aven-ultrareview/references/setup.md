@@ -42,9 +42,12 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
    - **A status, a priority, or a label:** the flag of that name, which
      takes one value. `--status active` reviews the `active` tasks in
      place of the other statuses.
-   - **A model for a role:** `--model <role>=<model>` with the id of the
-     model, such as `claude-opus-5-5` for `opus-5-5`. The `reviewer` role
-     also covers each agent that challenges a proposed close.
+   - **A model for a role:** `--model <role>=<model>` with the model
+     alias, which is `fable`, `haiku`, `opus`, or `sonnet`, because the
+     Agent tool does not take a model id. When the arguments name a
+     version, such as `opus-5-5`, tell the user that the run uses the
+     version that the alias selects. The `reviewer` role also covers each
+     agent that challenges a proposed close.
 
    Pass `--base <branch>` when the tasks describe another branch than the
    one that the main checkout has checked out.
