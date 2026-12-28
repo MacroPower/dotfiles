@@ -38,6 +38,10 @@ sys.path.insert(0, str(SCRIPT.parent))
 from launch import AGENT_TYPE, STOPS, faults  # noqa: E402
 from review_task import DECISION, ORCHESTRATOR, review_task  # noqa: E402
 
+# Both skills run their tests with one module.
+sys.path.append(str(Path(__file__).resolve().parents[2] / "aven-ultraclose/scripts"))
+from parallel_tests import cached_python, main, script_command  # noqa: E402
+
 # A program that runs a command of the script of its first argument with a
 # loop that returns the result in the file of its second argument. So a
 # test applies a result without the agents that lead to it.
@@ -47,6 +51,7 @@ from pathlib import Path
 
 script, result, *sys.argv[1:] = sys.argv[1:]
 sys.path.insert(0, str(Path(script).parent))
+sys.dont_write_bytecode = False
 import review_task
 
 
@@ -56,8 +61,7 @@ def loop(given):
 
 
 review_task.review_task = loop
-sys.argv[0] = script
-runpy.run_path(script, run_name="__main__")
+runpy.run_module(Path(script).stem, run_name="__main__", alter_sys=True)
 """
 
 # The environment variable in which Claude Code names the session of each
@@ -363,7 +367,7 @@ class Case(unittest.TestCase):
 
     def call(self, *args):
         return subprocess.run(
-            [sys.executable, str(self.script), *args],
+            script_command(self.script, *args),
             cwd=self.repo,
             env=self.env,
             capture_output=True,
@@ -444,7 +448,7 @@ class Case(unittest.TestCase):
         """Run step for a launch that ended with a result of write_result()."""
         ref, name = written
         return subprocess.run(
-            [sys.executable, "-c", CANNED, str(self.script), name, "step", ref],
+            cached_python(CANNED, str(self.script), name, "step", ref),
             cwd=self.repo,
             env=self.env,
             capture_output=True,
@@ -1684,7 +1688,7 @@ class AskTest(Case):
 
     def test_the_action_names_the_short_form_for_many_asks(self):
         self.started("APP-0001", "APP-0002")
-        out = self.result(
+        self.result(
             "APP-0001",
             "needs-user",
             questions=[QUESTION],
@@ -4560,7 +4564,7 @@ class SkillTest(unittest.TestCase):
 
     def commands(self):
         p = subprocess.run(
-            [sys.executable, str(SCRIPT), "--help"],
+            script_command(SCRIPT, "--help"),
             capture_output=True,
             text=True,
             check=True,
@@ -4650,4 +4654,4 @@ class SkillTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    main(sys.modules[__name__])

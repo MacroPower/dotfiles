@@ -7,8 +7,8 @@ command gives, and the references directory holds
 each file that such an action names. SKILL.md also has the orchestrator
 run next after each set command that can let a task start.
 
-Run with: python3 test_ultraclose.py, which runs the tests in 4
-processes at the same time. The commands python3 test_ultraclose.py
+Run with: python3 test_ultraclose.py, which runs the tests in
+several processes at the same time. The commands python3 test_ultraclose.py
 <Class.test>... and python3 -m unittest test_ultraclose run tests one
 after another in one process. The tests of the loop in close_task.py run
 it with scripted agents. No test starts an agent.
@@ -32,8 +32,7 @@ import sys
 import tempfile
 import time
 import unittest
-from collections import deque
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -58,6 +57,14 @@ from launch import (  # noqa: E402
     LaunchError,
     begin,
     faults,
+)
+from parallel_tests import (  # noqa: E402
+    CHILD,
+    WORKERS,
+    main,
+    parallel_names,
+    run_parallel,  # noqa: F401
+    script_command,
 )
 
 
@@ -158,7 +165,7 @@ def in_session(env, session):
 def finished(*args, cwd, env, script=SCRIPT):
     """Run one ultraclose.py command that must pass, and return its process."""
     return subprocess.run(
-        [sys.executable, str(script), *args],
+        script_command(script, *args),
         cwd=cwd,
         env=env,
         check=True,
@@ -179,7 +186,7 @@ def refused(*args, cwd, env, script=SCRIPT, timeout=None):
     watch command that does not refuse its flags.
     """
     p = subprocess.run(
-        [sys.executable, str(script), *args],
+        script_command(script, *args),
         cwd=cwd,
         env=env,
         check=False,
@@ -954,7 +961,7 @@ def disk_texts(repo, env):
 def watching(repo, env):
     """Start a watch command that measures 20 times a second."""
     return subprocess.Popen(
-        [sys.executable, str(SCRIPT), "watch", "--interval", "0.05"],
+        script_command(SCRIPT, "watch", "--interval", "0.05"),
         cwd=repo,
         env=env,
         stdout=subprocess.PIPE,
@@ -7029,7 +7036,7 @@ class LandCase(unittest.TestCase):
         such as a landing that does not stop a step that hangs.
         """
         p = subprocess.run(
-            [sys.executable, str(SCRIPT), "land", REF, *flags],
+            script_command(SCRIPT, "land", REF, *flags),
             cwd=repo,
             env=env,
             check=False,
@@ -7092,7 +7099,7 @@ class LandCase(unittest.TestCase):
             record = Path(env["PROCESS"])
             half = time.monotonic() + limit / 2
             p = subprocess.Popen(
-                [sys.executable, str(SCRIPT), "land", REF],
+                script_command(SCRIPT, "land", REF),
                 cwd=repo,
                 env=env,
                 stdout=subprocess.PIPE,
@@ -7158,7 +7165,7 @@ class LandCase(unittest.TestCase):
         error of each command.
         """
         run, ran = Path(tmp, "run"), Path(env["RAN"])
-        land = [sys.executable, str(SCRIPT), "land", REF]
+        land = script_command(SCRIPT, "land", REF)
         pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
         landings, results = [], []
 
@@ -7983,7 +7990,7 @@ class LandTest(LandCase):
             output = Path(tmp, "output")
             with output.open("w") as f:
                 p = subprocess.Popen(
-                    [sys.executable, str(SCRIPT), "land", REF, "--next"],
+                    script_command(SCRIPT, "land", REF, "--next"),
                     cwd=repo,
                     env=env,
                     stdout=f,
@@ -8701,7 +8708,7 @@ class LandTest(LandCase):
                     self.skipTest(f"the caller of the test ignores {sig.name}")
                 repo, env = self.start_task(tmp, "--check", self.HANG)
                 p = subprocess.Popen(
-                    [sys.executable, str(SCRIPT), "land", REF],
+                    script_command(SCRIPT, "land", REF),
                     cwd=repo,
                     env=env,
                     stdout=subprocess.DEVNULL,
@@ -8772,7 +8779,7 @@ class LandTest(LandCase):
                     # The first signal comes before the step timeout ends.
                     repo, env = start(top, STEP_TIMEOUT)
                     p = subprocess.Popen(
-                        [sys.executable, str(SCRIPT), "land", REF],
+                        script_command(SCRIPT, "land", REF),
                         cwd=repo,
                         env=env,
                         stdout=subprocess.PIPE,
@@ -8803,7 +8810,7 @@ class LandTest(LandCase):
                 repo, env = self.start_task(tmp, "--check", check)
                 ignore = f'trap "" {sig.name.removeprefix("SIG")}; exec "$0" "$@"'
                 p = subprocess.Popen(
-                    ["sh", "-c", ignore, sys.executable, str(SCRIPT), "land", REF],
+                    ["sh", "-c", ignore, *script_command(SCRIPT, "land", REF)],
                     cwd=repo,
                     env=env,
                     stdout=subprocess.PIPE,
@@ -9086,7 +9093,7 @@ class LandableTest(LandCase):
         run = Path(tmp, "run")
         before = state_of(run), git("rev-parse", "HEAD", cwd=repo, env=env)
         p = subprocess.run(
-            [sys.executable, str(SCRIPT), "land", ref, *flags],
+            script_command(SCRIPT, "land", ref, *flags),
             cwd=repo,
             env=env,
             check=False,
@@ -11941,7 +11948,7 @@ class OtherRepoTest(LandCase):
                 with open(run / "land.lock", "w") as held:
                     fcntl.flock(held, fcntl.LOCK_EX)
                     p = subprocess.Popen(
-                        [sys.executable, str(SCRIPT), "land", REF],
+                        script_command(SCRIPT, "land", REF),
                         cwd=repo,
                         env=queued,
                         stdout=subprocess.PIPE,
@@ -12927,7 +12934,7 @@ class LandActionTest(LandCase):
                 hook = f'test -e "$RAN" || {{ touch "$RAN"; {writes}{self.HANG}; }}'
                 repo, env = self.start_task(tmp, hook=hook)
                 p = subprocess.Popen(
-                    [sys.executable, str(SCRIPT), "land", REF],
+                    script_command(SCRIPT, "land", REF),
                     cwd=repo,
                     env=env,
                     stdout=subprocess.DEVNULL,
@@ -12948,7 +12955,7 @@ class LandActionTest(LandCase):
                     status,
                 )
                 landing = subprocess.run(
-                    [sys.executable, str(SCRIPT), "land", lands],
+                    script_command(SCRIPT, "land", lands),
                     cwd=repo,
                     env=env,
                     check=False,
@@ -15812,246 +15819,9 @@ class LoopOtherRepoTest(LoopCase):
                 self.assertIn(words, result["action"])
 
 
-# The count of test processes that a parallel run keeps running. The
-# count does not follow the CPUs of the host, because other builds and
-# test runs share the host.
-WORKERS = 4
-# The environment variable that marks each test process of a parallel
-# run. A marked process refuses to start a parallel run of its own. So a
-# fault that sends a test process into run_parallel() ends that process
-# and does not start the whole run again in each test.
-CHILD = "ULTRACLOSE_TEST_CHILD"
-# Each signal that stops a parallel run, with the signal that the run
-# sends to the process group of each test that runs. A SIGHUP means that
-# the terminal closed, so the tests get the SIGTERM that ends a command.
-STOPS = {
-    signal.SIGINT: signal.SIGINT,
-    signal.SIGTERM: signal.SIGTERM,
-    signal.SIGHUP: signal.SIGTERM,
-}
-# The seconds that a stopped run waits for the process groups of its
-# tests to end. The run then kills each group that is left with SIGKILL.
-STOP_WAIT = 20
-# The count of skips in the last line that unittest prints for a run.
-SKIPS = re.compile(r"^(?:OK|FAILED) \(.*?\bskipped=(\d+)", re.MULTILINE)
-
-
-def suite_tests(suite):
-    """Each test of a test suite and of the suites inside it."""
-    for item in suite:
-        if isinstance(item, unittest.TestSuite):
-            yield from suite_tests(item)
-        else:
-            yield item
-
-
-def start_order(test):
-    """The sort key of a test in a parallel run.
-
-    The slowest tests wait for a lock or for a step timeout to end. They
-    start first, so that no such test runs alone at the end of the run.
-    """
-    if isinstance(test, LockTest):
-        return 0
-    return 1 if isinstance(test, LandCase) else 2
-
-
-def parallel_names(module):
-    """The name of each test of a module, in the order of a parallel run.
-
-    unittest.main() takes each name as an argument.
-    """
-    suite = unittest.defaultTestLoader.loadTestsFromModule(module)
-    return [
-        test.id().removeprefix(f"{module.__name__}.")
-        for test in sorted(suite_tests(suite), key=start_order)
-    ]
-
-
-def run_parallel(module):
-    """Run each test of a module in a process of its own.
-
-    WORKERS processes run at the same time. Each process runs the file of
-    the module with the name of one test as its argument. The run prints
-    the output of each test that fails, and it ends with a summary line.
-    Return the exit status of the run, which is 1 when a test failed.
-
-    A SIGINT, a SIGTERM, or a SIGHUP stops the run. The exit status is
-    then 128 plus the number of the signal, such as 130 for SIGINT and
-    143 for SIGTERM. The run starts no more tests, and it sends the
-    signal of STOPS to the process group of each test that runs. It waits
-    for those groups to end, for STOP_WAIT seconds at most or until a
-    second signal arrives. Then it kills each group that is left with
-    SIGKILL. The summary counts only the tests that finished before the
-    first signal. A signal that the caller ignores remains ignored, as in
-    a serial run.
-
-    An error that ends the run, such as a fork that fails, stops the
-    tests that run in the same way, with SIGTERM. The error then reaches
-    the caller. A reader that closes the standard error of the run, such
-    as head, does not end the run, and the run still returns its status.
-
-    The run marks each test process with CHILD in its environment. In a
-    marked process, the run does not start any test. It prints an error
-    and returns 2.
-    """
-    if CHILD in os.environ:
-        print(
-            f"error: {CHILD} is set, so this process is a test process of a"
-            " parallel run, and it does not start a parallel run of its own."
-            " Name the tests to run them in this process.",
-            file=sys.stderr,
-        )
-        return 2
-    began = time.monotonic()
-    waiting = deque(parallel_names(module))
-    # The name and the output file of the test of each process.
-    running = {}
-    # Each signal of STOPS that arrived, in order.
-    stops = []
-    # The handler appends the signal to stops and returns. So a signal
-    # cannot end the run between the start of a test and the record of
-    # its process.
-    old = {}
-    for sig in STOPS:
-        if signal.getsignal(sig) != signal.SIG_IGN:
-            old[sig] = signal.signal(sig, lambda signum, frame: stops.append(signum))
-    try:
-        ran, failed, skipped = run_tests(module, waiting, running, stops)
-    finally:
-        # A signal or an error can end run_tests() while tests run. Each
-        # test runs in a process group of its own, so the end of the run
-        # does not end the test. The run stops the tests itself.
-        stop_tests(running, stops)
-        for process, (_, output) in running.items():
-            process.wait()
-            output.close()
-        for sig, handler in old.items():
-            if handler is not None:
-                signal.signal(sig, handler)
-    report(
-        f"Ran {ran} tests in {time.monotonic() - began:.1f}s,"
-        f" {failed} failed, {skipped} skipped"
-    )
-    if stops:
-        return 128 + stops[0]
-    return 1 if failed else 0
-
-
-def run_tests(module, waiting, running, stops):
-    """Run the waiting tests of a parallel run until a signal arrives.
-
-    The run takes each test from waiting. For each process that runs,
-    running holds the name and the output file of its test. Print the
-    output of each test that fails. Return the counts of the tests that
-    ran, failed, and skipped.
-    """
-    ran = failed = skipped = 0
-    while (waiting or running) and not stops:
-        while waiting and len(running) < WORKERS and not stops:
-            name = waiting.popleft()
-            # A process that a test leaves behind can hold the output of
-            # the test open. So the run writes the output to a file and
-            # not to a pipe that the run reads to its end.
-            output = tempfile.TemporaryFile("w+", errors="replace")
-            # In a process group of its own, a test does not get the
-            # SIGINT of a Ctrl+C in the terminal. The run sends it one.
-            process = subprocess.Popen(
-                [sys.executable, module.__file__, name],
-                env={**os.environ, CHILD: "1"},
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=output,
-                process_group=0,
-            )
-            running[process] = name, output
-        time.sleep(0.01)
-        for process in [p for p in running if p.poll() is not None]:
-            name, output = running.pop(process)
-            with output:
-                output.seek(0)
-                text = output.read()
-            ran += 1
-            skips = SKIPS.findall(text)
-            skipped += int(skips[-1]) if skips else 0
-            if process.returncode:
-                failed += 1
-                # A process that a signal ended might print nothing, so
-                # the run names the test itself.
-                report(f"{name} ended with status {process.returncode}:\n{text}")
-    return ran, failed, skipped
-
-
-def report(text):
-    """Print a line of a parallel run to its standard error.
-
-    When the reader of the standard error has exited, such as a head
-    that read its lines, the run drops the rest of its output.
-    """
-    try:
-        print(text, file=sys.stderr, flush=True)
-    except OSError:
-        # The standard error now writes to /dev/null. So the later lines
-        # and the flush at exit do not fail.
-        null = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(null, sys.stderr.fileno())
-        os.close(null)
-
-
-def stop_tests(running, stops):
-    """Stop the process group of each test of a parallel run that runs.
-
-    Send each group the signal of STOPS for the first signal of stops, or
-    SIGTERM when no signal arrived, as when an error ends the run. Wait
-    for the groups to end, for STOP_WAIT seconds at most or until another
-    signal arrives. Then kill each group that is left with SIGKILL.
-    """
-    if not running:
-        return
-    # The count of signals that the wait allows. A signal beyond it ends
-    # the wait.
-    allowed = min(len(stops), 1)
-    sig = STOPS[stops[0]] if stops else signal.SIGTERM
-
-    def signal_group(process, sig):
-        # The group of a test that ended after the last poll might not exist.
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, sig)
-
-    def left():
-        # A group ends when its test process and each process that the
-        # test started in the group end. A group keeps its ID while a
-        # process of the group runs, so no new process takes that ID.
-        groups = []
-        for process in running:
-            if process.poll() is None:
-                groups.append(process)
-                continue
-            with suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, 0)
-                groups.append(process)
-        return groups
-
-    for process in running:
-        signal_group(process, sig)
-    deadline = time.monotonic() + STOP_WAIT
-    while left() and len(stops) <= allowed and time.monotonic() < deadline:
-        time.sleep(0.01)
-    for process in left():
-        signal_group(process, signal.SIGKILL)
-
-
-def main(module):
-    """Run the tests of a module, as its __main__ block does.
-
-    Without an argument, run_parallel() runs every test. With an
-    argument, such as the name of a test or a flag, unittest.main() reads
-    the arguments and runs the tests in this process.
-    """
-    if sys.argv[1:]:
-        unittest.main(module)
-    else:
-        sys.exit(run_parallel(module))
+# The classes whose tests start first in a parallel run. Their tests wait
+# for a lock or for a step timeout to end.
+SLOWEST = (LockTest, LandCase)
 
 
 # The start of each probe module, which runs its own tests as this module
@@ -16066,12 +15836,11 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
-# The import of test_ultraclose creates the RUNS directory of the process,
-# and only an exit hook removes it. Many probe processes end without that
-# hook, such as on os._exit or SIGKILL. So each RUNS directory goes in the
-# probe directory, which the test removes.
+# A process that ends without its exit hooks, such as on SIGKILL, leaves
+# its temporary files. So they go in the probe directory, which the test
+# removes.
 tempfile.tempdir = str(Path(__file__).parent)
-import test_ultraclose
+import parallel_tests
 
 TOP = Path(__file__).parent
 
@@ -16088,7 +15857,7 @@ class RunnerTest(unittest.TestCase):
     """
 
     # The __main__ block of a probe module, as this module has it.
-    MAIN = 'if __name__ == "__main__":\n    test_ultraclose.main(sys.modules[__name__])\n'
+    MAIN = 'if __name__ == "__main__":\n    parallel_tests.main(sys.modules[__name__])\n'
 
     def probe(self, tmp, tests, end=MAIN):
         """Write a probe module with the tests, and return its path.
@@ -16183,12 +15952,12 @@ class Meet(unittest.TestCase):
         self.assertEqual(sys.argv[1:], [f"Meet.{name}"])
         self.assertEqual(os.getpgrp(), os.getpid())
         self.assertEqual(sys.stdin.read(), "")
-        self.assertEqual(os.environ.get(test_ultraclose.CHILD), "1")
+        self.assertEqual(os.environ.get(parallel_tests.CHILD), "1")
         (TOP / f"running-{name}").touch()
-        self.assertLessEqual(count("running-*"), test_ultraclose.WORKERS)
+        self.assertLessEqual(count("running-*"), parallel_tests.WORKERS)
         (TOP / f"arrived-{name}").touch()
         deadline = time.monotonic() + 60
-        while count("arrived-*") < test_ultraclose.WORKERS:
+        while count("arrived-*") < parallel_tests.WORKERS:
             self.assertLess(time.monotonic(), deadline, "too few tests run")
             time.sleep(0.01)
         # A process beyond WORKERS has this time to start.
@@ -16196,13 +15965,13 @@ class Meet(unittest.TestCase):
         (TOP / f"running-{name}").unlink()
 
 
-for n in range(test_ultraclose.WORKERS + 1):
-    setattr(Meet, f"test_{n}", Meet.meet)
+for n in range(parallel_tests.WORKERS + 1):
+    setattr(Meet, f"test_{n:02}", Meet.meet)
 """
         with tempfile.TemporaryDirectory() as tmp:
             p = self.run_probe(self.probe(tmp, tests))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertRegex(p.stderr, r"^Ran 5 tests in [\d.]+s, 0 failed, 0 skipped\n$")
+        self.assertRegex(p.stderr, rf"^Ran {WORKERS + 1} tests in [\d.]+s, 0 failed, 0 skipped\n$")
 
     def test_argument_runs_named_tests_in_one_process(self):
         tests = """\
@@ -16259,7 +16028,7 @@ class Named(unittest.TestCase):
         of such a test have ended. Each test writes its own pid and the
         pid of its child to a file.
         """
-        names = [f"test_{n}" for n in range(1, started + 1)]
+        names = [f"test_{n:02}" for n in range(1, started + 1)]
         self.assertEqual(
             sorted(f.name for f in Path(tmp).glob("started-*")),
             [f"started-{name}" for name in names],
@@ -16305,8 +16074,8 @@ class Wait(unittest.TestCase):
         time.sleep(60)
 
 
-for n in range(1, test_ultraclose.WORKERS + 3):
-    setattr(Wait, f"test_{n}", Wait.wait)
+for n in range(1, parallel_tests.WORKERS + 3):
+    setattr(Wait, f"test_{n:02}", Wait.wait)
 """
         # Each signal that stops the run, with the signal that each test
         # gets.
@@ -16337,7 +16106,7 @@ for n in range(1, test_ultraclose.WORKERS + 3):
                 # The group of each test that ran got the signal.
                 self.assertEqual(
                     sorted(f.name for f in Path(tmp).glob("got-*")),
-                    [f"got-{forwarded.name}-test_{n}" for n in range(1, WORKERS + 1)],
+                    [f"got-{forwarded.name}-test_{n:02}" for n in range(1, WORKERS + 1)],
                 )
                 self.assert_stopped(tmp)
 
@@ -16351,7 +16120,7 @@ for n in range(1, test_ultraclose.WORKERS + 3):
 import signal
 import subprocess
 
-test_ultraclose.STOP_WAIT = float(os.environ["PROBE_STOP_WAIT"])
+parallel_tests.STOP_WAIT = float(os.environ["PROBE_STOP_WAIT"])
 
 
 class Wait(unittest.TestCase):
@@ -16372,8 +16141,8 @@ class Wait(unittest.TestCase):
         time.sleep(60)
 
 
-for n in range(1, test_ultraclose.WORKERS + 3):
-    setattr(Wait, f"test_{n}", Wait.wait)
+for n in range(1, parallel_tests.WORKERS + 3):
+    setattr(Wait, f"test_{n:02}", Wait.wait)
 """
         cases = (
             # A second signal ends the wait for the groups.
@@ -16409,17 +16178,17 @@ import types
 
 def popen(*args, calls=[], **kwargs):
     calls.append(args)
-    if len(calls) <= test_ultraclose.WORKERS:
+    if len(calls) <= parallel_tests.WORKERS:
         return subprocess.Popen(*args, **kwargs)
     deadline = time.monotonic() + 60
-    while count("started-*") < test_ultraclose.WORKERS - 1:
+    while count("started-*") < parallel_tests.WORKERS - 1:
         if time.monotonic() > deadline:
             break
         time.sleep(0.01)
     raise OSError(errno.EAGAIN, "probe fork failure")
 
 
-test_ultraclose.subprocess = types.SimpleNamespace(
+parallel_tests.subprocess = types.SimpleNamespace(
     DEVNULL=subprocess.DEVNULL, Popen=popen
 )
 
@@ -16443,8 +16212,8 @@ class Wait(unittest.TestCase):
         time.sleep(60)
 
 
-for n in range(1, test_ultraclose.WORKERS + 2):
-    setattr(Wait, f"test_{n}", Wait.wait)
+for n in range(1, parallel_tests.WORKERS + 2):
+    setattr(Wait, f"test_{n:02}", Wait.wait)
 """
         with tempfile.TemporaryDirectory() as tmp:
             p = self.run_probe(self.probe(tmp, tests))
@@ -16455,7 +16224,7 @@ for n in range(1, test_ultraclose.WORKERS + 2):
             running = range(1, WORKERS)
             self.assertEqual(
                 sorted(f.name for f in Path(tmp).glob("got-*")),
-                [f"got-SIGTERM-test_{n}" for n in running],
+                [f"got-SIGTERM-test_{n:02}" for n in running],
             )
             self.assert_stopped(tmp, len(running))
 
@@ -16473,8 +16242,8 @@ class Output(unittest.TestCase):
         (TOP / f"ended-{self.id().rsplit('.', 1)[1]}").touch()
 
 
-for n in range(1, test_ultraclose.WORKERS):
-    setattr(Output, f"test_{n}", Output.wait)
+for n in range(1, parallel_tests.WORKERS):
+    setattr(Output, f"test_{n:02}", Output.wait)
 """
         with tempfile.TemporaryDirectory() as tmp:
             p = subprocess.Popen(
@@ -16497,7 +16266,7 @@ for n in range(1, test_ultraclose.WORKERS):
         self.assertEqual(line, "Output.test_0 ended with status 1:\n")
         self.assertEqual(p.returncode, 1)
         # The run ended after each test of the run ended.
-        self.assertEqual(ended, [f"ended-test_{n}" for n in range(1, WORKERS)])
+        self.assertEqual(ended, [f"ended-test_{n:02}" for n in range(1, WORKERS)])
 
     def test_test_process_refuses_parallel_run(self):
         # The __main__ block of the probe starts a parallel run in every
@@ -16512,7 +16281,7 @@ if __name__ == "__main__":
     if depth > 1:
         sys.exit("a test process started a parallel run")
     os.environ["PROBE_DEPTH"] = str(depth + 1)
-    sys.exit(test_ultraclose.run_parallel(sys.modules[__name__]))
+    sys.exit(parallel_tests.run_parallel(sys.modules[__name__]))
 """
         tests = """\
 class Guarded(unittest.TestCase):
@@ -16542,7 +16311,7 @@ class Guarded(unittest.TestCase):
 
     def test_slowest_tests_start_first(self):
         module = sys.modules[__name__]
-        names = parallel_names(module)
+        names = parallel_names(module, SLOWEST)
         suite = unittest.defaultTestLoader.loadTestsFromModule(module)
         self.assertEqual(len(set(names)), suite.countTestCases())
         classes = [getattr(module, name.split(".")[0]) for name in names]
@@ -16554,4 +16323,4 @@ class Guarded(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    main(sys.modules[__name__])
+    main(sys.modules[__name__], SLOWEST)
