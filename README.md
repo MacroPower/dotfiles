@@ -240,7 +240,7 @@
 | [monodraw](https://monodraw.helftone.com/)                         | 1.7.1    | Powerful ASCII art editor designed for the Mac                                                                 | unfree            |
 | [obsidian](https://obsidian.md)                                    | 1.15.1   | Powerful knowledge base that works on top of a local folder of plain text Markdown files                       | obsidian          |
 | [qemu](https://www.qemu.org/)                                      | 11.1.2   | Generic and open source machine emulator and virtualizer                                                       | GPL-2.0-or-later  |
-| [radar](https://github.com/skyhook-io/radar)                       | 1.24.2   | Modern Kubernetes visibility — topology, event timeline, and service traffic                                   | Apache-2.0        |
+| [radar](https://github.com/skyhook-io/radar)                       | 1.25.1   | Modern Kubernetes visibility — topology, event timeline, and service traffic                                   | Apache-2.0        |
 | [slack](https://slack.com)                                         | 4.53.304 | Desktop client for Slack                                                                                       | unfree            |
 | [terminal-notifier](https://github.com/julienXX/terminal-notifier) | 3.1.0    | Send macOS notifications from the terminal                                                                     | MIT               |
 | [termshark](https://termshark.io/)                                 | 2.4.0    | Terminal UI for wireshark-cli, inspired by Wireshark                                                           | MIT               |
