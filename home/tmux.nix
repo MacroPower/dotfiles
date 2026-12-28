@@ -1300,6 +1300,12 @@ in
       # pane exits at once. An empty value starts default-shell instead.
       set -g default-command ""
 
+      # The login fish runs tmux as a child, so the server inherits
+      # SHLVL=1 and the fish in each pane raises it to 2. Without the
+      # variable, each pane starts at 1, and the prompt shows the level
+      # only for a shell that is nested inside a pane.
+      set-environment -gr SHLVL
+
       # Forward session env vars for tmux-status-context script
       set -ga update-environment COLORTERM
       set -ga update-environment AWS_PROFILE
