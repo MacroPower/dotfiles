@@ -4073,6 +4073,22 @@ class LoopTest(unittest.TestCase):
         self.assertIn(rule, calls["review r1"]["prompt"])
         self.assertIn(rule, calls["revise r1"]["prompt"])
 
+    def test_the_agents_read_only_a_part_of_another_task(self):
+        _, calls = self.run_loop(
+            {
+                "review r1": CHANGES,
+                "revise r1": revised(1),
+                "review r2": APPROVE,
+            }
+        )
+        for label in ("review r1", "revise r1"):
+            with self.subTest(label):
+                prompt = calls[label]["prompt"]
+                self.assertIn("aven text get <ref> description", prompt)
+                # An agent still reads its own task in full.
+                self.assertIn(f"Read the task with `aven context {REF} --full`", prompt)
+        self.assertNotIn("each task that it links to", calls["review r1"]["prompt"])
+
     def test_a_refuted_close_with_findings_goes_to_the_reviser(self):
         result, _ = self.run_loop(
             {

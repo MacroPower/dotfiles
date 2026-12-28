@@ -563,7 +563,7 @@ def links(repo, ref):
 def blocker(st, ref):
     """The task of the run that keeps a pending task from starting.
 
-    The reviewers of a task read each task that it links with a
+    The reviewers of a task can read each task that it links with a
     dependency. So a task waits while a task that depends on it is
     inflight, and while a task that it depends on is unsettled. A task
     that it depends on settles first, so its reviewers read the settled

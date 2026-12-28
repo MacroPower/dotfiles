@@ -395,6 +395,10 @@ LIGHT_SCHEMA = {
 # main checkout. A script that an agent runs from there writes its
 # relative paths into the main checkout.
 #
+# The rule about another task names commands that print a part of it.
+# Without them, agents read each linked task with --full, which prints
+# every note.
+#
 # The rule about commands that run at the same time keeps the agents of
 # a run inside the memory of the machine that they share.
 #
@@ -409,6 +413,7 @@ def rules(t):
     return f"""
 Ground rules:
 - You work on the aven task {t.ref} and on no other task. aven is the task tracker of this project. Start each aven command with `cd {t.repo} && `. Read the task with `aven context {t.ref} --full`, which prints the description, the metadata, the links, and every note. The task changes between rounds, so read it again and do not trust an earlier copy. {t.before} holds the task as it was before this review.
+- Of another task, read only what a claim depends on. `aven context {t.ref} --full` already prints the ref, the status, and the title of each linked task. Read the description of another task with `aven text get <ref> description`. When it is long, list its headings with `| grep '^## '`, and print one section with `| sed -n '/^## Root cause/,/^## /p'`. Read its notes only when a claim or a fix depends on them, with `aven context <ref>`, which prints the recent notes and lists the earlier ones.
 {checkout_rule(t)}
 - Never change files or git state in the main checkout {t.repo}. Other agents read it at the same time. Its files can differ from {t.base}, so read the code of {t.base} in the checkout above or with `git show {t.base}:<path>`.
 - Your shell does not keep a `cd` from one command to the next. Each command starts in the directory where your session started, which can be the main checkout {t.repo}. So start every shell command with a `cd` to the directory that it works in, and name each script that you run and each file that a command writes with an absolute path.
@@ -550,7 +555,7 @@ def review_prompt(t, summary, current, extra):
 {f"The summary from the reviser that last changed the task: {summary}" if summary else ""}
 {extra}
 Review steps:
-1. Observations. Read the task, each note, and each task that it links to. Check each claim of fact against {t.base} and against the real system: each file and line, each quoted error or output, each version, and each statement about what the code does. Run the reproduction where you can. A claim that you did not check is not verified, so say what you ran or read.
+1. Observations. Read the task and each note. Read each linked task as far as a claim or a link of the task depends on it. Check each claim of fact against {t.base} and against the real system: each file and line, each quoted error or output, each version, and each statement about what the code does. Run the reproduction where you can. A claim that you did not check is not verified, so say what you ran or read.
 2. Whether the task should stay open. Find out whether a commit already resolved the fault, whether another open task covers the same work (`aven search --limit 10 "<terms>"` finds candidates, prints the best matches first, and covers closed tasks too, so raise the limit only when a close match is at the end of the list), and whether the fault or the gap is real. Then judge whether the work is worth doing. Find out who meets the fault or the gap and how often, and what happens when nobody does the work. Weigh that against the cost to build the change and to maintain each option, dependency, special case, and test that it adds. An input that only a test or a review produces, and a need that nobody has yet, are weak grounds for work. When the task should close, return the verdict "close" with the kind and the proof. When only a part of the task is worth doing, report a finding that removes the rest. A request of the user that the task quotes settles that the user wants the goal. It does not settle that the proposed solution is right.
 3. Root cause and solution. The task must name one proposed solution with acceptance criteria, and a task of the type fix must also name the root cause. Report a missing one as a finding. Check each present one: prove that the root cause explains each observation, and that the solution removes the fault or reaches the goal without a regression. Prototype the solution when a prototype is cheap. Read upstream docs and source for each fact about a dependency, and do not answer from memory.
    Then look for a better solution yourself, and do not rely on the Alternatives section of the task. Consider the removal of the code or the feature that causes the problem, the reuse of what the project already has, a fix or an option that upstream already offers, a config change, and a smaller change that gives most of the benefit. {SIMPLEST_RULE} Report a finding when another solution is better, and name it. Report a finding for each part of the solution that its goal does not require, with the removal of that part as the fix. Report a finding when the Alternatives section does not say what it costs to do nothing and why the simplest alternative loses.
