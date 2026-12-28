@@ -1198,6 +1198,20 @@ def drop_worktree(repo, wt):
     return True
 
 
+def end_launch(repo, run, ref, why):
+    """Remove the worktree of a launch that an answer ended, and return the action.
+
+    The agent of the launch can still run, and the step command refuses its
+    task. So the action tells the caller not to run step, and why completes
+    that sentence.
+    """
+    drop_worktree(repo, worktree(run, ref))
+    return (
+        f" The agent of {ref} can still run. When it ends, do not run"
+        f" `ultrareview.py step` for it, because {why}."
+    )
+
+
 def add_worktree(st, run, ref):
     """Create the worktree of a launch at the tip of the base branch.
 
@@ -2851,7 +2865,7 @@ def overturn(st, repo, ask, text, seen):
     return ""
 
 
-def answer_ask(st, repo, ask, text, seen, reason=""):
+def answer_ask(st, run, repo, ask, text, seen, reason=""):
     """Apply one answer to one ask, and return the extra action.
 
     seen holds the sentence that names the question that the user saw,
@@ -2860,6 +2874,9 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
     session, or an empty string for an answer of the user. An open ask
     gets the answer. An ask that the orchestrator settled gets the
     answer of the user in place of the answer of the orchestrator.
+
+    A move to another project also ends the review of an inflight task,
+    whose agent can still run.
     """
     ref, d = ask["ref"], ask["data"]
     t = st["tasks"][ref]
@@ -2957,12 +2974,15 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
             if moved:
                 # The task left the project of the run, and its ref
                 # changed with the project.
+                inflight = t["state"] == "inflight"
                 t["state"] = "noted"
                 print_ended(leave(st, ref, BY_MOVE))
                 extra = (
                     f" {ref} moved to the project {d['project']}, so this run"
                     " stops its review. A run in that project reviews it."
                 )
+                if inflight:
+                    extra += end_launch(repo, run, ref, "this run stopped its review")
         else:
             aven_note(
                 repo,
@@ -3097,11 +3117,7 @@ def close_options(st, run, repo, picked, text, closing, seen):
         )
         print(f"CLOSE {ref} {CLOSE_STATUS[kind]}")
         if inflight:
-            drop_worktree(repo, worktree(run, ref))
-            extra += (
-                f" The agent of {ref} can still run. When it ends, do not run"
-                " `ultrareview.py step` for it, because the task is closed."
-            )
+            extra += end_launch(repo, run, ref, "the task is closed")
     # An answer in other words can still decide a close, and only the
     # orchestrator can read it.
     unread = {
@@ -3216,7 +3232,7 @@ def cmd_answer(a):
             extras.append(close_options(st, run, repo, picked, text, closing, seen))
         for ask in picked:
             overturned = ask["state"] == "settled"
-            extra = answer_ask(st, repo, ask, text, seen, reason)
+            extra = answer_ask(st, run, repo, ask, text, seen, reason)
             if extra and extra not in extras:
                 extras.append(extra)
             how = " by the orchestrator" if reason else " again by the user" if overturned else ""

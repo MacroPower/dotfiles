@@ -72,7 +72,7 @@ The script asks four kinds of question:
 | --- | --- | --- |
 | A question of the agents | The options that the agents wrote | The next launch of the task writes the decision into the task. An option with a `closes` list also closes each task of that list, as the Closes section says. |
 | Close | `Close`, `Keep open` | `Close` sets the task to `done` or `canceled`. `Keep open` sends the task through the review again as a valid task. |
-| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. A move to another project ends the open questions of the task, and this run does not launch the task again. |
+| Triage | `Apply`, `Keep` | `Apply` sets the proposed status, priority, or project. A move to another project ends the review and the open questions of the task, and this run does not launch the task again. |
 | New issue | `Create and review`, `Skip` | `issues.md` gives your steps after `Create and review`. |
 
 `answer` records each decision in a note on the task, and the agents of a

@@ -2559,6 +2559,31 @@ class AskTest(Case):
         self.assertIn(self.UNDECIDED, self.aven("OTH-0001")["notes"])
         self.assertEqual(self.asks(), [])
 
+    def test_a_project_move_ends_the_launch_of_an_inflight_task(self):
+        self.started("APP-0001")
+        # The proposal of a failed launch remains open during the relaunch.
+        self.result("APP-0001", "error", proposal=self.MOVE)
+        self.launch()
+        self.assertEqual(self.states()["APP-0001"], "inflight")
+        output = self.write_result("APP-0001", "approved")
+        wt = self.run / "tasks" / "APP-0001" / "review-APP-0001"
+        self.assertTrue(wt.exists())
+        # A move that fails leaves the launch as it is.
+        self.fail_file.write_text("edit")
+        self.assertIn("aven edit", self.refused("answer", "A1", "Apply"))
+        self.assertTrue(wt.exists())
+        out = self.cmd("answer", "A1", "Apply")
+        self.assertFalse(wt.exists())
+        self.assertIn("The agent of APP-0001 can still run.", out)
+        self.assertIn("do not run `ultrareview.py step` for it", out)
+        self.assertEqual(self.states()["APP-0001"], "noted")
+        self.assertIn("ended its review", self.not_applied(output))
+        self.assertEqual(self.aven("OTH-0001")["metadata"], {})
+
+    def test_a_project_move_of_a_waiting_task_names_no_agent(self):
+        self.waiting(proposal=self.MOVE)
+        self.assertNotIn("can still run", self.cmd("answer", "A2", "Apply"))
+
     def test_an_ended_close_ask_names_the_surviving_task(self):
         ends = {
             "answer": ("answer", "A2", "Apply"),
