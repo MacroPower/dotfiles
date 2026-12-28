@@ -2355,6 +2355,43 @@ class AskTest(Case):
         self.assertIn("ENDED A2", self.cmd("answer", "A1", "Drop it"))
         self.assertEqual(self.aven("APP-0001")["notes"].count(UNANSWERED), 1)
 
+    def test_a_failed_close_leaves_one_note_of_the_decision(self):
+        self.two_questions()
+        self.fail_file.write_text("edit")
+        self.refused("answer", "A1", "Drop it")
+        self.cmd("answer", "A1", "Drop it")
+        notes = "\n".join(self.aven("APP-0001")["notes"])
+        self.assertEqual(notes.count("the user closed this task as invalid."), 1)
+
+    def test_a_failed_close_writes_the_decision_into_each_task_of_the_option(self):
+        refs = ("APP-0002", "APP-0003")
+        for ref in refs:
+            self.task(ref, status="active")
+        close, keep = OVERLAP["options"]
+        closes = [{"ref": ref, "kind": "invalid", "duplicate_of": ""} for ref in refs]
+        self.overlap(question={**OVERLAP, "options": [{**close, "closes": closes}, keep]})
+        self.fail_file.write_text("edit")
+        self.refused("answer", "A1", "Close APP-0002")
+        self.cmd("answer", "A1", "Close APP-0002")
+        for ref in refs:
+            with self.subTest(ref):
+                self.assertEqual(self.aven(ref)["status"], "canceled")
+                self.assertEqual(len(self.aven(ref)["notes"]), 1)
+
+    def test_a_failed_close_of_a_close_ask_leaves_one_note_of_the_decision(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "close",
+            close={"kind": "invalid", "evidence": "No fault.", "duplicate_of": ""},
+        )
+        self.fail_file.write_text("edit")
+        self.assertIn("aven edit", self.refused("answer", "A1", "Close"))
+        self.cmd("answer", "A1", "Close")
+        self.assertEqual(self.aven("APP-0001")["status"], "canceled")
+        notes = "\n".join(self.aven("APP-0001")["notes"])
+        self.assertEqual(notes.count("the user closed this task as invalid."), 1)
+
     def test_a_failed_close_leaves_one_note_of_an_unanswered_question(self):
         for command in ("next", "defer"):
             with self.subTest(command):
@@ -2452,6 +2489,20 @@ class AskTest(Case):
         self.assertEqual((task["status"], task["priority"]), ("backlog", "low"))
         self.assertEqual(self.states()["APP-0001"], "reviewed")
         self.assertIn("ended:", self.cmd("status"))
+
+    def test_a_failed_apply_leaves_one_note_of_the_decision(self):
+        self.started("APP-0001")
+        self.result(
+            "APP-0001",
+            "approved",
+            proposal={"status": "", "priority": "low", "project": "", "reason": "r"},
+        )
+        self.fail_file.write_text("edit")
+        self.assertIn("aven edit", self.refused("answer", "A1", "Apply"))
+        self.cmd("answer", "A1", "Apply")
+        self.assertEqual(self.aven("APP-0001")["priority"], "low")
+        notes = "\n".join(self.aven("APP-0001")["notes"])
+        self.assertEqual(notes.count("Review decision: the user set"), 1)
 
     def test_keep_leaves_the_fields_and_records_the_decision(self):
         self.started("APP-0001")

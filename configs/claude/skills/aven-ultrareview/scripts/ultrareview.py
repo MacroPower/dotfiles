@@ -986,6 +986,20 @@ def decision(text):
     return f"{DECISION} {text}"
 
 
+def note_decision(repo, ask, ref, text):
+    """Write the decision of an ask into a task before an edit of that task.
+
+    The edit can fail and leave the ask open for a second call. So the ask
+    records the ref and the text of each note, and the second call does not
+    write the same note again. An option can close several tasks with one
+    text, and each of them gets the note.
+    """
+    written = ask.setdefault("decisions", [])
+    if [ref, text] not in written:
+        aven_note(repo, ref, decision(text))
+        written.append([ref, text])
+
+
 def unanswered(ask):
     """What the note of a question ask says when it ends without an answer."""
     d = ask["data"]
@@ -1015,12 +1029,12 @@ def option_of(ask, text):
     return None
 
 
-def close_task(st, repo, ref, kind, survivor, body, keep=()):
+def close_task(st, repo, ask, ref, kind, survivor, body, keep=()):
     """Close a task that the user decided to close, and end its review.
 
-    The survivor is the task that remains open after the close of a
-    duplicate. The run might not hold the closed task. keep holds the asks
-    that the caller settles itself.
+    The answer to the ask decided the close. The survivor is the task that
+    remains open after the close of a duplicate. The run might not hold the
+    closed task. keep holds the asks that the caller settles itself.
 
     The close ends each other ask of the task except its issues. An open
     question can still matter after the close, so the function writes it
@@ -1030,21 +1044,21 @@ def close_task(st, repo, ref, kind, survivor, body, keep=()):
     questions = [a for a in asks_of(st, ref, kinds=("question",)) if a not in keep]
     if kind == "duplicate":
         sh("aven", "related", "add", ref, survivor, cwd=repo, check=False)
-    aven_note(repo, ref, decision(body))
+    note_decision(repo, ask, ref, body)
     t = st["tasks"].get(ref)
     if t is not None:
         note_answers(st, repo, ref)
-    for ask in questions:
-        note_unanswered(repo, ask)
+    for question in questions:
+        note_unanswered(repo, question)
     sh("aven", "edit", ref, "--status", CLOSE_STATUS[kind], cwd=repo)
     if t is None:
         return
     t["state"] = "closed"
-    for ask in asks_of(st, ref, kinds=(*OWN, "proposal")):
-        if ask not in keep:
-            settle(ask, BY_CLOSE)
-    for ask in questions:
-        print(f"ENDED {ask['id']} {ref} {json.dumps(ask['data']['question'])}")
+    for ended in asks_of(st, ref, kinds=(*OWN, "proposal")):
+        if ended not in keep:
+            settle(ended, BY_CLOSE)
+    for question in questions:
+        print(f"ENDED {question['id']} {ref} {json.dumps(question['data']['question'])}")
 
 
 # Worktrees
@@ -2835,6 +2849,7 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
             close_task(
                 st,
                 repo,
+                ask,
                 ref,
                 d["kind"],
                 d.get("duplicate_of"),
@@ -2875,7 +2890,7 @@ def answer_ask(st, repo, ask, text, seen, reason=""):
         what = proposal_text(d)
         extra = ""
         if chosen(text, APPLY):
-            aven_note(repo, ref, decision(f"the user set {what}. {d['reason']}{seen}"))
+            note_decision(repo, ask, ref, f"the user set {what}. {d['reason']}{seen}")
             flags = []
             for field in ("status", "priority", "project"):
                 if d.get(field):
@@ -3017,6 +3032,7 @@ def close_options(st, run, repo, picked, text, closing, seen):
         close_task(
             st,
             repo,
+            ask,
             ref,
             kind,
             survivor,
