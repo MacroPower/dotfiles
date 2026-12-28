@@ -2173,6 +2173,38 @@ class AskTest(Case):
         self.assertEqual(self.aven("APP-0001")["status"], "canceled")
         self.assertEqual(self.aven("APP-0001")["related"], ["APP-0002"])
 
+    def answered_duplicate(self, answer, kind="duplicate"):
+        """The note of APP-0001 after an answer to a Close ask that names APP-0002."""
+        self.started("APP-0001", "APP-0002")
+        close = {"kind": kind, "evidence": "Same fault.", "duplicate_of": "APP-0002"}
+        self.result("APP-0001", "close", close=close)
+        self.cmd("answer", "A1", answer)
+        (note,) = self.aven("APP-0001")["notes"]
+        return note
+
+    def test_the_note_of_a_duplicate_close_names_the_surviving_task(self):
+        self.assertEqual(
+            self.answered_duplicate("Close"),
+            "Review decision: the user closed this task as duplicate of APP-0002."
+            " Same fault.",
+        )
+
+    def test_a_refused_duplicate_close_names_the_surviving_task(self):
+        proposed = "review proposed to close this task as duplicate of APP-0002. Same fault."
+        self.assertEqual(
+            self.answered_duplicate("Keep open"),
+            f"Review decision: the {proposed} The user answered: Keep open",
+        )
+        (o,) = [x for x in self.launch() if x["task"]["ref"] == "APP-0001"]
+        (answer,) = o["task"]["resume"]["answers"]
+        self.assertEqual(answer["question"], f"The {proposed}")
+
+    def test_the_note_of_another_close_names_no_surviving_task(self):
+        self.assertEqual(
+            self.answered_duplicate("Close", kind="fixed"),
+            "Review decision: the user closed this task as fixed. Same fault.",
+        )
+
     def overlap(self, *others, question=OVERLAP):
         """A run whose review of APP-0001 asks about APP-0002."""
         self.started("APP-0001", *others)

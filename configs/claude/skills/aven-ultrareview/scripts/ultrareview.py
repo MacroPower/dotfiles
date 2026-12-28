@@ -1023,7 +1023,7 @@ def note_once(repo, ask, ref, text):
 
 def close_as(d):
     """The kind of a proposed close, with the surviving task of a duplicate."""
-    survivor = d.get("duplicate_of")
+    survivor = d.get("duplicate_of") if d["kind"] == "duplicate" else ""
     return d["kind"] + (f" of {survivor}" if survivor else "")
 
 
@@ -2923,7 +2923,7 @@ def answer_ask(st, run, repo, ask, text, seen, reason=""):
                 ref,
                 d["kind"],
                 d.get("duplicate_of"),
-                f"the user closed this task as {d['kind']}. {d['evidence']}{seen}",
+                f"the user closed this task as {close_as(d)}. {d['evidence']}{seen}",
             )
             settle(ask, text)
             return ""
@@ -2931,14 +2931,14 @@ def answer_ask(st, run, repo, ask, text, seen, reason=""):
             repo,
             ref,
             decision(
-                f"the review proposed to close this task as {d['kind']}."
+                f"the review proposed to close this task as {close_as(d)}."
                 f" {d['evidence']}{seen} The user answered: {text}"
             ),
         )
         t["answers"].append(
             {
                 "question": f"The review proposed to close this task as"
-                f" {d['kind']}. {d['evidence']}{seen}",
+                f" {close_as(d)}. {d['evidence']}{seen}",
                 "answer": text,
                 "noted": True,
                 # The launch that proposed the close did not review
