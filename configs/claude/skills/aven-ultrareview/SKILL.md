@@ -82,7 +82,7 @@ Run `ultrareview.py status`, and act on what it prints:
   another session, follow `resume.md` first. When the `ACTION` line says that
   the run is paused, run `ultrareview.py resume` only when the user asked
   to continue the run after the pause, such as when they start this skill
-  again.
+  again. The Disk rule says when to end a pause of your own.
 
   The filters and the epics of a run are fixed. When the arguments name
   others, tell the user, and ask whether to continue the run.
@@ -183,6 +183,27 @@ These commands act on one task outside the loop:
 - **An agent without a task:** `step` refuses a task that is not inflight.
   An earlier command already applied the result of that review or ended
   it, so do not act on the notification.
+- **Disk:** when an `ACTION` line says that the disk is low, free space
+  before you take the rest of the action. Clean the build caches without
+  asking the user, because a question stops a run that nobody watches. The
+  agents build all the time, so delete only entries that no build used in
+  the last hour. For Go, run
+  `find "$(go env GOCACHE)"/[0-9a-f][0-9a-f] -maxdepth 1 -type f -mmin +120 -delete`.
+  Go updates the time of an entry at most once per hour, so do not lower
+  the 120 minutes. Keep `-maxdepth 1`, because Go does not update the time
+  of an executable that lies in a directory of its own. A build that runs
+  during the clean can fail once. Ask the user before you delete anything
+  else.
+
+  When the disk remains low, ask the user what to delete. Before you ask,
+  run `ultrareview.py pause`, unless the run is already paused, and record
+  in `notes.md` that this pause is yours. When the user accepts less free
+  space, lower the floor with `ultrareview.py config --disk-floor-gb <N>`.
+  After the `ACTION` line of `ultrareview.py status` no longer names the
+  disk, end a pause of your own with `ultrareview.py resume`, without
+  another question. When the user asked for a pause, before or after your
+  own, the run remains paused until the user asks to continue. Record each
+  step in `notes.md`.
 
 ## User messages
 

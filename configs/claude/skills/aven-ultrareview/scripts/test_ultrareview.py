@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("ultrareview.py")
 LOOP = Path(__file__).with_name("review_task.py")
@@ -393,7 +394,9 @@ class Case(unittest.TestCase):
         return p.stderr
 
     def init(self, *flags):
-        return self.cmd("init", "--run", str(self.run), "--project", "app", *flags)
+        # Without a floor, a low disk of the host does not change an action.
+        base = ("--run", str(self.run), "--project", "app", "--disk-floor-gb", "0")
+        return self.cmd("init", *base, *flags)
 
     def state(self):
         return json.loads((self.run / "state.json").read_text())
@@ -4126,6 +4129,52 @@ class PauseTest(Case):
         self.init()
         out = self.cmd("resume")
         self.assertTrue(out.startswith("the run is not paused\nACTION Run "), out)
+
+
+class DiskTest(Case):
+    # The start of each action while the floor is 1,000,000 GB.
+    LOW = (
+        r"ACTION The disk has \d+ GB free, less than the floor of 1000000 GB\. Free"
+        r" space first, as the Disk rule of SKILL\.md says\. Then: "
+    )
+
+    def test_each_action_of_an_unfinished_run_names_a_low_disk(self):
+        self.task("APP-0001")
+        self.init("--disk-floor-gb", "1000000")
+        self.assertRegex(
+            self.cmd("status"), rf"\n{self.LOW}Run `ultrareview\.py next`"
+        )
+        self.assertRegex(self.cmd("next"), rf"\n{self.LOW}Start one agent per AGENT line")
+        self.assertRegex(self.cmd("pause"), rf"\n{self.LOW}The run is paused")
+        self.cmd("config", "--disk-floor-gb", "0")
+        self.assertIn("\nACTION The run is paused", self.cmd("status"))
+        self.assertIn("\nACTION End the turn.", self.cmd("resume"))
+        # No agent of an ended run builds.
+        self.cmd("config", "--disk-floor-gb", "1000000")
+        out = self.result("APP-0001", "approved")
+        self.assertIn("\nACTION The run has ended.", out)
+
+    def test_the_floor_is_30_gb_by_default(self):
+        self.cmd("init", "--run", str(self.run), "--project", "app")
+        self.assertEqual(self.state()["config"]["diskFloorGb"], 30)
+        self.cmd("config", "--limit", "3")
+        self.assertEqual(self.state()["config"]["diskFloorGb"], 30)
+
+    def test_a_run_of_an_earlier_script_uses_the_default_floor(self):
+        # The state of such a run does not hold a floor.
+        script = load_script()
+        for free, start in (
+            (30 * 2**30 - 1, "The disk has 29 GB free, less than the floor of 30 GB."),
+            (30 * 2**30, ""),
+        ):
+            usage = mock.Mock(free=free)
+            with (
+                self.subTest(free=free),
+                mock.patch.object(script.shutil, "disk_usage", return_value=usage),
+            ):
+                text = script.low_disk({})
+                self.assertTrue(text.startswith(start), text)
+                self.assertEqual(bool(text), bool(start), text)
 
 
 class SkillChangeTest(Case):

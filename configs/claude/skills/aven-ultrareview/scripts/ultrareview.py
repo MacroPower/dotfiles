@@ -97,12 +97,17 @@ A launch outlives its session. In a new session, the step command without
 an output file prints the agent that the launch waits for again, unless
 that agent wrote its result before the earlier session ended.
 
-The pause command records in state.json that the user paused the run. The
+The pause command records in state.json that the run is paused. The
 next command then does not start a task, and relaunch takes only an
 inflight task. So the reviews that already started can finish. The caller
 still runs step for their agents and asks the open questions. Each ACTION line
 says that the run is paused, and it names the resume command, which ends
 the pause.
+
+The build caches of the agents can fill the disk of the home directory.
+Until the run ends, each ACTION line says when that disk has less free
+space than the floor of the run. The --disk-floor-gb flag of init and
+config sets the floor, and a floor of 0 turns the check off.
 
 Each command that changes the run ends with an ACTION line, which names
 what the caller does next. The line of a step that takes a longer
@@ -203,6 +208,9 @@ MISC = "Miscellaneous"
 # them, each action names the short form of the asks command, because the
 # whole data fills the context of the caller.
 WHOLE_ASKS = 10
+# The free space in GB that a run keeps on the disk when no
+# --disk-floor-gb flag names another floor.
+DISK_FLOOR_GB = 30
 
 
 def skill_dir():
@@ -1614,6 +1622,23 @@ def reread(st):
     )
 
 
+def low_disk(cfg):
+    """The instruction to free space on a low disk, or an empty text.
+
+    The function measures the file system of the home directory, which
+    holds the build caches. A GB is 2**30 bytes.
+    """
+    # A run can continue from a state file that has no diskFloorGb key.
+    floor = cfg.get("diskFloorGb", DISK_FLOOR_GB)
+    free = shutil.disk_usage(Path.home()).free // 2**30
+    if free >= floor:
+        return ""
+    return (
+        f"The disk has {free} GB free, less than the floor of {floor} GB. Free"
+        " space first, as the Disk rule of SKILL.md says. Then: "
+    )
+
+
 def print_action(st, text=None):
     """Print the ACTION line, with text or the action of the run.
 
@@ -1622,15 +1647,20 @@ def print_action(st, text=None):
     paused run names the pause and the command that ends it. After the
     skill changes, each line also starts with the text of reread(),
     because the action can name a command that the caller does not know.
+    Each line of a run that has not ended also names a low disk, because
+    the builds of the agents fail on a full disk.
     """
     text = text or action(st)
-    if st.get("paused") and not ended(st):
+    paused, low = st.get("paused"), low_disk(st["config"])
+    if (paused or low) and ended(st):
+        paused, low = False, ""
+    if paused:
         text = (
             "The run is paused, so `ultrareview.py next` does not start a task. When the"
             " user asks to continue the run, run `ultrareview.py resume`. Until"
             f" then: {text}"
         )
-    print(f"ACTION {reread(st)}{text}")
+    print(f"ACTION {reread(st)}{low}{text}")
 
 
 # Commands
@@ -1756,6 +1786,7 @@ def cmd_init(a):
                 "epic": epics,
             },
             "models": role_models({}, a.model),
+            "diskFloorGb": a.disk_floor_gb,
         },
         "session": session(),
         "loaded": loaded,
@@ -1782,6 +1813,8 @@ def cmd_config(a):
             cfg["limit"] = a.limit
         if a.rounds is not None:
             cfg["rounds"] = a.rounds
+        if a.disk_floor_gb is not None:
+            cfg["diskFloorGb"] = a.disk_floor_gb
         cfg["models"] = role_models(cfg["models"], a.model)
         print_status(run, st)
 
@@ -2299,7 +2332,7 @@ def cmd_file(a):
 
 
 def cmd_pause(a):
-    """Record that the user paused the run.
+    """Record that the run is paused.
 
     Another session can have started the inflight tasks, and status tells
     the caller to continue them as long as that session holds the run. So
@@ -3388,6 +3421,10 @@ MODEL_HELP = (
     f" MODEL is one of {', '.join(launch.MODELS)}. An empty MODEL removes the model of"
     " the role"
 )
+FLOOR_HELP = (
+    "each action names a low disk when fewer than N GB of the disk of the home"
+    " directory are free"
+)
 
 
 def main():
@@ -3447,14 +3484,24 @@ def main():
     s.add_argument(
         "--model", type=role_model, action="append", metavar="ROLE=MODEL", help=MODEL_HELP
     )
+    s.add_argument(
+        "--disk-floor-gb",
+        type=int,
+        default=DISK_FLOOR_GB,
+        metavar="N",
+        help=f"{FLOOR_HELP}. The default is {DISK_FLOOR_GB}",
+    )
     s.set_defaults(fn=cmd_init)
 
-    s = sub.add_parser("config", help="change the limit, the rounds, and the models")
+    s = sub.add_parser(
+        "config", help="change the limit, the rounds, the models, and the disk floor"
+    )
     s.add_argument("--limit", type=positive)
     s.add_argument("--rounds", type=positive)
     s.add_argument(
         "--model", type=role_model, action="append", metavar="ROLE=MODEL", help=MODEL_HELP
     )
+    s.add_argument("--disk-floor-gb", type=int, metavar="N", help=FLOOR_HELP)
     s.set_defaults(fn=cmd_config)
 
     s = sub.add_parser("status", help="print the run")
