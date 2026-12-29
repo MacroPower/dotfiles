@@ -43,10 +43,10 @@ if [ -z "$hf" ] || [ ! -d "$hf" ]; then
 fi
 
 # Pass 1: materialize the real merged directories (~/.claude, ~/.config, and
-# `recursive = true` sources like ~/.zed_server, which home-manager lays down
-# with lndir as a real dir of per-file symlinks) so leaf links have a parent. A
-# stale symlink sitting where a real dir belongs is replaced; a real dir is kept
-# (it may hold user state).
+# `recursive = true` sources, which home-manager lays down with lndir as a real
+# dir of per-file symlinks) so leaf links have a parent. A stale symlink sitting
+# where a real dir belongs is replaced; a real dir is kept (it may hold user
+# state).
 find "$hf" -type d | while IFS= read -r d; do
   rel=${d#"$hf"}
   rel=${rel#/}

@@ -44,7 +44,7 @@
   };
 
   services.openssh = {
-    enable = lib.mkForce true;
+    enable = true;
     settings = {
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
