@@ -1621,6 +1621,67 @@ class ResultTest(Case):
         kinds = [(a["kind"], a["data"].get("priority")) for a in self.asks()]
         self.assertEqual(sorted(kinds, key=str), [("issue", None), ("proposal", "low")])
 
+    def add_scratch(self):
+        """Fill the scratch directory of APP-0001.
+
+        Return the small files and the large files of the directory. A
+        symbolic link in the directory points to a large file outside the
+        directory, which counts as a small file.
+        """
+        scratch = self.run / "tasks" / "APP-0001" / "scratch"
+        limit = 100 * 1024
+        outside = self.tmp / "outside.bin"
+        outside.write_bytes(bytes(limit + 1))
+        (scratch / "link.bin").symlink_to(outside)
+        small = [scratch / "patches" / "fix.patch", scratch / "limit.bin"]
+        large = [scratch / name / "large.bin" for name in (".", "555", "000")]
+        for file, size in [*((f, limit) for f in small), *((f, limit + 1) for f in large)]:
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(bytes(size))
+        (scratch / "555").chmod(0o555)
+        (scratch / "000").chmod(0o000)
+        before = self.run / "tasks" / "APP-0001" / "before.md"
+        return [*small, outside, scratch / "link.bin", before], large
+
+    def test_an_approval_deletes_the_large_scratch_files(self):
+        self.started("APP-0001")
+        small, large = self.add_scratch()
+        self.result("APP-0001", "approved")
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+        self.assertEqual([f for f in small if not f.exists()], [])
+        self.assertEqual([f for f in large if f.exists()], [])
+
+    def test_a_result_without_an_approval_keeps_the_scratch_files(self):
+        cases = {
+            "noted": ("unconverged", {"findings": [FINDING]}),
+            "waiting": ("needs-user", {"questions": [QUESTION]}),
+        }
+        for state, (status, fields) in cases.items():
+            with self.subTest(state=state):
+                self.setUp()
+                self.started("APP-0001")
+                small, large = self.add_scratch()
+                self.result("APP-0001", status, **fields)
+                self.assertEqual(self.states()["APP-0001"], state)
+                # The test cannot look into the directory without a mode.
+                (self.run / "tasks" / "APP-0001" / "scratch" / "000").chmod(0o755)
+                self.assertEqual([f for f in small + large if not f.exists()], [])
+
+    def test_a_failed_deletion_of_scratch_files_does_not_fail_the_result(self):
+        self.started("APP-0001")
+        find = self.tmp / "bin" / "find"
+        find.write_text("#!/bin/sh\necho 'find: a: busy' >&2\necho b >&2\nexit 1\n")
+        find.chmod(0o755)
+        p = self.apply(self.write_result("APP-0001", "approved"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        scratch = self.run / "tasks" / "APP-0001" / "scratch"
+        self.assertEqual(
+            p.stderr,
+            "ultrareview: warning: cannot delete the large files of the directory"
+            f" {scratch}: find: a: busy\n",
+        )
+        self.assertEqual(self.states()["APP-0001"], "reviewed")
+
     def test_a_failed_worktree_removal_does_not_fail_the_result(self):
         self.started("APP-0001")
         # A read-only directory in the worktree holds a file, so neither

@@ -67,8 +67,10 @@ The run directory holds everything that must outlive your context:
 script writes `fixes.md`, which lists the queued fixes to the text of
 tasks, as `issues.md` says. The directory of a task holds the task as it
 was before the review (`before.md`), the history of its findings
-(`history.md`), each issue that its agents reported (`issues/<n>.md`), and
-the files of its agents.
+(`history.md`), each issue that its agents reported (`issues/<n>.md`), the
+files of its agents, and their scratch files (`scratch/`). When the review
+of a task passes, the script deletes each file larger than 100 KiB in
+`scratch/`.
 
 ## Start
 

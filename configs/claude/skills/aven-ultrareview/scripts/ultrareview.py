@@ -66,6 +66,11 @@ and do not report the same fault again.
 A run does not launch a task that moved to another project. Such a task
 gets each later answer and each later fix as a note.
 
+When a task becomes reviewed, the step command deletes each file larger
+than 100 KiB in the scratch directory of the task. The smaller files
+remain, such as patches and probe tests, because the agents of later
+reviews read them. A task in any other state keeps every file.
+
 After the asks command prints a batch, the user is answering until no
 ask is open, and each action leads back to the asks command.
 
@@ -1198,6 +1203,26 @@ def drop_worktree(repo, wt):
         )
         return False
     return True
+
+
+def drop_scratch(repo, run, ref):
+    """Delete each file larger than 100 KiB in the scratch directory of a task.
+
+    The agents of later reviews read the smaller files, such as patches
+    and probe tests. A failure prints a warning and does not end the
+    command, because the caller has already written the result of the
+    task.
+    """
+    scratch = str(run / "tasks" / ref / "scratch")
+    # Go makes the directories of its module cache read-only, and find
+    # cannot delete a file in a read-only directory.
+    sh("chmod", "-R", "u+rwX", scratch, cwd=repo, check=False)
+    large = ("-type", "f", "-size", "+100k")
+    p = sh("find", scratch, *large, "-delete", cwd=repo, check=False)
+    if p.returncode:
+        # find prints one line per file that it cannot delete.
+        cause = p.stderr.strip().partition("\n")[0]
+        warn(f"cannot delete the large files of the directory {scratch}: {cause}")
 
 
 def end_launch(repo, run, ref, why):
@@ -2729,6 +2754,8 @@ def apply_result(st, run, repo, ref, res):
             t["state"], outcome = "waiting", "waiting for the user"
     t["applied"] = []
     drop_worktree(repo, worktree(run, ref))
+    if t["state"] == "reviewed":
+        drop_scratch(repo, run, ref)
     print(f"RESULT {ref} {outcome}")
     print_action(st)
 

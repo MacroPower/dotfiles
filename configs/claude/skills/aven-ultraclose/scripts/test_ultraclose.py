@@ -7054,6 +7054,24 @@ class LandCase(unittest.TestCase):
         ]
         return p.returncode, lines
 
+    def add_scratch(self, tmp):
+        """Fill the scratch directory of the task, and return that directory.
+
+        One file lies in a read-only directory, as in the module cache of
+        Go.
+        """
+        scratch = Path(tmp, "run", "tasks", REF, "scratch").resolve()
+        cache = scratch / "cache"
+        cache.mkdir()
+        (cache / "go.mod").write_text("module m\n")
+        cache.chmod(0o555)
+        return scratch
+
+    def assert_scratch_deleted(self, scratch):
+        """The command deleted only the scratch directory of the task."""
+        self.assertFalse(scratch.exists())
+        self.assertTrue(Path(scratch.parent, "task.md").exists())
+
     @contextmanager
     def hung_landing(self, top, start):
         """Run a land command whose step hangs until the landing stops the step.
@@ -7544,6 +7562,28 @@ class LandTest(LandCase):
             self.assertIn(f"{REF} is landed", refused("land", REF, cwd=repo, env=env))
             # The task that waited for the landed task can start.
             self.assertEqual(self.next_refs(repo, env), [self.OTHER])
+
+    def test_landing_deletes_scratch_directory(self):
+        # name: (the commit hook, the exit status, the result)
+        cases = {
+            "a landing": ("exit 0", 0, "OK"),
+            "a commit hook that leaves a file": ("touch left.txt", 2, "POSTDIRTY"),
+        }
+        for name, (hook, code, result) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo, env = self.start_task(tmp, hook=hook)
+                scratch = self.add_scratch(tmp)
+                status, lines = self.land(repo, env)
+                self.assertEqual(status, code, lines)
+                self.assertTrue(lines[-1].startswith(f"RESULT {REF} {result}"), lines)
+                self.assert_scratch_deleted(scratch)
+
+    def test_failed_landing_keeps_scratch_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp, "--check", "exit 1")
+            scratch = self.add_scratch(tmp)
+            self.assert_failed(repo, env, self.land(repo, env), "CHECKFAIL")
+            self.assertTrue((scratch / "cache" / "go.mod").exists())
 
     def test_landing_lists_changes_as_git_prints_them(self):
         # git status --porcelain starts the line of a tracked file with a
@@ -10122,6 +10162,18 @@ class PullRequestTest(LandCase):
             self.assertEqual(self.task(tmp)["state"], "landed")
             self.assertEqual(aven_edits(env)[-1], f"{REF} --status done")
 
+    def test_merged_deletes_scratch_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp, "--target", "pr")
+            scratch = self.add_scratch(tmp)
+            # The proposed task can still get a relaunch.
+            self.assert_proposed(self.land(repo, env))
+            self.assertTrue((scratch / "cache" / "go.mod").exists())
+            self.merge(repo, env)
+            ultraclose("merged", REF, cwd=repo, env=env)
+            self.assertEqual(self.task(tmp)["state"], "landed")
+            self.assert_scratch_deleted(scratch)
+
     def test_set_removes_work_of_relaunched_task(self):
         # The relaunch of a proposed task works on the branch of its pull
         # request. A closed task loses that branch, and a noted task
@@ -12302,6 +12354,45 @@ class SetTest(LandCase):
                 edits = [f"{REF} --status {status}"] if status else []
                 self.assertEqual(aven_edits(env), [f"{REF} --status active", *edits])
                 self.assertEqual(aven_notes(env), [(REF, note)] if note else [])
+
+    def test_settled_task_loses_scratch_directory(self):
+        # name: whether the scratch directory of the task remains
+        cases = {"landed": False, "closed": False, "noted": True}
+        for task_state, keeps in cases.items():
+            with self.subTest(task_state), tempfile.TemporaryDirectory() as tmp:
+                repo, env = self.start_task(tmp)
+                scratch = self.add_scratch(tmp)
+                ultraclose(*set_args(REF, task_state), cwd=repo, env=env)
+                if keeps:
+                    self.assertTrue((scratch / "cache" / "go.mod").exists())
+                else:
+                    self.assert_scratch_deleted(scratch)
+
+    def test_closes_task_without_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp)
+            self.add_other(tmp, repo, env)
+            self.assertFalse(Path(tmp, "run", "tasks", self.OTHER).exists())
+            out = ultraclose(*set_args(self.OTHER, "closed"), cwd=repo, env=env)
+            self.assertEqual(out, f"{self.OTHER} closed\n")
+            self.assertEqual(self.task_states(tmp)[self.OTHER], "closed")
+
+    def test_failed_deletion_of_scratch_directory_settles_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self.start_task(tmp)
+            scratch = self.add_scratch(tmp)
+            rm = Path(tmp, "bin", "rm")
+            rm.write_text("#!/bin/sh\necho 'rm: a: busy' >&2\necho b >&2\nexit 1\n")
+            rm.chmod(0o755)
+            out = ultraclose(*set_args(REF, "closed"), cwd=repo, env=env)
+            self.assertEqual(
+                out.splitlines(),
+                [
+                    f"cannot delete the scratch directory {scratch}: rm: a: busy",
+                    f"{REF} closed",
+                ],
+            )
+            self.assertEqual(self.task_states(tmp), {REF: "closed"})
 
     def test_noted_and_closed_require_note(self):
         missing = [[], ["--note", ""], ["--note", "  "]]

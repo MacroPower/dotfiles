@@ -64,8 +64,9 @@ compaction, read it again before you continue its procedure:
 The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `logs/`, and `tasks/<ref>/`. The
 directory of a task holds its task file, its commit message (`msg.txt`),
-its review history, the summary and the notes of its change, and the files
-of its agents. Do not
+its review history, the summary and the notes of its change, the files of
+its agents, and their scratch files (`scratch/`). The script deletes
+`scratch/` when the task lands or closes. Do not
 create or remove a task directory yourself, because the script reads the
 directory as the record that this run started the task.
 

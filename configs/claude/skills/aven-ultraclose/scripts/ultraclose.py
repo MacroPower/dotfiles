@@ -242,6 +242,13 @@ branch. It removes only the work of the run. So it keeps the branch and
 the worktree of a task without a directory, and it prints a line that
 names a kept worktree.
 
+The land, merged, and set commands delete the scratch directory of each
+task that they set to landed or closed, because a later agent can
+download or build its files again. The rest of the directory of the task
+remains. A noted task keeps its scratch directory, because a later
+attempt can need it. When a command cannot delete the directory, it
+prints a line that names the directory, and the task still settles.
+
   init --run DIR [--target TARGET] [--limit N] [--rounds N]
        [--model ROLE=MODEL]... [--check CMD] [--health CMD]
        [--step-timeout SECONDS] [--shared GLOB]... [--disk-floor-gb N]
@@ -4489,6 +4496,8 @@ def cmd_set(a):
             for p in places:
                 clear_work(p, a.state, mine)
         waiting = [line for r in sorted(st["tasks"]) if (line := stuck(st, r))]
+    if a.state in SETTLED:
+        drop_scratch(repo, run, a.ref)
     print(f"{a.ref} {a.state}")
     if a.state == "closed":
         for p in places:
@@ -4542,6 +4551,24 @@ def clear_work(p, task_state, mine):
                     f"kept the branch {name}{where}, which git cannot delete:"
                     f" {deleted.stderr.strip()}"
                 )
+
+
+def drop_scratch(repo, run, ref):
+    """Delete the scratch directory of a landed or closed task.
+
+    A failure prints a line and does not end the command, because the
+    task has already settled. A task that never started has no scratch
+    directory, and the function then prints nothing.
+    """
+    scratch = str(run / "tasks" / ref / "scratch")
+    # Go makes the directories of its module cache read-only, and rm
+    # cannot delete a file in a read-only directory.
+    sh("chmod", "-R", "u+rwX", scratch, cwd=repo, check=False)
+    p = sh("rm", "-rf", scratch, cwd=repo, check=False)
+    if p.returncode:
+        # rm prints one line per file that it cannot delete.
+        cause = p.stderr.strip().partition("\n")[0]
+        print(f"cannot delete the scratch directory {scratch}: {cause}")
 
 
 def default_disk_paths(repo):
@@ -6339,6 +6366,7 @@ def cmd_land(a):
                 " ultraclose.py updates that branch.",
                 cwd=places[0]["repo"],
             )
+        drop_scratch(repo, run, ref)
         commit = out("git", "log", "-1", "--format=%h %s", cwd=repo)
         if dirty:
             # The task landed, so the run does not count this landing
@@ -6854,6 +6882,7 @@ def cmd_merged(a):
         )
         return
     if landing:
+        drop_scratch(repo, run, a.ref)
         print(f"{a.ref} landed")
         if a.repo:
             # The task proposed no pull request in the repository of the
