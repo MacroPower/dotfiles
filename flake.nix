@@ -209,6 +209,11 @@
                     guest = home;
                   };
 
+                  claude-check-in = import ./lib/claude-check-in-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib home;
+                  };
+
                   claude-command-stdin = import ./lib/claude-command-stdin-check.nix {
                     inherit (host) pkgs;
                     inherit lib home;

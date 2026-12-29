@@ -641,6 +641,153 @@ let
     '';
   };
 
+  # Wakes Claude while a background command is still running, so that
+  # Claude checks whether the command is worth its time. A check-in is
+  # due after 10 minutes, after 30 minutes, and then every hour. The
+  # schedule counts from the end of the turn that started the command.
+  # The Stop hook runs the script with asyncRewake. The script waits
+  # there until a check-in is due, prints it to stderr, and exits 2,
+  # which wakes Claude. The check-in starts a turn, and the Stop event of
+  # that turn starts the next wait.
+  #
+  # The UserPromptSubmit hook runs the same script, and its input does
+  # not hold background_tasks, so that run only cancels the wait. Claude
+  # Code 2.1.358 also fires this event when the end of a command starts a
+  # turn.
+  #
+  # Not every end fires the event. For example, a hook can block the Stop
+  # event, the user can stop the command in `/tasks`, or the command can
+  # belong to a subagent that still works. So the script also reads the
+  # transcripts of the session and of its subagents before a check-in. The
+  # docs do not describe the lines of these files. Claude Code 2.1.358
+  # adds a queue-operation line with the ID and the status of a command
+  # when the command ends. When a subagent stops a command with TaskStop,
+  # only the transcript of that subagent records the end, in the result of
+  # the call.
+  #
+  # The state directory carries the PID of Claude Code, because `/clear`
+  # changes the session ID and keeps the commands running. So both hooks
+  # must set `args`, which makes Claude Code the parent of the script.
+  #
+  # The flake check claude-check-in of lib/claude-check-in-check.nix
+  # tests the script, except for a turn that starts while the script
+  # reads the transcripts.
+  claudeCheckIn = pkgs.writeShellApplication {
+    name = "claude-check-in";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+    ];
+    text = ''
+      # Claude Code 2.1.358 sets this variable to 0 in an unattended
+      # session. A `claude -p` run would not end before the hook exits.
+      [ "''${CLAUDE_CODE_SESSION_ATTENDED:-}" != 0 ] || exit 0
+
+      dir="''${XDG_RUNTIME_DIR:-''${TMPDIR:-/tmp}}/claude-check-in/$PPID"
+      mkdir -p "$dir"
+      # An earlier run exits when it reads the PID of another run here.
+      echo "$$" >"$dir/waiter"
+
+      input=$(cat)
+      transcript=$(jq -r '.transcript_path // ""' <<<"$input")
+      # The aven-ultraclose skill keeps its watch command running for a
+      # whole run on purpose.
+      tasks=$(jq -c '[.background_tasks[]? | select(.type == "shell"
+        and (.command // "" | contains("ultraclose.py watch") | not))]' <<<"$input")
+
+      # Prints the modification time of the file $1, or 0 without one.
+      mtime() {
+        stat -c %Y "$1" 2>/dev/null || echo 0
+      }
+
+      # Prints the ID of each background task whose end the transcript of
+      # the session or of a subagent records, as a status or as the result
+      # of TaskStop. The event of a monitor does not hold a status. The
+      # first select skips the slow parsing of every other line.
+      ended() {
+        [ -r "$transcript" ] || return 0
+        shopt -s globstar nullglob
+        jq -rR 'select(contains("<status>") or contains("Successfully stopped task"))
+          | fromjson?
+          | if .type == "queue-operation" and .operation == "enqueue" then
+              .content | strings | select(contains("<status>"))
+              | capture("<task-id>(?<id>[^<]+)</task-id>").id
+            else
+              .toolUseResult | objects
+              | select(.message | strings | startswith("Successfully stopped task"))
+              | .task_id
+            end' "$transcript" "''${transcript%.jsonl}"/subagents/**/*.jsonl
+      }
+
+      while :; do
+        mapfile -t ids < <(jq -r '.[].id' <<<"$tasks")
+        [ "''${#ids[@]}" -gt 0 ] || exit 0
+
+        checked=$(mtime "$dir/checked")
+        starts=()
+        due=
+        for id in "''${ids[@]}"; do
+          # The input does not hold the start of a command. So the
+          # modification time of this file, which the script creates at
+          # the first Stop event that lists the command, stands for the
+          # start.
+          [ -e "$dir/$id" ] || : >"$dir/$id"
+          start=$(mtime "$dir/$id")
+          starts+=("$start")
+          # The first time of the schedule after the last check-in.
+          age=$((checked - start))
+          if [ "$age" -lt 600 ]; then
+            next=$((start + 600))
+          elif [ "$age" -lt 1800 ]; then
+            next=$((start + 1800))
+          else
+            next=$((start + 1800 + ((age - 1800) / 3600 + 1) * 3600))
+          fi
+          if [ -z "$due" ] || [ "$next" -lt "$due" ]; then
+            due=$next
+          fi
+        done
+
+        while left=$((due - EPOCHSECONDS)) && [ "$left" -gt 0 ]; do
+          sleep "$((left < 30 ? left : 30))"
+          [ "$(cat "$dir/waiter" 2>/dev/null)" = "$$" ] || exit 0
+          kill -0 "$PPID" 2>/dev/null || exit 0
+        done
+
+        # Drop the commands that ended during the wait, and wait again
+        # for the rest.
+        mapfile -t gone < <(ended)
+        # A turn can start while the script reads long transcripts.
+        [ "$(cat "$dir/waiter" 2>/dev/null)" = "$$" ] || exit 0
+        running=$(jq -c --args 'map(select(.id | IN($ARGS.positional[]) | not))' \
+          "''${gone[@]}" <<<"$tasks")
+        [ "$running" != "$tasks" ] || break
+        tasks=$running
+      done
+      touch "$dir/checked"
+
+      minutes=()
+      for start in "''${starts[@]}"; do
+        minutes+=("$(((EPOCHSECONDS - start) / 60))")
+      done
+      {
+        echo "Check-in: these background commands were still running when your last turn ended."
+        echo
+        jq -r 'to_entries[] | "- \(.value.id), running for at least \($ARGS.positional[.key]) minutes: \(.value.description // "")\n    \(.value.command // "" | gsub("\n"; "\n    "))"' \
+          --args "''${minutes[@]}" <<<"$tasks"
+        cat <<'EOF'
+
+      Do this for each command:
+
+      1. Read its output, or the log that it writes to. Name the work that is running now, and estimate what is left. Activity in the log is not enough to say that the command is fine.
+      2. Decide whether the result is worth the remaining time.
+      3. Tell the user when the command takes much longer than expected, or stop it with TaskStop and its ID.
+      EOF
+      } >&2
+      exit 2
+    '';
+  };
+
   # register-agent fails outside a workmux pane, the same way that
   # workmux-status does, so this wrapper exits 0 there.
   workmuxRegisterAgent = pkgs.writeShellApplication {
@@ -6128,6 +6275,13 @@ in
                   command = "${lib.getExe workmuxStatus} ${s}";
                   async = true;
                 };
+                # With `args` present, Claude Code spawns the script
+                # directly. The script needs Claude Code as its parent.
+                checkIn = {
+                  type = "command";
+                  command = lib.getExe claudeCheckIn;
+                  args = [ ];
+                };
               in
               {
                 # NOTE: All matching hooks run concurrently with the original input.
@@ -6200,6 +6354,10 @@ in
                     # backstop.
                     hooks = [ ((router "UserPromptSubmit" null) // { timeout = 30; }) ];
                   }
+                  # Cancels the wait of the Stop entry below. The entry is
+                  # synchronous, so the cancel comes before the Stop event
+                  # of the turn.
+                  { hooks = [ checkIn ]; }
                 ];
                 Notification = [
                   {
@@ -6316,6 +6474,19 @@ in
                 Stop = [
                   { hooks = [ (status "done") ]; }
                   { hooks = [ ((router "Stop" null) // { statusMessage = "post-impl gate"; }) ]; }
+                  # Claude Code enforces the timeout of an asyncRewake hook.
+                  # The longest wait of the script is one hour.
+                  {
+                    hooks = [
+                      (
+                        checkIn
+                        // {
+                          asyncRewake = true;
+                          timeout = 7200;
+                        }
+                      )
+                    ];
+                  }
                 ];
                 # Turn ended on an API error (rate limit, auth, overloaded,
                 # ...). workmux has no error status; `waiting` is the one

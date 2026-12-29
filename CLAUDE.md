@@ -78,6 +78,7 @@ The header comment of `lib/<name>-check.nix` says what the check tests and lists
 - **`btrix`**: `home/btrix.nix`.
 - **`ca-bundle`**: The link of `/etc/ssl/cert.pem` in `hosts/nixos/default.nix`.
 - **`cf-wrapper`**: `home/cloudflare.nix`, the Cloudflare secrets of `home/secrets.nix`, the workmux config, or nixpkgs.
+- **`claude-check-in`**: The `claude-check-in` hooks or the `claude-check-in` script of `home/claude.nix`.
 - **`claude-command-stdin`**: `CLAUDE_ENV_FILE` in `home/claude.nix`, or Claude Code.
 - **`claude-effort`**: `modelSettings` or `autoCompactWindow` in `home/claude.nix`, or Claude Code.
 - **`claude-powerline-color`**: The `context` segment, the `weekly` segment, or `autoCompactWindow` in `home/claude.nix`, or claude-powerline.
