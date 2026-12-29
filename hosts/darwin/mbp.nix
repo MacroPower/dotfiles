@@ -90,9 +90,9 @@
           ];
           lima = {
             enable = true;
-            cpus = 12;
-            memory = "48GiB";
-            disk = "1TiB";
+            cpus = 16;
+            memory = "64GiB";
+            disk = "2TiB";
           };
         };
         comfyui.enable = true;
