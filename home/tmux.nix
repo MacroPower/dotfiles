@@ -23,6 +23,7 @@ let
     muted = colors.base03;
     surface = colors.base02;
     highlight = colors.base0A;
+    alert = colors.base08; # red (window bell)
   };
 
   tmuxSeshPicker = pkgs.writeShellApplication {
@@ -1242,7 +1243,7 @@ in
           "#{?window_start_flag,"
           "#[fg=#{?client_prefix,##${tmux.accentAlt},##${tmux.accent}}]"
           "#[bg=#${tmux.bg}]#[nobold]${pl},}"
-          "#{?window_activity_flag,#[fg=##${tmux.highlight}],#[fg=##${tmux.dim}]}"
+          "#{?window_bell_flag,#[fg=##${tmux.alert}]#[bold],#{?window_activity_flag,#[fg=##${tmux.highlight}],#[fg=##${tmux.dim}]}}"
           "#[bg=#${tmux.bg}] #I #W#{?window_zoomed_flag, Z,}#{?@workmux_status, #{@workmux_status},} "
         ]
       }"
@@ -1258,6 +1259,9 @@ in
       }"
 
       set -g window-status-activity-style "none"
+      # By default, tmux reverses the tab of a window with a bell.
+      # window-status-format colors that tab itself.
+      set -g window-status-bell-style "none"
       # tmux 3.8 underlines the current tab by default. The format above
       # draws the current tab itself.
       set -g window-status-current-style default
