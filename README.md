@@ -520,34 +520,29 @@ Workmux runs sandboxed agents in a Lima VM that boots the NixOS configuration in
 
 ### Resize
 
-Workmux reads `dotfiles.claude.lima` only when it creates the VM. To resize a VM that exists, you must also edit its Lima config. Lima can grow a disk but cannot shrink it.
+`task switch` on the Mac writes the size in `dotfiles.claude.lima` to the Lima config of the VM. Lima reads that config only when the VM starts, so a running VM keeps its size until you restart it. The switch does not restart the VM. Lima can grow a disk but cannot shrink it, so the switch prints a warning and keeps the disk when the new size is smaller.
 
-1. Set the new values in `dotfiles.claude.lima`. A VM that workmux creates later gets them.
-2. In the VM, run `task switch` so that the VM runs the current configuration. That configuration includes `growpart.service`, which grows the root partition at boot.
-3. Wait until no session in the VM has work in progress. Stopping the VM ends every session, build, and container in it.
-4. On the Mac, find the name of the VM and stop the VM:
+1. Set the new values in `dotfiles.claude.lima`.
+2. To grow the disk, first run `task switch` in the VM so that the VM runs the current configuration. That configuration includes `growpart.service`, which grows the root partition at boot.
+3. On the Mac, run `sudo task switch`. For each value that changes, the switch prints the name of the VM, the old value, and the new value.
+4. Wait until no session in the VM has work in progress. Stopping the VM ends every session, build, and container in it.
+5. On the Mac, restart the VM with the name that the switch printed:
 
    ```sh
-   limactl list
-   limactl stop <name>
+   limactl stop <name> && limactl start <name>
    ```
 
-5. Set the new disk size and start the VM:
+6. In the VM, check the CPUs, the memory, and the size of the filesystem:
 
    ```sh
-   limactl edit <name> --set '.disk = "1TiB"' --start
-   ```
-
-6. In the VM, check that the root partition `vda2` and the filesystem grew:
-
-   ```sh
-   lsblk /dev/vda
+   nproc
+   free -h
    df -h /
    ```
 
-Lima grows the disk image when the VM starts. In the VM, `growpart.service` then grows the root partition, and `systemd-growfs-root.service` grows the filesystem. If `vda2` kept its old size, the VM runs a configuration that lacks `growpart.service`. Run `task switch` in the VM, then stop and start the VM again. If `vda2` grew but `df -h /` still shows the old size, run `sudo resize2fs /dev/vda2` in the VM.
+`limactl list` reads the Lima config, so it shows the new size before the restart.
 
-To change the CPUs or the memory, set `.cpus` or `.memory` with the same `limactl edit` command.
+Lima grows the disk image when the VM starts. In the VM, `growpart.service` then grows the root partition `vda2`, and `systemd-growfs-root.service` grows the filesystem. If `df -h /` shows the old size, run `lsblk /dev/vda` in the VM. If `vda2` kept its old size, the VM runs a configuration that lacks `growpart.service`. Run `task switch` in the VM, then stop and start the VM again. If `vda2` grew, run `sudo resize2fs /dev/vda2` in the VM.
 
 ### Memory
 

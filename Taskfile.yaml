@@ -64,6 +64,7 @@ tasks:
         if: "! command -v nh &>/dev/null"
       - task: _remove-store-links
       - task: _reload-tmux
+      - task: _resize-lima
 
   # Does the work of the reload binding (prefix + r) in home/tmux.nix for the
   # running tmux server. Under sudo, tmux runs as the user who called sudo,
@@ -83,6 +84,19 @@ tasks:
           {{.TMUX_CMD}} list-clients -F '#{client_name}' | while read -r client; do
             {{.TMUX_CMD}} refresh-client -S -t "$client" </dev/null
           done
+        ignore_error: true
+
+  # Writes the VM size that the switch put in the workmux config to the Lima
+  # config of the workmux VM. Under sudo, the script runs as the user who
+  # called sudo, because that user owns the VM. The task runs last, so that
+  # the restart commands that it prints end the output of the switch. A
+  # failed resize does not fail the switch.
+  _resize-lima:
+    internal: true
+    platforms: [darwin]
+    if: "command -v limactl &>/dev/null"
+    cmds:
+      - cmd: '{{if env "SUDO_USER"}}sudo -H -u "{{.USER}}" {{end}}scripts/lima-resize.sh'
         ignore_error: true
 
   # Darwin hosts skip store optimisation (see hosts/shared.nix). Removing the

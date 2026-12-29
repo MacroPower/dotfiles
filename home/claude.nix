@@ -3558,8 +3558,10 @@ in
     };
 
     # Workmux writes cpus, memory, and disk into the Lima config only when
-    # it creates the sandbox VM. The "Sandbox VM" section of README.md
-    # describes how to resize a VM that exists.
+    # it creates the sandbox VM. For a VM that exists, `task switch` runs
+    # scripts/lima-resize.sh, which edits the Lima config. The VM gets the
+    # values at its next start. The "Sandbox VM" section of README.md
+    # describes the resize.
     lima = {
       enable = lib.mkEnableOption "Lima sandbox backend";
       cpus = mkOption {
