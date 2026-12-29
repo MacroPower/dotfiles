@@ -1,0 +1,34 @@
+{
+ "type": "object",
+ "properties": {
+  "status": {
+   "type": "string",
+   "description": "Whether a < b && c > d holds, such as \"done\"",
+   "enum": [
+    "done",
+    "open"
+   ]
+  },
+  "count": {
+   "type": "integer",
+   "description": "The count of the steps"
+  },
+  "steps": {
+   "type": "array",
+   "description": "One entry per step, or an empty list",
+   "items": {
+    "type": "string",
+    "minLength": 1
+   }
+  },
+  "extra": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ "required": [
+  "status",
+  "steps"
+ ]
+}

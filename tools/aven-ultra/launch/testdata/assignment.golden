@@ -1,0 +1,44 @@
+Plan the task <T-1> & list its steps.
+
+Keep 100% of the scope.
+
+How to return your result: the orchestrator reads your result from a file, and it does not read your reply. Write the result as one JSON object to task/agents/1-1.json. Where this assignment tells you to return something, write it into the field of the object that takes it. The object must match this JSON Schema, and the description of a field says what the field holds:
+
+```json
+{
+ "type": "object",
+ "properties": {
+  "status": {
+   "type": "string",
+   "description": "Whether a < b && c > d holds, such as \"done\"",
+   "enum": [
+    "done",
+    "open"
+   ]
+  },
+  "count": {
+   "type": "integer",
+   "description": "The count of the steps"
+  },
+  "steps": {
+   "type": "array",
+   "description": "One entry per step, or an empty list",
+   "items": {
+    "type": "string",
+    "minLength": 1
+   }
+  },
+  "extra": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ "required": [
+  "status",
+  "steps"
+ ]
+}
+```
+
+Write the file after every other step, because the orchestrator can act on it at once. Then run `python3 launch.py task/agents/1-1.json`. When the command prints faults, repair the file and run the command again, until it prints OK. Your work counts only after that. Then reply with the word done, and with nothing else.
