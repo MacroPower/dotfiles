@@ -66,6 +66,27 @@ tasks:
       - task: _switch-direct
         if: "! command -v nh &>/dev/null"
       - task: _remove-store-links
+      - task: _reload-tmux
+
+  # Does the work of the reload binding (prefix + r) in home/tmux.nix for the
+  # running tmux server. Under sudo, tmux runs as the user who called sudo,
+  # because root has a tmux server of its own. The server expands the `~`, so
+  # the path does not depend on the HOME that sudo sets. A failed reload does
+  # not fail the switch.
+  _reload-tmux:
+    internal: true
+    vars:
+      TMUX_CMD: '{{if env "SUDO_USER"}}sudo -H -u "{{.USER}}" {{end}}tmux'
+    if: "{{.TMUX_CMD}} has-session &>/dev/null"
+    cmds:
+      - cmd: "{{.TMUX_CMD}} run-shell -C 'source-file ~/.config/tmux/tmux.conf'"
+        ignore_error: true
+      # Restarts tmux-status-context, as the binding does.
+      - cmd: |
+          {{.TMUX_CMD}} list-clients -F '#{client_name}' | while read -r client; do
+            {{.TMUX_CMD}} refresh-client -S -t "$client" </dev/null
+          done
+        ignore_error: true
 
   # Darwin hosts skip store optimisation (see hosts/shared.nix). Removing the
   # leftover index keeps the deduplicated hard links and their disk savings.
