@@ -104,9 +104,8 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # So `project list` must print the prefix of each project after its
   # key, and `list --project` must fail with `unknown-project` for that
   # prefix. A release that accepts the prefix fails the test until you
-  # drop the rule from those skills. The `ultrareview.py` script of the
-  # aven-ultrareview skill reads the key and the prefix of each project
-  # from the lines of `project list`.
+  # drop the rule from those skills. `aven-ultra review init` reads the
+  # key and the prefix of each project from the lines of `project list`.
   #
   # When `bulk-update` matches the task of the other project, the skill
   # must carry the claim of the bulk-update patch, and `--project` must

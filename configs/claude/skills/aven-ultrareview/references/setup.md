@@ -1,6 +1,6 @@
 # Setup
 
-Do these steps when `ultrareview.py status` does not print an unfinished
+Do these steps when `aven-ultra review status` does not print an unfinished
 run.
 
 ## Queue
@@ -26,12 +26,13 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
 1. Find how the project builds and tests itself. Read CLAUDE.md and the
    task runner config. Read the `Local Conventions` of the session-start
    aven context, and run `aven label list`.
-2. Run `ultrareview.py init --run <scratchpad>/ultrareview --project <key>`.
+2. Run
+   `aven-ultra review init --run <scratchpad>/ultrareview --project <key>`.
    `init --help` lists the flags. Map the arguments to them:
    - **A number:** `--limit <N>`.
    - **A later round:** `--pass <N>`.
    - **Refs:** `--manual`. Such a run holds only the tasks that you add
-     with `ultrareview.py add`, whatever their count, their status, and
+     with `aven-ultra review add`, whatever their count, their status, and
      the filters.
    - **The ref of an epic:** `--epic <ref>`, one flag per epic.
      `aven show <ref>` prints `epic=yes` for an epic. When the arguments
@@ -96,7 +97,7 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
      the agents say what it holds.
    - A limit of one build or test command per agent, when the memory of
      the machine cannot hold two of them for each task that the limit
-     allows. Lower the limit with `ultrareview.py config --limit <N>`
+     allows. Lower the limit with `aven-ultra review config --limit <N>`
      when one command per agent is still too many, and tell the user.
 
    Do not state the round cap in `rules.md`.
@@ -104,11 +105,11 @@ loses the marker. So `aven-ultraclose` can take only reviewed tasks with
    `Miscellaneous` epic, file it as the `track-issue` skill says. A
    reviser can add a task to an epic but cannot file one, so the epic
    must exist before the first launch.
-5. For a run with `--manual`, run `ultrareview.py add <ref>...` with the
+5. For a run with `--manual`, run `aven-ultra review add <ref>...` with the
    refs of the arguments.
 6. Run `claude-audit` in a Bash call with `run_in_background: true`, and
    wait for its completion notification before the first
-   `ultrareview.py next`. It adds the tool calls of past sessions to the
+   `aven-ultra review next`. It adds the tool calls of past sessions to the
    database that the assignments name. The agents query that database to
    check how often a problem occurred. The first load on a host reads
    every saved transcript, so it can exceed the timeout of a foreground

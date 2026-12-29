@@ -1,0 +1,30 @@
+{{- define "list"}}{{range $n, $item := .}}{{if $n}}
+{{end}}- {{$item}}{{else}}none{{end}}{{end -}}
+
+Decisions of the user: each note of the task that starts with "{{.Decision}}" records a decision of the user. Those decisions are settled. Do not question one, and do not ask for it again. The task must agree with each of them.
+Answers of the orchestrator: each note of the task that starts with "{{.Orchestrator}}" records an answer that the orchestrator of the review gave from the context of its session, such as a fact that the session checked or a decision that the user made elsewhere in the session. The user did not see the question. Treat each such answer as settled, unless a later note that starts with "{{.Decision}}" overturns it.
+{{if .Orchestrated}}The orchestrator answered these questions of an earlier launch, and the user did not see them:
+{{range .Orchestrated}}- Question: {{.Question}}
+  Answer: {{.Answer}}
+  Reason: {{.Reason}}
+{{end}}{{end}}{{if .Answers}}The user answered these questions of an earlier launch:
+{{range .Answers}}- Question: {{.Question}}
+  Answer: {{.Answer}}
+{{end}}{{end}}{{if .Fixes}}
+The reviews of other tasks found these faults in the text of this task, and each names its change:
+{{range .Fixes}}- From the review of {{.From}}: {{.Problem}}
+  Change: {{.Fix}}
+{{end}}These fixes are not decisions of the user. The user never saw them, and an agent found each one.
+{{end}}
+{{template "credit.tmpl" .}} This rule holds in the task, in {{.History}}, in each result field, and in each fix that you return for another task.
+
+Questions that this review asks the user, which are still open:
+{{template "questions.tmpl" .}}
+
+Questions that an earlier launch already asked the user:
+{{template "list" .Asked}}
+
+Issues outside the task that this review already reported:
+{{template "list" .AllReported}}
+
+The proposal for the status, the priority, and the project so far: {{with .Result.Proposal}}{{json .}}{{else}}none{{end}}

@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["approve", "changes", "close"]
+    },
+    "findings": {{template "findings.tmpl" .}},
+    "close": {{template "close.tmpl" .}},
+    "issues": {
+      "type": "array",
+      "description": "One entry per issue that you found and that the issues so far do not list. Empty when you found none.",
+      "items": {{template "issue.tmpl" .}}
+    },
+    "fixes": {{template "fixes.tmpl" .}}
+  },
+  "required": ["verdict", "findings", "close", "issues", "fixes"]
+}

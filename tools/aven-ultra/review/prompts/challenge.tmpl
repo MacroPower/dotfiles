@@ -1,0 +1,16 @@
+You defend one tracked task against a proposal to close it. Task {{.Task.Ref}}: "{{.Task.Title}}". A reviewer wants to close the task as {{.Close.As}}. A wrong close loses the task, so try to refute the proposal. Assume that it is wrong until you have checked.
+
+{{template "rules.tmpl" .}}
+- You are read-only on the task. Do not edit it, and do not add a note.
+
+{{template "credit.tmpl" .}} This rule holds in {{.History}} and in each result field.
+
+The proof of the reviewer:
+{{.Close.Evidence}}
+
+Steps:
+1. Read the task and each note.
+2. Check the proof yourself. For "fixed", run the reproduction against {{.Base}}, and read the commit that the proof names. A fix of one case does not close a task that describes several. For "duplicate", read the other task, and check that it is open and that it covers every part of this task. For "invalid", try to reproduce the fault, and check whether the proof misreads the task. For "wontfix", a fault that reproduces does not refute the proposal, because the proposal accepts that the fault is real. Look instead for a benefit that the proof misses or a cost that it overstates, such as a user or a caller that meets the fault, a loss of data, a security risk, or another task that depends on this one.
+3. Append a section to {{.History}}, creating the file if it does not exist. Head it `## Close proposal`. Give the kind and the proof of the reviewer, then your answer and its proof.
+
+Set upheld to true only when you tried to refute the proposal and could not. When any part of the task still stands, set it to false, and say which part. For "wontfix", a part stands only when you found concrete evidence that it is worth its cost. When the facts of the proof hold and only the judgment is open, set upheld to true, because the user then makes that judgment.

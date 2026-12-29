@@ -31,6 +31,7 @@ let
     mcp-http-proxy = final.callPackage paths.mcp-http-proxy { };
     cookie = final.callPackage paths.cookie { };
     claude-audit = final.callPackage paths.claude-audit { };
+    aven-ultra = final.callPackage paths.aven-ultra { };
     mcp-kubectx = final.callPackage paths.mcp-kubectx { };
     radar = final.callPackage paths.radar { };
     radar-desktop = final.callPackage paths.radar-desktop { };

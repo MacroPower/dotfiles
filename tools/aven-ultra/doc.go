@@ -13,4 +13,10 @@
 //
 // The assignment of each agent names this command, and the agent repairs
 // its result until the command prints OK.
+//
+// The review command group holds the commands of the aven-ultrareview
+// skill. The orchestrator of the skill runs them from inside a repository
+// to review its open aven tasks:
+//
+//	aven-ultra review COMMAND
 package main

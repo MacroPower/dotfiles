@@ -1,0 +1,58 @@
+{
+  "type": "object",
+  "properties": {
+    "header": {
+      "type": "string",
+      "description": "A label of 12 characters at most, such as \"Scope\" or \"Retry policy\""
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The whole question, with the facts that the user needs to decide. It must stand alone for a reader who sees nothing else."
+    },
+    "options": {
+      "type": "array",
+      "description": "2 to 4 options that exclude each other. Put the option that you recommend first.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "description": "1 to 5 words, without a (Recommended) mark, because the orchestrator adds that mark"
+          },
+          "description": {
+            "type": "string",
+            "description": "What the option means for the task, and its trade-off"
+          },
+          "closes": {
+            "type": "array",
+            "description": "One entry per open aven task that closes when the user picks this option. Empty for an option that closes no task.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The ref of the task that closes, such as APP-7KQ9"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": {{json .Kinds}},
+                  "description": "fixed: a commit already resolved the fault. duplicate: another open task covers the same work. invalid: the task never described a real fault or gap. wontfix: the fault or the gap is real, and the work costs more than it returns."
+                },
+                "duplicate_of": {
+                  "type": "string",
+                  "description": "For duplicate: the ref of the open task that survives. Otherwise empty."
+                }
+              },
+              "required": ["ref", "kind", "duplicate_of"]
+            }
+          }
+        },
+        "required": ["label", "description", "closes"]
+      }
+    }
+  },
+  "required": ["header", "question", "options"]
+}

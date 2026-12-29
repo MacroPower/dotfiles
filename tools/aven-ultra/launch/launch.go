@@ -8,8 +8,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/proc"
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
 const (
@@ -28,6 +30,9 @@ const (
 	// agentsDir is the directory of a task directory that holds the files
 	// of its agents.
 	agentsDir = "agents"
+
+	// indent is the indent of one level of the JSON in a file.
+	indent = " "
 )
 
 var (
@@ -61,10 +66,6 @@ var (
 
 	// errInput reports an input that is not a JSON object.
 	errInput = errors.New("the input of a launch must be an object")
-
-	// unsafeInShell matches a character that a shell might not read as
-	// itself.
-	unsafeInShell = regexp.MustCompile(`[^\w@%+=:,./-]`)
 )
 
 // Call is one agent that a loop starts.
@@ -135,14 +136,14 @@ func Begin(dir string, input any) error {
 
 	number := last.Number + 1
 
-	text, err := marshal(input)
+	text, err := runs.Encode(input, "")
 	if err != nil {
 		return fmt.Errorf("encoding the input: %w", err)
 	}
 
 	var given map[string]json.RawMessage
 
-	err = json.Unmarshal(text, &given)
+	err = json.Unmarshal([]byte(text), &given)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errInput, err)
 	}
@@ -152,17 +153,19 @@ func Begin(dir string, input any) error {
 		return errInput
 	}
 
-	given["result"], err = marshal(filepath.Join(dir, fmt.Sprintf("result-%d.json", number)))
+	file, err := runs.Encode(filepath.Join(dir, fmt.Sprintf("result-%d.json", number)), "")
 	if err != nil {
 		return fmt.Errorf("encoding the path of the result: %w", err)
 	}
 
-	text, err = marshal(given)
+	given["result"] = json.RawMessage(file)
+
+	text, err = runs.Encode(given, "")
 	if err != nil {
 		return fmt.Errorf("encoding the input: %w", err)
 	}
 
-	return writeRecord(dir, record{Number: number, Input: text, Results: []recorded{}})
+	return writeRecord(dir, record{Number: number, Input: json.RawMessage(text), Results: []recorded{}})
 }
 
 // Launch is the last launch of a task. Create instances with [Open].
@@ -364,12 +367,12 @@ func (l *Launch[I, R]) Agent(models map[string]string) (AgentInput, error) {
 
 	// Indent keeps the order of the keys and does not escape HTML
 	// characters. MarshalIndent sorts the keys of a map and escapes them.
-	err := json.Indent(&schema, []byte(strings.TrimSpace(l.call.Schema)), "", " ")
+	err := json.Indent(&schema, []byte(strings.TrimSpace(l.call.Schema)), "", indent)
 	if err != nil {
 		return AgentInput{}, fmt.Errorf("%w: %w", ErrSchema, err)
 	}
 
-	err = write(l.file(schemaExt), schema.String()+"\n")
+	err = write(l.file(schemaExt), schema.String())
 	if err != nil {
 		return AgentInput{}, err
 	}
@@ -397,18 +400,9 @@ func assignment(prompt, schema, file string) string {
 		" and the description of a field says what the field holds:\n\n" +
 		"```json\n" + schema + "\n```\n\n" +
 		"Write the file after every other step, because the orchestrator can act on it at once. Then run" +
-		" `aven-ultra check " + quote(file) + "`. When the command prints faults, repair the file and run the" +
+		" `aven-ultra check " + proc.Quote(file) + "`. When the command prints faults, repair the file and run the" +
 		" command again, until it prints OK. Your work counts only after that. Then reply with the word done, and" +
 		" with nothing else.\n"
-}
-
-// quote returns a path as one word of a shell command.
-func quote(path string) string {
-	if !unsafeInShell.MatchString(path) {
-		return path
-	}
-
-	return "'" + strings.ReplaceAll(path, "'", `'"'"'`) + "'"
 }
 
 // add records the result of the agent that the launch waits for. A nil
@@ -422,12 +416,12 @@ func (l *Launch[I, R]) add(result json.RawMessage) error {
 	}
 
 	if l.call == nil {
-		text, err := marshal(l.value)
+		text, err := runs.Encode(l.value, indent)
 		if err != nil {
 			return fmt.Errorf("encoding the result of the launch: %w", err)
 		}
 
-		err = write(l.result, string(text))
+		err = write(l.result, text)
 		if err != nil {
 			return err
 		}
@@ -548,48 +542,19 @@ func readRecord(dir string) (record, error) {
 
 // writeRecord writes the launch of the task in dir.
 func writeRecord(dir string, rec record) error {
-	text, err := marshal(rec)
+	text, err := runs.Encode(rec, indent)
 	if err != nil {
 		return fmt.Errorf("encoding the launch: %w", err)
 	}
 
-	return write(filepath.Join(dir, recordFile), string(text))
+	return write(filepath.Join(dir, recordFile), text)
 }
 
-// marshal returns the indented JSON text of a value with a final newline.
-// It does not escape HTML characters.
-func marshal(value any) ([]byte, error) {
-	var text bytes.Buffer
-
-	enc := json.NewEncoder(&text)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", " ")
-
-	err := enc.Encode(value)
-	if err != nil {
-		return nil, fmt.Errorf("encoding JSON: %w", err)
-	}
-
-	return text.Bytes(), nil
-}
-
-// write writes a file in one step, so that no reader sees a part of it.
+// write writes a text and a final newline to a file.
 func write(file, text string) error {
-	err := os.MkdirAll(filepath.Dir(file), 0o755)
+	err := runs.WriteFile(file, strings.TrimSuffix(text, "\n")+"\n")
 	if err != nil {
-		return fmt.Errorf("creating the directory of the file: %w", err)
-	}
-
-	tmp := file + ".tmp"
-
-	err = os.WriteFile(tmp, []byte(text), 0o644)
-	if err != nil {
-		return fmt.Errorf("writing the file: %w", err)
-	}
-
-	err = os.Rename(tmp, file)
-	if err != nil {
-		return fmt.Errorf("replacing the file: %w", err)
+		return fmt.Errorf("writing %s: %w", filepath.Base(file), err)
 	}
 
 	return nil

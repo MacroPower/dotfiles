@@ -14,7 +14,7 @@ const WorkflowAgentType = "workflow-subagent"
 // WorkerAgentType is the agent type of the agents of the
 // aven-ultraclose and aven-ultrareview skills.
 // configs/claude/agents/aven-worker.md defines the type. launch.py in
-// the scripts directory of each skill and AgentType in
+// the scripts directory of aven-ultraclose and AgentType in
 // tools/aven-ultra/launch name it, so update them together.
 const WorkerAgentType = "aven-worker"
 

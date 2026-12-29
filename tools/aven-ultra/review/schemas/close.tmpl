@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "description": "Only for the verdict close. Otherwise leave kind empty.",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": {{json .CloseKinds}},
+      "description": "fixed: a commit already resolved the fault. duplicate: another open task covers the same work. invalid: the task never described a real fault or gap. wontfix: the fault or the gap is real, and the work costs more than it returns."
+    },
+    "evidence": {
+      "type": "string",
+      "description": "The proof, such as the commit, the passing reproduction, or the reading. For wontfix: who meets the fault or the gap and how often, what happens when nobody does the work, and what the work costs to build and to maintain. The user decides from this text alone."
+    },
+    "duplicate_of": {
+      "type": "string",
+      "description": "For duplicate: the ref of the open task that survives. Otherwise empty."
+    }
+  },
+  "required": ["kind", "evidence", "duplicate_of"]
+}

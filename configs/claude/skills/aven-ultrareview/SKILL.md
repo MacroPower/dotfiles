@@ -38,14 +38,14 @@ The arguments set these values:
 
 ## Tools
 
-Run `${CLAUDE_SKILL_DIR}/scripts/ultrareview.py` from inside the
-repository. It keeps the run state, starts tasks, and decides which agent
-of a task comes next. It also writes the review marker and the notes,
-stores each question for the user, and files the accepted issues. `--help`
-lists its commands, and `<command> --help` lists the flags of one.
+Run the commands of `aven-ultra review` from inside the repository. The
+program is on `PATH`. It keeps the run state, starts tasks, and decides
+which agent of a task comes next. It also writes the review marker and the
+notes, stores each question for the user, and files the accepted issues.
+`--help` lists its commands, and `<command> --help` lists the flags of one.
 
-Each command of `ultrareview.py` that changes the run ends with an
-`ACTION` line. Take the action that the line gives. The script reads the
+Each command of `aven-ultra review` that changes the run ends with an
+`ACTION` line. Take the action that the line gives. The program reads the
 state of the run for each line, so the line remains right after your
 context drops earlier output. A home-manager switch can replace this skill
 during a run. The line then tells you to read `SKILL.md` again before you
@@ -64,44 +64,44 @@ compaction, read it again before you continue its procedure:
 
 The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `fixes.md`, and `tasks/<ref>/`. The
-script writes `fixes.md`, which lists the queued fixes to the text of
+program writes `fixes.md`, which lists the queued fixes to the text of
 tasks, as `issues.md` says. The directory of a task holds the task as it
 was before the review (`before.md`), the history of its findings
 (`history.md`), each issue that its agents reported (`issues/<n>.md`), the
 files of its agents, and their scratch files (`scratch/`). When the review
-of a task passes, the script deletes each file larger than 100 KiB in
+of a task passes, the program deletes each file larger than 100 KiB in
 `scratch/`.
 
 ## Start
 
-Run `ultrareview.py status`, and act on what it prints:
+Run `aven-ultra review status`, and act on what it prints:
 
 - **An `ACTION` line:** the repository has a run that has not ended.
   Continue that run. Change its limit, its rounds, and its models to the
-  arguments with `ultrareview.py config`. When the `session` line names
+  arguments with `aven-ultra review config`. When the `session` line names
   another session, follow `resume.md` first. When the `ACTION` line says that
-  the run is paused, run `ultrareview.py resume` only when the user asked
+  the run is paused, run `aven-ultra review resume` only when the user asked
   to continue the run after the pause, such as when they start this skill
   again. The Disk rule says when to end a pause of your own.
 
   The filters and the epics of a run are fixed. When the arguments name
   others, tell the user, and ask whether to continue the run.
 - **An `ended` line, the error `no run found`, or an error that the run
-  belongs to another host:** start a run with `ultrareview.py init`, as
+  belongs to another host:** start a run with `aven-ultra review init`, as
   `setup.md` says.
 
 ## Loop
 
-Repeat until `ultrareview.py status` prints an `ended` line:
+Repeat until `aven-ultra review status` prints an `ended` line:
 
-1. Run `ultrareview.py next`. It starts at most one task per free slot,
-   and it prints one `AGENT <object>` line per started task, which
-   describes the first agent of the task. It adds each task that joined the queue by itself. It holds a task back
-   while a related task must settle first, and `status` names that task.
-   It ends the review of a pending or waiting task that moved to another
-   project, and a warning names that task. When a warning gives a question
-   that ended without an answer, follow the Ended questions section of
-   `questions.md`.
+1. Run `aven-ultra review next`. It starts at most one task per free slot,
+   and it prints one `AGENT <object>` line per started task, which describes
+   the first agent of the task. It adds each task that joined the queue by
+   itself. It holds a task back while a related task must settle first, and
+   `status` names that task. It ends the review of a pending or waiting task
+   that moved to another project, and a warning names that task. When a
+   warning gives a question that ended without an answer, follow the Ended
+   questions section of `questions.md`.
 2. Start one agent per `AGENT` line: call the Agent tool with exactly the
    fields of the object. The agent type is `aven-worker`. The prompt names
    the file that holds the assignment, so do not read that file, and do
@@ -110,7 +110,7 @@ Repeat until `ultrareview.py status` prints an `ended` line:
    the `ACTION` line of `next` says to run `asks` instead, follow
    `questions.md`.
 4. For each notification of an agent, run
-   `ultrareview.py step <ref> <output-file>`, whatever its status is.
+   `aven-ultra review step <ref> <output-file>`, whatever its status is.
    `<ref>` is in the description of the agent, and `<output-file>` is the
    path that the `<output-file>` tag of the notification names. `step`
    reads the result of the agent itself, so do not read the output file.
@@ -133,21 +133,21 @@ error text of an expired login, and `resume.md` gives an example of a
 missed text.
 
 When the user asks to pause the run or to stop starting reviews, run
-`ultrareview.py pause`. The reviews that run can finish, so you still run
-`step` for each agent, start the next one, and ask the open questions. `next` does not
-start a task, and each `ACTION` line says that the run is paused. The
-pause outlives the session. When the user asks to continue, run
-`ultrareview.py resume`, and take its action.
+`aven-ultra review pause`. The reviews that run can finish, so you still run
+`step` for each agent, start the next one, and ask the open questions.
+`next` does not start a task, and each `ACTION` line says that the run is
+paused. The pause outlives the session. When the user asks to continue, run
+`aven-ultra review resume`, and take its action.
 
 These commands act on one task outside the loop:
 
-- `ultrareview.py relaunch <ref>` starts the review of an inflight task
+- `aven-ultra review relaunch <ref>` starts the review of an inflight task
   over, and it prints the `AGENT` line of the first agent. When an agent of
   the task still runs, stop it with TaskStop first. The command also takes
   a pending task when the run is not paused.
-- `ultrareview.py add <ref>...` adds a task to the run, or reviews a
+- `aven-ultra review add <ref>...` adds a task to the run, or reviews a
   settled task again when the user asks for it.
-- `ultrareview.py set <ref> noted --note '<reason>'` ends the review of a
+- `aven-ultra review set <ref> noted --note '<reason>'` ends the review of a
   task by hand, such as when the user tells you to drop it. It also ends
   the open questions of the task, and its action tells you to report them.
 
@@ -156,19 +156,19 @@ These commands act on one task outside the loop:
 - **Fields of a task:** the agents change the description, the title, the
   labels, and the links of a task. Only the user closes a task or changes
   its status, its priority, or its project. Each of those changes reaches
-  the user as a question, and `ultrareview.py answer` makes the change that
+  the user as a question, and `aven-ultra review answer` makes the change that
   the user chose. Make one yourself only when the user decided it in other
-  words than an option of the script, as `questions.md` says.
+  words than an option of the program, as `questions.md` says.
 - **Questions:** ask the user only when an `ACTION` line says `ask` or says
   to run `asks`, or when the user asks for the open questions. The run
   reviews every task that it can before it stops for the user. Record each
-  answer with `ultrareview.py answer`. When the user dismisses the dialog
-  or asks to stop the questions, run `ultrareview.py defer`. A pause of
+  answer with `aven-ultra review answer`. When the user dismisses the dialog
+  or asks to stop the questions, run `aven-ultra review defer`. A pause of
   the run does not end the questions.
 - **Issues:** the agents report each fault outside their task, and they do
   not file a task. The user decides whether an issue becomes a task, and
-  `ultrareview.py file` files the task, as `issues.md` says.
-- **Round cap:** the script caps each launch at 2 review rounds, and the
+  `aven-ultra review file` files the task, as `issues.md` says.
+- **Round cap:** the program caps each launch at 2 review rounds, and the
   `--rounds` flag of `init` or `config` changes the cap. Agents must not
   learn the cap, because an agent that knows it rushes or softens its work
   near it. Keep the cap out of everything that agents read: `rules.md` and
@@ -176,7 +176,7 @@ These commands act on one task outside the loop:
 - **Messages to agents:** never send a message to an agent of a task,
   because `step` starts a new agent for each part of the review. To change
   the course of a review, stop its agent and relaunch the task with
-  `ultrareview.py relaunch <ref>`.
+  `aven-ultra review relaunch <ref>`.
 - **Edits by hand:** do not edit a task while an agent of it runs, because
   the agents edit its description under a hash guard. Tell the user the
   same when they ask about an inflight task.
@@ -196,11 +196,11 @@ These commands act on one task outside the loop:
   else.
 
   When the disk remains low, ask the user what to delete. Before you ask,
-  run `ultrareview.py pause`, unless the run is already paused, and record
+  run `aven-ultra review pause`, unless the run is already paused, and record
   in `notes.md` that this pause is yours. When the user accepts less free
-  space, lower the floor with `ultrareview.py config --disk-floor-gb <N>`.
-  After the `ACTION` line of `ultrareview.py status` no longer names the
-  disk, end a pause of your own with `ultrareview.py resume`, without
+  space, lower the floor with `aven-ultra review config --disk-floor-gb <N>`.
+  After the `ACTION` line of `aven-ultra review status` no longer names the
+  disk, end a pause of your own with `aven-ultra review resume`, without
   another question. When the user asked for a pause, before or after your
   own, the run remains paused until the user asks to continue. Record each
   step in `notes.md`.
@@ -219,7 +219,7 @@ final report requires, because compaction drops whatever exists only in
 your context. Record:
 
 - Each issue that you sent to an open task, with the task that reported
-  it. `ultrareview.py file` writes the line of each task that it files.
+  it. `aven-ultra review file` writes the line of each task that it files.
 - Each answer in the user's own words, and what you did for it.
 - Each question that ended without an answer, with what ended it.
 - Each ask that you settled with `--orchestrator`, with its answer and

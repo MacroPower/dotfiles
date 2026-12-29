@@ -13957,12 +13957,6 @@ class SkillTest(unittest.TestCase):
                 self.assertNotIn("Workflow", file.read_text())
         self.assertIn(f"`{AGENT_TYPE}`", SKILL.read_text())
 
-    def test_both_skills_hold_the_same_launch_module(self):
-        other = SKILL.parent.with_name("aven-ultrareview") / "scripts" / LAUNCH.name
-        if not other.is_file():
-            self.skipTest("the other skill does not sit beside this skill")
-        self.assertEqual(other.read_text(), LAUNCH.read_text())
-
     def test_agent_type_has_a_definition(self):
         agents = SKILL.parents[2] / "agents"
         if not agents.is_dir():

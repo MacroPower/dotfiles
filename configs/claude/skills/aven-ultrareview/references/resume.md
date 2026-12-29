@@ -2,27 +2,27 @@
 
 ## Interrupted run
 
-In a new session, run `ultrareview.py status`. When it prints an
+In a new session, run `aven-ultra review status`. When it prints an
 `expired login` line, first take the steps of the Expired login section.
 When it prints a `usage limit` line, check the limit first, as the Usage
 limits section says.
 
 The agents of an earlier session do not run any more. So run
-`ultrareview.py step <ref>` for each inflight task, without an output file.
+`aven-ultra review step <ref>` for each inflight task, without an output file.
 When the agent of the task wrote its result before it stopped, the command
 takes the result. Otherwise it prints the same agent again. Start the agent
 of each `AGENT` line.
 
 Skip each task whose agent `next` printed in this session, because that
 agent runs already. When `step` says that the launch
-cannot continue, run the `ultrareview.py relaunch` command that it names.
+cannot continue, run the `aven-ultra review relaunch` command that it names.
 
-Then run `ultrareview.py status` again, take its `ACTION` line, and continue
-the loop.
+Then run `aven-ultra review status` again, take its `ACTION` line, and
+continue the loop.
 
 When the run is paused, continue the inflight tasks as well, because their
 reviews started before the pause. When the user already asked to continue
-the run, run `ultrareview.py resume` after these steps, and take its
+the run, run `aven-ultra review resume` after these steps, and take its
 action.
 
 ## Usage limits
@@ -46,7 +46,7 @@ Take these steps:
    names, such as with the `model` value `fable` for `claude-fable-5-2`. A
    limit can cover one model only, so an agent on another model does not
    check it.
-4. When the agent replies, run `ultrareview.py next --usage-reset`, and
+4. When the agent replies, run `aven-ultra review next --usage-reset`, and
    take its action. The command prints the agent of each task that the
    limit stopped. In a new session, the action also names each other
    inflight task, and you continue those as the Interrupted run section
@@ -67,7 +67,7 @@ example, it misses `Login expired · Run /login to sign in again, or
 re-authenticate your Anthropic profile`. After such an error, `step` prints
 the retry of the agent, and the run does not record the login. When a
 notification names such an error, do not start the retry. Ask the user to
-run `/login`. After the user signs in, run `ultrareview.py step <ref>`
+run `/login`. After the user signs in, run `aven-ultra review step <ref>`
 without an output file, and start the agent that it prints.
 
 The login does not renew itself, and an agent that starts before the user
@@ -76,7 +76,7 @@ signs in fails the same way. Take these steps:
 1. Do not start an agent. Run `step` for each other agent that ends.
 2. Ask the user to run `/login`, and end the turn. When the user already
    signed in after the error, skip this step.
-3. After the user signs in, run `ultrareview.py next --signed-in`, and take
+3. After the user signs in, run `aven-ultra review next --signed-in`, and take
    its action. The command prints the agent of each task that the login
    stopped. In a new session, the action also names each other inflight
    task.
@@ -87,13 +87,13 @@ that limit. Then take the steps of the Usage limits section.
 ## Refused agents
 
 The Agent tool refuses an agent in these cases. The task remains inflight,
-and `ultrareview.py step <ref>` prints its `AGENT` line again:
+and `aven-ultra review step <ref>` prints its `AGENT` line again:
 
 - **`Concurrent subagent limit reached`:** the session runs as many
   subagents as `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` allows. The agents
   that an `aven-worker` agent starts count toward that number. Start the
   agent after another agent ends. When the limit of the run is higher than
-  that number, lower it with `ultrareview.py config --limit <N>`.
+  that number, lower it with `aven-ultra review config --limit <N>`.
 - **An unknown agent type `aven-worker`:** the session started before the
   home-manager switch that installed the agent. Ask the user to start a new
   session, and continue the run there.

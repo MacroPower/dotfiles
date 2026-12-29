@@ -1,4 +1,4 @@
-"""The parallel run of test_ultraclose.py and test_ultrareview.py.
+"""The parallel run of test_ultraclose.py.
 
 Each test runs in a process of its own. script_command() gives the
 command that starts a script from a cache of compiled scripts.

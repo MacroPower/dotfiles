@@ -81,7 +81,13 @@ func TestUsage(t *testing.T) {
 		"unknown flag":    {args: []string{"-x", "check"}, stderr: "-x\nusage: ", status: 1},
 		"check no file":   {args: []string{"check"}, stderr: "check takes one file\nusage: ", status: 1},
 		"check two files": {args: []string{"check", "a", "b"}, stderr: "check takes one file\nusage: ", status: 1},
-		"no schema":       {args: []string{"check", missing}, stderr: "aven-ultra: checking " + missing, status: 1},
+		"review help":     {args: []string{"review", "--help"}, stdout: "usage: aven-ultra review COMMAND"},
+		"review usage": {
+			args:   []string{"review", "land"},
+			stderr: "aven-ultra: invalid arguments: unknown command \"land\"",
+			status: 1,
+		},
+		"no schema": {args: []string{"check", missing}, stderr: "aven-ultra: checking " + missing, status: 1},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

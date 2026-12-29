@@ -971,10 +971,9 @@ AGAIN = "Repair the cause of the error, and run the git command again."
 # The environment variable that names the directory in which this host
 # records the run directory of each repository. home/claude.nix sets it
 # to a directory of the state home that sandboxed commands can write.
-# configs/claude/skills/aven-ultrareview/scripts/ultrareview.py reads
-# the same variable, and its record_file(), record_text(),
-# recorded_run(), and record_run() match the functions of this
-# script, so update both scripts together.
+# tools/aven-ultra/runs reads the same variable, and its records match
+# record_file(), record_text(), recorded_run(), and record_run() of this
+# script, so update both together.
 RUNS_DIR = "DOTFILES_SKILL_RUNS_DIR"
 # The directory in RUNS_DIR that holds the records of this skill.
 RECORDS = "aven-ultraclose"

@@ -10,12 +10,14 @@ import (
 	"strings"
 
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/review"
 )
 
 const usage = `usage: aven-ultra COMMAND
 
 Commands:
-  check FILE   print OK, or each fault of the result in FILE`
+  check FILE       print OK, or each fault of the result in FILE
+  review COMMAND   review the open aven tasks of a repository`
 
 // errUsage reports arguments that do not match the usage text.
 var errUsage = errors.New("invalid arguments")
@@ -34,7 +36,7 @@ func main() {
 
 // run runs the command that args name and returns the exit status.
 func run(args []string, stdout, stderr io.Writer) int {
-	err := dispatch(args, stdout)
+	err := dispatch(args, stdout, stderr)
 	if err == nil {
 		return 0
 	}
@@ -52,7 +54,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 // dispatch runs the command that the first argument names.
-func dispatch(args []string, stdout io.Writer) error {
+func dispatch(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("aven-ultra", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
@@ -68,6 +70,8 @@ func dispatch(args []string, stdout io.Writer) error {
 	switch fs.Arg(0) {
 	case "check":
 		return check(fs.Args()[1:], stdout)
+	case "review":
+		return review.Run(fs.Args()[1:], stdout, stderr) //nolint:wrapcheck // the error is a message for the caller
 	case "":
 		return fmt.Errorf("%w: name a command\n%s", errUsage, usage)
 	default:

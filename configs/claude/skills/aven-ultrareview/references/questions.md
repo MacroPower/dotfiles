@@ -4,10 +4,10 @@ Ask the user only when an `ACTION` line says `ask` or says to run `asks`,
 or when the user asks for the open questions.
 
 After `asks` prints a batch, the user is answering until no question is
-open. At every other time, the script says `ask` only when a question is
+open. At every other time, the program says `ask` only when a question is
 open, no agent runs, and no task can start. So the run reviews every
 task that it can before it stops for the user. While the run is paused,
-no task can start, so the script says `ask` after the last agent ends.
+no task can start, so the program says `ask` after the last agent ends.
 
 While the user is answering, the run keeps offering the open questions,
 even when agents run. An `ACTION` line that starts tasks also says to
@@ -15,15 +15,15 @@ run `asks` again. Start and launch those tasks, then run `asks` in the
 same turn.
 
 1. Run the `asks` command that the `ACTION` line gives.
-   `ultrareview.py asks` prints the ids of every open ask and an `asks`
+   `aven-ultra review asks` prints the ids of every open ask and an `asks`
    list. Each entry holds the kind of one ask, its task, its evidence, and
    its options.
 
    When more than 10 asks are open, the line gives
-   `ultrareview.py asks --short`, because the full entries fill your
+   `aven-ultra review asks --short`, because the full entries fill your
    context. It prints one line per ask, with its id, its kind, its task,
    and its title. Group the asks by those lines. Before each dialog, run
-   `ultrareview.py asks <id>...` for the full entries of the asks that the
+   `aven-ultra review asks <id>...` for the full entries of the asks that the
    dialog covers. When the user asks for the open questions, pick the
    command by the number of open asks that `status` lists.
 2. Settle each ask that your session answers, as the Settling section
@@ -35,7 +35,7 @@ same turn.
    another task that has an option to close that task. An answer that
    closes the task or moves it to another project ends the questions that
    you left for a later dialog.
-5. For each question, run `ultrareview.py answer <id>... '<answer>'` with
+5. For each question, run `aven-ultra review answer <id>... '<answer>'` with
    the id of each ask that the question covered. Pass the label of the
    option that the user chose, or the text that the user typed in its
    place. `answer` drops the `(Recommended)` mark from a label. When an
@@ -49,14 +49,14 @@ same turn.
    the Triage ask, so do not run `answer` for the move.
 6. Take the action of the last `answer` in the same turn, because a
    notification does not follow an answer. When the dialog left an ask
-   open, that action sends you to `ultrareview.py status`. While asks are
+   open, that action sends you to `aven-ultra review status`. While asks are
    open, the action of `status` sends you to `next` when a task can
    start, and then back to `asks`. When no task can start, it sends you
    straight to `asks`. After the last ask, it gives the next step of the
    run.
 
 When the user dismisses the dialog or asks to stop the questions, run
-`ultrareview.py defer`. It ends every open question without an answer and
+`aven-ultra review defer`. It ends every open question without an answer and
 writes each one into its task as a note, so a later run or a later reader
 finds it. A task that waited only for those questions ends its review.
 It also gets a note for each answer that no launch applied, such as a
@@ -66,7 +66,7 @@ fix from the review of another task.
 did not file yet. The note of such an issue says that the user accepted
 it. `defer <id>...` ends only the named asks.
 
-The script asks four kinds of question:
+The program asks four kinds of question:
 
 | Kind | Options | Effect of the answer |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ The script asks four kinds of question:
 
 `answer` records each decision in a note on the task, and the agents of a
 later launch treat that note as settled. When an `ACTION` line says that
-the user answered in their own words, the script changed nothing beyond
+the user answered in their own words, the program changed nothing beyond
 what the line names. Read the answer, and do what it asks.
 
 ## Closes
@@ -119,13 +119,13 @@ These events end the open questions of a task without an answer:
 
 - A close of the task.
 - A move of the task to another project.
-- `ultrareview.py set <ref> noted`.
+- `aven-ultra review set <ref> noted`.
 
-The script writes each ended question into the task as a note. The command
+The program writes each ended question into the task as a note. The command
 that ended it prints an `ENDED` line with the id, the task, and the
 question. When someone closed or moved the task outside the run, `next` or
 `asks` writes the note, and a warning gives the question. After a move or
-`set`, the task remains open, so the script also reports its Close ask in
+`set`, the task remains open, so the program also reports its Close ask in
 this way. It does not report the Close ask of a closed task.
 
 For each question that an `ENDED` line or a warning gives:
@@ -147,7 +147,7 @@ Your session often holds the answer to a question of the agents. Answer
 such a question yourself, and ask the user only the rest:
 
 ```sh
-ultrareview.py answer <id>... '<answer>' --orchestrator '<reason>'
+aven-ultra review answer <id>... '<answer>' --orchestrator '<reason>'
 ```
 
 Settle a question only when the session already answers it:
@@ -158,7 +158,7 @@ Settle a question only when the session already answers it:
   or the docs of a tool.
 
 Ask the user when the answer takes a judgment of your own, even when you
-have a pick. Put that pick first as the recommended option. The script
+have a pick. Put that pick first as the recommended option. The program
 refuses `--orchestrator` for Close, Triage, and New issue asks, and for an
 option with a `closes` list, because those decisions belong to the user.
 
@@ -168,7 +168,7 @@ message to the user, list each ask that you settled with its id, its
 task, your answer, and your reason. `status` also lists them.
 
 The user can overturn one at any later point. Pass the user's answer with
-`ultrareview.py answer <id> '<answer>'`. The task then records the
+`aven-ultra review answer <id> '<answer>'`. The task then records the
 decision of the user, and a settled task returns to pending for
 another launch. A closed task and a task that moved to another project
 do not return to pending.

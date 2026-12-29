@@ -1,0 +1,274 @@
+{
+  "state.json": {
+    "asks": [
+      {
+        "by": "orchestrator",
+        "data": {
+          "header": "Retry",
+          "options": [
+            {
+              "description": "Retry three times.",
+              "label": "Retry"
+            },
+            {
+              "description": "Fail at once.",
+              "label": "Fail"
+            }
+          ],
+          "question": "Should the client retry?"
+        },
+        "id": "A1",
+        "kind": "question",
+        "outcome": "Retry",
+        "reason": "The session knows it.",
+        "ref": "APP-0004",
+        "state": "settled"
+      },
+      {
+        "data": {
+          "priority": "low",
+          "reason": "r <&>"
+        },
+        "id": "A2",
+        "kind": "proposal",
+        "ref": "APP-0004",
+        "state": "open"
+      },
+      {
+        "data": {
+          "description": "## Observed\nx",
+          "file": "@tmp@/run/tasks/APP-0004/issues/1.md",
+          "split": true,
+          "title": "Docs name a removed flag",
+          "type": "docs"
+        },
+        "id": "A3",
+        "kind": "issue",
+        "ref": "APP-0004",
+        "state": "open"
+      }
+    ],
+    "config": {
+      "base": "main",
+      "diskFloorGb": 0,
+      "filters": {
+        "epic": [],
+        "label": null,
+        "priority": null,
+        "status": null
+      },
+      "limit": 3,
+      "manual": false,
+      "models": {
+        "reviser": "opus"
+      },
+      "pass": 1,
+      "project": "app",
+      "repo": "@tmp@/repo",
+      "rounds": 2
+    },
+    "loaded": {
+      "python": "22e1c64f6ff4"
+    },
+    "nextAsk": 4,
+    "session": "python",
+    "tasks": {
+      "APP-0001": {
+        "answers": [],
+        "applied": [],
+        "asked": [],
+        "count": 0,
+        "errors": 0,
+        "full": false,
+        "launches": 1,
+        "marked": false,
+        "passed": false,
+        "priority": "none",
+        "reported": [],
+        "round": 1,
+        "snapshot": false,
+        "startedAt": 1798575261.9651356,
+        "state": "inflight",
+        "stopped": true,
+        "title": "title of APP-0001"
+      },
+      "APP-0002": {
+        "answers": [],
+        "applied": [],
+        "asked": [],
+        "count": 0,
+        "errors": 0,
+        "full": false,
+        "launches": 1,
+        "marked": false,
+        "passed": true,
+        "priority": "none",
+        "reported": [],
+        "round": 2,
+        "snapshot": false,
+        "startedAt": 1798575262.045733,
+        "state": "reviewed",
+        "title": "title of APP-0002"
+      },
+      "APP-0003": {
+        "answers": [],
+        "applied": [],
+        "asked": [],
+        "count": 0,
+        "errors": 0,
+        "full": false,
+        "launches": 0,
+        "marked": false,
+        "passed": false,
+        "priority": "none",
+        "reported": [],
+        "round": 1,
+        "snapshot": false,
+        "state": "pending",
+        "title": "title of APP-0003"
+      },
+      "APP-0004": {
+        "answers": [
+          {
+            "answer": "Retry",
+            "noted": true,
+            "question": "Should the client retry?",
+            "reason": "The session knows it."
+          },
+          {
+            "answer": "Apply this fix: Retitle it.",
+            "fix": "Retitle it.",
+            "from": "APP-0002",
+            "problem": "The title is stale.",
+            "question": "The review of APP-0002 found a fault in the text of this task: The title is stale."
+          }
+        ],
+        "applied": [],
+        "asked": ["Should the client retry?"],
+        "count": 0,
+        "errors": 0,
+        "full": false,
+        "launches": 1,
+        "marked": false,
+        "passed": false,
+        "priority": "high",
+        "reported": ["Docs name a removed flag"],
+        "round": 2,
+        "snapshot": false,
+        "startedAt": 1798575261.8925028,
+        "state": "pending",
+        "title": "title of APP-0004"
+      }
+    },
+    "usageLimit": {
+      "model": "claude-fable-5-2",
+      "text": "You've hit your Fable limit \u00b7 resets Dec 24, 8am (America/New_York)"
+    }
+  },
+  "tasks/APP-0001/launch.json": {
+    "number": 1,
+    "input": {
+      "run": "@tmp@/run",
+      "repo": "@tmp@/repo",
+      "base": "main",
+      "rounds": 2,
+      "task": {
+        "ref": "APP-0001",
+        "title": "title of APP-0001",
+        "dir": "@tmp@/run/tasks/APP-0001",
+        "wt": "@tmp@/run/tasks/APP-0001/review-APP-0001"
+      },
+      "result": "@tmp@/run/tasks/APP-0001/result-1.json"
+    },
+    "results": [
+      {
+        "label": "review APP-0001 r1",
+        "result": {
+          "verdict": "changes",
+          "findings": [
+            {
+              "severity": "major",
+              "location": "Proposed solution",
+              "problem": "p",
+              "evidence": "e",
+              "fix": "f"
+            }
+          ],
+          "close": {
+            "kind": "",
+            "evidence": "",
+            "duplicate_of": ""
+          },
+          "issues": [],
+          "fixes": []
+        }
+      }
+    ]
+  },
+  "aven.json": {
+    "projects": {
+      "app": "APP",
+      "other": "OTH"
+    },
+    "labels": ["bug", "docs"],
+    "tasks": {
+      "APP-0001": {
+        "title": "title of APP-0001",
+        "project": "app",
+        "status": "todo",
+        "priority": "none",
+        "labels": [],
+        "deleted": false,
+        "is_epic": false,
+        "description": "description of APP-0001",
+        "metadata": {},
+        "notes": [],
+        "related": []
+      },
+      "APP-0002": {
+        "title": "title of APP-0002",
+        "project": "app",
+        "status": "todo",
+        "priority": "none",
+        "labels": [],
+        "deleted": false,
+        "is_epic": false,
+        "description": "description of APP-0002",
+        "metadata": {
+          "review": "1"
+        },
+        "notes": ["Review 1 passed. s"],
+        "related": []
+      },
+      "APP-0003": {
+        "title": "title of APP-0003",
+        "project": "app",
+        "status": "todo",
+        "priority": "none",
+        "labels": [],
+        "deleted": false,
+        "is_epic": false,
+        "description": "description of APP-0003",
+        "metadata": {},
+        "notes": [],
+        "related": []
+      },
+      "APP-0004": {
+        "title": "title of APP-0004",
+        "project": "app",
+        "status": "todo",
+        "priority": "high",
+        "labels": [],
+        "deleted": false,
+        "is_epic": false,
+        "description": "description of APP-0004",
+        "metadata": {},
+        "notes": [
+          "Orchestrator answer: the review asked: Should the client retry? The orchestrator of the review answered from the context of its session, and the user did not see the question. The answer: Retry The reason: The session knows it."
+        ],
+        "related": []
+      }
+    },
+    "log": []
+  }
+}

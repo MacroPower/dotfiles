@@ -23,11 +23,10 @@ vars:
     taskfiles/nix/scripts/test_update_pkgs.py
     taskfiles/prose/test_compare.py
     taskfiles/py/test_slow_records.py
-  # The test files that take about two minutes each. A run executes one
-  # of them only when it has no pass on record for the same sources.
+  # The test files that take about two minutes each. A run executes a
+  # file only when it has no pass on record for the same sources.
   SLOW_TESTS: >-
     configs/claude/skills/aven-ultraclose/scripts/test_ultraclose.py
-    configs/claude/skills/aven-ultrareview/scripts/test_ultrareview.py
   # The command that prints the hash of the sources of the slow tests. It
   # covers the name and the content of each file of the skills that the
   # tests read, the definition of the agent that the skills start, and
@@ -41,9 +40,8 @@ vars:
     find {{.SKILLS_DIR}} -mindepth 1 -maxdepth 1 -type d ! -name __pycache__
     | LC_ALL=C sort
     &&
-    find {{.SKILLS_DIR}}/aven-ultraclose {{.SKILLS_DIR}}/aven-ultrareview
-    {{.SKILLS_DIR}}/track-issue configs/claude/agents/aven-worker.md devbox.lock
-    -type f ! -path '*/__pycache__/*' -print0
+    find {{.SKILLS_DIR}}/aven-ultraclose {{.SKILLS_DIR}}/track-issue
+    configs/claude/agents/aven-worker.md devbox.lock -type f ! -path '*/__pycache__/*' -print0
     | LC_ALL=C sort -z | xargs -0 sha256sum;
     } | sha256sum | cut -c1-64
 

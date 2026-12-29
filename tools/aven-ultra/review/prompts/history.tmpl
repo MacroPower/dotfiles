@@ -1,0 +1,3 @@
+Earlier review rounds already happened, and {{.History}} records each finding with the answer of the reviser. Read it. Verify each claimed fix in the task. Do not raise a rebutted finding again unless the rebuttal is wrong, and then say why.{{if not .Bounded}} Then review the whole task afresh, because edits introduce new faults.{{end}}
+{{if .Rebutted}}Rebuttals so far:{{range .Rebutted}}
+{{.}}{{end}}{{end}}

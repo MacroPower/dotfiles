@@ -1,0 +1,25 @@
+{
+  "type": "array",
+  "description": "One entry per fault in the text of another aven task. Empty when you found none.",
+  "items": {
+    "type": "object",
+    "properties": {
+      "ref": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The ref of the task whose text holds the fault, such as APP-7KQ9"
+      },
+      "problem": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The fault and its proof, so that a reader of that task alone can check it"
+      },
+      "fix": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The exact change to that task: the text to replace and its replacement, or the title, link, or epic to set"
+      }
+    },
+    "required": ["ref", "problem", "fix"]
+  }
+}

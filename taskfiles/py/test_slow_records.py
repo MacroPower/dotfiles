@@ -125,7 +125,7 @@ class SlowRecordsTest(unittest.TestCase):
             "lock": lambda: (tree / "devbox.lock").write_text("{ }\n"),
             "agent": lambda: (tree / AGENT).write_text("changed\n"),
             "content": lambda: (tree / SKILLS / "track-issue/SKILL.md").write_text("changed\n"),
-            "new file": lambda: (tree / SKILLS / "aven-ultrareview/.new").touch(),
+            "new file": lambda: (tree / SKILLS / "aven-ultraclose/.new").touch(),
             "rename": lambda: (tree / SOURCE).rename(tree / SOURCE.with_name("OTHER.md")),
             "new skill": lambda: (tree / SKILLS / "other").mkdir(),
         }

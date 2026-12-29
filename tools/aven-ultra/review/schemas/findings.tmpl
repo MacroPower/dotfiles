@@ -1,0 +1,28 @@
+{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "severity": {
+        "type": "string",
+        "enum": ["blocker", "major", "minor"]
+      },
+      "location": {
+        "type": "string",
+        "description": "The part of the task, such as the title, a section of the description, a label, or a dependency"
+      },
+      "problem": {
+        "type": "string"
+      },
+      "evidence": {
+        "type": "string",
+        "description": "Command output, a failing test, a file and line, or the reading that proves it"
+      },
+      "fix": {
+        "type": "string",
+        "description": "The exact change to the task"
+      }
+    },
+    "required": ["severity", "location", "problem", "evidence", "fix"]
+  }
+}

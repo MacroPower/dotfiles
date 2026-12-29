@@ -2229,14 +2229,14 @@ let
     map (b: b.proseLint.toolFields) bundleValues ++ [ cfg.proseLint.toolFields ]
   );
 
-  # The scripts of the aven-ultraclose and aven-ultrareview skills record
+  # The programs of the aven-ultraclose and aven-ultrareview skills record
   # the run directory of each repository in this directory. The
   # DOTFILES_SKILL_RUNS_DIR variable names it. A sandboxed command
   # cannot write the git config of a repository, and every host that
   # mounts a repository reads the same git config. Each host has a
   # state home of its own, so each record names a run of its own host.
   # The state home outlives the session, and the sandbox write paths
-  # hold this directory. The scripts also keep a bare work clone of each
+  # hold this directory. The programs also keep a bare work clone of each
   # repository of a run here, with the worktree of each task. A
   # sandboxed command cannot write the worktree records of the main
   # checkout, and it can write this directory.
@@ -6078,7 +6078,7 @@ in
               # The directory in which the web-archive skill saves each
               # capture. btrix and yt-dlp write to the same directory.
               DOTFILES_ARCHIVES_DIR = config.dotfiles.archivesDir;
-              # The directory in which the scripts of the aven-ultraclose
+              # The directory in which the programs of the aven-ultraclose
               # and aven-ultrareview skills record their runs. The
               # comment on skillRunsDir describes it.
               DOTFILES_SKILL_RUNS_DIR = skillRunsDir;
@@ -6845,6 +6845,8 @@ in
         # (toolchains/dev/scripts/container-init.sh).
         pkgs.claude-json-sync
         pkgs.claude-audit
+        # The aven-ultrareview skill calls it by name.
+        pkgs.aven-ultra
       ]
       ++ lib.optionals cfg.clauth.enable [ pkgs.clauth ]
       # The host notes tell agents to start a daemon with it.

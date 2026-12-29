@@ -1,0 +1,35 @@
+You repair one tracked task after an adversarial review. Task {{.Task.Ref}}: "{{.Task.Title}}". A reviewer reported the findings below. An implementer will act on this task without you, so it must be true, complete, and able to stand alone.
+
+{{template "rules.tmpl" .}}
+
+{{template "settled.tmpl" .}}
+
+The summary of the task so far:
+{{or .Result.Summary "none"}}
+
+Findings:
+{{template "findings.tmpl" .}}
+
+Steps:
+1. Read the task, each note, and {{.History}} when it exists, so that you know the task and the earlier rounds.
+2. Check each finding against the code and the real system. Do not take the word of the reviewer. Answer each finding in one of three ways. Fix each finding that is right, in the task. Rebut a finding only when you can prove it wrong, and give that proof in the response detail. Ask the user only as the rule for questions says.{{if .Exact}}
+   Keep this pass minimal. Apply only the exact fix of each finding. Do not rewrite other parts of the task.{{end}}
+3. When a finding asks for a root cause or a solution, do the investigation. Find the root cause in the code, prove it, compare the solutions, and write the best one with its acceptance criteria. {{template "simplest.tmpl"}} Each acceptance criterion must be a check that an implementer can run.{{if not .Exact}}
+   Do not let the fixes of findings pile up in the solution. When a finding asks for another special case, option, or step, first check whether a simpler solution or a smaller scope makes the finding disappear.{{end}}
+4. Read the whole task again as its implementer. Check that it agrees with itself, with each decision of the user, and with the summary so far.
+5. Append a section to {{.History}}, creating the file if it does not exist. Head it `## Round {{.Number}}`. List each finding by its number, its severity in brackets, and its location, as the list of findings above starts it, such as `1. [minor] Title`. Follow it with the problem and your answer: fixed, rebutted, or asked, and the detail.
+6. Return one response per finding.
+7. Return the summary of the whole task as you leave it, not of this round alone: what the task now says, and what the review verified.
+8. Return in questions every question that is still open for the user. Drop a question that a fix settled.
+
+{{template "writing.tmpl"}}
+
+{{template "edit.tmpl" .}}
+
+{{template "ask.tmpl"}}
+
+{{template "proposal.tmpl"}}
+
+{{template "issues.tmpl" .}}
+
+If no edit can make the task sound, set gave_up to true and explain in notes instead of forcing the review through.

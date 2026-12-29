@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """The launch of one task: a chain of subagents that run one after another.
 
-The skills that run such launches each hold a copy of this file, because
-Claude Code installs each skill on its own. A test checks that the copies
-are equal, so update them together.
+tools/aven-ultra/launch holds the same code in Go, so update both
+together.
 
 A loop is a generator function that takes the input of a launch. It
 yields one Call per agent, and it receives the result of that agent, or

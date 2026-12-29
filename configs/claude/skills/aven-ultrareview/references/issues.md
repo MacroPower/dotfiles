@@ -20,7 +20,7 @@ to the task that it names and prints a `FIX` line:
   fix.
   Settled tasks go back to pending for that launch.
   When the task settles before that launch, such as after `defer`, the
-  script writes the fix into the task as a note.
+  program writes the fix into the task as a note.
 - Closed tasks, tasks that moved to another project, and tasks outside
   the run get the fix as a note.
 
@@ -32,7 +32,7 @@ so that one launch applies the fixes of several reviews. Until its light
 launch starts, the task does not hold back the tasks that depend on it.
 
 `fixes.md` in the run directory lists each fix that no launch has applied.
-The script writes it, and the agents read it so that they do not report
+The program writes it, and the agents read it so that they do not report
 the same fault twice. Do not edit it.
 
 When a question about an issue still names a fault in the text of another
@@ -43,20 +43,20 @@ next reviser applies the fix.
 After the answer `Create and review`, the `ACTION` line gives the title
 and the id of each accepted issue. Take these steps:
 
-1. Search the open tasks for a duplicate of each issue. For more than
-   three issues, print the open tasks one time with
+1. Search the open tasks for a duplicate of each issue. For more than three
+   issues, print the open tasks one time with
    `aven list --open --project <key>`, and compare the titles. `file` does
    not look for duplicates, because two reports of one issue can use
    different words. When an open task already covers an issue, run
-   `ultrareview.py add <ref> --issue <id>...` with the ref of that task,
-   and leave the issue out of the next steps. The `track-issue` skill says
-   what to do when a closed task covers the issue.
+   `aven-ultra review add <ref> --issue <id>` with the ref of that task and
+   one `--issue` flag per id, and leave the issue out of the next steps. The
+   `track-issue` skill says what to do when a closed task covers the issue.
 2. For each group of asks that report one issue, run
-   `ultrareview.py file <id>... --merge`. It files one task for the group.
+   `aven-ultra review file <id>... --merge`. It files one task for the group.
    The first id gives the title and the start of the description, so
    name the most complete report first. The reports of the other asks
    follow under the heading `Additional reports`.
-3. File the other issues with one `ultrareview.py file <id>...`. It files
+3. File the other issues with one `aven-ultra review file <id>...`. It files
    one task per id.
 
 `file` creates each task from the stored description, with the type of the
@@ -91,7 +91,7 @@ To undo a call that stopped, such as one with a wrong `--merge`, delete its
 task with `aven delete <ref>`. Then file the issues of that task again, and
 pass each flag that they need, because `file` does not reuse the type and
 the epic of a deleted task. To drop an issue instead, run
-`ultrareview.py defer <id>`.
+`aven-ultra review defer <id>`.
 
 For a second change that a task holds, `file` and `add --issue` also send
 the first task through the review again, and its agents remove the moved

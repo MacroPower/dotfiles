@@ -1,0 +1,3 @@
+{{range $n, $q := .Result.Questions}}{{if $n}}
+{{end}}{{inc $n}}. {{$q.Question}}
+   Options: {{range $m, $option := $q.Options}}{{if $m}} | {{end}}{{$option.Label}}{{range $option.Closes}} (closes {{.Ref}} as {{.As}}){{end}}{{end}}{{else}}none{{end}}

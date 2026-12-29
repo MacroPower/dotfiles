@@ -1,0 +1,76 @@
+{
+  "type": "object",
+  "properties": {
+    "responses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding": {
+            "type": "integer",
+            "description": "1-based index of the finding"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["fixed", "rebutted", "asked"]
+          },
+          "detail": {
+            "type": "string",
+            "description": "What changed in the task, the evidence that the finding is wrong, or the question that it became"
+          }
+        },
+        "required": ["finding", "action", "detail"]
+      }
+    },
+    "gave_up": {
+      "type": "boolean",
+      "description": "true when no edit can make the task sound, such as when its facts need a system that you cannot reach"
+    },
+    "summary": {
+      "type": "string",
+      "description": "What the task says as you leave it and what the review verified, in a few sentences"
+    },
+    "notes": {
+      "type": "string",
+      "description": "For gave_up: why, and what a later review must know. Otherwise empty."
+    },
+    "questions": {
+      "type": "array",
+      "description": "Every question that is still open for the user as you leave the task: each open question so far that still stands, and each new one. Empty when none is open.",
+      "items": {{template "question.tmpl" .}}
+    },
+    "proposal": {
+      "type": "object",
+      "description": "The change of status, priority, or project that the task needs. You never make that change yourself. Leave each field empty when the task needs no change.",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["", "inbox", "backlog", "todo", "active"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["", "none", "low", "medium", "high", "urgent"]
+        },
+        "project": {
+          "type": "string",
+          "description": "The key of the project that the task belongs to, or empty"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["status", "priority", "project", "reason"]
+    },
+    "issues": {
+      "type": "array",
+      "description": "One entry per issue that you found in this round and that the issues so far do not list. Empty when you found none.",
+      "items": {{template "issue.tmpl" .}}
+    },
+    "fixes": {{template "fixes.tmpl" .}}{{if .Light}},
+    "needs_review": {
+      "type": "boolean",
+      "description": "true when the listed fixes, with each one that an earlier agent already wrote into the task, make an implementer build or test something else than the approved task said"
+    }{{end}}
+  },
+  "required": ["responses", "gave_up", "summary", "notes", "questions", "proposal", "issues", "fixes"{{if .Light}}, "needs_review"{{end}}]
+}
