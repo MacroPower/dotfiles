@@ -5,7 +5,6 @@
   fetchurl,
   _7zz,
   autoPatchelfHook,
-  gzip,
   alsa-lib,
   fontconfig,
   freetype,
@@ -39,17 +38,6 @@ let
     "x86_64-linux" = {
       url = "https://github.com/zed-industries/zed/releases/download/v${version}/zed-linux-x86_64.tar.gz";
       hash = "sha256-b68UWNa3cxW5240eXSzo04vwsO0xtw1UarwEB2DaPro=";
-    };
-  };
-
-  remoteServerSrcs = {
-    "aarch64-linux" = {
-      url = "https://github.com/zed-industries/zed/releases/download/v${version}/zed-remote-server-linux-aarch64.gz";
-      hash = "sha256-Xjju5uhlJ4rQR08wCyfNzRjutu3RmFjC0rdTnaBD0cw=";
-    };
-    "x86_64-linux" = {
-      url = "https://github.com/zed-industries/zed/releases/download/v${version}/zed-remote-server-linux-x86_64.gz";
-      hash = "sha256-uqEM0aglplM3GG0YcpCv7TQeyQNiORkEuRy3XEHGbyM=";
     };
   };
 
@@ -108,34 +96,6 @@ stdenvNoCC.mkDerivation {
         mkdir -p $out
         cp -R zed.app/bin zed.app/libexec zed.app/share $out/
       '';
-
-  passthru.remote_server =
-    let
-      remoteSrc =
-        remoteServerSrcs.${stdenvNoCC.hostPlatform.system}
-          or (throw "No remote server for: ${stdenvNoCC.hostPlatform.system}");
-    in
-    stdenvNoCC.mkDerivation {
-      pname = "zed-remote-server";
-      inherit version;
-
-      src = fetchurl { inherit (remoteSrc) url hash; };
-
-      dontUnpack = true;
-
-      nativeBuildInputs = [
-        gzip
-        autoPatchelfHook
-      ];
-
-      buildInputs = [ stdenv.cc.cc.lib ];
-
-      installPhase = ''
-        mkdir -p $out/bin
-        gzip -d < $src > $out/bin/zed-remote-server
-        chmod +x $out/bin/zed-remote-server
-      '';
-    };
 
   meta = {
     description = "High-performance multiplayer code editor";

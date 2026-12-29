@@ -39,21 +39,6 @@ for nix_system in "${!src_platforms[@]}"; do
   echo "  srcs.$nix_system: $currentHash -> $newHash"
 done
 
-# Update remoteServerSrcs hashes
-declare -A remote_platforms=(
-  ["aarch64-linux"]="zed-remote-server-linux-aarch64.gz"
-  ["x86_64-linux"]="zed-remote-server-linux-x86_64.gz"
-)
-
-for nix_system in "${!remote_platforms[@]}"; do
-  asset="${remote_platforms[$nix_system]}"
-  url="https://github.com/$REPO/releases/download/v${latestVersion}/${asset}"
-  newHash=$(nix store prefetch-file --json "$url" | jq -r '.hash')
-  currentHash=$(sed -n "/^  remoteServerSrcs/,/^  };/{ /\"$nix_system\"/,/hash/{ s/.*hash = \"\([^\"]*\)\".*/\1/p; }; }" "$PKG_FILE")
-  sed -i "s|$currentHash|$newHash|" "$PKG_FILE"
-  echo "  remoteServerSrcs.$nix_system: $currentHash -> $newHash"
-done
-
 # Update version
 sed -i "s|version = \"$currentVersion\"|version = \"$latestVersion\"|" "$PKG_FILE"
 echo "zed updated to $latestVersion"
