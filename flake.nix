@@ -384,6 +384,7 @@
                 aven = ./pkgs/aven.nix;
                 chief = ./pkgs/chief.nix;
                 clauth = ./pkgs/clauth.nix;
+                digikam-bin = ./pkgs/digikam-bin.nix;
                 displayplacer = ./pkgs/displayplacer.nix;
                 gitunia = ./pkgs/gitunia.nix;
                 otel-tui = ./pkgs/otel-tui.nix;

@@ -26,7 +26,6 @@
       "plex"
       "orbstack"
       "filebot"
-      "digikam"
     ];
     masApps = { };
   };
@@ -41,6 +40,7 @@
       nix.linux-builder.config.virtualisation.memorySize = lib.mkOverride 40 (32 * 1024); # 32 GiB
 
       dotfiles.system.darwin.bluetoothAac.enable = true;
+      dotfiles.system.darwin.digikam.enable = true;
       dotfiles.system.darwin.epsonScanV19II.enable = true;
       dotfiles.system.darwin.fork.enable = true;
       dotfiles.system.darwin.fuseT.enable = true;

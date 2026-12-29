@@ -282,7 +282,6 @@
 
 | Name                                                     |
 | -------------------------------------------------------- |
-| [digikam](https://formulae.brew.sh/cask/digikam)         |
 | [discord](https://formulae.brew.sh/cask/discord)         |
 | [filebot](https://formulae.brew.sh/cask/filebot)         |
 | [fork](https://formulae.brew.sh/cask/fork)               |

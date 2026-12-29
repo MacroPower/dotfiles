@@ -142,6 +142,7 @@ tasks:
         - pkgs/aven-update.sh
         - pkgs/chief-update.sh
         - pkgs/clauth-update.sh
+        - pkgs/digikam-bin-update.sh
         - pkgs/displayplacer-update.sh
         - pkgs/gitunia-update.sh
         - pkgs/otel-tui-update.sh

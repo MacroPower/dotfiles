@@ -1,6 +1,5 @@
 # digiKam config lives at ~/Library/Preferences/digikamrc on macOS
-# (Qt QStandardPaths under the KDE Homebrew cask). On Linux it is
-# ~/.config/digikamrc.
+# (Qt QStandardPaths). On Linux it is ~/.config/digikamrc.
 #
 # Intentionally empty: do NOT declare `home.file` for digikamrc until
 # digiKam has run once and a collection root and database backend

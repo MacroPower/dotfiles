@@ -19,6 +19,7 @@ let
     clauth = final.callPackage paths.clauth { };
     gitunia = final.callPackage paths.gitunia { };
     otel-tui = final.callPackage paths.otel-tui { };
+    digikam-bin = final.callPackage paths.digikam-bin { };
     displayplacer = final.callPackage paths.displayplacer { };
     zed-bin = final.callPackage paths.zed-bin { };
     photo-cli = final.callPackage paths.photo-cli { };
