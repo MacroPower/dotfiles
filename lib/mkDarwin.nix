@@ -10,7 +10,6 @@
   username,
   hostname,
   homebrew ? { },
-  loginItems ? [ ],
   dockExtraApps ? [ ],
   power ? { },
   caCertificateFiles ? [ ],
@@ -26,7 +25,6 @@ inputs.nix-darwin.lib.darwinSystem {
         inherit
           username
           homebrew
-          loginItems
           dockExtraApps
           caCertificateFiles
           ;

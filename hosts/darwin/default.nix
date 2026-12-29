@@ -575,6 +575,9 @@
 
     # Transitional option: the user that owns system-level nix-darwin operations
     primaryUser = config.dotfiles.system.username;
+    # mkdir: creates the screenshot directory that
+    # system.defaults.screencapture.location and a Dock folder point at.
+    #
     # activateSettings: applies the defaults writes above without a logout.
     #
     # launchctl config user path: sets the PATH inherited by user-context
@@ -589,6 +592,8 @@
     # `launchctl config user path` requires root. The activation script already
     # runs as root, so do not prefix it with `sudo -u`.
     activationScripts.postActivation.text = ''
+      sudo -u ${config.dotfiles.system.username} mkdir -p ${config.system.defaults.screencapture.location}
+
       sudo -u ${config.dotfiles.system.username} /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u
 
       echo "setting launchd user PATH..." >&2
@@ -606,56 +611,6 @@
         ]
       }"
     '';
-
-    # Ensure the custom screenshot directory exists
-    activationScripts.screenshotDir.text = ''
-      sudo -u ${config.dotfiles.system.username} mkdir -p /Users/${config.dotfiles.system.username}/Documents/screenshots
-    '';
-
-    # Strip quarantine from casks that lack notarization (runs after Homebrew)
-    activationScripts.stripCaskQuarantine = {
-      deps = [ "homebrew" ];
-      text =
-        let
-          casks = config.dotfiles.system.homebrew.unsignedCasks;
-        in
-        lib.optionalString (casks != [ ]) ''
-          echo "stripping quarantine from unsigned casks..." >&2
-          for cask in ${lib.concatMapStringsSep " " (c: ''"${c}"'') casks}; do
-            cask_path="/opt/homebrew/Caskroom/$cask"
-            [ -d "$cask_path" ] && xattr -rd com.apple.quarantine "$cask_path" 2>/dev/null || true
-          done
-        '';
-    };
-
-    # Declaratively manage macOS login items via System Events.
-    # Adds items from dotfiles.system.loginItems and removes any
-    # previously-managed items that are no longer in the list.
-    activationScripts.loginItems.text =
-      let
-        user = config.dotfiles.system.username;
-        resolveHome = p: builtins.replaceStrings [ "~" ] [ "/Users/${user}" ] p;
-        items = map resolveHome config.dotfiles.system.loginItems;
-      in
-      lib.optionalString (items != [ ]) ''
-        echo "managing login items..." >&2
-        MANAGED_ITEMS=(${lib.concatMapStringsSep " " (p: ''"${p}"'') items})
-
-        # Get current login item names
-        current_items=$(sudo -u ${user} osascript -e \
-          'tell application "System Events" to get the name of every login item' 2>/dev/null || echo "")
-
-        for app in "''${MANAGED_ITEMS[@]}"; do
-          app_name=$(/usr/bin/basename "$app" .app)
-          if [ -d "$app" ]; then
-            if ! echo "$current_items" | /usr/bin/grep -q "$app_name"; then
-              echo "  adding login item: $app_name" >&2
-              sudo -u ${user} osascript -e \
-                "tell application \"System Events\" to make login item at end with properties {path:\"$app\", hidden:false}" 2>/dev/null || true
-            fi
-          fi
-        done
-      '';
 
     # nix-darwin state version, do not change after initial setup
     stateVersion = 6;

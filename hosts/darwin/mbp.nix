@@ -2,12 +2,6 @@
   username = "jacobcolvin";
   hostname = "Jacobs-MacBook-Pro";
 
-  loginItems = [
-    "~/Applications/Home Manager Apps/Caffeine.app"
-    "/Applications/Hyperkey.app"
-    "/Applications/OrbStack.app"
-  ];
-
   dockExtraApps = [
     "/Applications/Discord.app"
     "~/Applications/Home Manager Apps/Obsidian.app"
@@ -34,7 +28,6 @@
       "filebot"
       "digikam"
     ];
-    unsignedCasks = [ "digikam" ];
     masApps = { };
   };
 

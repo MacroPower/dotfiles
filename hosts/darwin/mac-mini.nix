@@ -2,12 +2,6 @@
   username = "jacobcolvin";
   hostname = "Jacobs-Mac-mini";
 
-  loginItems = [
-    "~/Applications/Home Manager Apps/Caffeine.app"
-    "/Applications/Hyperkey.app"
-    "/Applications/OrbStack.app"
-  ];
-
   dockExtraApps = [
     "/Applications/Discord.app"
     "~/Applications/Home Manager Apps/Obsidian.app"

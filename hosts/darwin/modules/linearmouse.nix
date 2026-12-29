@@ -13,9 +13,8 @@ in
     type = lib.types.bool;
     default = false;
     description = ''
-      Install LinearMouse, run it at login via a per-user launchd agent
-      that sidesteps TCC restrictions on osascript-driven login items, and
-      link configs/linearmouse/linearmouse.json into
+      Install LinearMouse, run it at login via a per-user launchd agent,
+      and link configs/linearmouse/linearmouse.json into
       ~/Library/Application Support/linearmouse/linearmouse.json.
     '';
   };
@@ -35,10 +34,8 @@ in
       ../../../configs/linearmouse/linearmouse.json;
 
     # LinearMouse has no plist toggle for launch-at-login (uses SMAppService
-    # internally, which only its own UI can flip). The shared loginItems
-    # activation script can't add it either: osascript -> System Events is
-    # denied by TCC and fails silently. A per-user launchd agent bypasses
-    # TCC and lets launchd supervise the process directly.
+    # internally, which only its own UI can flip). So a per-user launchd agent
+    # starts it at login instead.
     launchd.user.agents.linearmouse = {
       serviceConfig = {
         Label = "org.nixos.linearmouse";

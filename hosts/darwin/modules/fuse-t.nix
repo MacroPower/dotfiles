@@ -14,8 +14,7 @@ in
     description = ''
       Install FUSE-T (a FUSE-compatible filesystem-in-userspace
       implementation for macOS) via Homebrew. Adds the macos-fuse-t/cask
-      tap, the fuse-t cask, and strips quarantine from the unsigned
-      install.
+      tap and the fuse-t cask.
     '';
   };
 
@@ -25,7 +24,6 @@ in
       # Fully qualified: `homebrew/cask` now ships its own fuse-t cask, which
       # shadows the tap's cask when referenced by its short name.
       casks = [ "macos-fuse-t/cask/fuse-t" ];
-      unsignedCasks = [ "fuse-t" ];
     };
 
     # Homebrew 6.0 refuses to load casks from non-official taps until they
