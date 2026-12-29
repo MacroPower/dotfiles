@@ -3,52 +3,54 @@ package review
 import (
 	"flag"
 	"fmt"
+
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/cli"
 )
 
 // table returns the commands in the order of the help.
-func table() []command {
-	return []command{
+func table() []cli.Command[*run] {
+	return []cli.Command[*run]{
 		{
-			name: "init", required: []string{"run", "project"}, setup: setupInit,
-			help: "start a run",
+			Name: "init", Required: []string{"run", "project"}, Setup: setupInit,
+			Help: "start a run",
 		},
 		{
-			name: "config", setup: setupConfig,
-			help: "change the limit, the rounds, the models, and the disk floor",
+			Name: "config", Setup: setupConfig,
+			Help: "change the limit, the rounds, the models, and the disk floor",
 		},
 		{
-			name: "status", setup: noFlags((*run).status),
-			help: "print the run",
+			Name: "status", Setup: cli.NoFlags((*run).status),
+			Help: "print the run",
 		},
 		{
-			name: "add", args: "REF...", min: 1, setup: setupAdd,
-			help: "hold the named tasks, whatever their count",
+			Name: "add", Args: "REF...", Min: 1, Setup: setupAdd,
+			Help: "hold the named tasks, whatever their count",
 		},
 		{
-			name: "file", args: "ID...", min: 1, setup: setupFile,
-			help:   "file accepted issue asks as tasks, and add the tasks to the run",
-			detail: "A second call after an error finishes the tasks of the first one.",
+			Name: "file", Args: "ID...", Min: 1, Setup: setupFile,
+			Help:   "file accepted issue asks as tasks, and add the tasks to the run",
+			Detail: "A second call after an error finishes the tasks of the first one.",
 		},
 		{
-			name: "next", setup: setupNext,
-			help: "start at most one task per free slot",
+			Name: "next", Setup: setupNext,
+			Help: "start at most one task per free slot",
 		},
 		{
-			name: "pause", setup: noFlags((*run).pause),
-			help: "keep next from starting a task until resume",
+			Name: "pause", Setup: cli.NoFlags((*run).pause),
+			Help: "keep next from starting a task until resume",
 		},
 		{
-			name: "resume", setup: noFlags((*run).resume),
-			help: "end the pause of the run",
+			Name: "resume", Setup: cli.NoFlags((*run).resume),
+			Help: "end the pause of the run",
 		},
 		{
-			name: "relaunch", args: "REF", min: 1, max: 1, setup: noFlags((*run).relaunch),
-			help: "start a new launch of one pending or inflight task",
+			Name: "relaunch", Args: "REF", Min: 1, Max: 1, Setup: cli.NoFlags((*run).relaunch),
+			Help: "start a new launch of one pending or inflight task",
 		},
 		{
-			name: "step", args: "REF [OUTPUT-FILE]", min: 1, max: 2, setup: setupStep,
-			help: "continue the launch of a task after its agent ended",
-			detail: "The command records how the agent ended, and it prints the next agent of the launch. After the" +
+			Name: "step", Args: "REF [OUTPUT-FILE]", Min: 1, Max: 2, Setup: setupStep,
+			Help: "continue the launch of a task after its agent ended",
+			Detail: "The command records how the agent ended, and it prints the next agent of the launch. After the" +
 				" last agent, it applies the result of the launch. An agent without a valid result gets one retry." +
 				" When a usage limit or an expired login stopped the agent, the launch waits for the same agent, and" +
 				" next prints it again.\n\n" +
@@ -57,31 +59,26 @@ func table() []command {
 				" that agent wrote its result.",
 		},
 		{
-			name: "asks", args: "[ID...]", setup: setupAsks,
-			help:   "print the open asks for AskUserQuestion",
-			detail: "Without an ID, the command prints every open ask.",
+			Name: "asks", Args: "[ID...]", Setup: setupAsks,
+			Help:   "print the open asks for AskUserQuestion",
+			Detail: "Without an ID, the command prints every open ask.",
 		},
 		{
-			name: "answer", args: "ID... TEXT", min: 2, setup: setupAnswer,
-			help: "apply one answer of the user to each ask that its question covered",
-			detail: "The asks must have one kind. TEXT is the label of the chosen option, or the user's own" +
+			Name: "answer", Args: "ID... TEXT", Min: 2, Setup: setupAnswer,
+			Help: "apply one answer of the user to each ask that its question covered",
+			Detail: "The asks must have one kind. TEXT is the label of the chosen option, or the user's own" +
 				" text.",
 		},
 		{
-			name: "defer", args: "[ID...]", setup: noFlags((*run).deferAsks),
-			help:   "end open asks, and accepted issue asks whose task nobody filed",
-			detail: "Without an ID, the command ends every such ask.",
+			Name: "defer", Args: "[ID...]", Setup: cli.NoFlags((*run).deferAsks),
+			Help:   "end open asks, and accepted issue asks whose task nobody filed",
+			Detail: "Without an ID, the command ends every such ask.",
 		},
 		{
-			name: "set", args: "REF " + stateNoted, required: []string{"note"}, min: 2, max: 2, setup: setupSet,
-			help: "note a task by hand",
+			Name: "set", Args: "REF " + stateNoted, Required: []string{"note"}, Min: 2, Max: 2, Setup: setupSet,
+			Help: "note a task by hand",
 		},
 	}
-}
-
-// noFlags returns the setup of a command without flags.
-func noFlags(act func(r *run, args []string) error) func(*flag.FlagSet) func(*run, []string) error {
-	return func(*flag.FlagSet) func(*run, []string) error { return act }
 }
 
 // setupSet adds the flags of the set command.
@@ -90,7 +87,7 @@ func setupSet(fs *flag.FlagSet) func(*run, []string) error {
 
 	return func(r *run, args []string) error {
 		if args[1] != stateNoted {
-			return fmt.Errorf("%w: set takes only the state %s", errUsage, stateNoted)
+			return fmt.Errorf("%w: set takes only the state %s", cli.ErrUsage, stateNoted)
 		}
 
 		return r.change(true, func() error { return r.set(args[0], *note) })

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/cli"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
@@ -221,7 +222,7 @@ func (r *run) relaunch(args []string) error {
 
 // setupStep adds the flags of the step command.
 func setupStep(fs *flag.FlagSet) func(*run, []string) error {
-	message := optionalFlag(fs, "error", "the error `TEXT` that the notification names, for an output file that holds"+
+	message := cli.Optional(fs, "error", "the error `TEXT` that the notification names, for an output file that holds"+
 		" no transcript")
 
 	return func(r *run, args []string) error {
@@ -285,7 +286,7 @@ func (r *run) step(named, output string, message *string) error {
 	}
 
 	if took.Stop != nil {
-		r.st.setStop(took.Stop)
+		r.st.Record(took.Stop)
 	}
 
 	if r.stopAction() != "" {
@@ -309,17 +310,6 @@ func (r *run) step(named, output string, message *string) error {
 	}
 
 	return r.printAction(text(startOne + then))
-}
-
-// setStop records the cause that stops the launches of the run.
-func (st *state) setStop(stop *launch.Stop) {
-	cause := &stopCause{Text: stop.Text, Model: stop.Model}
-
-	if stop.Cause == launch.CauseExpiredLogin {
-		st.ExpiredLogin = cause
-	} else {
-		st.UsageLimit = cause
-	}
 }
 
 // claim makes the session of the command the holder of the run.

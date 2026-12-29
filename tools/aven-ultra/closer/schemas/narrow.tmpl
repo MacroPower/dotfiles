@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "followups": {
+      "type": "array",
+      "description": "One task per open finding",
+      "items": {{template "task.tmpl"}}
+    },
+    "summary": {
+      "type": "string",
+      "description": "What the whole change does as it lands, in a few sentences"
+    },
+    "notes": {
+      "type": "string",
+      "description": "Each claim that you removed or reworded, and each earlier caveat that still holds"
+    },
+    "defects": {{template "defects.tmpl" "you found, left unfixed, and do not see in the defects so far"}}
+  },
+  "required": ["followups", "summary", "notes", "defects"]
+}

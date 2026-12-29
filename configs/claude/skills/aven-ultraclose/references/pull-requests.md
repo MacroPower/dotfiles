@@ -1,6 +1,6 @@
 # Pull requests
 
-`ultraclose.py` does not contact a remote. So after each landing with the
+`aven-ultra close` does not contact a remote. So after each landing with the
 result `PR`, you push the branch and open its pull request. The `RESULT`
 line names the branch as `head`, the base branch as `base`, and the work
 clone that holds the branch as `path`:
@@ -28,7 +28,7 @@ Take these steps for each `PR` result:
    directory, the first line of `tasks/<ref>/msg.txt` is the title, and
    the text after the first blank line of that file is the body.
 4. Record the push and the pull request with
-   `ultraclose.py opened <ref> <url>`.
+   `aven-ultra close opened <ref> <url>`.
 
 Hosts with permission rules for branches named `<type>/<slug>` run both
 calls without a prompt, so do not rename the branch.
@@ -48,7 +48,7 @@ Act on the state of the pull request that the `RESULT` line names:
 - **Closed without a merge:** take steps 2 to 4. They open a new pull
   request, and `opened` replaces the recorded address.
 - **Merged:** push nothing, and take the merge steps. If
-  `ultraclose.py merged <ref>` still fails after step 2 of those steps,
+  `aven-ultra close merged <ref>` still fails after step 2 of those steps,
   the branch holds commits of the relaunch that the merge lacks. Ask the
   user whether to propose those commits in a new pull request.
 
@@ -64,10 +64,9 @@ task:
    fetch with `mcp__git__git_fetch`, and move the base branch forward
    with
    `git merge-base --is-ancestor <base> <remote>/<base> && git branch -f <base> <remote>/<base>`.
-3. Run `ultraclose.py merged <ref>`. The command deletes the local branch
-   of the task, sets the aven task to `done`, and sets the task to
-   `landed`.
-4. Run `ultraclose.py next`.
+3. Run `aven-ultra close merged <ref>`. The command deletes the local branch
+   of the task, sets the aven task to `done`, and sets the task to `landed`.
+4. Run `aven-ultra close next`.
 
 When `merged` fails, it changes nothing, and its error gives the repair.
 Two cases need more:
@@ -85,10 +84,10 @@ Two cases need more:
 
 | Event | Action |
 | --- | --- |
-| The pull request has a conflict with the base branch | Bring the base branch up to date as step 2 of the merge steps says. Sync the task with `ultraclose.py args <ref> --sync '<reason>'`. Land it again after its launch ends `approved` or `landable`. |
-| The user closes the pull request without a merge | Note the task with `ultraclose.py set <ref> noted --note '<reason>'`. When the user asks for the task again, relaunch it with `ultraclose.py args <ref>`. |
+| The pull request has a conflict with the base branch | Bring the base branch up to date as step 2 of the merge steps says. Sync the task with `aven-ultra close args <ref> --sync '<reason>'`. Land it again after its launch ends `approved` or `landable`. |
+| The user closes the pull request without a merge | Note the task with `aven-ultra close set <ref> noted --note '<reason>'`. When the user asks for the task again, relaunch it with `aven-ultra close args <ref>`. |
 | A relaunch of the task ends without a landing | Take the action of the result, which says what to do with the pull request. |
 
-When only `proposed` tasks remain unfinished, the run
-waits for the user to merge pull requests. Give the user the `proposed`
-lines of `ultraclose.py status`, and end the turn.
+When only `proposed` tasks remain unfinished, the run waits for the user to
+merge pull requests. Give the user the `proposed` lines of
+`aven-ultra close status`, and end the turn.

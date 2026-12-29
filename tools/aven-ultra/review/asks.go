@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/proc"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
@@ -466,9 +467,9 @@ func (r *run) close(c decidedClose, keep ...*ask) error {
 	})
 
 	if c.kind == kindDuplicate {
-		_, _, err := tryIn(r.repo, "aven", "related", "add", c.ref, c.survivor)
+		_, _, err := proc.Try(r.repo, "aven", "related", "add", c.ref, c.survivor)
 		if err != nil {
-			return err
+			return err //nolint:wrapcheck // the error names the command
 		}
 	}
 

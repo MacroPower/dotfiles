@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["synced", "abandoned"]
+    },
+    "report": {
+      "type": "string",
+      "description": "What the merge required: each conflict and each adaptation"
+    },
+    "summary": {
+      "type": "string",
+      "description": "What the whole change does as you leave it, in a few sentences"
+    },
+    "notes": {
+      "type": "string",
+      "description": "For abandoned: the evidence, and what a later attempt must know. Otherwise the caveats of the whole change as you leave it, or empty."
+    },
+    "defects": {{template "defects.tmpl" "you found and left unfixed"}}
+  },
+  "required": ["status", "report", "summary", "notes", "defects"]
+}

@@ -1,0 +1,205 @@
+{
+  "state.json": {
+    "config": {
+      "base": "main",
+      "check": "test -e \"$ENGINE\"",
+      "diskFloorGb": 1.0,
+      "diskFloorPercent": {},
+      "diskPaths": ["@tmp@/repo", "@tmp@/home"],
+      "filters": {
+        "label": {
+          "skip": ["wontfix"]
+        }
+      },
+      "health": "true",
+      "limit": 8,
+      "models": {
+        "reviewer": "opus"
+      },
+      "repo": "@tmp@/repo",
+      "repos": {
+        "x": {
+          "base": "main",
+          "check": "make",
+          "path": "@tmp@/repos/x"
+        }
+      },
+      "rounds": 3,
+      "shared": [
+        "*_test.*",
+        "*/test_*",
+        "*.test.*",
+        "*.spec.*",
+        "*/tests/*",
+        "*/testdata/*",
+        "*/__tests__/*",
+        "docs/*.md"
+      ],
+      "stepTimeout": 90.0,
+      "target": "pr"
+    },
+    "landings": [
+      {
+        "ref": "APP-0002",
+        "result": "CHECKFAIL",
+        "times": {
+          "check": 0.0
+        }
+      },
+      {
+        "ref": "APP-0002",
+        "result": "PR",
+        "times": {
+          "check": 0.0
+        }
+      }
+    ],
+    "left": {},
+    "loaded": {
+      "python": "",
+      "python-2": "7d60e49d3ae2"
+    },
+    "replaces": ["@tmp@/zero"],
+    "session": "python-2",
+    "skill": "4a817437fb65",
+    "tasks": {
+      "APP-0001": {
+        "after": [],
+        "filed": {
+          "d8f4832026f7af52": {
+            "done": true,
+            "ref": "APP-N001"
+          }
+        },
+        "files": ["c.txt"],
+        "flags": [],
+        "last": false,
+        "priority": "high",
+        "repos": {
+          "x": {
+            "files": ["b.txt"]
+          }
+        },
+        "startedAt": 1798579348.710989,
+        "state": "inflight",
+        "stopped": true,
+        "title": "Quote \"a\" & <b>"
+      },
+      "APP-0002": {
+        "after": [],
+        "branch": "feat/add-a-file",
+        "failures": {
+          "CHECKFAIL": 1
+        },
+        "files": ["a.txt"],
+        "flags": [],
+        "last": false,
+        "pr": "https://github.com/example/app/pull/7",
+        "priority": "none",
+        "pushed": true,
+        "startedAt": 1798579348.710989,
+        "state": "proposed",
+        "title": "t"
+      },
+      "APP-0003": {
+        "after": ["APP-0001"],
+        "files": ["c.txt"],
+        "flags": [],
+        "last": false,
+        "priority": "none",
+        "startedAt": 0,
+        "state": "pending",
+        "title": "t"
+      },
+      "APP-0004": {
+        "after": [],
+        "files": [],
+        "flags": [],
+        "last": false,
+        "priority": "none",
+        "startedAt": 0,
+        "state": "noted",
+        "title": "t"
+      },
+      "APP-0005": {
+        "after": [],
+        "files": [],
+        "flags": [],
+        "last": false,
+        "priority": "none",
+        "startedAt": 0,
+        "state": "closed",
+        "title": "t"
+      },
+      "APP-0006": {
+        "after": [],
+        "files": [],
+        "flags": [],
+        "last": true,
+        "priority": "none",
+        "startedAt": 0,
+        "state": "pending",
+        "title": "t"
+      },
+      "APP-0009": {
+        "after": [],
+        "files": [],
+        "flags": [],
+        "last": false,
+        "priority": "none",
+        "startedAt": 1798579348.710989,
+        "state": "inflight",
+        "title": "t"
+      }
+    },
+    "usageLimit": {
+      "model": "claude-fable-5-2",
+      "text": "You've hit your Fable limit · resets Dec 24, 8am (America/New_York)"
+    }
+  },
+  "launch.json": {
+    "number": 1,
+    "input": {
+      "run": "@tmp@/first",
+      "repo": "@tmp@/repo",
+      "base": "main",
+      "pr": true,
+      "rounds": 3,
+      "task": {
+        "ref": "APP-0001",
+        "title": "Quote \"a\" & <b>",
+        "wt": "@work:repo@/t-APP-0001",
+        "branch": "task/APP-0001",
+        "dir": "@tmp@/first/tasks/APP-0001",
+        "repos": [
+          {
+            "name": "x",
+            "repo": "@tmp@/repos/x",
+            "base": "main",
+            "wt": "@work:x@/t-APP-0001",
+            "branch": "task/APP-0001",
+            "msg": "@tmp@/first/tasks/APP-0001/msg-x.txt"
+          }
+        ]
+      },
+      "result": "@tmp@/first/tasks/APP-0001/result-1.json"
+    },
+    "results": [
+      {
+        "label": "impl APP-0001",
+        "result": {
+          "status": "implemented",
+          "summary": "s <1>",
+          "notes": "",
+          "defects": [
+            {
+              "title": "Defect <b> & \"c\" …",
+              "type": "fix",
+              "description": "first\n\n## Observed\né \n"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

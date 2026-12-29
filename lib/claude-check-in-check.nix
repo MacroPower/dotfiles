@@ -209,7 +209,7 @@ pkgs.runCommand "claude-check-in" { nativeBuildInputs = [ pkgs.jq ]; } ''
     for tasks in \
       '[]' \
       '[{"id":"a1","type":"subagent"},{"id":"m1","type":"monitor","command":"tail -f log"}]' \
-      '[{"id":"b1","type":"shell","command":"/skills/scripts/ultraclose.py watch"}]'; do
+      '[{"id":"b1","type":"shell","command":"aven-ultra close watch"}]'; do
       start "{\"background_tasks\":$tasks}"
       ends 0 0 5
     done

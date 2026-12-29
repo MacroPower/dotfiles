@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/cli"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/proc"
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
 // maxHeading is the lowest level of a markdown heading.
@@ -22,7 +24,7 @@ var (
 
 // setupAdd adds the flags of the add command.
 func setupAdd(fs *flag.FlagSet) func(*run, []string) error {
-	var issues list
+	var issues cli.List
 
 	fs.Var(&issues, "issue", "the accepted issue ask `ID` that the task of the one REF covers. Repeat the flag to name"+
 		" several asks")
@@ -38,7 +40,7 @@ func (r *run) add(refs, issues []string) error {
 	st := r.st
 
 	if len(issues) > 0 && len(refs) != 1 {
-		return fmt.Errorf("%w: --issue takes the one task that covers the accepted issue asks", errUsage)
+		return fmt.Errorf("%w: --issue takes the one task that covers the accepted issue asks", cli.ErrUsage)
 	}
 
 	covered := make([]*ask, 0, len(issues))
@@ -510,10 +512,10 @@ func setupFile(fs *flag.FlagSet) func(*run, []string) error {
 		"the open epic `REF` of each new task. The default for a second change of a task is the"+
 			" epic of that task, and the default for every other issue is the "+miscEpic+" epic of the project",
 	)
-	kind := choiceFlag(fs, "type", issueTypes, "the label `TYPE` of each issue whose agent did not give a type")
+	kind := cli.Choice(fs, "type", issueTypes, "the label `TYPE` of each issue whose agent did not give a type")
 
 	return func(r *run, args []string) error {
-		return r.change(true, func() error { return r.file(args, *merge, *epic, kind.value) })
+		return r.change(true, func() error { return r.file(args, *merge, *epic, kind.Value) })
 	}
 }
 
@@ -827,12 +829,12 @@ func (r *run) fileOne(f *filing) error {
 
 	title := full.Task.Title
 
-	err = appendFile(filepath.Join(r.dir, "notes.md"), fmt.Sprintf(
+	err = runs.AppendFile(filepath.Join(r.dir, "notes.md"), fmt.Sprintf(
 		"- Filed %s (%s, epic %s) for %s from the review of %s: %s\n",
 		ref, f.kind, f.epic, strings.Join(named, ", "), strings.Join(reporters, ", "), title,
 	))
 	if err != nil {
-		return err
+		return err //nolint:wrapcheck // the error names the file
 	}
 
 	// The queue can have added the task after an earlier call stopped.

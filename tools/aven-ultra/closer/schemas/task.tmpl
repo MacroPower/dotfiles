@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Plain sentence-case title without a Conventional Commits type or scope. For the type fix, it names the symptom, such as \"Retry loop ignores the context deadline\". For every other type, it names the change and opens with a verb, such as \"Add a per-request timeout to the HTTP client\""
+    },
+    "type": {
+      "type": "string",
+      "enum": ["feat", "fix", "docs", "refactor", "perf", "test", "build", "ci", "chore"],
+      "description": "Conventional Commits type of the change that closes the task: fix for a defect, feat for a missing capability"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Markdown that opens with a summary of one to four plain lines before the first heading. For the type fix, the summary names the symptom and where it shows, and the sections Observed, Expected, Reproduction, and Evidence follow. For every other type, the summary names the change and what it enables, and the sections Goal, Current state, Motivation, and References follow"
+    }
+  },
+  "required": ["title", "type", "description"]
+}

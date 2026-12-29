@@ -535,7 +535,7 @@ func (f *fixture) exec(loop string, args ...string) output {
 	}
 
 	for _, named := range commandName.FindAllStringSubmatch(stdout.String()+stderr.String(), -1) {
-		assert.True(f.t, slices.ContainsFunc(table(), func(c command) bool { return c.name == named[1] }), named[0])
+		assert.Contains(f.t, newProgram(nil).Names(), named[1])
 	}
 
 	return output{stdout: stdout.String(), stderr: stderr.String(), failed: err != nil}

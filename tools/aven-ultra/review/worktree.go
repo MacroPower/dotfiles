@@ -61,12 +61,12 @@ func (r *run) clone() error {
 		}
 	}
 
-	_, err := execIn(
+	_, err := proc.Text(
 		path, "git", "fetch", "-q", "--no-tags", "--no-write-fetch-head", r.repo,
 		"+refs/heads/"+base+":refs/heads/"+base,
 	)
 
-	return err
+	return err //nolint:wrapcheck // the error names the command
 }
 
 // createClone clones the repository to path. git clones into a directory
@@ -87,11 +87,11 @@ func (r *run) createClone(path, base string) error {
 	// stopped, and git reports it when the command cannot remove it.
 	_ = os.RemoveAll(tmp) //nolint:errcheck // best effort
 
-	_, err = execIn(
+	_, err = proc.Text(
 		parent, "git", "clone", "-q", "--bare", "--no-tags", "--single-branch", "--branch", base, r.repo, tmp,
 	)
 	if err != nil {
-		return err
+		return err //nolint:wrapcheck // the error names the command
 	}
 
 	err = os.Rename(tmp, path)
@@ -128,9 +128,9 @@ func (r *run) addWorktree(ref string) error {
 		return err
 	}
 
-	_, err = execIn(r.clonePath(), "git", "worktree", "add", "-q", "--detach", path, r.st.Config.Base)
+	_, err = proc.Text(r.clonePath(), "git", "worktree", "add", "-q", "--detach", path, r.st.Config.Base)
 
-	return err
+	return err //nolint:wrapcheck // the error names the command
 }
 
 // dropWorktree removes the worktree of a task, and it reports success. A
@@ -144,14 +144,14 @@ func (r *run) dropWorktree(ref string) (bool, error) {
 	}
 
 	if !exists(path) {
-		_, _, err := tryIn(clone, "git", "worktree", "prune")
+		_, _, err := proc.Try(clone, "git", "worktree", "prune")
 
-		return true, err
+		return true, err //nolint:wrapcheck // the error names the command
 	}
 
-	out, ok, err := tryIn(clone, "git", "worktree", "remove", "--force", path)
+	out, ok, err := proc.Try(clone, "git", "worktree", "remove", "--force", path)
 	if err != nil {
-		return false, err
+		return false, err //nolint:wrapcheck // the error names the command
 	}
 
 	if !ok && exists(path) {
@@ -159,9 +159,9 @@ func (r *run) dropWorktree(ref string) (bool, error) {
 		// part, so the command deletes that directory itself.
 		_ = os.RemoveAll(path) //nolint:errcheck // the check of the path follows
 
-		_, _, err = tryIn(clone, "git", "worktree", "prune")
+		_, _, err = proc.Try(clone, "git", "worktree", "prune")
 		if err != nil {
-			return false, err
+			return false, err //nolint:wrapcheck // the error names the command
 		}
 	}
 
@@ -187,14 +187,14 @@ func (r *run) dropScratch(ref string) error {
 
 	// Go makes the directories of its module cache read-only, and find
 	// cannot delete a file in a read-only directory.
-	_, _, err := tryIn(r.repo, "chmod", "-R", "u+rwX", scratch)
+	_, _, err := proc.Try(r.repo, "chmod", "-R", "u+rwX", scratch)
 	if err != nil {
-		return err
+		return err //nolint:wrapcheck // the error names the command
 	}
 
-	out, ok, err := tryIn(r.repo, "find", scratch, "-type", "f", "-size", largeFile, "-delete")
+	out, ok, err := proc.Try(r.repo, "find", scratch, "-type", "f", "-size", largeFile, "-delete")
 	if err != nil {
-		return err
+		return err //nolint:wrapcheck // the error names the command
 	}
 
 	if !ok {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/cli"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
@@ -122,7 +123,7 @@ func (r *run) asks(named []string, short bool) error {
 
 // setupAnswer adds the flags of the answer command.
 func setupAnswer(fs *flag.FlagSet) func(*run, []string) error {
-	reason := optionalFlag(
+	reason := cli.Optional(
 		fs,
 		"orchestrator",
 		"answer questions of the agents from the context of the session, for the"+
@@ -138,7 +139,7 @@ func setupAnswer(fs *flag.FlagSet) func(*run, []string) error {
 			reply.reason = strings.TrimSpace(**reason)
 			if reply.reason == "" {
 				return fmt.Errorf(
-					"%w: --orchestrator takes the reason why the session answers the ask", errUsage,
+					"%w: --orchestrator takes the reason why the session answers the ask", cli.ErrUsage,
 				)
 			}
 		}
@@ -259,7 +260,7 @@ func (p *reply) pick(named []string) error {
 	if p.reason != "" && p.asked != "" {
 		return fmt.Errorf(
 			"%w: --asked names the question that the user saw, and --orchestrator answers an ask that the user did not"+
-				" see. Pass one of them", errUsage,
+				" see. Pass one of them", cli.ErrUsage,
 		)
 	}
 

@@ -365,10 +365,11 @@ func TestAgent(t *testing.T) {
 	}
 }
 
-// launch.py of the aven-ultraclose skill wrote the golden files for the
-// call in testdata/call.json. The directory of the task was "task", and
-// the script argument of the agent method was "launch.py".
-func TestAgentWritesTheFilesOfThePythonScript(t *testing.T) {
+// The launch module of the Python programs wrote the golden files for the
+// call in testdata/call.json, before the port to Go. The directory of the
+// task was "task", and the golden file names the check command of this
+// program in place of the script.
+func TestAgentWritesTheFilesOfThePythonModule(t *testing.T) {
 	t.Parallel()
 
 	var call struct {
@@ -398,10 +399,7 @@ func TestAgentWritesTheFilesOfThePythonScript(t *testing.T) {
 	_, err = l.Agent(nil)
 	require.NoError(t, err)
 
-	want := strings.NewReplacer(
-		"python3 launch.py task/agents/", "aven-ultra check "+dir+"/agents/",
-		"task/agents/", dir+"/agents/",
-	).Replace(readFile(t, "testdata/assignment.golden"))
+	want := strings.ReplaceAll(readFile(t, "testdata/assignment.golden"), "task/agents/", dir+"/agents/")
 	assert.Equal(t, want, readFile(t, agentFile(dir, "1-1.md")))
 	assert.Equal(t, readFile(t, "testdata/schema.golden"), readFile(t, agentFile(dir, "1-1.schema.json")))
 }

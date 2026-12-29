@@ -9,8 +9,9 @@ End with a report that lists:
   pull request.
 - The noted tasks, each with its reason, its branch, the path of the work
   clone that holds the branch, and its pull request. The main checkout does
-  not hold the branch. `ultraclose.py set <ref> noted` writes the branch and
-  the path to a note on the aven task, which `aven context <ref>` prints.
+  not hold the branch. `aven-ultra close set <ref> noted` writes the branch
+  and the path to a note on the aven task, which `aven context <ref>`
+  prints.
 - The tasks that the run filed for follow-ups and for defects, each with
   the task that reported it. Mark each task that the filters of the run
   left out, because it waits for a later run.
@@ -24,7 +25,7 @@ End with a report that lists:
   about.
 - The commits that the run did not push, and each rejected push.
 
-Each `earlier run` line of `ultraclose.py status` names a run that this
+Each `earlier run` line of `aven-ultra close status` names a run that this
 batch continues from. Cover each such run in the report as well. Read the
 landed tasks in its `state.json` and the entries of its `notes.md` in that
 run directory, and do not copy them into the files of this run.

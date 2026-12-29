@@ -26,17 +26,16 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
+
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/proc"
 )
 
 const (
 	// Dir is the environment variable that names the directory of the
 	// records. home/claude.nix sets it to a directory of the state home
 	// that sandboxed commands can write.
-	// configs/claude/skills/aven-ultraclose/scripts/ultraclose.py reads
-	// the same variable, and its record_file(), record_text(),
-	// recorded_run(), and record_run() write and read the same files as
-	// [Records], so update both together.
 	Dir = "DOTFILES_SKILL_RUNS_DIR"
 
 	// SessionID is the environment variable in which Claude Code names
@@ -56,9 +55,30 @@ var (
 	// ErrNoRecord reports a repository without a run on this host.
 	ErrNoRecord = errors.New("this host records no run of the repository")
 
+	// ErrNoRepo reports a directory outside a git repository.
+	ErrNoRepo = errors.New("run this from inside a git repository")
+
 	// errIncomplete reports a record that lacks a field.
 	errIncomplete = errors.New("the record names no run directory or no host")
 )
+
+// NoRepoError is the [ErrNoRepo] of a git command that found no
+// repository. git also refuses some repositories, such as one whose config
+// it cannot read, and Stderr then holds the cause.
+type NoRepoError struct {
+	// Stderr is what git wrote to stderr.
+	Stderr string
+}
+
+// Error returns the text of [ErrNoRepo].
+func (e *NoRepoError) Error() string {
+	return ErrNoRepo.Error()
+}
+
+// Unwrap returns [ErrNoRepo].
+func (e *NoRepoError) Unwrap() error {
+	return ErrNoRepo
+}
 
 // Session returns the ID of the Claude Code session that runs this
 // command. The ID is empty for a command that runs outside a session.
@@ -155,19 +175,27 @@ func (r Records) Read(repo string) (Record, error) {
 	return rec, nil
 }
 
-// Write records the run directory of a repository on this host.
-func (r Records) Write(repo, run string) error {
+// Text returns the text of the record that names the run directory of a
+// repository.
+func (r Records) Text(repo, run string) (string, error) {
 	host, err := os.Hostname()
 	if err != nil {
-		return fmt.Errorf("finding the name of the host: %w", err)
+		return "", fmt.Errorf("finding the name of the host: %w", err)
 	}
 
 	text, err := Encode(Record{Repo: repo, Run: run, Host: host}, "")
+
+	return text + "\n", err
+}
+
+// Write records the run directory of a repository on this host.
+func (r Records) Write(repo, run string) error {
+	text, err := r.Text(repo, run)
 	if err != nil {
 		return err
 	}
 
-	return WriteFile(r.File(repo), text+"\n")
+	return WriteFile(r.File(repo), text)
 }
 
 // Lock takes the lock of a file and creates the file when it does not
@@ -195,6 +223,90 @@ func Lock(file string) (func(), error) {
 		// close it loses nothing.
 		_ = f.Close() //nolint:errcheck // best effort
 	}, nil
+}
+
+// TryLock takes the lock of a file as [Lock] does, but it does not wait.
+// It reports whether it took the lock. The caller calls the returned
+// function in either case.
+func TryLock(file string) (func(), bool, error) {
+	f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, false, fmt.Errorf("opening the lock file: %w", err)
+	}
+
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, false, errors.Join(fmt.Errorf("locking %s: %w", file, err), f.Close())
+	}
+
+	return func() {
+		_ = f.Close() //nolint:errcheck // best effort, as in Lock
+	}, err == nil, nil
+}
+
+// MainCheckout returns the main checkout of the repository that holds
+// dir. An empty dir stands for the working directory. The error is
+// a [*NoRepoError] when git finds no repository that holds dir.
+func MainCheckout(dir string) (string, error) {
+	out, ok, err := proc.Try(dir, "git", "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", fmt.Errorf("finding the main checkout: %w", err)
+	}
+
+	first, _, _ := strings.Cut(out.Stdout, "\n")
+
+	repo, found := strings.CutPrefix(first, "worktree ")
+	if !ok || !found {
+		return "", &NoRepoError{Stderr: out.Stderr}
+	}
+
+	return repo, nil
+}
+
+// Resolve returns the absolute path of a file that might not exist, with
+// the links of its existing parents resolved.
+func Resolve(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolving the path: %w", err)
+	}
+
+	var rest []string
+
+	for dir := path; ; dir = filepath.Dir(dir) {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...), nil
+		}
+
+		if dir == filepath.Dir(dir) {
+			return path, nil
+		}
+
+		rest = append([]string{filepath.Base(dir)}, rest...)
+	}
+}
+
+// AppendFile appends a text to a file, which it creates when the file does
+// not exist.
+func AppendFile(file, text string) error {
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("opening the file: %w", err)
+	}
+
+	_, err = f.WriteString(text)
+
+	closed := f.Close()
+	if err == nil {
+		err = closed
+	}
+
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", file, err)
+	}
+
+	return nil
 }
 
 // WriteFile writes a file in one step, so that no reader sees a part of

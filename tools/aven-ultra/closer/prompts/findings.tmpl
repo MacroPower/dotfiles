@@ -1,0 +1,5 @@
+{{range $n, $finding := .Findings}}{{if $n}}
+{{end}}{{inc $n}}. [{{.Severity}}] {{.Location}}
+   Problem: {{.Problem}}
+   Evidence: {{.Evidence}}
+   Fix: {{.Fix}}{{end}}

@@ -1,0 +1,6 @@
+
+The defects outside the task that the change reports so far:
+{{range $n, $defect := .Current.Defects}}{{if $n}}
+{{end}}{{inc $n}}. {{.Title}} ({{.Type}})
+{{indent .Description}}{{else}}none{{end}}
+

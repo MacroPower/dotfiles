@@ -2,12 +2,10 @@ package review
 
 import (
 	"embed"
-	"fmt"
-	"strings"
 	"sync"
 	"text/template"
 
-	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
 )
 
 const (
@@ -58,11 +56,11 @@ var (
 	schemaFiles embed.FS
 
 	loadPrompts = sync.OnceValues(func() (*template.Template, error) {
-		return parseTemplates(promptFiles, "prompts")
+		return launch.ParseTemplates(promptFiles, "prompts")
 	})
 
 	loadSchemas = sync.OnceValues(func() (*template.Template, error) {
-		return parseTemplates(schemaFiles, "schemas")
+		return launch.ParseTemplates(schemaFiles, "schemas")
 	})
 )
 
@@ -125,43 +123,15 @@ func (d *promptData) AllReported() []string {
 	return titles
 }
 
-// parseTemplates parses the files of a directory. The final newline of a
-// file does not belong to its text.
-func parseTemplates(files embed.FS, dir string) (*template.Template, error) {
-	root := template.New(dir).Funcs(template.FuncMap{
-		"json": func(value any) (string, error) { return runs.Encode(value, "") },
-		"inc":  func(n int) int { return n + 1 },
-	})
-
-	entries, err := files.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("listing the %s: %w", dir, err)
-	}
-
-	for _, entry := range entries {
-		text, err := files.ReadFile(dir + "/" + entry.Name())
-		if err != nil {
-			return nil, fmt.Errorf("reading the template: %w", err)
-		}
-
-		_, err = root.New(entry.Name()).Parse(strings.TrimSuffix(string(text), "\n"))
-		if err != nil {
-			return nil, fmt.Errorf("parsing the template: %w", err)
-		}
-	}
-
-	return root, nil
-}
-
 // renderPrompt returns the assignment of a template.
 func renderPrompt(name string, data *promptData) (string, error) {
-	return render(loadPrompts, name, data)
+	return launch.Render(loadPrompts, name, data) //nolint:wrapcheck // the error names the template
 }
 
 // renderSchema returns the schema of a template. With light, the schema
 // of a reviser has the field needs_review.
 func renderSchema(name string, light bool) (string, error) {
-	return render(loadSchemas, name, struct {
+	return launch.Render(loadSchemas, name, struct { //nolint:wrapcheck // the error names the template
 		Types      []string
 		Kinds      []string
 		CloseKinds []string
@@ -173,21 +143,4 @@ func renderSchema(name string, light bool) (string, error) {
 		CloseKinds: append([]string{""}, closeKinds...),
 		Light:      light,
 	})
-}
-
-// render returns the text of a template.
-func render(load func() (*template.Template, error), name string, data any) (string, error) {
-	templates, err := load()
-	if err != nil {
-		return "", err
-	}
-
-	var text strings.Builder
-
-	err = templates.ExecuteTemplate(&text, name, data)
-	if err != nil {
-		return "", fmt.Errorf("rendering the template: %w", err)
-	}
-
-	return text.String(), nil
 }

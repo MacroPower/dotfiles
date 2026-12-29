@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/disk"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
@@ -45,31 +46,9 @@ func (st *state) askAgain() string {
 }
 
 // stopAction returns the action while a usage limit or an expired login
-// stops the launches of the run, or an empty text. The check of a usage
-// limit needs a login, so the login comes first.
+// stops the launches of the run, or an empty text.
 func (r *run) stopAction() string {
-	steps := r.skill.Reference("resume.md") + " gives the steps."
-
-	if login := r.st.ExpiredLogin; login != nil {
-		return "Do not start an agent, because an expired login stopped an agent with the error `" + login.Text +
-			"`. When the user has not signed in since that error, ask the user to run `/login`, and end the turn." +
-			" After the user signs in, run `" + program + " next --signed-in`, and take its action. " + steps
-	}
-
-	limit := r.st.UsageLimit
-	if limit == nil {
-		return ""
-	}
-
-	model := ""
-	if limit.Model != "" {
-		model = " on the model " + limit.Model
-	}
-
-	return "Do not start an agent, because a usage limit stopped an agent with the error `" + limit.Text +
-		"`. Tell the user. After the limit resets, start one agent" + model + " that uses no tool and replies `ok`." +
-		" When it replies, run `" + program + " next --usage-reset`, and take its action. When the limit stops the" +
-		" agent as well, wait and check again. " + steps
+	return r.st.Action(program, r.skill.Reference("resume.md"))
 }
 
 // action returns what the caller does next, from the state of the run.
@@ -242,12 +221,12 @@ func (r *run) printAction(next func() (string, error)) error {
 		return fmt.Errorf("finding the home directory: %w", err)
 	}
 
-	free, err := freeSpace(home)
+	space, err := disk.Measure(home)
 	if err != nil {
-		return err
+		return fmt.Errorf("measuring the disk: %w", err)
 	}
 
-	paused, low := r.st.Paused, lowDisk(r.st.Config.diskFloor(), free)
+	paused, low := r.st.Paused, lowDisk(r.st.Config.diskFloor(), space.Free)
 
 	if paused || low != "" {
 		ended, err := r.ended()

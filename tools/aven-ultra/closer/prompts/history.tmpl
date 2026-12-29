@@ -1,0 +1,6 @@
+
+Earlier review rounds already happened, and {{.History}} records each finding with the fixer's answer. Read it. Verify each claimed fix in the code. Do not raise a rebutted finding again unless the rebuttal is wrong, and then say why.{{if .Afresh}} Then review the whole diff afresh, because fixes introduce new faults.{{end}}
+{{if .Rebutted}}Rebuttals so far:
+{{range $n, $rebuttal := .Rebutted}}{{if $n}}
+{{end}}{{$rebuttal}}{{end}}{{end}}
+

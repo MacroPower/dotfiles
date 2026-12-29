@@ -1,0 +1,310 @@
+[
+  {
+    "name": "commit",
+    "input": {
+      "run": "/run",
+      "repo": "/repos/app",
+      "base": "main",
+      "pr": false,
+      "rounds": 1,
+      "task": {
+        "ref": "APP-7KQ9",
+        "title": "Fix the \"thing\" <now>",
+        "wt": "/work/app/t-APP-7KQ9",
+        "dir": "/run/tasks/APP-7KQ9",
+        "branch": "task/APP-7KQ9"
+      }
+    },
+    "results": [
+      {
+        "status": "implemented",
+        "summary": "The change adds <a>.",
+        "notes": "One note.\nAnother note.",
+        "defects": [
+          {
+            "title": "Defect 1 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 1.\n## Observed\nThe output is <1>."
+          },
+          {
+            "title": "Defect 2 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 2.\n## Observed\nThe output is <2>."
+          }
+        ]
+      },
+      {
+        "verdict": "changes",
+        "findings": [
+          {
+            "severity": "major",
+            "location": "a.py:1",
+            "problem": "problem 1 <x>",
+            "evidence": "e & e",
+            "fix": "fix it",
+            "regression": false
+          },
+          {
+            "severity": "minor",
+            "location": "a.py:2",
+            "problem": "problem 2 <x>",
+            "evidence": "e & e",
+            "fix": "fix it",
+            "regression": false
+          }
+        ],
+        "improves_base": true,
+        "reject_reason": ""
+      },
+      {
+        "responses": [
+          {
+            "finding": 1,
+            "action": "rebutted",
+            "detail": "The test proves it."
+          },
+          {
+            "finding": 2,
+            "action": "fixed",
+            "detail": "d"
+          }
+        ],
+        "gave_up": false,
+        "summary": "The change adds <c>.",
+        "notes": "A caveat.",
+        "merge": "Merged main at `def`.",
+        "defects": [
+          {
+            "title": "Defect 3 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 3.\n## Observed\nThe output is <3>."
+          }
+        ],
+        "withdrawn_defects": [2]
+      },
+      {
+        "verdict": "changes",
+        "findings": [
+          {
+            "severity": "minor",
+            "location": "a.py:3",
+            "problem": "problem 3 <x>",
+            "evidence": "e & e",
+            "fix": "fix it",
+            "regression": false
+          }
+        ],
+        "improves_base": true,
+        "reject_reason": ""
+      }
+    ]
+  },
+  {
+    "name": "propose",
+    "input": {
+      "run": "/run",
+      "repo": "/repos/app",
+      "base": "main",
+      "pr": true,
+      "rounds": 1,
+      "task": {
+        "ref": "APP-7KQ9",
+        "title": "Fix the \"thing\" <now>",
+        "wt": "/work/app/t-APP-7KQ9",
+        "dir": "/run/tasks/APP-7KQ9",
+        "branch": "feat/app",
+        "pr": "https://example.com/app/pull/1",
+        "repos": [
+          {
+            "name": "x",
+            "repo": "/repos/x",
+            "base": "dev",
+            "wt": "/work/x/t-APP-7KQ9",
+            "branch": "feat/x",
+            "msg": "/run/tasks/APP-7KQ9/msg-x.txt",
+            "pr": "https://example.com/x/pull/2"
+          },
+          {
+            "name": "y",
+            "repo": "/repos/y",
+            "base": "dev",
+            "wt": "/work/y/t-APP-7KQ9",
+            "branch": "feat/y",
+            "msg": "/run/tasks/APP-7KQ9/msg-y.txt"
+          }
+        ]
+      }
+    },
+    "results": [
+      {
+        "status": "implemented",
+        "summary": "The change adds <a>.",
+        "notes": "One note.\nAnother note.",
+        "defects": [
+          {
+            "title": "Defect 1 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 1.\n## Observed\nThe output is <1>."
+          },
+          {
+            "title": "Defect 2 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 2.\n## Observed\nThe output is <2>."
+          }
+        ]
+      },
+      {
+        "verdict": "changes",
+        "findings": [
+          {
+            "severity": "major",
+            "location": "a.py:1",
+            "problem": "problem 1 <x>",
+            "evidence": "e & e",
+            "fix": "fix it",
+            "regression": false
+          },
+          {
+            "severity": "minor",
+            "location": "a.py:2",
+            "problem": "problem 2 <x>",
+            "evidence": "e & e",
+            "fix": "fix it",
+            "regression": false
+          }
+        ],
+        "improves_base": true,
+        "reject_reason": ""
+      },
+      {
+        "responses": [
+          {
+            "finding": 1,
+            "action": "rebutted",
+            "detail": "The test proves it."
+          },
+          {
+            "finding": 2,
+            "action": "fixed",
+            "detail": "d"
+          }
+        ],
+        "gave_up": false,
+        "summary": "The change adds <c>.",
+        "notes": "A caveat.",
+        "merge": "Merged main at `def`.",
+        "defects": [
+          {
+            "title": "Defect 3 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 3.\n## Observed\nThe output is <3>."
+          }
+        ],
+        "withdrawn_defects": [2]
+      },
+      {
+        "verdict": "changes",
+        "findings": [
+          {
+            "severity": "minor",
+            "location": "a.py:3",
+            "problem": "problem 3 <x>",
+            "evidence": "e & e",
+            "fix": "fix it",
+            "regression": false
+          }
+        ],
+        "improves_base": true,
+        "reject_reason": ""
+      }
+    ]
+  },
+  {
+    "name": "sync",
+    "input": {
+      "run": "/run",
+      "repo": "/repos/app",
+      "base": "main",
+      "pr": false,
+      "rounds": 1,
+      "task": {
+        "ref": "APP-7KQ9",
+        "title": "Fix the \"thing\" <now>",
+        "wt": "/work/app/t-APP-7KQ9",
+        "dir": "/run/tasks/APP-7KQ9",
+        "branch": "task/APP-7KQ9",
+        "resume": {
+          "round": 2,
+          "lastRound": 3,
+          "sync": "The merge has a conflict in `a.py`.",
+          "summary": "The change adds <a>.",
+          "notes": "One note."
+        }
+      }
+    },
+    "results": [
+      {
+        "status": "synced",
+        "report": "Merged main at `abc`.",
+        "summary": "The change adds <b>.",
+        "notes": "",
+        "defects": [
+          {
+            "title": "Defect 1 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 1.\n## Observed\nThe output is <1>."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "propose-sync",
+    "input": {
+      "run": "/run",
+      "repo": "/repos/app",
+      "base": "main",
+      "pr": true,
+      "rounds": 1,
+      "task": {
+        "ref": "APP-7KQ9",
+        "title": "Fix the \"thing\" <now>",
+        "wt": "/work/app/t-APP-7KQ9",
+        "dir": "/run/tasks/APP-7KQ9",
+        "branch": "feat/app",
+        "repos": [
+          {
+            "name": "x",
+            "repo": "/repos/x",
+            "base": "dev",
+            "wt": "/work/x/t-APP-7KQ9",
+            "branch": "feat/x",
+            "msg": "/run/tasks/APP-7KQ9/msg-x.txt"
+          }
+        ],
+        "resume": {
+          "round": 2,
+          "lastRound": 3,
+          "sync": "The check fails.",
+          "summary": "The change adds <a>.",
+          "notes": ""
+        }
+      }
+    },
+    "results": [
+      {
+        "status": "synced",
+        "report": "Merged main at `abc`.",
+        "summary": "The change adds <b>.",
+        "notes": "",
+        "defects": [
+          {
+            "title": "Defect 1 <a> & \"b\"",
+            "type": "fix",
+            "description": "Summary 1.\n## Observed\nThe output is <1>."
+          }
+        ]
+      }
+    ]
+  }
+]

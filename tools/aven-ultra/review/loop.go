@@ -1,7 +1,6 @@
 package review
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
@@ -240,21 +239,8 @@ func askAgent[T any](l *loopState, a agent, data *promptData) (*T, error) {
 		return nil, err
 	}
 
-	answer, err := launch.Attempt(l.ask, launch.Call{Label: a.label, Role: a.role, Prompt: prompt, Schema: schema})
-	if err != nil {
-		return nil, fmt.Errorf("asking for the agent %s: %w", a.label, err)
-	}
-
-	var value *T
-
-	if answer != nil {
-		err = json.Unmarshal(answer, &value)
-		if err != nil {
-			return nil, fmt.Errorf("reading the result of the agent %s: %w", a.label, err)
-		}
-	}
-
-	return value, nil
+	//nolint:wrapcheck // the error names the agent
+	return launch.AttemptAs[T](l.ask, launch.Call{Label: a.label, Role: a.role, Prompt: prompt, Schema: schema})
 }
 
 // done ends the launch with a status.

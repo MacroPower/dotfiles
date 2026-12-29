@@ -19,4 +19,10 @@
 // to review its open aven tasks:
 //
 //	aven-ultra review COMMAND
+//
+// The close command group holds the commands of the aven-ultraclose skill.
+// The orchestrator of that skill runs them from inside a repository to close
+// its open aven tasks:
+//
+//	aven-ultra close COMMAND
 package main

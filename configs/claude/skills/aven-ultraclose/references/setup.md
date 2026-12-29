@@ -1,11 +1,11 @@
 # Setup
 
-Do these steps when the `ACTION` line of `ultraclose.py status` sends you
+Do these steps when the `ACTION` line of `aven-ultra close status` sends you
 here, or when `status` fails with `no run found`. New runs do not take the
 config, the `rules.md`, or the `notes.md` of an earlier run, because their
-values fit the tasks of that run. When this session already created an
-empty run, do the same steps with `ultraclose.py config` in place of `init`
-in step 3.
+values fit the tasks of that run. When this session already created an empty
+run, do the same steps with `aven-ultra close config` in place of `init` in
+step 3.
 
 ## Steps
 
@@ -41,9 +41,9 @@ in step 3.
 
    Check that a second worktree reuses the builds of the first one, as the
    Build caches section says.
-3. Run `ultraclose.py init --run <scratchpad>/ultraclose --limit <N>` with
-   the flags that the Flags section names. Before you replace a run with
-   unfinished tasks, stop each agent that still works on one of them.
+3. Run `aven-ultra close init --run <scratchpad>/ultraclose --limit <N>`
+   with the flags that the Flags section names. Before you replace a run
+   with unfinished tasks, stop each agent that still works on one of them.
 
    Act on the output of `init` as the Init output section says.
 4. Write `rules.md` in the run directory, as the Rules section says.
@@ -197,14 +197,14 @@ When the memory cannot hold that number of copies of the heaviest test or
 build, allow fewer commands in `rules.md`, such as one race test at a time
 in each agent. When the memory cannot hold a landing and one copy for each
 task that the limit allows, lower the limit with
-`ultraclose.py config --limit <N>`, even when the arguments set it. Tell
+`aven-ultra close config --limit <N>`, even when the arguments set it. Tell
 the user the limit and the reason, and record both in `notes.md`.
 
 ## Triage
 
-List the queue with `ultraclose.py untriaged --project <key>`. The command
-applies the filters of the run. Add each other `aven list` filter that the
-arguments hold, such as `--has-metadata review`, to every call.
+List the queue with `aven-ultra close untriaged --project <key>`. The
+command applies the filters of the run. Add each other `aven list` filter
+that the arguments hold, such as `--has-metadata review`, to every call.
 
 `--project` takes the key of a project, not the prefix of its refs. The
 `Project:` line of the session-start aven context gives the key.
@@ -219,7 +219,7 @@ read the code in parallel, and write the result as a JSON list:
   "files": ["pkg/a.go"], "after": ["APP-7KQ0"], "last": false}]
 ```
 
-Load the list with `ultraclose.py triage <file>`, now and for each later
+Load the list with `aven-ultra close triage <file>`, now and for each later
 task:
 
 - **`after`:** the tasks that must land first. `triage` adds each open
@@ -241,18 +241,18 @@ outside the named epics. Do not add the epic of that blocker to the filters
 on your own, because the run then closes every child of that epic. Tell the
 user which child waits for which task.
 
-When `triage` warns about a `--shared` glob that does not match any file, replace a
-misspelled glob with
-`ultraclose.py config --unshared <old> --shared <new>`. Keep a glob that
+When `triage` warns about a `--shared` glob that does not match any file,
+replace a misspelled glob with
+`aven-ultra close config --unshared <old> --shared <new>`. Keep a glob that
 covers a file of a task that you have not triaged yet.
 
 ## Config changes
 
-`ultraclose.py config` changes the config of the run, and `config --help`
+`aven-ultra close config` changes the config of the run, and `config --help`
 lists its flags. A change applies to the commands that start after it, so a
-queued landing keeps its values. A model applies to each agent that
-starts after the command. The target is
-fixed, because each task starts from its base branch.
+queued landing keeps its values. A model applies to each agent that starts
+after the command. The target is fixed, because each task starts from its
+base branch.
 
 The filter flags of one dimension replace every filter of that dimension.
 The filters also apply to each task that the run files, and the run keeps

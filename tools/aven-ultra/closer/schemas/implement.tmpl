@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["implemented", "abandoned", "obsolete"]
+    },
+    "summary": {
+      "type": "string",
+      "description": "What changed, in a few sentences"
+    },
+    "notes": {
+      "type": "string",
+      "description": "For abandoned or obsolete: the evidence, and what a later attempt must know. Otherwise caveats, or empty."
+    },
+    "defects": {{template "defects.tmpl" "you found and left unfixed"}}
+  },
+  "required": ["status", "summary", "notes", "defects"]
+}

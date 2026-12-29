@@ -559,9 +559,9 @@ let
   # conditional rules let a push to a branch named `<type>/<name>`, and
   # a draft pull request from one, run without a prompt. By convention
   # such a name marks a working branch, so `main` and every other
-  # branch keep the prompt. `BRANCH_TYPES` in
-  # configs/claude/skills/aven-ultraclose/scripts/ultraclose.py copies
-  # these types, so update both together.
+  # branch keep the prompt. `branchTypes` in
+  # tools/aven-ultra/closer/git.go copies these types, so update both
+  # together.
   conventionalBranchTypes = [
     "build"
     "chore"
@@ -693,7 +693,7 @@ let
       # The aven-ultraclose skill keeps its watch command running for a
       # whole run on purpose.
       tasks=$(jq -c '[.background_tasks[]? | select(.type == "shell"
-        and (.command // "" | contains("ultraclose.py watch") | not))]' <<<"$input")
+        and (.command // "" | contains("aven-ultra close watch") | not))]' <<<"$input")
 
       # Prints the modification time of the file $1, or 0 without one.
       mtime() {
@@ -6069,11 +6069,11 @@ in
               # is a bare Boolean(), so "0" still reads as truthy, and
               # reverting means deleting this line.
               CLAUDE_CODE_REPORT_FINDINGS = "1";
-              # The repos directory of this host, for the scripts of a
+              # The repos directory of this host, for the programs of a
               # skill. replaceVars renders only the SKILL.md of a skill
-              # that has no other file, so a script reads this variable
-              # instead. The aven-ultraclose script finds each other
-              # repository of a run there.
+              # that has no other file, so a program reads this variable
+              # instead. `aven-ultra close` finds each other repository
+              # of a run there.
               DOTFILES_REPOS_DIR = config.dotfiles.reposDir;
               # The directory in which the web-archive skill saves each
               # capture. btrix and yt-dlp write to the same directory.
@@ -6845,7 +6845,7 @@ in
         # (toolchains/dev/scripts/container-init.sh).
         pkgs.claude-json-sync
         pkgs.claude-audit
-        # The aven-ultrareview skill calls it by name.
+        # The aven-ultraclose and aven-ultrareview skills call it by name.
         pkgs.aven-ultra
       ]
       ++ lib.optionals cfg.clauth.enable [ pkgs.clauth ]

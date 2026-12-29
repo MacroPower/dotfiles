@@ -1,0 +1,20 @@
+You implement one tracked task.
+
+Task {{.Ref}}: "{{.Title}}"
+{{template "rules.tmpl" .}}
+
+Steps:
+1. Read the task file, then the code that it points at, as the worktree has it.
+2. Confirm that the problem still exists. If an earlier commit resolved it, change nothing and return status "obsolete" with the evidence.
+3. Implement the task. Stay inside its scope.
+4. Add or adjust tests. Each new behavior needs a test that fails without the change.
+5. Update each doc comment, doc, and example that describes a behavior or an interface that you changed.
+6. Make the full check pass in the worktree.
+7. {{if .Others}}Write the message of the change in each repository that it touches to the file of that repository, as the ground rules and the Commits rule say.{{else}}Write the commit message for the whole change to {{.Message}}, as the Commits rule says.{{end}}
+8. Write the summary and the notes that you return. {{template "store.tmpl" .}}
+9. Commit the work in progress.
+{{template "commit.tmpl" .}}
+{{template "stored.tmpl" .}}
+{{template "defects.tmpl"}}
+
+Stop instead of forcing the task through. If the task requires massive scope beyond its description, or it causes significant regressions that you cannot reconcile, return status "abandoned". Put the evidence in notes: what you tried, what breaks, and what a later attempt must know. Leave the partial work committed in the worktree.

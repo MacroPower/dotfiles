@@ -35,6 +35,10 @@ type ExitError struct {
 
 	// Args holds the name of the program and its arguments.
 	Args []string
+
+	// Status is the exit status. It is -1 for a program that a signal
+	// ended.
+	Status int
 }
 
 // Error implements error.
@@ -60,7 +64,7 @@ func Run(dir, stdin, name string, args ...string) (Output, error) {
 	var exit *exec.ExitError
 
 	if errors.As(err, &exit) {
-		return out, &ExitError{Output: out, Dir: dir, Args: append([]string{name}, args...)}
+		return out, &ExitError{Output: out, Dir: dir, Args: append([]string{name}, args...), Status: exit.ExitCode()}
 	}
 
 	if err != nil {
@@ -68,6 +72,31 @@ func Run(dir, stdin, name string, args ...string) (Output, error) {
 	}
 
 	return out, nil
+}
+
+// Text runs a program in dir and returns its output without the white
+// space around it.
+func Text(dir, name string, args ...string) (string, error) {
+	out, err := Run(dir, "", name, args...)
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(out.Stdout), nil
+}
+
+// Try runs a program in dir and reports whether it succeeded. The error
+// is set only when the program cannot start.
+func Try(dir, name string, args ...string) (Output, bool, error) {
+	out, err := Run(dir, "", name, args...)
+
+	var exit *ExitError
+
+	if errors.As(err, &exit) {
+		return out, false, nil
+	}
+
+	return out, err == nil, err
 }
 
 // Quote returns a text as one word of a shell command.

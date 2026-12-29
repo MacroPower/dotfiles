@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/cli"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
@@ -25,23 +26,23 @@ const (
 
 // setupInit adds the flags of the init command.
 func setupInit(fs *flag.FlagSet) func(*run, []string) error {
-	var epics list
+	var epics cli.List
 
 	dir := fs.String("run", "", "the directory of the new run. When `DIR` holds an earlier run, the run takes the"+
 		" next free directory beside it, such as DIR-2")
 	project := fs.String("project", "", "the `KEY` of the aven project of the repository, not the prefix of its refs")
-	limit := countFlag(fs, "limit", defaultLimit, fmt.Sprintf(
+	limit := cli.Count(fs, "limit", defaultLimit, fmt.Sprintf(
 		"run `N` tasks at the same time. The default is %d", defaultLimit))
-	pass := countFlag(fs, "pass", 1, "review each open task that has passed fewer than `N` reviews. The default is 1")
-	rounds := countFlag(fs, "rounds", defaultRounds, fmt.Sprintf(
+	pass := cli.Count(fs, "pass", 1, "review each open task that has passed fewer than `N` reviews. The default is 1")
+	rounds := cli.Count(fs, "rounds", defaultRounds, fmt.Sprintf(
 		"cap each launch at `N` review rounds. The default is %d", defaultRounds))
 	base := fs.String("base", "", "the `BRANCH` that the agents verify against. The default is the branch of the main"+
 		" checkout")
 	manual := fs.Bool("manual", false, "review only the tasks of the add command")
-	status := choiceFlag(fs, "status", openStatuses, "review only tasks of this `STATUS`")
-	priority := choiceFlag(fs, "priority", priorities, "review only tasks of this `PRIORITY`")
+	status := cli.Choice(fs, "status", openStatuses, "review only tasks of this `STATUS`")
+	priority := cli.Choice(fs, "priority", priorities, "review only tasks of this `PRIORITY`")
 	label := fs.String("label", "", "review only tasks that carry this `LABEL`")
-	models := modelFlag(fs)
+	models := cli.Model(fs, roles)
 	floor := fs.Int(
 		"disk-floor-gb",
 		defaultDiskFloor,
@@ -60,12 +61,12 @@ func setupInit(fs *flag.FlagSet) func(*run, []string) error {
 			Pass:    *pass,
 			Rounds:  *rounds,
 			Manual:  *manual,
-			Filters: filters{Status: status.value, Priority: priority.value, Label: *label, Epic: epics},
+			Filters: filters{Status: status.Value, Priority: priority.Value, Label: *label, Epic: epics},
 			Models:  map[string]string{},
 
 			DiskFloorGB: floor,
 		}
-		models.apply(cfg.Models)
+		models.Apply(cfg.Models)
 
 		return r.init(*dir, &cfg)
 	}
@@ -113,9 +114,9 @@ func (r *run) init(dir string, cfg *config) error {
 	}
 
 	for _, name := range []string{"rules.md", "notes.md"} {
-		err = appendFile(filepath.Join(r.dir, name), "")
+		err = runs.AppendFile(filepath.Join(r.dir, name), "")
 		if err != nil {
-			return err
+			return fmt.Errorf("creating the file: %w", err)
 		}
 	}
 
@@ -213,9 +214,9 @@ func (r *run) checkConfig(cfg *config) error {
 // earlier run keeps the task directories of that run. So the new run takes
 // the next free directory beside it.
 func freeDir(want string) (string, error) {
-	want, err := resolve(want)
+	want, err := runs.Resolve(want)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("finding the run directory: %w", err)
 	}
 
 	dir := want
@@ -226,57 +227,11 @@ func freeDir(want string) (string, error) {
 	return dir, nil
 }
 
-// resolve returns the absolute path of a file that might not exist, with
-// the links of its existing parents resolved.
-func resolve(path string) (string, error) {
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("finding the run directory: %w", err)
-	}
-
-	var rest []string
-
-	for dir := path; ; dir = filepath.Dir(dir) {
-		resolved, err := filepath.EvalSymlinks(dir)
-		if err == nil {
-			return filepath.Join(append([]string{resolved}, rest...)...), nil
-		}
-
-		if dir == filepath.Dir(dir) {
-			return path, nil
-		}
-
-		rest = append([]string{filepath.Base(dir)}, rest...)
-	}
-}
-
-// appendFile appends a text to a file, which it creates when the file does
-// not exist.
-func appendFile(file, text string) error {
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("opening the file: %w", err)
-	}
-
-	_, err = f.WriteString(text)
-
-	closed := f.Close()
-	if err == nil {
-		err = closed
-	}
-
-	if err != nil {
-		return fmt.Errorf("writing %s: %w", file, err)
-	}
-
-	return nil
-}
-
 // setupConfig adds the flags of the config command.
 func setupConfig(fs *flag.FlagSet) func(*run, []string) error {
-	limit := countFlag(fs, "limit", 0, "run `N` tasks at the same time")
-	rounds := countFlag(fs, "rounds", 0, "cap each launch at `N` review rounds")
-	models := modelFlag(fs)
+	limit := cli.Count(fs, "limit", 0, "run `N` tasks at the same time")
+	rounds := cli.Count(fs, "rounds", 0, "cap each launch at `N` review rounds")
+	models := cli.Model(fs, roles)
 	floor := fs.Int("disk-floor-gb", 0, floorHelp)
 
 	return func(r *run, _ []string) error {
@@ -298,7 +253,7 @@ func setupConfig(fs *flag.FlagSet) func(*run, []string) error {
 				cfg.Models = map[string]string{}
 			}
 
-			models.apply(cfg.Models)
+			models.Apply(cfg.Models)
 
 			return r.printStatus()
 		})

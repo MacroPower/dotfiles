@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
@@ -84,10 +85,7 @@ type state struct {
 	// loaded.
 	Loaded map[string]string `json:"loaded"`
 
-	// ExpiredLogin and UsageLimit hold the cause that stops the launches of
-	// the run. Their names are the causes of the launch package.
-	ExpiredLogin *stopCause `json:"expiredLogin,omitempty"`
-	UsageLimit   *stopCause `json:"usageLimit,omitempty"`
+	launch.Stops
 
 	// Session is the session that holds the run.
 	Session string `json:"session"`
@@ -104,12 +102,6 @@ type state struct {
 
 	// Paused keeps the run from starting a task.
 	Paused bool `json:"paused,omitempty"`
-}
-
-// stopCause is a usage limit or an expired login that stopped an agent.
-type stopCause struct {
-	Text  string `json:"text"`
-	Model string `json:"model"`
 }
 
 // config holds the settings of a run.

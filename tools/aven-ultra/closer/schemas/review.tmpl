@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["approve", "changes", "reject"]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": ["blocker", "major", "minor"]
+          },
+          "location": {
+            "type": "string",
+            "description": "file:line in the worktree"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string",
+            "description": "Command output, a failing test, or the code reading that proves it"
+          },
+          "fix": {
+            "type": "string",
+            "description": "The exact change the fixer makes"
+          },
+          "regression": {
+            "type": "boolean",
+            "description": "{{escape .Regression}}"
+          }
+        },
+        "required": ["severity", "location", "problem", "evidence", "fix", "regression"]
+      }
+    },
+    "improves_base": {
+      "type": "boolean",
+      "description": "true when the change as it stands leaves {{escape .Base}} strictly better: it resolves part of the task and makes nothing worse"
+    },
+    "reject_reason": {
+      "type": "string",
+      "description": "Only for reject: why no fix inside the task scope repairs the approach"
+    }
+  },
+  "required": ["verdict", "findings", "improves_base", "reject_reason"]
+}

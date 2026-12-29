@@ -1,0 +1,4 @@
+{{if .Others}}
+- The task also changes other repositories, and it has a worktree in each of them:{{range .Others}}
+  - {{.Worktree}}, on branch {{.Branch}}, which was cut from {{.Base}} of {{.Repo}}.{{end}}
+  Each rule about the worktree {{.Worktree}} holds for these worktrees too, and the base branch of a repository takes the place of {{.Base}} in its worktree. Work only in the worktrees of the task, use absolute paths under them, and start every shell command that acts on one of them with a `cd` to that worktree. Never change files or git state in the main checkout of any of these repositories. The task is one change across the worktrees, so implement, test, and commit it in each worktree that it touches. rules.md gives the rules of each repository.{{end}}

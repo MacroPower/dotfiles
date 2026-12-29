@@ -95,7 +95,7 @@ func runCommand(result string, args []string) int {
 		loop = canned(result)
 	}
 
-	err := runWith(loop, args, os.Stdout, os.Stderr)
+	err := newProgram(loop).Run(args, os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "aven-ultra: %v\n", err)
 

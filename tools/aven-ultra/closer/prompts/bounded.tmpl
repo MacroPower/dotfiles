@@ -1,0 +1,4 @@
+
+This review is narrow. A fixer applied only the exact fixes of the findings below{{if .Merge}}, and it merged {{.Base}} into the branch{{end}}. Do not review the whole diff again. In the review steps, check only these findings and what their fixes{{if .Merge}} and the merge{{end}} changed. Report a finding only when it is one of these findings and it is still open, or when one of these fixes{{if .Merge}} or the merge{{end}} introduced it.
+{{template "findings.tmpl" .}}
+{{template "merge-note.tmpl" .}}

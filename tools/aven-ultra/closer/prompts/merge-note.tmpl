@@ -1,0 +1,4 @@
+{{if .Merge}}
+The fixer of the last round also merged {{.Base}} into the branch. Its report: {{.Merge}}
+Review that merge for these faults: {{template "merge-faults.tmpl" .}}. In the worktree that holds the merge commit, `git show --remerge-diff <commit>` shows how the fixer resolved each conflict, and `git log --stat <commit>^1..<commit>^2` lists the commits that the branch gained.
+{{end}}

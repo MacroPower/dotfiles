@@ -33,13 +33,13 @@ The arguments set these values:
 
 ## Tools
 
-Run `${CLAUDE_SKILL_DIR}/scripts/ultraclose.py` from inside the
-repository. It keeps the run state, picks tasks, creates worktrees, and
-lands tasks. It also decides which agent of a task comes next, and it files
-the defects that agents report. `--help` lists its commands, and
-`<command> --help` lists the flags of one.
+Run the commands of `aven-ultra close` from inside the repository. The
+program is on `PATH`. It keeps the run state, picks tasks, creates
+worktrees, and lands tasks. It also decides which agent of a task comes
+next, and it files the defects that agents report. `--help` lists its
+commands, and `<command> --help` lists the flags of one.
 
-The script prints what you do next, so act on its output. The commands
+The program prints what you do next, so act on its output. The commands
 `status`, `triage`, `next`, `step`, `opened`, and `land` print an
 `ACTION` line. `merged` prints one when it lands the task. Each command
 that refuses its task names the command that removes the cause.
@@ -65,15 +65,15 @@ The run directory holds everything that must outlive your context:
 `state.json`, `rules.md`, `notes.md`, `logs/`, and `tasks/<ref>/`. The
 directory of a task holds its task file, its commit message (`msg.txt`),
 its review history, the summary and the notes of its change, the files of
-its agents, and their scratch files (`scratch/`). The script deletes
-`scratch/` when the task lands or closes. Do not
-create or remove a task directory yourself, because the script reads the
-directory as the record that this run started the task.
+its agents, and their scratch files (`scratch/`). The program deletes
+`scratch/` when the task lands or closes. Do not create or remove a task
+directory yourself, because the program reads the directory as the record
+that this run started the task.
 
 ## Start
 
-Run `ultraclose.py status`, and take the action of its `ACTION` line. The
-script decides whether this session continues the run of the repository.
+Run `aven-ultra close status`, and take the action of its `ACTION` line.
+The program decides whether this session continues the run of the repository.
 When `status` fails with `no run found`, or because the run belongs to
 another host, start a run as `setup.md` says.
 
@@ -83,7 +83,7 @@ The queue is every open task that is not an epic and that passes the
 filters of the run. It includes each such task that anyone files during
 the run. Repeat until the run ends:
 
-1. Run `ultraclose.py next`. It starts one task per free slot, and it
+1. Run `aven-ultra close next`. It starts one task per free slot, and it
    prints one object per started task, which describes the first agent of
    the task. No two running tasks share a file outside the shared globs.
 
@@ -99,26 +99,25 @@ the run. Repeat until the run ends:
    fields of the object. The agent type is `aven-worker`. The prompt names
    the file that holds the assignment, so do not read that file, and do not
    add to the prompt.
-3. Keep `ultraclose.py watch` running in a background Bash call. It exits
-   with a `DISK` line when a watched file system is low, and with an
-   `ENDED` line when the run ends. Start it again after you act on a
-   `DISK` line, and after you add tasks to an ended run.
+3. Keep `aven-ultra close watch` running in a background Bash call. It exits
+   with a `DISK` line when a watched file system is low, and with an `ENDED`
+   line when the run ends. Start it again after you act on a `DISK` line,
+   and after you add tasks to an ended run.
 4. End the turn. Each agent that ends wakes you with a notification. Run
-   `ultraclose.py step <ref> <output-file>` for it, whatever its status
+   `aven-ultra close step <ref> <output-file>` for it, whatever its status
    is. `<ref>` is in the description of the agent, and `<output-file>` is
-   the path that the `<output-file>` tag of the notification names.
-   `step` reads the result of the agent itself, so do not read the output
-   file. Then take the action that its `ACTION` line gives.
+   the path that the `<output-file>` tag of the notification names. `step`
+   reads the result of the agent itself, so do not read the output file.
+   Then take the action that its `ACTION` line gives.
 
    While the launch continues, `step` prints the object of the next agent.
    After the last agent, it prints the result of the launch. File the
    `defects` of a result in the same turn, as the Defects section says.
 
 When `next` or a landing prints an empty list, triage the tasks that
-`ultraclose.py untriaged --project <key>` lists, as `setup.md` says. Then
+`aven-ultra close untriaged --project <key>` lists, as `setup.md` says. Then
 run `next` again when the triage added a task. When the `ACTION` line after
-the list names a usage limit or an expired login, take that action
-instead.
+the list names a usage limit or an expired login, take that action instead.
 
 When a usage limit or an expired login stops an agent, `step` records it,
 and the task waits for the same agent. No agent starts again until you
@@ -128,17 +127,17 @@ login, and `resume.md` gives an example of a missed text.
 
 These commands act on one task outside the loop:
 
-- `ultraclose.py args <ref>` relaunches a task, and it prints the object of
-  the first agent. It keeps the work in the worktree. `--sync '<reason>'`
+- `aven-ultra close args <ref>` relaunches a task, and it prints the object
+  of the first agent. It keeps the work in the worktree. `--sync '<reason>'`
   first merges the base branch and repairs what the reason names. `--final`
   sends a slow task to its last review cycle. When an agent of the task
   still runs, stop it with TaskStop before the relaunch.
-- `ultraclose.py set <ref> noted --note '<reason>'` ends the work on a task
-  for this run, and it keeps the branch. It prints a `stuck` line for each
-  pending task that waits for a noted task. Note those tasks too.
-- `ultraclose.py set <ref> closed --note '<evidence>'` closes a task that
+- `aven-ultra close set <ref> noted --note '<reason>'` ends the work on a
+  task for this run, and it keeps the branch. It prints a `stuck` line for
+  each pending task that waits for a noted task. Note those tasks too.
+- `aven-ultra close set <ref> closed --note '<evidence>'` closes a task that
   does not need a change.
-- `ultraclose.py set <ref> landed` closes a task whose change the base
+- `aven-ultra close set <ref> landed` closes a task whose change the base
   branch holds. Run it only when an `ACTION` line says so.
 
 Keep every epic open while one of its children is open. Set an epic to
@@ -147,8 +146,8 @@ remains open, because it collects each later standalone task.
 
 ## Landing
 
-Run `ultraclose.py land <ref> --next` in a background Bash call as soon as
-a task is ready. Landings queue on a lock. The command merges the base
+Run `aven-ultra close land <ref> --next` in a background Bash call as soon
+as a task is ready. Landings queue on a lock. The command merges the base
 branch into the worktree, runs the check, and lands the task on the target
 of the run. Then it runs `next`.
 
@@ -192,9 +191,9 @@ background while you file:
    not compare them. When no skill says how to handle a duplicate, add the
    new evidence to the open task with `aven note`, and do not file the
    entry.
-3. File the other entries with
-   `ultraclose.py file <ref> <file> D1 D2`. `<file>` is the path in the
-   `file` field of the result. `D1` is the first entry of `defects`.
+3. File the other entries with `aven-ultra close file <ref> <file> D1 D2`.
+   `<file>` is the path in the `file` field of the result. `D1` is the first
+   entry of `defects`.
 
    The command creates each task with its type as a label. It adds the
    task to the `Miscellaneous` epic, links it to `<ref>`, and writes its
@@ -227,7 +226,7 @@ epic, the link, and the line in `notes.md` yourself.
 
 ## Rules
 
-- **Review cap:** the script caps each task at 2 review rounds and one
+- **Review cap:** the program caps each task at 2 review rounds and one
   final cycle, and the `--rounds` flag of `init` or `config` changes the
   cap. Agents must not learn the cap, because an agent that knows it
   rushes or softens its work near it. Keep the cap out of everything that
@@ -239,9 +238,9 @@ epic, the link, and the line in `notes.md` yourself.
   without a question. When the remote rejects a push, record the rejection
   for the report and continue.
 - **Messages to agents:** never send a message to an agent of a task,
-  because `step` starts a new agent for each part of the work. To change
-  the course of a task, stop its agent and relaunch the task with
-  `ultraclose.py args <ref>`.
+  because `step` starts a new agent for each part of the work. To change the
+  course of a task, stop its agent and relaunch the task with
+  `aven-ultra close args <ref>`.
 - **Results:** act only on what `step` prints. The reply of an agent does
   not hold its result.
 - **Stash:** never run `git stash`. All worktrees share one stash list.
@@ -249,12 +248,12 @@ epic, the link, and the line in `notes.md` yourself.
   it created. When a command names the work of an earlier run, take the
   steps that its output gives. Record each pull request that you find in
   `notes.md`.
-- **Disk:** when `watch` prints `DISK`, free space on each file system
-  that the lines name. Clean the build caches only while no landing and no
-  check runs, because a cache clean races running builds. Start with what
-  the check and the hooks do not reuse, such as unused container volumes.
-  When you cannot free enough space, lower the floor that the line names
-  with `ultraclose.py config`, and record the change in `notes.md`.
+- **Disk:** when `watch` prints `DISK`, free space on each file system that
+  the lines name. Clean the build caches only while no landing and no check
+  runs, because a cache clean races running builds. Start with what the
+  check and the hooks do not reuse, such as unused container volumes. When
+  you cannot free enough space, lower the floor that the line names with
+  `aven-ultra close config`, and record the change in `notes.md`.
 
 ## User messages
 
@@ -270,8 +269,8 @@ final report requires, because compaction drops whatever exists only in
 your context. Record:
 
 - Each hand fix, and each landing without a full final review.
-- Each task that you file without `ultraclose.py file`, with the task that
-  reported it. Say whether the filters of the run leave it out. `file`
+- Each task that you file without `aven-ultra close file`, with the task
+  that reported it. Say whether the filters of the run leave it out. `file`
   writes the line of each task that it files.
 - Each task that the filters keep from the run, with the reason that
   `init` or `triage` printed. Also record each task that `init` moved only

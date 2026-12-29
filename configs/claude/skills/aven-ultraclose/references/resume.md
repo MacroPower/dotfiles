@@ -5,30 +5,30 @@
 In a new session, the agents and the background commands of the earlier
 session do not run any more. Bring the run back in this order:
 
-1. Run `ultraclose.py status`. When it prints a `usage limit` line or an
+1. Run `aven-ultra close status`. When it prints a `usage limit` line or an
    `expired login` line, take steps 3 to 5 first, because they do not start
    an agent. Then take the steps of the Expired login section for an
    `expired login` line, and the steps of the Usage limits section for a
    `usage limit` line. Those steps lead back to step 2.
-2. Run `ultraclose.py step <ref>` for each inflight task, without an output
-   file. When the agent of the task wrote its result before it stopped, the
-   command takes the result. Otherwise it prints the object of the same
-   agent again, and that agent finds the unfinished work in the worktree.
-   Take the action of each command. Skip each task whose agent `next`
-   printed in this session, because that agent runs already.
+2. Run `aven-ultra close step <ref>` for each inflight task, without an
+   output file. When the agent of the task wrote its result before it
+   stopped, the command takes the result. Otherwise it prints the object of
+   the same agent again, and that agent finds the unfinished work in the
+   worktree. Take the action of each command. Skip each task whose agent
+   `next` printed in this session, because that agent runs already.
 
    When `step` says that the launch cannot continue, run the
-   `ultraclose.py args` command that it names. A task that `init` moved from
-   another run always needs that command.
+   `aven-ultra close args` command that it names. A task that `init` moved
+   from another run always needs that command.
 3. Land each approved task again. When the earlier session still runs a
    landing, wait for its result first.
 4. For each `proposed` line that waits for a push, take the steps of
    `pull-requests.md` with that branch as `head`. The earlier session might
    have opened the pull request before it ended. When the remote holds an
    open pull request of that branch, record it with
-   `ultraclose.py opened <ref> <url>` instead. When a `proposed` line gives
-   other steps, take those steps.
-5. Start `ultraclose.py watch` again in a background Bash call.
+   `aven-ultra close opened <ref> <url>` instead. When a `proposed` line
+   gives other steps, take those steps.
+5. Start `aven-ultra close watch` again in a background Bash call.
 6. Fit the run to the arguments, as the Fit to the arguments section
    says, and continue the loop.
 
@@ -36,8 +36,8 @@ session do not run any more. Bring the run back in this order:
 
 A run that you continue carries the config and the `rules.md` of the tasks
 that it started with. List the tasks that the run does not hold with
-`ultraclose.py untriaged`, and fit the run to them and to the arguments
-with `ultraclose.py config`:
+`aven-ultra close untriaged`, and fit the run to them and to the arguments
+with `aven-ultra close config`:
 
 - **Target:** the run keeps its target. When the arguments name another
   one, tell the user, and ask whether to continue the run.
@@ -70,8 +70,8 @@ Take these steps:
 
 1. Do not start an agent. Run `step` for each other agent that ends, and
    take the action of each result, because a landing does not start an
-   agent. Leave each relaunch with `ultraclose.py args` that such an action
-   names until step 4, and record its full command in `notes.md`.
+   agent. Leave each relaunch with `aven-ultra close args` that such an
+   action names until step 4, and record its full command in `notes.md`.
 2. Tell the user the text of the limit, which often names the time of the
    reset. To continue without the user, start one background command that
    sleeps until a few minutes after that time. Then end the turn.
@@ -80,15 +80,15 @@ Take these steps:
    names, such as with the `model` value `fable` for `claude-fable-5-2`. A
    limit can cover one model only, so an agent on another model does not
    check it.
-4. When the agent replies, run `ultraclose.py next --usage-reset`, and start
-   the agents that it prints. They include the agent of each task that the
-   limit stopped. Then run each relaunch that you recorded in step 1. In a
-   new session, then continue with step 2 of the Interrupted run section for
-   the other inflight tasks.
+4. When the agent replies, run `aven-ultra close next --usage-reset`, and
+   start the agents that it prints. They include the agent of each task that
+   the limit stopped. Then run each relaunch that you recorded in step 1. In
+   a new session, then continue with step 2 of the Interrupted run section
+   for the other inflight tasks.
 5. When the limit stops the agent as well, go back to step 2.
 
 When the user moves the run to another model instead, set the model with
-`ultraclose.py config --model`. Then take steps 3 and 4 with an agent on
+`aven-ultra close config --model`. Then take steps 3 and 4 with an agent on
 that model.
 
 ## Expired login
@@ -105,7 +105,7 @@ example, it misses `Login expired · Run /login to sign in again, or
 re-authenticate your Anthropic profile`. After such an error, `step` prints
 the retry of the agent, and the run does not record the login. When a
 notification names such an error, do not start the retry. Ask the user to
-run `/login`. After the user signs in, run `ultraclose.py step <ref>`
+run `/login`. After the user signs in, run `aven-ultra close step <ref>`
 without an output file, and start the agent that it prints.
 
 The login does not renew itself, and an agent that starts before the user
@@ -113,13 +113,13 @@ signs in fails the same way. Take these steps:
 
 1. Do not start an agent. Run `step` for each other agent that ends, and
    take the action of each result. Leave each relaunch with
-   `ultraclose.py args` that such an action names until step 3, and record
-   its full command in `notes.md`.
+   `aven-ultra close args` that such an action names until step 3, and
+   record its full command in `notes.md`.
 2. Ask the user to run `/login`, and end the turn. When the user already
    signed in after the error, skip this step.
-3. After the user signs in, run `ultraclose.py next --signed-in`, and start
-   the agents that it prints. Then run each relaunch that you recorded in
-   step 1. In a new session, then continue with step 2 of the Interrupted
+3. After the user signs in, run `aven-ultra close next --signed-in`, and
+   start the agents that it prints. Then run each relaunch that you recorded
+   in step 1. In a new session, then continue with step 2 of the Interrupted
    run section for the other inflight tasks.
 
 When the run also records a usage limit, the action of step 3 names that
@@ -129,13 +129,13 @@ relaunch.
 ## Refused agents
 
 The Agent tool refuses an agent in these cases. The task remains inflight,
-and `ultraclose.py step <ref>` prints its object again:
+and `aven-ultra close step <ref>` prints its object again:
 
 - **`Concurrent subagent limit reached`:** the session runs as many
   subagents as `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` allows. The agents
   that an `aven-worker` agent starts count toward that number. Start the
   agent after another agent ends. When the limit of the run is higher than
-  that number, lower it with `ultraclose.py config --limit <N>`.
+  that number, lower it with `aven-ultra close config --limit <N>`.
 - **An unknown agent type `aven-worker`:** the session started before the
   home-manager switch that installed the agent. Ask the user to start a new
   session, and continue the run there.
@@ -144,6 +144,6 @@ and `ultraclose.py step <ref>` prints its object again:
 
 A session that `claude -p` starts waits for its subagents, but it stops them
 10 minutes after its last turn. A background command of the session lifts
-that limit while it runs. So start `ultraclose.py watch` before the first
+that limit while it runs. So start `aven-ultra close watch` before the first
 agent, and start it again whenever it exits. No one answers a question in
 such a session, so end the turn with a report when a step needs the user.

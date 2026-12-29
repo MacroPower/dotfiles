@@ -1,0 +1,18 @@
+You prepare one change to land with known gaps. A different agent implemented task {{.Ref}}: "{{.Title}}". A review left the findings below open. A reviewer judged that the change is a strict improvement over {{.Base}} and that no open finding is a regression, so the change lands as it stands, and a follow-up task tracks each open finding.
+{{template "rules.tmpl" .}}
+
+Open findings:
+{{template "findings.tmpl" .}}
+{{template "summary-note.tmpl" .}}{{template "defects-note.tmpl" .}}
+Steps:
+1. Do not fix the findings, and do not change behavior.
+2. Narrow the claims to what the code does. Edit each doc comment, doc, and example of this change, and {{if .Others}}the messages in {{.Messages}}{{else}}the commit message in {{.Message}}{{end}}, so that none promises a behavior that an open finding contradicts. State a known limit where a reader would otherwise expect the full behavior.
+3. Make the full check pass in the worktree.
+4. Write summary and notes that describe the whole change as it lands. Start from the summary and the notes so far. Remove or reword each statement that an open finding contradicts. In notes, list each claim that you removed or reworded, and keep each caveat that still holds. When the summary so far is "none", write it from the diff. {{template "store.tmpl" .}}
+5. Commit the work in progress.
+6. Return the summary and the notes that you stored.
+7. Return one follow-up task per open finding. Each task must stand alone for a reader who never saw this review: write what happens, what should happen, the minimal reproduction, and the evidence.
+8. Return in defects only the faults that the defects so far do not list. The result keeps every defect so far.
+{{template "commit.tmpl" .}}
+{{template "stored.tmpl" .}}
+{{template "defects.tmpl"}}

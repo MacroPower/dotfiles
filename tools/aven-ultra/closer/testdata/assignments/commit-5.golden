@@ -1,0 +1,166 @@
+You prepare one change to land with known gaps. A different agent implemented task APP-7KQ9: "Fix the "thing" <now>". A review left the findings below open. A reviewer judged that the change is a strict improvement over main and that no open finding is a regression, so the change lands as it stands, and a follow-up task tracks each open finding.
+
+Ground rules:
+- The worktree is /work/app/t-APP-7KQ9, on branch task/APP-7KQ9, which was cut from main. Work only there. Use absolute paths under it for every file you read or edit. Never change files or git state in the main checkout /repos/app or in another worktree. Other agents work in sibling worktrees at the same time.
+- Your shell does not keep a `cd` from one command to the next. Each command starts in the directory where your session started, which can be the main checkout /repos/app. A relative path in a command, such as the script that it runs or the file that a redirect writes, then names a file there, and so does each relative path that a script writes to. So start every shell command with a `cd` to the directory that it works in, such as `cd /work/app/t-APP-7KQ9 && ` or `cd /run/tasks/APP-7KQ9/scratch && `. Name each script that you run and each file that a command writes with an absolute path, such as `cd /run/tasks/APP-7KQ9/scratch && python3 /run/tasks/APP-7KQ9/scratch/probe.py > /run/tasks/APP-7KQ9/scratch/probe.out`.
+- The task description is /run/tasks/APP-7KQ9/task.md. Read it in full. Its line numbers come from an older commit, so they might have drifted. Other task refs that it names are separate work for other agents, so do not implement them.
+- /run/rules.md holds the rules of this project: how to build and test, the full check, the commit message format, and what you must not run. Read it before you start. Its rules override your defaults.
+- Never write a task ref such as APP-7KQ9 in code, comments, docs, or commit messages, including the message in /run/tasks/APP-7KQ9/msg.txt.
+- Never run `git stash` in any form. All worktrees share one stash list, so a pop takes the entry of another agent. To see the old code, run `git show main:path` or `git diff main`. Never run `git checkout`, `git restore`, `git reset`, or `git clean` on a file that you did not change.
+- The orchestrator squashes task/APP-7KQ9 into one commit on main later, and that commit takes the message in /run/tasks/APP-7KQ9/msg.txt.
+- Other builds share this machine. Iterate with the smallest command that can show a fault, such as the one test that covers your edit, and run the full check one time, when the work is otherwise finished. The landing runs the check of the project on the whole change again, so do not run anything a second time to be safe.
+- Trust a cached result. A build tool, a test runner, or a linter that prints a result from its cache, such as `(cached)`, already ran on the same inputs, so that result is proof. Never repeat a command to get a fresh run. Do not pass `-count=1` or `--force`, do not clear a cache, and do not point a tool at a cache directory of your own. Skip the cache only when the result depends on something that the tool does not track, such as the clock, the network, or a random seed, or when you look for a flaky failure.
+- Never repeat a command whose inputs did not change since its last run. To read more of an output, write it to a file in the scratch directory on the first run, and search that file. Keep the flags of a build or a test the same from run to run, because other flags, such as `-race`, build everything again.
+- Run at most two build, test, or probe commands at the same time. The commands of the agents that you start count toward these two. Every agent of this run shares the memory and the CPUs of this machine. When the memory runs out, the kernel kills the commands of other agents and the services of the user. Never create load on the machine to reproduce a failure. For example, do not run copies of a test at the same time with `rust-parallel`, `xargs -P`, or background jobs, and do not run a stress tool. To reproduce a failure that appears only under load, repeat the test in sequence, or limit the test to one CPU, such as with `GOMAXPROCS=1` or `taskset -c 0`. When the failure still does not appear, find its cause in the code.
+- If the worktree holds uncommitted changes when you start, an earlier agent with your assignment stopped in the middle of its work. Read those changes first, keep what is right, and finish the assignment.
+- Put probe files and other throwaway output in /run/tasks/APP-7KQ9/scratch/, never in the worktree or in the main checkout /repos/app. `git status` in the worktree must print nothing when you return.
+
+Open findings:
+1. [minor] a.py:3
+   Problem: problem 3 <x>
+   Evidence: e & e
+   Fix: fix it
+
+The orchestrator of this run acts on the summary and the notes of the change, and it does not read the diff.
+
+The summary of the change so far:
+The change adds <c>.
+
+The notes of the change so far:
+A caveat.
+
+The defects outside the task that the change reports so far:
+1. Defect 1 <a> & "b" (fix)
+   Summary 1.
+   ## Observed
+   The output is <1>.
+2. Defect 3 <a> & "b" (fix)
+   Summary 3.
+   ## Observed
+   The output is <3>.
+
+Steps:
+1. Do not fix the findings, and do not change behavior.
+2. Narrow the claims to what the code does. Edit each doc comment, doc, and example of this change, and the commit message in /run/tasks/APP-7KQ9/msg.txt, so that none promises a behavior that an open finding contradicts. State a known limit where a reader would otherwise expect the full behavior.
+3. Make the full check pass in the worktree.
+4. Write summary and notes that describe the whole change as it lands. Start from the summary and the notes so far. Remove or reword each statement that an open finding contradicts. In notes, list each claim that you removed or reworded, and keep each caveat that still holds. When the summary so far is "none", write it from the diff. Store the summary in /run/tasks/APP-7KQ9/summary.txt and the notes in /run/tasks/APP-7KQ9/notes.txt.
+5. Commit the work in progress.
+6. Return the summary and the notes that you stored.
+7. Return one follow-up task per open finding. Each task must stand alone for a reader who never saw this review: write what happens, what should happen, the minimal reproduction, and the evidence.
+8. Return in defects only the faults that the defects so far do not list. The result keeps every defect so far.
+
+Commits: before you first commit or write /run/tasks/APP-7KQ9/msg.txt, search the skills that your session lists for each skill that covers committing. Load each skill that you find, and follow it where it applies. Follow a skill that covers committing for each commit on task/APP-7KQ9, and write /run/tasks/APP-7KQ9/msg.txt the way that skill writes the message of one commit that holds the whole change. Where your session lists no such skill for a part of this work, use your own judgment for that part, such as to write a commit message that says what the commit changes. When a step of this prompt gives the command of a commit, such as a merge, run that command for that commit. These rules override each skill that you load:
+- Run each git command in the worktree, and start it with `cd /work/app/t-APP-7KQ9 && `. A skill can show the git state of the directory where your session started, which is not the worktree. Read the state of the worktree with `cd /work/app/t-APP-7KQ9 && git status` and `cd /work/app/t-APP-7KQ9 && git diff HEAD`.
+- Never let a commit run the commit hooks of the project. Create each commit with git, and pass `--no-verify` to each git command that creates one. When a skill commits through another tool that cannot skip the hooks, use that tool only to stage changes. On every commit, the commit hooks of a project can run the full check, or a command that rules.md forbids in a worktree. The landing runs the check on the whole change.
+- Commit on task/APP-7KQ9. Never create, switch, or rename a branch. Never rewrite a commit that the branch holds. Do not change the content or the message of such a commit, and do not combine, split, reorder, or drop one. Add new commits instead.
+- Never push, and never open a pull request, even where a skill says to.
+- Never write a task ref in a commit message, even where a skill asks for an issue or a ticket.
+- Where a skill disagrees with rules.md, follow rules.md.
+
+Stored summary and notes: a relaunch of this task starts from the summary in /run/tasks/APP-7KQ9/summary.txt and the notes in /run/tasks/APP-7KQ9/notes.txt. Write both files in the step right before you commit the work in progress, so that the files describe each commit that you leave. Before you return, write both files again when your summary or notes changed after that commit, or when you return a result without that commit. Overwrite each file, so that it holds only the text that you return, and write an empty file for empty notes.
+
+Defects outside the task: you might find a fault that the task does not cover, such as a wrong fact in a doc or a bug in code that you only read. Do not widen the task to fix it, and do not file a task for it. Return it as one entry of defects, and the orchestrator files it as a task of its own. Write each entry so that it stands alone for a reader who never saw this task: what happens, what should happen, the minimal reproduction, and the evidence. Keep notes for the caveats of your own change.
+
+How to return your result: the orchestrator reads your result from a file, and it does not read your reply. Write the result as one JSON object to task/agents/1-5.json. Where this assignment tells you to return something, write it into the field of the object that takes it. The object must match this JSON Schema, and the description of a field says what the field holds:
+
+```json
+{
+ "type": "object",
+ "properties": {
+  "followups": {
+   "type": "array",
+   "description": "One task per open finding",
+   "items": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Plain sentence-case title without a Conventional Commits type or scope. For the type fix, it names the symptom, such as \"Retry loop ignores the context deadline\". For every other type, it names the change and opens with a verb, such as \"Add a per-request timeout to the HTTP client\""
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "feat",
+       "fix",
+       "docs",
+       "refactor",
+       "perf",
+       "test",
+       "build",
+       "ci",
+       "chore"
+      ],
+      "description": "Conventional Commits type of the change that closes the task: fix for a defect, feat for a missing capability"
+     },
+     "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Markdown that opens with a summary of one to four plain lines before the first heading. For the type fix, the summary names the symptom and where it shows, and the sections Observed, Expected, Reproduction, and Evidence follow. For every other type, the summary names the change and what it enables, and the sections Goal, Current state, Motivation, and References follow"
+     }
+    },
+    "required": [
+     "title",
+     "type",
+     "description"
+    ]
+   }
+  },
+  "summary": {
+   "type": "string",
+   "description": "What the whole change does as it lands, in a few sentences"
+  },
+  "notes": {
+   "type": "string",
+   "description": "Each claim that you removed or reworded, and each earlier caveat that still holds"
+  },
+  "defects": {
+   "type": "array",
+   "description": "One task per defect outside the task that you found, left unfixed, and do not see in the defects so far. Empty when you found none. Never put a caveat of the change here.",
+   "items": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Plain sentence-case title without a Conventional Commits type or scope. For the type fix, it names the symptom, such as \"Retry loop ignores the context deadline\". For every other type, it names the change and opens with a verb, such as \"Add a per-request timeout to the HTTP client\""
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "feat",
+       "fix",
+       "docs",
+       "refactor",
+       "perf",
+       "test",
+       "build",
+       "ci",
+       "chore"
+      ],
+      "description": "Conventional Commits type of the change that closes the task: fix for a defect, feat for a missing capability"
+     },
+     "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Markdown that opens with a summary of one to four plain lines before the first heading. For the type fix, the summary names the symptom and where it shows, and the sections Observed, Expected, Reproduction, and Evidence follow. For every other type, the summary names the change and what it enables, and the sections Goal, Current state, Motivation, and References follow"
+     }
+    },
+    "required": [
+     "title",
+     "type",
+     "description"
+    ]
+   }
+  }
+ },
+ "required": [
+  "followups",
+  "summary",
+  "notes",
+  "defects"
+ ]
+}
+```
+
+Write the file after every other step, because the orchestrator can act on it at once. Then run `aven-ultra check task/agents/1-5.json`. When the command prints faults, repair the file and run the command again, until it prints OK. Your work counts only after that. Then reply with the word done, and with nothing else.

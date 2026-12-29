@@ -1,0 +1,1 @@
+{{if .Bounded}}{{template "bounded.tmpl" .}}{{template "history.tmpl" .}}{{else}}{{if .Synced}}{{template "synced.tmpl" .}}{{end}}{{if .Afresh}}{{template "history.tmpl" .}}{{end}}{{template "merge-note.tmpl" .}}{{end}}

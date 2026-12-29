@@ -41,12 +41,12 @@ repository:
 ## Merge order
 
 The pull request of the repository of the run merges last, because its
-change can depend on the change of another repository, such as with a pin
-to a commit there. A commit of the task branch in another repository
-reaches a remote only through the merge of its pull request. So the agents
-keep each such pin at its old value and name it in their notes. After the
-last other pull request merges, `ultraclose.py merged` prints the command
-that syncs the task to the merged commits.
+change can depend on the change of another repository, such as with a pin to
+a commit there. A commit of the task branch in another repository reaches a
+remote only through the merge of its pull request. So the agents keep each
+such pin at its old value and name it in their notes. After the last other
+pull request merges, `aven-ultra close merged` prints the command that syncs
+the task to the merged commits.
 
 ## Pull requests
 
@@ -66,7 +66,7 @@ the steps in these ways:
   take `owner` and `repo` of the pull request from the URL of its remote.
 - Take the title and the body from `tasks/<ref>/msg-<name>.txt`.
 - Record the pull request with
-  `ultraclose.py opened <ref> <url> --repo <name>`.
+  `aven-ultra close opened <ref> <url> --repo <name>`.
 
 End the body of the pull request of the repository of the run with a line
 that names each other pull request, such as `Depends on <url>.`, and tell
@@ -79,7 +79,7 @@ steps of `pull-requests.md` with these changes:
 
 - Bring the merge into the local base branch of that repository, in its
   main checkout.
-- Run `ultraclose.py merged <ref> --repo <name>`, and act on what it
+- Run `aven-ultra close merged <ref> --repo <name>`, and act on what it
   prints. The task lands when every pull request of the task has merged.
 - When the command fails, run each git command of the repair in the work
   clone that the error names. In another clone, git answers that the
@@ -95,6 +95,6 @@ request, and the commands. Follow these rules:
 
 - Read the pull request, and close it when it is open. Push nothing to its
   branch.
-- Record a merge there with `ultraclose.py merged <ref> --repo <name>`,
+- Record a merge there with `aven-ultra close merged <ref> --repo <name>`,
   which also takes an `approved` task while no landing runs.
 - Set the task to `landed` or `closed` only when the `ACTION` line says so.

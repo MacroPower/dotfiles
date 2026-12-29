@@ -1,7 +1,7 @@
 # Landing
 
 The `ACTION` line of a landing gives the action for its result. This file
-adds the judgment that the script cannot make. Every failing step has its
+adds the judgment that the program cannot make. Every failing step has its
 full output in `logs/<ref>.<step>.log` of the run directory. A step in
 another repository adds the name of that repository, such as
 `logs/<ref>.x.check.log`.
@@ -10,7 +10,7 @@ To sync a task, relaunch it with the reason, and land it again after its
 launch ends `approved` or `landable`:
 
 ```sh
-ultraclose.py args <ref> --sync '<reason and failing output>'
+aven-ultra close args <ref> --sync '<reason and failing output>'
 ```
 
 Each sync costs an agent run and a review, so sync a task only when the
@@ -40,7 +40,7 @@ the cause before you start another landing:
 | Cause | Action |
 | --- | --- |
 | The step waited for a service that did not answer, such as a Dagger call whose engine another client removed. | Confirm that the service answers, and repair it when it does not. Then land again. Do not sync the task. |
-| The step still did its work, such as a build that fills an empty cache. | Find why the step was slow. When a healthy step takes that long, raise the step timeout with `ultraclose.py config --step-timeout <seconds>`. Then land again. Do not sync the task. |
+| The step still did its work, such as a build that fills an empty cache. | Find why the step was slow. When a healthy step takes that long, raise the step timeout with `aven-ultra close config --step-timeout <seconds>`. Then land again. Do not sync the task. |
 | The step ran a build or a test of the changed code that does not end. | Sync the task. |
 
 ## Slow steps
@@ -65,8 +65,8 @@ does not change the exit status.
 
 ## Refused landings
 
-`ultraclose.py land` takes only an inflight or an approved task. For a task
-in another state, it prints an error without a `RESULT` line and changes
-nothing. Do not act on that error for a landed, closed, or proposed
-task, because another landing already took the task. A noted task needs a relaunch with
-`ultraclose.py args <ref>` first.
+`aven-ultra close land` takes only an inflight or an approved task. For a
+task in another state, it prints an error without a `RESULT` line and
+changes nothing. Do not act on that error for a landed, closed, or proposed
+task, because another landing already took the task. A noted task needs a
+relaunch with `aven-ultra close args <ref>` first.

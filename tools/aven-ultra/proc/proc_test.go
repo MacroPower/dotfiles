@@ -51,3 +51,34 @@ func TestJoin(t *testing.T) {
 		})
 	}
 }
+
+func TestTry(t *testing.T) {
+	t.Parallel()
+
+	out, ok, err := proc.Try(t.TempDir(), "/bin/sh", "-c", "echo out; exit 3")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Equal(t, "out\n", out.Stdout)
+
+	_, ok, err = proc.Try(t.TempDir(), "/bin/sh", "-c", "exit 0")
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, ok, err = proc.Try(t.TempDir(), "/missing/program")
+	require.Error(t, err)
+	assert.False(t, ok)
+}
+
+func TestText(t *testing.T) {
+	t.Parallel()
+
+	text, err := proc.Text(t.TempDir(), "/bin/sh", "-c", "echo; echo ' a b '")
+	require.NoError(t, err)
+	assert.Equal(t, "a b", text)
+
+	var exit *proc.ExitError
+
+	_, err = proc.Text(t.TempDir(), "/bin/sh", "-c", "exit 3")
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, 3, exit.Status)
+}

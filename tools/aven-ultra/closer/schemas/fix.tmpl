@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "properties": {
+    "responses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding": {
+            "type": "integer",
+            "description": "1-based index of the finding"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["fixed", "rebutted"]
+          },
+          "detail": {
+            "type": "string",
+            "description": "What changed, or the evidence that the finding is wrong"
+          }
+        },
+        "required": ["finding", "action", "detail"]
+      }
+    },
+    "gave_up": {
+      "type": "boolean",
+      "description": "true when the findings or the commits that {{escape .Base}} gained show that the task cannot land without massive scope creep or significant regressions, or when those commits make the task obsolete"
+    },
+    "summary": {
+      "type": "string",
+      "description": "What the whole change does as you leave it, in a few sentences"
+    },
+    "notes": {
+      "type": "string",
+      "description": "For gave_up: why the task cannot land, and what a later attempt must know. Otherwise the caveats of the whole change as you leave it, or empty."
+    },
+    "merge": {
+      "type": "string",
+      "description": "The ID of each merge commit that brought {{escape .Base}} into the branch, with what the merge required: each conflict and each adaptation. Empty when the report that the steps of the prompt ask for is empty."
+    },
+    "defects": {{template "defects.tmpl" "you found in this round, left unfixed, and do not see in the defects so far"}},
+    "withdrawn_defects": {
+      "type": "array",
+      "description": "The number of each defect so far that you withdraw, because this change fixes it or because it is not a fault. Empty when every defect so far still holds.",
+      "items": {
+        "type": "integer",
+        "description": "1-based index in the defects so far"
+      }
+    }
+  },
+  "required": ["responses", "gave_up", "summary", "notes", "merge", "defects", "withdrawn_defects"]
+}

@@ -10,31 +10,8 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
-// roleDefault is the role whose model the agents of every other role run
-// on, when their role has no model of its own.
-const roleDefault = "default"
-
 // roles lists the roles that take a model of their own.
 var roles = []string{roleReviewer, roleReviser}
-
-// models returns the model of each role that has one. The agents of a role
-// that models leaves out follow the session model.
-func (c *config) models() map[string]string {
-	found := map[string]string{}
-
-	for _, role := range roles {
-		model := c.Models[role]
-		if model == "" {
-			model = c.Models[roleDefault]
-		}
-
-		if model != "" {
-			found[role] = model
-		}
-	}
-
-	return found
-}
 
 // reviewLaunch is the launch of a task.
 type reviewLaunch = launch.Launch[launchInput, result]
@@ -54,7 +31,7 @@ func (r *run) heldLaunch(ref string) (*reviewLaunch, error) {
 
 // printAgent prints the AGENT line of the agent that a launch waits for.
 func (r *run) printAgent(held *reviewLaunch) error {
-	agent, err := held.Agent(r.st.Config.models())
+	agent, err := held.Agent(launch.RoleModels(r.st.Config.Models, roles))
 	if err != nil {
 		return fmt.Errorf("writing the assignment of the agent: %w", err)
 	}

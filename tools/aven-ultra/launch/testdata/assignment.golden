@@ -41,4 +41,4 @@ How to return your result: the orchestrator reads your result from a file, and i
 }
 ```
 
-Write the file after every other step, because the orchestrator can act on it at once. Then run `python3 launch.py task/agents/1-1.json`. When the command prints faults, repair the file and run the command again, until it prints OK. Your work counts only after that. Then reply with the word done, and with nothing else.
+Write the file after every other step, because the orchestrator can act on it at once. Then run `aven-ultra check task/agents/1-1.json`. When the command prints faults, repair the file and run the command again, until it prints OK. Your work counts only after that. Then reply with the word done, and with nothing else.

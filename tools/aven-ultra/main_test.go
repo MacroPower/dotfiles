@@ -87,6 +87,12 @@ func TestUsage(t *testing.T) {
 			stderr: "aven-ultra: invalid arguments: unknown command \"land\"",
 			status: 1,
 		},
+		"close help": {args: []string{"close", "--help"}, stdout: "usage: aven-ultra close COMMAND"},
+		"close usage": {
+			args:   []string{"close", "asks"},
+			stderr: "aven-ultra: invalid arguments: unknown command \"asks\"",
+			status: 1,
+		},
 		"no schema": {args: []string{"check", missing}, stderr: "aven-ultra: checking " + missing, status: 1},
 	}
 	for name, tc := range tests {

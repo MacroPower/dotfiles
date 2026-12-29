@@ -2,7 +2,6 @@ package review
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -143,36 +142,7 @@ func (r *run) movedTo(full *avenTask) string {
 // exec runs a program in the main checkout and returns its output without
 // the white space around it.
 func (r *run) exec(name string, args ...string) (string, error) {
-	return execIn(r.repo, name, args...)
-}
-
-// execIn runs a program in dir and returns its output without the white
-// space around it.
-func execIn(dir, name string, args ...string) (string, error) {
-	out, err := proc.Run(dir, "", name, args...)
-	if err != nil {
-		return "", err //nolint:wrapcheck // the error names the command
-	}
-
-	return strings.TrimSpace(out.Stdout), nil
-}
-
-// tryIn runs a program in dir and reports whether it succeeded. The error
-// is set only when the program cannot start.
-func tryIn(dir, name string, args ...string) (proc.Output, bool, error) {
-	out, err := proc.Run(dir, "", name, args...)
-
-	var exit *proc.ExitError
-
-	if errors.As(err, &exit) {
-		return out, false, nil
-	}
-
-	if err != nil {
-		return out, false, err //nolint:wrapcheck // the error names the command
-	}
-
-	return out, true, nil
+	return proc.Text(r.repo, name, args...) //nolint:wrapcheck // the error names the command
 }
 
 // aven runs an aven command and returns its output.
@@ -190,9 +160,9 @@ func (r *run) note(ref, text string) error {
 
 // show returns a task as aven shows it.
 func (r *run) show(ref string) (*avenTask, error) {
-	out, ok, err := tryIn(r.repo, "aven", "show", ref, "--full", "--json")
+	out, ok, err := proc.Try(r.repo, "aven", "show", ref, "--full", "--json")
 	if err != nil || !ok {
-		return &avenTask{}, err
+		return &avenTask{}, err //nolint:wrapcheck // the error names the command
 	}
 
 	var full avenTask
