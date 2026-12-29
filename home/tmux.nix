@@ -26,6 +26,57 @@ let
     alert = colors.base08; # red (window bell)
   };
 
+  # Hex color at step `step` of `steps` in a fade between two hex colors.
+  blend =
+    from: to: step: steps:
+    lib.concatMapStrings
+      (
+        offset:
+        let
+          channel = hex: lib.fromHexString (builtins.substring offset 2 hex);
+          value = channel from + (channel to - channel from) * step / steps;
+        in
+        lib.fixedWidthString 2 "0" (lib.toLower (lib.toHexString value))
+      )
+      [
+        0
+        2
+        4
+      ];
+
+  # Hooks that turn the border of a pane red on a bell, then fade it back
+  # to its usual color. tmux runs each step from its own timer, so the
+  # fade spawns no process. Each bell raises @bell-id, and a step changes
+  # the color only when @bell-id still names its bell. So a bell during a
+  # fade restarts the fade.
+  bellFadeHooks =
+    let
+      steps = 10;
+      seconds = 0.5;
+      setColors =
+        flags: step:
+        "set ${flags} @bell ${blend tmux.alert tmux.muted step steps} ; "
+        + "set ${flags} @bell-active ${blend tmux.alert tmux.accent step steps}";
+      mkStep =
+        step:
+        let
+          pane = "-t #{pane_id}";
+          delay = toString (seconds * step / steps);
+          command =
+            if step == steps then
+              "set -pu ${pane} @bell ; set -pu ${pane} @bell-active"
+            else
+              setColors "-p ${pane}" step;
+        in
+        ''set-hook -g pane-bell[${toString step}] 'run-shell -b -C -d ${delay} "if -F ${pane} \"##{==:##{@bell-id},#{@bell-id}}\" \"${command}\""' '';
+    in
+    lib.concatStringsSep "\n" (
+      [
+        ''set-hook -g pane-bell[0] 'set -pF @bell-id "#{e|+:#{@bell-id},1}" ; ${setColors "-p" 0}' ''
+      ]
+      ++ map mkStep (lib.range 1 steps)
+    );
+
   tmuxSeshPicker = pkgs.writeShellApplication {
     name = "tmux-sesh-picker";
     runtimeInputs = with pkgs; [
@@ -1267,8 +1318,15 @@ in
       set -g window-status-current-style default
 
       # Borders
-      set -g pane-border-style "fg=#${tmux.muted}"
-      set -g pane-active-border-style "fg=#${tmux.accent}"
+      # bellFadeHooks sets @bell and @bell-active on a pane that rings.
+      # tmux draws a border that two panes share in the style of one of
+      # them, so a pane can ring without a red border.
+      set -g pane-border-style "fg=#{?@bell,###{@bell},##${tmux.muted}}"
+      set -g pane-active-border-style "fg=#{?@bell,###{@bell-active},##${tmux.accent}}"
+      # A config reload keeps the hooks of the running server, so remove
+      # the steps of a longer fade first.
+      set-hook -gu pane-bell
+      ${bellFadeHooks}
       set -g popup-border-style "fg=#${tmux.muted}"
       set -g popup-border-lines rounded
       set -g display-panes-border-style "fg=#${tmux.muted}"
