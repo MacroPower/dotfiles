@@ -47,10 +47,22 @@ result, so the script estimates them from the characters of its text. An
 image does not count. The result of a subagent call fills only the
 context of that subagent, and the list marks the call with "subagent".
 
-The slow and large commands cover one session with --session.
+The groups, slow, and large commands cover one session with --session.
 
-The excerpt command prints the part of a transcript around one call.
-Every other command prints the ID of each call that it lists.
+The sessions command lists the sessions of a period, the latest first,
+with the number of entries in the main transcript of each one. An entry
+is a prompt, a text of Claude, a call, or a result. The first line holds
+the totals. It also counts the sessions whose transcript file does not
+exist, which the list leaves out.
+
+The transcript command prints the number of entries in the main
+transcript of a session. Then it prints each entry on one line, after
+its number. The entries do not include the transcripts of subagents.
+
+The excerpt command prints the part of a transcript around one call,
+also when a subagent made the call. The groups, corrections, slow,
+large, and transcript commands print the ID of each call that they
+list.
 """
 
 import argparse
@@ -118,6 +130,8 @@ PROMPT = 400
 ENTRY = 600
 # The length of the call and of its result in an excerpt.
 CALL = 2000
+# The length of each entry that the transcript command prints.
+LINE = 300
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]?")
 # The text that Claude Code puts before the message of a hook or a tool.
@@ -229,7 +243,7 @@ def attach_events(db, path):
 def cut(text, length):
     """Return text on one line, with at most length characters."""
     text = " ".join(text.split())
-    return text if len(text) <= length else text[: length - 3] + "..."
+    return text if len(text) <= length else (text[: max(0, length - 3)] + "...")[:length]
 
 
 def project_of(call):
@@ -285,8 +299,8 @@ class Group:
         self.last = call["started_at"]
 
 
-def group_calls(db, start):
-    """Group the errors since start.
+def group_calls(db, start, session=None):
+    """Group the errors since start, of every session or of one.
 
     Returns the groups, with the group of the most sessions first, and
     the number of errors that do not name a problem.
@@ -297,8 +311,9 @@ def group_calls(db, start):
         "SELECT calls.*, iif(denied OR denial_kind IS NOT NULL, rules, NULL) AS rules"
         " FROM main.tool_calls AS calls LEFT JOIN call_rules USING (tool_use_id)"
         f" WHERE is_error AND started_at >= ? AND NOT {STOPPED}"
+        " AND session_id = ifnull(?, session_id)"
         " ORDER BY started_at, tool_use_id",
-        (start,),
+        (start, session),
     )
     groups = {}
     unnamed = 0
@@ -319,11 +334,13 @@ def counts(counter):
 
 def print_groups(args, db):
     start = start_of(args.since)
-    groups, unnamed = group_calls(db, start)
+    groups, unnamed = group_calls(db, start, args.session)
     recurring = [g for g in groups if len(g.sessions) >= args.min_sessions]
     shown = recurring[: args.limit]
     sessions = db.execute(
-        "SELECT count(DISTINCT session_id) FROM tool_calls WHERE started_at >= ?", (start,)
+        "SELECT count(DISTINCT session_id) FROM tool_calls"
+        " WHERE started_at >= ? AND session_id = ifnull(?, session_id)",
+        (start, args.session),
     ).fetchone()[0]
     print(f"Errors and denials since {start[:10]}, in {sessions} sessions with tool calls.")
     for number, group in enumerate(shown, 1):
@@ -539,6 +556,61 @@ def read_entries(path):
     return entries
 
 
+def find_sessions(db, start="", session=None):
+    """Return the sessions with a call or a prompt since start, latest first.
+
+    Each row works as the call of transcript_of, which then returns the
+    path of the main transcript.
+    """
+    return db.execute(
+        "SELECT session_id, project, NULL AS agent_id, max(time) AS last FROM ("
+        "SELECT session_id, project, started_at AS time FROM main.tool_calls"
+        " UNION ALL SELECT session_id, project, timestamp FROM main.prompts)"
+        " WHERE time >= ? AND session_id = ifnull(?, session_id)"
+        " GROUP BY session_id ORDER BY last DESC, session_id",
+        (start, session),
+    ).fetchall()
+
+
+def print_sessions(args, db):
+    start = start_of(args.since)
+    lines = []
+    total = missing = 0
+    for session in find_sessions(db, start):
+        try:
+            count = len(read_entries(transcript_of(args.projects, session)))
+        except FileNotFoundError:
+            missing += 1
+            continue
+        total += count
+        lines.append(
+            f"- {session['session_id']} entries: {count},"
+            f" last: {session['last'][:19]}, project: {project_of(session)}"
+        )
+    print(
+        f"Sessions since {start[:10]}: {len(lines)}, entries: {total},"
+        f" sessions without a transcript file: {missing}"
+    )
+    for line in lines:
+        print(line)
+
+
+def print_transcript(args, db):
+    sessions = find_sessions(db, session=args.session_id)
+    if not sessions:
+        fail(f"the database does not hold the session {args.session_id}")
+    path = transcript_of(args.projects, sessions[0])
+    try:
+        entries = read_entries(path)
+    except FileNotFoundError:
+        fail(f"{path} does not exist. Claude Code deletes old transcripts.")
+    print(f"{path}, entries: {len(entries)}")
+    for number, (label, ref, text) in enumerate(entries, 1):
+        if args.first <= number <= (args.last or number):
+            name = f"{label} {ref}" if ref else label
+            print(f"{number} {name}: {cut(text, args.chars)}")
+
+
 def print_excerpt(args, db):
     call = db.execute(
         "SELECT * FROM tool_calls WHERE tool_use_id = ?", (args.tool_use_id,)
@@ -595,8 +667,21 @@ def parse(argv):
         help="period up to now, such as 12h, 30d, or 2w (default: %(default)s)",
     )
 
+    of_session = argparse.ArgumentParser(add_help=False)
+    of_session.add_argument("--session", metavar="ID", help="cover only this session")
+
+    of_projects = argparse.ArgumentParser(add_help=False)
+    of_projects.add_argument(
+        "--projects",
+        type=Path,
+        default=Path.home() / ".claude" / "projects",
+        help="directory of the transcripts (default: ~/.claude/projects)",
+    )
+
     groups = commands.add_parser(
-        "groups", parents=[of_period], help="group the errors and the denials by message"
+        "groups",
+        parents=[of_period, of_session],
+        help="group the errors and the denials by message",
     )
     groups.add_argument("--limit", type=positive, default=20, help="groups to print")
     groups.add_argument(
@@ -612,9 +697,6 @@ def parse(argv):
     )
     corrections.add_argument("--limit", type=positive, default=40, help="entries to print")
     corrections.set_defaults(run=print_corrections)
-
-    of_session = argparse.ArgumentParser(add_help=False)
-    of_session.add_argument("--session", metavar="ID", help="cover only this session")
 
     slow = commands.add_parser(
         "slow",
@@ -642,16 +724,42 @@ def parse(argv):
     large.add_argument("--tool", metavar="NAME", help="cover only this tool")
     large.set_defaults(run=print_large)
 
-    excerpt = commands.add_parser("excerpt", help="print the transcript around one call")
+    sessions = commands.add_parser(
+        "sessions",
+        parents=[of_period, of_projects],
+        help="list the sessions and the number of entries in each transcript",
+    )
+    sessions.set_defaults(run=print_sessions)
+
+    transcript = commands.add_parser(
+        "transcript",
+        parents=[of_projects],
+        help="print the entries of the main transcript of a session",
+    )
+    transcript.add_argument("session_id")
+    transcript.add_argument(
+        "--first", type=positive, default=1, metavar="N", help="number of the first entry"
+    )
+    transcript.add_argument(
+        "--last",
+        type=positive,
+        metavar="N",
+        help="number of the last entry (default: the last one of the transcript)",
+    )
+    transcript.add_argument(
+        "--chars",
+        type=positive,
+        default=LINE,
+        help="characters to print of each entry (default: %(default)s)",
+    )
+    transcript.set_defaults(run=print_transcript)
+
+    excerpt = commands.add_parser(
+        "excerpt", parents=[of_projects], help="print the transcript around one call"
+    )
     excerpt.add_argument("tool_use_id")
     excerpt.add_argument(
         "--context", type=positive, default=4, help="entries before and after the call"
-    )
-    excerpt.add_argument(
-        "--projects",
-        type=Path,
-        default=Path.home() / ".claude" / "projects",
-        help="directory of the transcripts (default: ~/.claude/projects)",
     )
     excerpt.set_defaults(run=print_excerpt)
     return parser.parse_args(argv)

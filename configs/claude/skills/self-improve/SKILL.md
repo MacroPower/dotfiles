@@ -4,8 +4,8 @@ description: >-
   Retrospective on the current session's friction (broken tool calls,
   repeated prompts, slow calls, context bloat, wasted effort). With
   --since, or when the user asks about past sessions, find the friction
-  that recurs across them.
-argument-hint: "[--since <period>]"
+  that recurs across them. --effort sets how thorough the review is.
+argument-hint: "[--effort low|medium|high|xhigh|max] [--since <period>]"
 ---
 
 # Self-Improve
@@ -30,7 +30,25 @@ The arguments select the sessions to review:
   is `${CLAUDE_SKILL_DIR}/scripts/history.py`. The default period is the
   last 30 days.
 - **This session:** in every other case, follow the section
-  `This session`. Other arguments name the friction to review first.
+  `This session`.
+
+`--effort <level>` sets how thorough the review is, for this session and for
+past sessions. Without it, the level is `medium`. When the value is not one
+of the levels in this list, name the levels to the user and stop.
+
+- **`low`:** a quick pass. For this session, skip the Measurements section.
+  For past sessions, follow `history.md`, but run only the `groups` command
+  of its Collect section, and skip its Excerpts section.
+- **`medium`:** follow the section `This session` or `history.md` in full,
+  without a workflow.
+- **`high`, `xhigh`, and `max`:** read
+  `${CLAUDE_SKILL_DIR}/references/workflow.md` and follow it instead. It
+  runs the review as a workflow of at most 4, 9, and 20 agents. In its text,
+  `<skill>` is `${CLAUDE_SKILL_DIR}`, and `<session id>` is
+  `${CLAUDE_SESSION_ID}`. A workflow can use millions of tokens, so use these
+  levels only when the user names one.
+
+Any other argument names the friction to review first.
 
 ## This session
 
@@ -55,8 +73,9 @@ Look for these kinds of friction:
   field. Bloat triggers earlier compaction, which loses detail.
 - A user correction of how you worked.
 
-Work from what is in context, and read the raw transcript only when the
-user points you at one.
+In the main conversation, work from what is in context, and read the raw
+transcript only when the user points you at one. The agents of a workflow read
+transcripts through `history.py`.
 
 ### Measurements
 

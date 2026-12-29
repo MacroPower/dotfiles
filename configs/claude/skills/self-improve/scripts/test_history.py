@@ -389,6 +389,19 @@ class GroupsTest(DatabaseTestCase):
         )
 
 
+    def test_session(self):
+        """One session holds the errors of its subagents too."""
+        self.call("first problem", session="s1")
+        ref = self.call("second problem", session="s1", agent="a1")
+        self.call("second problem", session="s2")
+        self.call("third problem", session="s2")
+        got = self.run_history("groups", "--session", "s1", "--min-sessions", "1")
+        self.assertIn("in 1 sessions with tool calls", got)
+        self.assertIn("first problem", got)
+        self.assertRegex(got, rf"sessions: 1, calls: 1, .*\n   second problem\n.*\n   - {ref} ")
+        self.assertNotIn("third problem", got)
+
+
 class RulesTest(DatabaseTestCase):
     """The rules line of a group names the hook-router rules."""
 
@@ -695,6 +708,107 @@ class ExcerptTest(DatabaseTestCase):
         }.items():
             with self.subTest(want), self.assertRaisesRegex(SystemExit, want):
                 self.excerpt(ref)
+
+
+class TranscriptTest(DatabaseTestCase):
+    """The commands that read whole transcripts: transcript and sessions."""
+
+    def write(self, count, session="s1", project="-repo"):
+        """Write a transcript of count prompts, the first of which is long."""
+        path = self.dir / project / f"{session}.jsonl"
+        path.parent.mkdir(exist_ok=True)
+        texts = ["x" * 1000, *(f"prompt {n}" for n in range(2, count + 1))]
+        lines = [{"type": "user", "message": {"content": text}} for text in texts]
+        # This line does not hold an entry.
+        lines.append({"type": "system", "subtype": "turn_duration"})
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        return path
+
+    def transcript(self, *args):
+        got = self.run_history("transcript", *args, "--projects", str(self.dir))
+        return got.splitlines()
+
+    def sessions(self, *args):
+        got = self.run_history("sessions", *args, "--projects", str(self.dir))
+        return got.splitlines()
+
+    def test_range(self):
+        path = self.write(30)
+        self.call()
+        got = self.transcript("s1", "--first", "10", "--last", "20")
+        self.assertEqual(got[0], f"{path}, entries: 30")
+        self.assertEqual(got[1:], [f"{n} user: prompt {n}" for n in range(10, 21)])
+        self.assertEqual(self.transcript("s1", "--first", "30")[1:], ["30 user: prompt 30"])
+        self.assertEqual(len(self.transcript("s1")), 31)
+
+    def test_cut(self):
+        self.write(1)
+        self.call()
+        self.assertEqual(self.transcript("s1")[1], f"1 user: {'x' * 297}...")
+        self.assertEqual(self.transcript("s1", "--chars", "9")[1], "1 user: xxxxxx...")
+        self.assertEqual(self.transcript("s1", "--chars", "1")[1], "1 user: .")
+
+    def test_calls(self):
+        """The line of a call and the line of its result hold its ID."""
+        ref = self.call()
+        use = {"type": "tool_use", "id": ref, "name": "Bash", "input": {"command": "x"}}
+        result = {"type": "tool_result", "tool_use_id": ref, "content": "a\nb"}
+        path = self.write(1)
+        path.write_text(
+            json.dumps({"type": "assistant", "message": {"content": [use]}})
+            + "\n"
+            + json.dumps({"type": "user", "message": {"content": [result]}})
+        )
+        self.assertEqual(
+            self.transcript("s1")[1:],
+            [f'1 call Bash {ref}: {{"command": "x"}}', f"2 result {ref}: a b"],
+        )
+
+    def test_errors(self):
+        self.call(session="deleted")
+        for session, want in {
+            "unknown": "the database does not hold the session unknown",
+            "deleted": "deleted.jsonl does not exist. Claude Code deletes old transcripts",
+        }.items():
+            with self.subTest(session), self.assertRaisesRegex(SystemExit, want):
+                self.transcript(session)
+
+    def test_sessions(self):
+        """The list holds the latest session first, and leaves out a lost transcript."""
+        worktree = "-repo--worktrees-fix-a"
+        self.write(3, "s1", worktree)
+        self.write(5, "s2")
+        self.write(7, "old")
+        # The last call of a session sets its place, also when a subagent made it.
+        self.call(session="s1", project=worktree, at=ago(hours=9))
+        self.call(session="s1", project=worktree, at=ago(hours=2), agent="a1")
+        self.prompt("a session without a call", ago(hours=5), session="s2")
+        self.call(session="lost", at=ago(hours=3))
+        self.call(session="old", at=ago(days=31))
+        got = self.sessions()
+        self.assertEqual(
+            got[0],
+            f"Sessions since {ago(days=30)[:10]}: 2, entries: 8,"
+            " sessions without a transcript file: 1",
+        )
+        self.assertRegex(got[1], r"^- s1 entries: 3, last: \S+, project: -repo$")
+        self.assertRegex(got[2], r"^- s2 entries: 5, last: \S+, project: -repo$")
+        self.assertEqual(len(got), 3)
+        self.assertIn(": 3, entries: 15,", self.sessions("--since", "5w")[0])
+
+    def test_same_count(self):
+        """Both commands count the entries of a transcript in the same way."""
+        counts = {"s1": 3, "s2": 5}
+        for session, count in counts.items():
+            self.write(count, session)
+            self.call(session=session)
+        first, *lines = self.sessions()
+        for line in lines:
+            session, count = re.match(r"- (\S+) entries: (\d+),", line).groups()
+            self.assertRegex(self.transcript(session)[0], rf", entries: {count}$")
+            self.assertEqual(int(count), counts.pop(session))
+        self.assertEqual(counts, {})
+        self.assertIn(" entries: 8,", first)
 
 
 class DatabaseTest(DatabaseTestCase):

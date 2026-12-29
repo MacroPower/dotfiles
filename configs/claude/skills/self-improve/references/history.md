@@ -92,11 +92,11 @@ in full.
 
 ## Existing fixes
 
-Drop each problem that its repository already fixes, before you read any
-transcript. The directory that the `DOTFILES_REPOS_DIR` variable names holds
-the `dotfiles` repository and the repositories of the other projects. When
-the repository of a problem is not on this host, continue without this check
-and say so in the task.
+Drop each problem that its repository already fixes. In the main
+conversation, do so before you read any excerpt. The directory that the
+`DOTFILES_REPOS_DIR` variable names holds the `dotfiles` repository and the
+repositories of the other projects. When the repository of a problem is not
+on this host, continue without this check and say so in the task.
 
 1. Search the repository that holds the fix for the rule, the hook message,
    the skill, or the tool that the group names. For a rule with a pattern,
@@ -125,9 +125,11 @@ python3 <script> excerpt <tool_use_id>
 
 An excerpt shows what Claude tried before the call and what it did next.
 Use it to find the cause that the message does not name. Do not open the
-transcript file itself, because one file can fill the context. When the
-excerpt shows normal work, drop the problem. For a large call, check whether
-the next steps used most of the result or only a small part of it.
+transcript file itself, because one file can fill the context. For the same
+reason, only the agents of a workflow read a transcript with the
+`transcript` command. When the excerpt shows normal work, drop the problem.
+For a large call, check whether the next steps used most of the result or
+only a small part of it.
 
 An upper bound alone does not show that a call was slow. Drop such a call
 when its excerpt does not show a sign of a long run, such as a timeout.
