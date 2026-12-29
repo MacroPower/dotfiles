@@ -5946,6 +5946,19 @@ in
               # lix-eval-cache flake check fails
               # when a Lix bump fixes the bug. Remove this variable then.
               NIX_CONFIG = "eval-cache = false";
+              # Claude Code runs this script in the shell of each Bash
+              # command, before the command. Claude Code redirects the
+              # input of a Bash command from /dev/null, except when the
+              # text of the command holds a heredoc or a `<` after a
+              # space. The input is then an open socket that never ends,
+              # so a program that reads it, such as `cat` without a
+              # file, hangs until the timeout. The script redirects the
+              # input of every command. Hooks and MCP servers do not run
+              # it, so they keep their input. The claude-command-stdin
+              # flake check fails when Claude Code fixes the bug
+              # (https://github.com/anthropics/claude-code/issues/84424).
+              # Remove this variable then.
+              CLAUDE_ENV_FILE = "${pkgs.writeText "claude-env.sh" "exec </dev/null\n"}";
             }
             // lib.optionalAttrs daggerSandboxEngine {
               DAGGER_ENGINE = "unix://${config.dotfiles.lima.daggerEngineSocket}";
