@@ -340,13 +340,6 @@
                       "run-online: these activation steps of terrarium do not run their command through run-online: ${lib.concatStringsSep ", " unwrapped}";
                     runOnline.tests.behavior;
                 }
-                // lib.optionalAttrs (filterSystem self.nixosConfigurations ? nixos-orbstack) {
-                  docker-completion = import ./lib/docker-completion-check.nix {
-                    inherit (host) pkgs;
-                    inherit lib;
-                    host = self.nixosConfigurations.nixos-orbstack;
-                  };
-                }
               ))
             ];
 
@@ -443,7 +436,6 @@
                 );
             in
             {
-              "nixos-orbstack" = mkNixOS (import ./hosts/nixos/orbstack.nix);
               "nixos-truenas" = mkNixOS (import ./hosts/nixos/truenas.nix);
               "terrarium-aarch64" = mkLimaConfig ./hosts/nixos/terrarium.nix "aarch64-linux";
               "terrarium-x86_64" = mkLimaConfig ./hosts/nixos/terrarium.nix "x86_64-linux";

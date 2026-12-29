@@ -6,7 +6,7 @@ Usage: flake_hosts.py [--base REV] [--force] [HOST]...
 The hosts are the darwin, NixOS, and home-manager configurations of the flake
 in the current directory. For each host, the script prints one line with a
 status, the name, and the path of the derivation. A HOST argument is the full
-name of a host, such as nixos-orbstack. The status compares the host with a
+name of a host, such as nixos-truenas. The status compares the host with a
 base revision, which is the merge base of HEAD and master by default:
 
   same     the derivation does not differ from the base

@@ -28,9 +28,6 @@ includes:
   nix:
     taskfile: ./taskfiles/nix
     dir: .
-  vm:
-    taskfile: ./taskfiles/vm
-    dir: .
   secrets:
     taskfile: ./taskfiles/secrets
     dir: .

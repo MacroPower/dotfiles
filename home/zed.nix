@@ -136,12 +136,6 @@ in
           88
           120
         ];
-        ssh_connections = [
-          {
-            host = "nixos-orbstack.orb.local";
-            username = "jacobcolvin";
-          }
-        ];
       };
 
       userKeymaps = [

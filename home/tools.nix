@@ -20,7 +20,7 @@ let
   # loopback. The terrarium Lima VM reaches it through the Lima host
   # gateway (host.lima.internal), which under vmType=vz proxies the
   # guest's connection to the host's loopback. Hosts with no local server
-  # (TrueNAS, OrbStack, the Nix container) set sync.mode to "off".
+  # (TrueNAS and the Nix container) set sync.mode to "off".
   atuinPort = 8888;
   atuinSyncAddress =
     if config.dotfiles.hostname == "terrarium" then

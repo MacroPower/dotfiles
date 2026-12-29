@@ -319,7 +319,7 @@ task switch
 
 ### Clones
 
-Every NixOS host removes a clone under `/tmp/git` as a whole, so an agent finds every file of a clone or no clone at all. The OrbStack machine and the [sandbox VM](#sandbox-vm) are NixOS hosts too. Agents clone other repositories into `/tmp/git/<owner>/<repo>`. Each agent reads a clone in a checkout of its own, which `mcp__git__git_clone` makes under `.worktrees/` of the clone. `hosts/nixos/default.nix` imports `hosts/nixos/clones.nix`, which holds the settings that keep the clones whole:
+Every NixOS host removes a clone under `/tmp/git` as a whole, so an agent finds every file of a clone or no clone at all. The [sandbox VM](#sandbox-vm) is a NixOS host too. Agents clone other repositories into `/tmp/git/<owner>/<repo>`. Each agent reads a clone in a checkout of its own, which `mcp__git__git_clone` makes under `.worktrees/` of the clone. `hosts/nixos/default.nix` imports `hosts/nixos/clones.nix`, which holds the settings that keep the clones whole:
 
 - A `systemd-tmpfiles` rule keeps the daily cleanup of `/tmp` out of `/tmp/git`. That cleanup checks each file on its own and deletes a file that nothing read or changed in the last 10 days. Without the rule, a clone loses each file that no agent read and no fetch wrote in that time. The sandbox VM mounts the root filesystem with `noatime`, so a read leaves no trace on a file there. Without the rule, a clone in the VM keeps only the files of its last fetch.
 - `expire-clones.service` runs every day and removes each clone that nothing changed in the last 10 days. `cloneMaxAge` sets that span. Every fetch changes its clone, so each `mcp__git__git_clone` call on a clone keeps it for 10 more days. The service removes the checkouts of a clone together with the clone. Reads do not change a clone. The service leaves a clone alone while a call of the git MCP server works on it.
@@ -342,7 +342,7 @@ When a run cannot remove an old clone, it keeps the clone, names it, and fails. 
 journalctl -u expire-clones.service -g stay
 ```
 
-To apply the settings, run `task switch` on the host. For the OrbStack machine, run `task vm:switch` on the Mac. A clone that lost files to the cleanup of `/tmp` before the switch remains incomplete, and the service removes it 10 days after its last change. To remove every clone now, wait until no session reads a clone. Then run this command on the host:
+To apply the settings, run `task switch` on the host. A clone that lost files to the cleanup of `/tmp` before the switch remains incomplete, and the service removes it 10 days after its last change. To remove every clone now, wait until no session reads a clone. Then run this command on the host:
 
 ```sh
 rm -rf /tmp/git
@@ -383,24 +383,7 @@ When a run cannot remove a session directory, it keeps the directory, names it b
 journalctl -u expire-claude-tmp.service -g stay
 ```
 
-To apply the settings, run `task switch` on the host. For the OrbStack machine, run `task vm:switch` on the Mac. A session directory that lost files to the cleanup of `/tmp` before the switch remains incomplete. After the switch, the first run of the service keeps the directory named by the current id of each session that runs. It removes each other session directory whose last change is more than 10 days old.
-
-## NixOS (Orb)
-
-### Bootstrap
-
-```bash
-git clone https://github.com/MacroPower/dotfiles && cd dotfiles
-
-task vm:create
-```
-
-### Upgrade
-
-```bash
-task update
-task vm:switch
-```
+To apply the settings, run `task switch` on the host. A session directory that lost files to the cleanup of `/tmp` before the switch remains incomplete. After the switch, the first run of the service keeps the directory named by the current id of each session that runs. It removes each other session directory whose last change is more than 10 days old.
 
 ## Darwin
 
