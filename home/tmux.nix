@@ -818,11 +818,11 @@ let
       key = "~";
       cmd = ''run-shell "${floaxScripts}/menu.sh"'';
     };
-    gituiPopup = {
+    gituniaPopup = {
       group = "popups";
-      name = "gitui";
+      name = "gitunia";
       key = "G";
-      cmd = ''run-shell "tmux-floax-run --width 90% --height 90% gitui gitui"'';
+      cmd = ''run-shell "tmux-floax-run --width 90% --height 90% gitunia gitunia"'';
     };
     lazydockerPopup = {
       group = "popups";
@@ -960,7 +960,7 @@ let
       menu = [
         b.scratchPopup
         b.scratchMenu
-        b.gituiPopup
+        b.gituniaPopup
         b.lazydockerPopup
         b.filePicker
         b.avenPopup
@@ -1215,7 +1215,7 @@ in
         extraConfig = ''
           set -g @resurrect-capture-pane-contents 'on'
           set -g @resurrect-strategy-nvim 'session'
-          set -g @resurrect-processes '"~btm" "~lazydocker" "~gitui"'
+          set -g @resurrect-processes '"~btm" "~lazydocker" "~gitunia"'
           run-shell -b ${lib.getExe tmuxResurrectAutosave}
         '';
       }

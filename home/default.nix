@@ -229,6 +229,10 @@ in
     "viddy.toml".source = ../configs/viddy.toml;
     "dlv/config.yml".source = ../configs/dlv/config.yml;
     "gh-copilot/config.yml".source = ../configs/gh-copilot/config.yml;
+    # The settings screen of Gitunia cannot save changes, because this link
+    # leads to the read-only Nix store. Edit the source file instead.
+    "gitunia/config.json".source = ../configs/gitunia/config.json;
+    "gitunia/themes/onedark.json".source = ../configs/gitunia/themes/onedark.json;
     "gomi/config.yaml".source = gomiConfig;
     "kat/config.yaml".source = ../configs/kat/config.yaml;
     "terrarium/config.yaml".source = ../configs/terrarium/config.yaml;
@@ -304,6 +308,7 @@ in
         arping
         onefetch
         otel-tui
+        gitunia
         azure-cli
 
         # Networking & debugging

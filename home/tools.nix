@@ -372,11 +372,6 @@ in
       enable = true;
       settings.updates.auto_update = true;
     };
-
-    gitui = {
-      enable = true;
-      theme = builtins.readFile ../configs/gitui/theme.ron;
-    };
   };
 
   # The comma and nix-index wrappers of nix-index-database do not set a

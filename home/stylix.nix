@@ -6,8 +6,6 @@
     neovim.enable = lib.mkDefault false;
     # Zed: themed by "One Dark Pro" built-in theme
     zed.enable = lib.mkDefault false;
-    # GitUI: themed by configs/gitui/theme.ron
-    gitui.enable = lib.mkDefault false;
     # K9s: themed by skins.one-dark in k9s.nix
     k9s.enable = lib.mkDefault false;
     # Starship: themed explicitly in fish.nix with stylix palette

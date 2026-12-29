@@ -387,6 +387,7 @@
                 chief = ./pkgs/chief.nix;
                 clauth = ./pkgs/clauth.nix;
                 displayplacer = ./pkgs/displayplacer.nix;
+                gitunia = ./pkgs/gitunia.nix;
                 otel-tui = ./pkgs/otel-tui.nix;
                 zed-bin = ./pkgs/zed.nix;
                 photo-cli = ./pkgs/photo-cli.nix;

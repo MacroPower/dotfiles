@@ -143,6 +143,7 @@ tasks:
         - pkgs/chief-update.sh
         - pkgs/clauth-update.sh
         - pkgs/displayplacer-update.sh
+        - pkgs/gitunia-update.sh
         - pkgs/otel-tui-update.sh
         - pkgs/zed-update.sh
         - pkgs/photo-cli-update.sh

@@ -17,6 +17,7 @@ let
     aven = final.callPackage paths.aven { };
     chief = final.callPackage paths.chief { };
     clauth = final.callPackage paths.clauth { };
+    gitunia = final.callPackage paths.gitunia { };
     otel-tui = final.callPackage paths.otel-tui { };
     displayplacer = final.callPackage paths.displayplacer { };
     zed-bin = final.callPackage paths.zed-bin { };

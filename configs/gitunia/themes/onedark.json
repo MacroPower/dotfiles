@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "One Dark",
+  "variant": "dark",
+  "colors": {
+    "accent": "#61afef",
+    "good": "#98c379",
+    "bad": "#e06c75",
+    "remote": "#c678dd",
+    "warn": "#e5c07b",
+    "info": "#56b6c2",
+    "muted": "#8b93a1",
+    "mutedOnSelection": "#abb2bf",
+    "border": "#5c6370",
+    "barBackground": "#1e2227",
+    "selectionFocused": "#3e4451",
+    "selectionDim": "#2c313a",
+    "groupBackground": "#282c34",
+    "tabButtonBackground": "#393e48",
+    "chipForeground": "#23272e",
+    "baseForeground": "#abb2bf",
+    "baseBackground": "#23272e",
+    "lanes": [
+      "#61afef",
+      "#98c379",
+      "#e5c07b",
+      "#c678dd",
+      "#e06c75",
+      "#56b6c2",
+      "#d19a66"
+    ]
+  }
+}
