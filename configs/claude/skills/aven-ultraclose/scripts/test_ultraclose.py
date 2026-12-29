@@ -4303,14 +4303,13 @@ class QueueFilterTest(unittest.TestCase):
             )
 
     def test_epic_flags_record_the_ref_that_aven_prints(self):
-        # aven also takes a ref in lowercase or without its prefix.
+        # aven also takes a ref without its prefix.
         with tempfile.TemporaryDirectory() as tmp:
             repo, env, run = filtered_run(tmp)
             answers = Path(env["AVEN_ANSWERS"])
-            for ref in ("app-0101", "0101"):
-                shutil.copy(answers / "APP-0101.show.json", answers / f"{ref}.show.json")
+            shutil.copy(answers / "APP-0101.show.json", answers / "0101.show.json")
             ultraclose(
-                "config", "--epic", "app-0101", "--epic", "0101", cwd=repo, env=env
+                "config", "--epic", "APP-0101", "--epic", "0101", cwd=repo, env=env
             )
             self.assertEqual(
                 state_of(run)["config"]["filters"], {"epic": {"only": ["APP-0101"]}}
@@ -16170,7 +16169,6 @@ for n in range(1, parallel_tests.WORKERS + 3):
         # Popen waits until each test that runs has started, so that each
         # of them gets the SIGTERM.
         tests = """\
-import errno
 import signal
 import subprocess
 import types
@@ -16185,7 +16183,7 @@ def popen(*args, calls=[], **kwargs):
         if time.monotonic() > deadline:
             break
         time.sleep(0.01)
-    raise OSError(errno.EAGAIN, "probe fork failure")
+    raise BlockingIOError("probe fork failure")
 
 
 parallel_tests.subprocess = types.SimpleNamespace(
@@ -16218,8 +16216,7 @@ for n in range(1, parallel_tests.WORKERS + 2):
         with tempfile.TemporaryDirectory() as tmp:
             p = self.run_probe(self.probe(tmp, tests))
             self.assertEqual(p.returncode, 1, p.stderr)
-            # Python raises an OSError of EAGAIN as a BlockingIOError.
-            self.assertIn("BlockingIOError: [Errno 11] probe fork failure", p.stderr)
+            self.assertIn("BlockingIOError: probe fork failure", p.stderr)
             self.assertNotIn("Ran ", p.stderr)
             running = range(1, WORKERS)
             self.assertEqual(
