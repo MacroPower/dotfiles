@@ -44,10 +44,10 @@
 // The queue of a run holds the open tasks of aven that are not an epic and
 // that pass the queue filters. The filters narrow the queue by status, by
 // priority, by label, and by epic. The triage command loads tasks into the
-// run, with the files that each of them edits. The next command starts one
-// task per free slot. Two running tasks never edit the same file, unless a
-// shared glob matches it. A task that waits for another task starts after
-// that task settled.
+// run. The next command starts one task per free slot. A task that depends
+// on another task starts after that task settled, and a task marked last
+// starts after every other task. Two running tasks can edit the same file.
+// The caller resolves an easy conflict between them at the landing.
 //
 // The next command waits only for tasks of the run. So the triage command
 // refuses a task when the filters keep one of its open blockers from the

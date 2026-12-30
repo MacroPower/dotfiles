@@ -475,42 +475,56 @@ func TestWatchMeasuresFileSystemOfWorkClones(t *testing.T) {
 	assert.True(t, strings.HasPrefix(found[0], filepath.Join(f.tmp, "runs")+": "), found[0])
 }
 
-func TestNextLocksFilesOfEachRepository(t *testing.T) {
+func TestNextStartsTasksThatEditSameFile(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		// files and theirs are the files of the second task in the
-		// repository of the run and in the other repository.
-		files  []string
-		theirs []string
-
-		// want holds the tasks that start. The scheduler takes the tasks in
-		// the order of their refs.
+		// rows holds the fields of the tasks ref and otherRef.
+		rows [2]map[string]any
 		want []string
 	}{
-		"the same file in the other repository": {theirs: []string{theirFile}, want: []string{otherRef}},
-		"the same path in the repository of the run": {
-			files: []string{theirFile}, want: []string{otherRef, ref},
+		"in the repository of the run": {
+			rows: [2]map[string]any{{"files": []string{changedFile}}, {"files": []string{changedFile}}},
+			want: []string{otherRef, ref},
 		},
-		"another file in the other repository": {theirs: []string{"c.txt"}, want: []string{otherRef, ref}},
+		"in the other repository": {
+			rows: [2]map[string]any{inOther(theirFile), inOther(theirFile)},
+			want: []string{otherRef, ref},
+		},
+		"a task that comes after the other task": {
+			rows: [2]map[string]any{
+				{"files": []string{changedFile}, "after": []string{otherRef}}, {"files": []string{changedFile}},
+			},
+			want: []string{otherRef},
+		},
+		"a task marked last": {
+			rows: [2]map[string]any{
+				{"files": []string{changedFile}}, {"files": []string{changedFile}, "last": true},
+			},
+			want: []string{ref},
+		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t)
-			other := f.initOther()
-			second := map[string]any{
-				"ref": otherRef, "files": append([]string{}, tc.files...),
-				"repos": map[string][]string{otherName: append([]string{}, tc.theirs...)},
-			}
+			f.initOther()
 
-			// The triage records each file relative to its repository.
-			f.triage(inOther(filepath.Join(other, theirFile)), second)
-			assert.Equal(t, []string{theirFile}, f.task(ref).Repos[otherName].Files)
+			tc.rows[0]["ref"], tc.rows[1]["ref"] = ref, otherRef
+			f.triage(tc.rows[0], tc.rows[1])
 			assert.Equal(t, tc.want, f.next())
 		})
 	}
+}
+
+func TestTriageRecordsFilesRelativeToTheirRepository(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	other := f.initOther()
+	f.triage(inOther(filepath.Join(other, theirFile)))
+	assert.Equal(t, []string{theirFile}, f.task(ref).Repos[otherName].Files)
 }
 
 func TestNextGivesTaskWorktreeInEachRepository(t *testing.T) {

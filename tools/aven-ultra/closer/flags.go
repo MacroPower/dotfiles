@@ -358,12 +358,6 @@ func setupInit(fs *flag.FlagSet) func(*run, []string) error {
 
 	timeout := secondsFlag(fs, "step-timeout", defaultStepTimeout, fmt.Sprintf(
 		"%s. The default is %d", stepTimeoutHelp, defaultStepTimeout))
-	shared := listFlag(
-		fs,
-		"shared",
-		"add a `GLOB` to the default test-file globs. "+strings.TrimSuffix(globRule, "."),
-		nil,
-	)
 	fs.Float64Var(&cfg.DiskFloorGB, "disk-floor-gb", defaultDiskFloor, fmt.Sprintf(
 		"%s. The default is %d", floorHelp, defaultDiskFloor))
 	fs.Var(&percents, "disk-floor-percent", percentHelp)
@@ -375,7 +369,6 @@ func setupInit(fs *flag.FlagSet) func(*run, []string) error {
 
 	return func(r *run, _ []string) error {
 		cfg.StepTimeout = *timeout
-		cfg.Shared = unique(slices.Concat(defaultShared, *shared))
 		cfg.DiskFloorPercent = percents.apply(nil)
 		cfg.DiskPaths = unique(slices.Concat(
 			defaultDiskPaths(r.repo), *paths, slices.Sorted(maps.Keys(cfg.DiskFloorPercent)),
@@ -401,10 +394,6 @@ func setupConfig(fs *flag.FlagSet) func(*run, []string) error {
 	options := &configOptions{
 		filters: filterFlags(fs, true), repos: repoFlags(fs, "config", true), models: cli.Model(fs, roles),
 		percents: &floorPercents{},
-		shared: listFlag(
-			fs, "shared", "add a `GLOB` to the shared globs. "+strings.TrimSuffix(globRule, "."), nil,
-		),
-		unshared: listFlag(fs, "unshared", "remove a `GLOB` from the shared globs", nil),
 		disks:    listFlag(fs, "disk-path", diskPathHelp, diskPath),
 		noDisks: listFlag(fs, "no-disk-path", "remove `PATH` and its percent floor from the disk paths. The run still"+
 			" watches the file system of PATH while another disk path sits on it", absolutePath),

@@ -603,10 +603,9 @@ func (f *fixture) init(flags ...string) string {
 
 // triage adds one task per row to the run. It fills the title and the files
 // of a row that lacks them.
-func (f *fixture) triage(rows ...map[string]any) output {
+func (f *fixture) triage(rows ...map[string]any) {
 	f.t.Helper()
-
-	return f.call("triage", f.rows(rows...))
+	f.call("triage", f.rows(rows...))
 }
 
 // rows writes a list of triage rows and returns its path.
@@ -625,9 +624,7 @@ func (f *fixture) rows(rows ...map[string]any) string {
 	return f.encode(list, f.tmp, "rows.json")
 }
 
-// addOther adds the task otherRef to the run, with the fields of a row. The
-// task ref takes the file that it changes, so the other task can wait for
-// that file.
+// addOther adds the task otherRef to the run, with the fields of a row.
 func (f *fixture) addOther(fields map[string]any) {
 	f.t.Helper()
 

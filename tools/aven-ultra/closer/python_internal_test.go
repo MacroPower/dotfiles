@@ -83,10 +83,22 @@ func TestStateKeepsEachFieldOfPythonRun(t *testing.T) {
 	t.Parallel()
 
 	f := newGitFixture(t)
-	want := f.adoptPythonRun()
+
+	var want map[string]any
+
+	require.NoError(t, json.Unmarshal([]byte(f.adoptPythonRun()), &want))
+
+	// The program has no shared globs, so it drops those of the run.
+	cfg, ok := want["config"].(map[string]any)
+	require.True(t, ok)
+	require.Contains(t, cfg, "shared")
+	delete(cfg, "shared")
 
 	f.edit(func(*state) {})
-	assert.JSONEq(t, want, f.read(f.run, stateFile))
+
+	got := map[string]any{}
+	f.decode(&got, f.run, stateFile)
+	assert.Equal(t, want, got)
 }
 
 func TestSessionContinuesPythonRun(t *testing.T) {

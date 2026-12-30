@@ -86,8 +86,6 @@ what step 2 found:
   the check or a hook is down, such as `docker version`.
 - **`--step-timeout <seconds>`:** at least twice the longest time that a
   healthy check or commit takes. The default is 3600 seconds.
-- **`--shared <glob>`:** each kind of file that two running tasks may both
-  edit. The default globs cover test files.
 - **`--disk-path <path>`:** each build cache on another file system than
   the repository and your home directory, such as the data directory of
   Docker.
@@ -212,8 +210,9 @@ that the arguments hold, such as `--has-metadata review`, to every call.
 `aven project list` prints one line per project, with the key first and
 the prefix after it.
 
-For each task, predict the files that it edits. Let Explore agents
-read the code in parallel, and write the result as a JSON list:
+For each task, predict the files that it edits, and find the tasks that it
+depends on. Let Explore agents read the code in parallel, and write the
+result as a JSON list:
 
 ```json
 [{"ref": "APP-7KQ9", "title": "...", "priority": "high",
@@ -223,10 +222,19 @@ read the code in parallel, and write the result as a JSON list:
 Load the list with `aven-ultra close triage <file>`, now and for each later
 task:
 
-- **`after`:** the tasks that must land first. `triage` adds each open
-  dependency that aven records, so write only the order that aven does not
-  record. After the aven dependencies of a pending task change, load the
-  task again.
+- **`files`:** the files that the task edits, relative to the repository.
+  They do not make a task wait. Compare them with the files of the other
+  rows, and with the `files` of each unfinished task in `state.json`, to
+  find the tasks that might depend on each other.
+- **`after`:** the tasks that must land first. Name another task only when
+  this task builds on its result, or when both tasks redesign the same
+  code. In the second case, choose which task lands first, and name it
+  only in the row of the other task, because two tasks that name each
+  other never start. Two tasks that edit different parts of one file run
+  at the same time, because you resolve an easy conflict at the landing.
+  `triage` adds each open dependency that aven records, so write only the
+  order that aven does not record. After the aven dependencies of a
+  pending task change, load the task again.
 - **`last`:** true for a task that changes the commit hooks, the check, or
   the pins between the modules of the repository. Every such task runs
   alone after the other tasks.
@@ -241,11 +249,6 @@ With `--epic`, `triage` also refuses each child that waits for an open task
 outside the named epics. Do not add the epic of that blocker to the filters
 on your own, because the run then closes every child of that epic. Tell the
 user which child waits for which task.
-
-When `triage` warns about a `--shared` glob that does not match any file,
-replace a misspelled glob with
-`aven-ultra close config --unshared <old> --shared <new>`. Keep a glob that
-covers a file of a task that you have not triaged yet.
 
 ## Config changes
 

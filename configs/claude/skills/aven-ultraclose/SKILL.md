@@ -85,7 +85,8 @@ the run. Repeat until the run ends:
 
 1. Run `aven-ultra close next`. It starts one task per free slot, and it
    prints one object per started task, which describes the first agent of
-   the task. No two running tasks share a file outside the shared globs.
+   the task. Two running tasks can edit the same file, because only the
+   `after` and `last` fields of its triage row make a task wait.
 
    A landing with the result `OK` or `PR` runs `next` itself. In a turn
    that acts on such a landing, run this step only after one of these
@@ -154,8 +155,10 @@ branch into the worktree, runs the check, and lands the task on the target
 of the run. Then it runs `next`.
 
 Each fixer also merges the base branch into its worktree, and the review
-after the fixer covers that merge. So do not merge the base branch into a
-worktree by hand.
+after the fixer covers that merge. So merge the base branch into a
+worktree by hand only after a `CONFLICT` result. You then resolve each
+easy conflict yourself, as `landing.md` says, and the task lands without
+another review.
 
 Start each landing with `run_in_background`, never with a trailing `&` in
 a foreground Bash call. Some hosts stop each process of a foreground call
@@ -274,7 +277,8 @@ Append to `notes.md` in the run directory when something happens that the
 final report requires, because compaction drops whatever exists only in
 your context. Record:
 
-- Each hand fix, and each landing without a full final review.
+- Each hand fix, each conflict that you resolved, and each landing without
+  a full final review.
 - Each task that you file without `aven-ultra close file`, with the task
   that reported it. Say whether the filters of the run leave it out. `file`
   writes the line of each task that it files.

@@ -100,6 +100,9 @@ type facts struct {
 	// uncounted keeps the landing out of the count.
 	uncounted bool
 
+	// merging says that the worktree holds a merge that no commit finished.
+	merging bool
+
 	// more says whether the main checkout holds changes besides the stopped
 	// squash.
 	more bool
@@ -195,7 +198,7 @@ func (f *facts) result() string {
 		)
 
 	case codeConflict:
-		return fmt.Sprintf("The base branch %s moved under the task. %s", f.base, f.sync())
+		return f.conflict()
 	case codeCheckFail, codeCommitFail:
 		return f.failedStep()
 	case codeCheckTimeout, codeCommitTimeout:
@@ -224,6 +227,10 @@ func (f *facts) rejected() string {
 
 	switch f.code {
 	case codeWorktreeDirty:
+		if f.merging {
+			return f.unfinishedMerge()
+		}
+
 		return "The worktree " + f.worktree + " holds changes that the task branch lacks. Delete probe files and built" +
 			" binaries there, commit real changes" + commit
 
@@ -277,8 +284,8 @@ func (f *facts) noteCommand() string {
 
 // again returns what follows the sync of a task that failed for the same
 // reason before. The orchestrator notes a task when a second sync fails for
-// the same reason. A sync follows the first failure and the second failure,
-// so the note can follow only the third failure.
+// the same reason. At most one sync follows each failure, so the note can
+// follow only the third failure.
 func (f *facts) again() string {
 	const third = 3
 
@@ -298,12 +305,48 @@ func (f *facts) counted() string {
 	return fmt.Sprintf(" The task has ended in %s %d times.", f.code, f.n)
 }
 
-// sync returns the action that syncs a task whose change must meet the base
-// branch again.
-func (f *facts) sync() string {
+// conflict returns the action for a merge or a squash that failed. The
+// program cannot tell an easy conflict from one that needs a design choice,
+// so the caller reads each conflict and judges it. The landing undid the
+// merge, so the action gives the command that repeats it in the worktree.
+func (f *facts) conflict() string {
 	return fmt.Sprintf(
-		"Sync the task: relaunch it with %s, and land it again after its launch ends approved or landable.%s",
-		f.syncCommand(), f.again(),
+		"The base branch %s moved under the task, and the landing undid the merge. Repeat it with %s, and read each conflict."+
+			" When you can keep both sides of each conflict without a design choice, or when git reports no conflict, finish"+
+			" the merge yourself as %s says for %s, and land again. Otherwise undo the merge with %s, and sync the task:"+
+			" relaunch it with %s, and land it again after its launch ends approved or landable.%s",
+		f.base,
+		f.inWorktree("git", "merge", "--no-verify", "-m", mergeMessage(f.base), f.base),
+		f.reference("landing.md"),
+		f.code,
+		f.undoMerge(),
+		f.syncCommand(),
+		f.again(),
+	)
+}
+
+// inWorktree returns a shell command that runs in the worktree.
+func (f *facts) inWorktree(command ...string) string {
+	return "cd " + proc.Quote(f.worktree) + " && " + proc.Join(command...)
+}
+
+// undoMerge returns the command that undoes an unfinished merge in the
+// worktree.
+func (f *facts) undoMerge() string {
+	return f.inWorktree("git", "merge", "--abort")
+}
+
+// unfinishedMerge returns the action for a worktree that holds an
+// unfinished merge, such as after a session stopped while it resolved a
+// conflict. Its files can hold conflict markers, so the caller must not
+// commit them. The next landing repeats the merge and reports each conflict.
+func (f *facts) unfinishedMerge() string {
+	return fmt.Sprintf(
+		"The worktree %s holds an unfinished merge, such as from a session that stopped while it resolved a conflict. Do not"+
+			" commit the files, because they can hold conflict markers. Undo the merge with %s, and land again. The next"+
+			" landing repeats the merge and reports each conflict.",
+		f.worktree,
+		f.undoMerge(),
 	)
 }
 

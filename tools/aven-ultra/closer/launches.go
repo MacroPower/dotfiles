@@ -297,13 +297,8 @@ func (r *run) startAgents() ([]launch.AgentInput, error) {
 		r.st.Tasks[ref].Stopped = false
 	}
 
-	picked, err := r.st.pick()
-	if err != nil {
-		return nil, err
-	}
-
-	for _, ref := range picked {
-		err = r.start(ref)
+	for _, ref := range r.st.pick() {
+		err := r.start(ref)
 		if err != nil {
 			return nil, err
 		}

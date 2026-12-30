@@ -23,13 +23,6 @@ const (
 	closeCommand  = "aven-ultra close set " + ref + " closed --note '<evidence>'"
 	landedCommand = "aven-ultra close set " + ref + " landed"
 
-	// syncStep syncs the task.
-	syncStep = "Sync the task: relaunch it with " + syncCommand + ", and land it again after its launch ends approved" +
-		" or landable."
-
-	// movedBase is the action of the first CONFLICT.
-	movedBase = "The base branch main moved under the task. " + syncStep
-
 	// runNext is the action of a landing that passed without --next, and
 	// startList is the start of the action with --next.
 	runNext   = "Run aven-ultra close next, which starts each task that this landing lets start."
@@ -39,6 +32,19 @@ const (
 	otherCommit = " When another commit made the change, such as the commit of a task that covers this task, close the" +
 		" task: " + closeCommand + "."
 )
+
+// movedBase is the action of the first CONFLICT.
+func (l *landingFixture) movedBase() string {
+	in := "cd " + proc.Quote(l.wt) + " && "
+	merge := in + proc.Join("git", "merge", "--no-verify", "-m", "Merge branch 'main'", "main")
+	file := l.skillFile("references/landing.md")
+
+	return "The base branch main moved under the task, and the landing undid the merge. Repeat it with " + merge +
+		", and read each conflict. When you can keep both sides of each conflict without a design choice, or when git" +
+		" reports no conflict, finish the merge yourself as " + file + " says for CONFLICT, and land again. Otherwise undo" +
+		" the merge with " + in + "git merge --abort, and sync the task: relaunch it with " + syncCommand +
+		", and land it again after its launch ends approved or landable."
+}
 
 // changedCheckout is the action for a main checkout that an agent or a hook
 // changed.
@@ -129,9 +135,12 @@ func TestEachFailedLandingHasAction(t *testing.T) {
 		}
 	}
 
-	// Only the failing output shows the cause of these results. The tests of
-	// package skill check that landing.md covers each of them.
-	assert.Equal(t, []string{codeCheckFail, codeCheckTimeout, codeCommitFail, codeCommitTimeout}, named)
+	// Only the failing output or the conflict shows what to do after these
+	// results. The tests of package skill check that landing.md covers each
+	// of them.
+	assert.Equal(t, []string{
+		codeCheckFail, codeCheckTimeout, codeCommitFail, codeCommitTimeout, codeConflict,
+	}, named)
 }
 
 func TestActionOfLandingThatPassed(t *testing.T) {
@@ -269,6 +278,11 @@ func TestActionsQuotePathsAndBranchesOfCommands(t *testing.T) {
 				{"git", "-C", wt, "reset", "-q", "--hard", base}, {"git", "-C", theirWT, "reset", "-q", "--hard", onto},
 			},
 		},
+		"an unfinished merge": {
+			code:   codeWorktreeDirty,
+			change: func(f *facts) { f.merging = true },
+			want:   [][]string{{"cd", wt}, {"git", "merge", "--abort"}},
+		},
 		"a stopped squash": {
 			code:   codeDirty,
 			change: func(f *facts) { f.squash = squashRef(branch) },
@@ -403,7 +417,7 @@ func TestActionOfFaultBeforeCheck(t *testing.T) {
 		"a base branch that moved": {
 			fault:  func(l *landingFixture) { l.commitFile(l.repo, changedFile, "other\n", "other") },
 			want:   codeConflict,
-			action: func(*landingFixture) string { return movedBase },
+			action: (*landingFixture).movedBase,
 		},
 		"a changed main checkout": {
 			fault:  func(l *landingFixture) { l.write("left\n", l.repo, "left.txt") },
@@ -624,11 +638,95 @@ func TestActionNotesTaskAfterSecondSyncThatFailsForSameReason(t *testing.T) {
 	l.commitFile(l.repo, changedFile, "other\n", "other")
 
 	// A sync follows the first failure and the second failure.
-	assert.Equal(t, movedBase, l.failsWith(codeConflict).action())
-	assert.Equal(t, movedBase, l.failsWith(codeConflict).action())
-	assert.Equal(t, movedBase+" The task has ended in CONFLICT 3 times. When the last two syncs of the task failed for"+
-		" the same reason, note the task in place of another sync: "+noteCommand+".", l.failsWith(codeConflict).action())
+	assert.Equal(t, l.movedBase(), l.failsWith(codeConflict).action())
+	assert.Equal(t, l.movedBase(), l.failsWith(codeConflict).action())
+	assert.Equal(
+		t,
+		l.movedBase()+" The task has ended in CONFLICT 3 times. When the last two syncs of the task failed for"+
+			" the same reason, note the task in place of another sync: "+noteCommand+".",
+		l.failsWith(codeConflict).action(),
+	)
 	assert.Equal(t, map[string]int{codeConflict: 3}, l.task(ref).Failures)
+}
+
+// repeatMerge runs the merge command of a CONFLICT action, which stops at
+// the conflict, and it returns the command that undoes the merge.
+func (l *landingFixture) repeatMerge() string {
+	l.t.Helper()
+
+	action := l.failsWith(codeConflict).action()
+	require.Empty(l.t, l.git(l.wt, "status", "--porcelain"))
+
+	runActionCommand(l.t, l.repo, commandIn(l.t, action, "Repeat it with (.*), and read each conflict")+" || true")
+	require.Equal(l.t, "AA "+changedFile, l.git(l.wt, "status", "--porcelain"))
+
+	return commandIn(l.t, action, "undo the merge with (.*), and sync the task")
+}
+
+func TestLandingTakesConflictThatCallerResolved(t *testing.T) {
+	t.Parallel()
+
+	for _, target := range []string{"main", "pr"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			l := newLanding(t, "exit 0", "--target", target, "--check", recordRun)
+			l.commitFile(l.repo, changedFile, "other\n", "other")
+			l.repeatMerge()
+			assert.False(t, has(l.ran))
+
+			// The caller finishes the merge as landing.md says.
+			l.write("other\na\n", l.wt, changedFile)
+			runActionCommand(t, l.wt, "git add "+changedFile+" && git commit --no-verify --no-edit")
+
+			out := l.land()
+			assert.True(t, has(l.ran))
+
+			dir, landed := l.repo, "main"
+
+			if target == "pr" {
+				assert.Equal(t, l.proposal(prHead), out.result())
+
+				dir, landed = l.clone(), prHead
+			} else {
+				l.assertLanded(out)
+			}
+
+			assert.Equal(t, "other\na", l.git(dir, "show", landed+":"+changedFile))
+		})
+	}
+}
+
+func TestActionUndoesMergeBeforeSync(t *testing.T) {
+	t.Parallel()
+
+	l := newLanding(t, "exit 0")
+	l.commitFile(l.repo, changedFile, "other\n", "other")
+
+	head := l.git(l.wt, "rev-parse", "HEAD")
+	runActionCommand(t, l.repo, l.repeatMerge())
+	assert.Equal(t, head, l.git(l.wt, "rev-parse", "HEAD"))
+	assert.Empty(t, l.git(l.wt, "status", "--porcelain"))
+	l.cmd("args", ref, "--sync", "a conflict")
+}
+
+func TestActionUndoesUnfinishedMerge(t *testing.T) {
+	t.Parallel()
+
+	l := newLanding(t, "exit 0")
+	l.commitFile(l.repo, changedFile, "other\n", "other")
+
+	// The session stops before it resolves the conflict, and a new session
+	// lands the task again.
+	head := l.git(l.wt, "rev-parse", "HEAD")
+	l.repeatMerge()
+
+	action := l.failsWith(codeWorktreeDirty).action()
+	assert.NotContains(t, action, "git add")
+
+	runActionCommand(t, l.repo, commandIn(t, action, "Undo the merge with (.*), and land again"))
+	assert.Equal(t, head, l.git(l.wt, "rev-parse", "HEAD"))
+	l.failsWith(codeConflict)
 }
 
 func TestActionOfDownService(t *testing.T) {

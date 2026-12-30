@@ -268,7 +268,6 @@ func (r *run) printConfig() {
 
 	r.printf("%s limit=%d", strings.Join(counts, " "), cfg.Limit)
 	r.printf("filters: %s", cmp.Or(filtersText(cfg.Filters), noneSet))
-	r.printf("shared: %s", strings.Join(cfg.Shared, " "))
 
 	var models []string
 
@@ -476,11 +475,7 @@ func (r *run) steps() ([]string, error) {
 		))
 	}
 
-	picked, err := st.pick()
-	if err != nil {
-		return nil, err
-	}
-
+	picked := st.pick()
 	stop, inflight := r.stopAction(), len(st.refs(stateInflight))
 
 	switch {

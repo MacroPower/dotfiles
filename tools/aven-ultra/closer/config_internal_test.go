@@ -13,13 +13,6 @@ import (
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
 )
 
-const (
-	// toolGlob is the shared glob of the run of [fixture.flaggedRun], and
-	// toolFile is a file that it covers.
-	toolGlob = "*/tools/mcp/*"
-	toolFile = "tools/mcp/render.go"
-)
-
 // flaggedRun starts a run that sets each config value that a flag can
 // change.
 func (f *fixture) flaggedRun() {
@@ -27,7 +20,7 @@ func (f *fixture) flaggedRun() {
 	f.labels("wontfix")
 	f.init(
 		"--limit", "8", "--model", "reviewer=opus", "--check", "sh check.sh", "--health", "docker version",
-		"--step-timeout", "90", "--shared", toolGlob, "--skip-label", "wontfix",
+		"--step-timeout", "90", "--skip-label", "wontfix",
 	)
 }
 
@@ -102,24 +95,9 @@ func TestConfigChangesNamedValues(t *testing.T) {
 			flags: []string{"--model", "fixer=", "--model", "fixer=fable"},
 			want:  func(cfg *config) { cfg.Models["fixer"] = "fable" },
 		},
-		"--shared adds a glob": {
-			flags: []string{"--shared", "*/main.go"},
-			want:  func(cfg *config) { cfg.Shared = append(cfg.Shared, "*/main.go") },
-		},
-		"--shared keeps one copy of a glob": {
-			flags: []string{"--shared", toolGlob}, want: func(*config) {},
-		},
-		"--unshared removes a default glob": {
-			flags: []string{"--unshared", "*/tests/*"},
-			want: func(cfg *config) {
-				cfg.Shared = slices.DeleteFunc(cfg.Shared, func(glob string) bool { return glob == "*/tests/*" })
-			},
-		},
 		"several flags": {
-			flags: []string{"--limit", "10", "--shared", "*/main.go", "--unshared", toolGlob},
-			want: func(cfg *config) {
-				cfg.Limit, cfg.Shared = 10, append(slices.Clone(defaultShared), "*/main.go")
-			},
+			flags: []string{"--limit", "10", "--check", ""},
+			want:  func(cfg *config) { cfg.Limit, cfg.Check = 10, "" },
 		},
 	}
 	for name, tc := range tests {
@@ -188,34 +166,7 @@ func TestConfigRefusesToRemoveAbsentValue(t *testing.T) {
 
 	f := newFixture(t)
 	f.init()
-	f.assertConfigRefuses("no shared glob */absent/*", "--unshared", "*/absent/*")
 	f.assertConfigRefuses("no disk path "+filepath.Join(f.repo, "absent"), "--no-disk-path", "absent")
-}
-
-func TestNextFollowsSharedGlobs(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]struct {
-		flags []string
-		want  []string
-	}{
-		"the run keeps the glob":  {want: []string{otherRef, ref}},
-		"config removes the glob": {flags: []string{"--unshared", toolGlob}, want: []string{otherRef}},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			f := newFixture(t)
-			f.flaggedRun()
-			f.triage(
-				map[string]any{"ref": ref, "files": []string{toolFile}},
-				map[string]any{"ref": otherRef, "files": []string{toolFile}},
-			)
-			f.changeConfig(tc.flags...)
-			assert.Equal(t, tc.want, f.next())
-		})
-	}
 }
 
 func TestModelFlagsNameModelOfEachRole(t *testing.T) {
@@ -328,13 +279,12 @@ func TestHelpExplainsValues(t *testing.T) {
 	t.Parallel()
 
 	const (
-		glob = "/README.md matches the README.md at the root of the repository"
 		role = "ROLE is one of implementer, sync, reviewer, fixer, narrow, or default"
 	)
 
 	tests := map[string][]string{
-		"init":   {"--model ROLE=MODEL", role, "follow the session model", glob},
-		"config": {"--model ROLE=MODEL", role, "follow the session model", glob},
+		"init":   {"--model ROLE=MODEL", role, "follow the session model"},
+		"config": {"--model ROLE=MODEL", role, "follow the session model"},
 		"untriaged": {
 			"untriaged [FILTER...]", "Each FILTER is an argument of aven list", "The queue filters of the run let each",
 			"refuses a --status, --priority, --label, or --epic FILTER",

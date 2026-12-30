@@ -54,9 +54,8 @@ Act on the state of the pull request that the `RESULT` line names:
 
 ## Merges
 
-A proposed task keeps its files and holds back each task that comes after
-it, until its pull request merges. When a pull request has merged, land its
-task:
+A proposed task holds back each task that comes after it, until its pull
+request merges. When a pull request has merged, land its task:
 
 1. Confirm the merge with `mcp__github__pull_request_read`.
 2. Bring the merge into the local base branch. When the main checkout has

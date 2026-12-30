@@ -253,10 +253,7 @@ func (r *run) triage(args []string) error {
 		return err
 	}
 
-	var (
-		added, updated int
-		unused         []string
-	)
+	var added, updated int
 
 	err = r.change(func() error {
 		for _, row := range rows {
@@ -267,16 +264,13 @@ func (r *run) triage(args []string) error {
 			}
 		}
 
-		unused, err = r.st.unmatched()
-
-		return err
+		return nil
 	})
 	if err != nil {
 		return err
 	}
 
 	r.printf("added=%d updated=%d", added, updated)
-	r.warnUnmatched(unused)
 
 	if added+updated == 0 {
 		return nil
@@ -331,9 +325,9 @@ func relative(files []string, repo string) []string {
 }
 
 // checkRows refuses the list when a row lacks a field that each task
-// requires. A task without a list of files does not lock any file, so it can
-// run beside a task that edits the same files. A task that edits no known
-// file has an empty list.
+// requires. The caller compares the lists of files to find the tasks that
+// depend on each other, so a missing list hides a task from it. A task that
+// edits no known file has an empty list.
 func checkRows(rows []*triageRow) error {
 	if rows == nil {
 		return fmt.Errorf("%w. The file holds no list of rows", errTriage)

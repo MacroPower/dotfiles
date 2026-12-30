@@ -46,9 +46,6 @@ with `aven-ultra close config`:
   the memory requires a lower limit.
 - **Other repositories:** add each one that a new task changes, as
   `repositories.md` says.
-- **Shared globs:** remove each glob that covers files that two of the new
-  tasks must not edit at the same time. Otherwise `next` starts them
-  together, and one landing returns `CONFLICT`.
 - **Check:** change it when it skips a part of the repository that the new
   tasks change. Then also fit the health command, the disk flags, and the
   step timeout.

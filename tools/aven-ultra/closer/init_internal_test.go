@@ -3,7 +3,6 @@ package closer
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -17,11 +16,6 @@ const (
 	// skippedLabel is the label that the queue filter of a configured run
 	// skips.
 	skippedLabel = "wontfix"
-
-	// coveredGlob is the shared glob of a configured run, and coveredFile is
-	// a file that the glob covers.
-	coveredGlob = "*/tools/mcp/*"
-	coveredFile = "tools/mcp/render.go"
 )
 
 // callerFiles lists the files that the orchestrator writes into a run
@@ -44,7 +38,7 @@ func (f *fixture) initConfigured() {
 	f.labels(skippedLabel)
 	f.init(
 		"--limit", "8", "--model", "reviewer=opus", "--check", "sh check.sh", "--health", "docker version",
-		"--step-timeout", "90", "--shared", coveredGlob, "--skip-label", skippedLabel,
+		"--step-timeout", "90", "--skip-label", skippedLabel,
 	)
 
 	for _, name := range callerFiles {
@@ -75,7 +69,6 @@ func (f *fixture) assertUnconfigured() {
 	assert.Empty(f.t, cfg.Check)
 	assert.Empty(f.t, cfg.Health)
 	assert.InDelta(f.t, defaultStepTimeout, cfg.StepTimeout, 0)
-	assert.Equal(f.t, defaultShared, cfg.Shared)
 	assert.Empty(f.t, cfg.Filters)
 
 	for _, name := range callerFiles {
@@ -122,34 +115,6 @@ func TestInitRecordsRunOutsideGitConfig(t *testing.T) {
 	f.cmd("config", "--limit", "3")
 	assert.Equal(t, 3, f.state().Config.Limit)
 	f.assertRecorded()
-}
-
-func TestInitAddsSharedGlobsToDefaults(t *testing.T) {
-	t.Parallel()
-
-	defaults := []string{
-		"*_test.*", "*/test_*", "*.test.*", "*.spec.*", "*/tests/*", "*/testdata/*", "*/__tests__/*",
-	}
-
-	tests := map[string]struct {
-		flags []string
-		want  []string
-	}{
-		"no flag": {want: defaults},
-		"flags keep their order, and a default glob appears once": {
-			flags: []string{"--shared", "*/main.go", "--shared", "*_test.*", "--shared", "*/home/claude.nix"},
-			want:  append(slices.Clone(defaults), "*/main.go", "*/home/claude.nix"),
-		},
-	}
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			f := newFixture(t)
-			f.init(tc.flags...)
-			assert.Equal(t, tc.want, f.state().Config.Shared)
-		})
-	}
 }
 
 func TestInitReplacesRun(t *testing.T) {

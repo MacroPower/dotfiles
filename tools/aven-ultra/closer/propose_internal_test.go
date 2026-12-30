@@ -633,10 +633,7 @@ func TestProposalStartsOnlyTasksThatDoNotWaitForMerge(t *testing.T) {
 		flags  []string
 		starts bool
 	}{
-		"a task that waits for the slot": {flags: []string{"--limit", "1"}, starts: true},
-		"a task that waits for a file of the proposed task": {
-			row: map[string]any{"files": []string{changedFile}},
-		},
+		"a task that waits for the slot":          {flags: []string{"--limit", "1"}, starts: true},
 		"a task that waits for the proposed task": {row: map[string]any{"after": []string{ref}}},
 	}
 	for name, tc := range tests {

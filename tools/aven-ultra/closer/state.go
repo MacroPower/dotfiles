@@ -59,9 +59,9 @@ var (
 	// unfinishedStates lists the states that keep a run from its end.
 	unfinishedStates = []string{statePending, stateInflight, stateApproved, stateProposed}
 
-	// lockingStates lists the states of a task that hold its file locks.
-	// The base branch lacks the change of each of them.
-	lockingStates = []string{stateInflight, stateApproved, stateProposed}
+	// busyStates lists the states of a started task whose change can still
+	// reach the base branch.
+	busyStates = []string{stateInflight, stateApproved, stateProposed}
 
 	// errState reports a state file that is not the state of a run.
 	errState = errors.New("the file holds no config or no tasks")
@@ -128,9 +128,6 @@ type config struct {
 
 	// Health is a fast command that fails when a service is down.
 	Health string `json:"health"`
-
-	// Shared holds the globs of the files that two tasks may both edit.
-	Shared []string `json:"shared"`
 
 	// DiskPaths holds the paths whose file systems the run watches. Without
 	// a list, the run watches the default paths.
@@ -200,7 +197,8 @@ type task struct {
 	Commit string `json:"commit,omitempty"`
 
 	// Files holds the files that the task edits, relative to the
-	// repository.
+	// repository. The caller compares them to find the tasks that depend on
+	// each other. They do not make a task wait.
 	Files []string `json:"files"`
 
 	// After holds the refs of the tasks that must settle first.

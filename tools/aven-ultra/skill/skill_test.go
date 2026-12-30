@@ -519,15 +519,16 @@ func entries(table *ast.FuncDecl, used func(part ast.Node) []*types.Func) map[st
 func TestCloseSkillRunsNextAfterEachSetThatFreesWork(t *testing.T) {
 	t.Parallel()
 
-	// A task that leaves the states that lock its files frees those files,
-	// and a settled task frees each task that comes after it. Step 1 tells
-	// the orchestrator to skip next after each action that it does not name.
-	// So the freed work waits for a wake that might never come.
-	locking := []string{"inflight", "approved", "proposed"}
+	// A task that leaves the states of a started task frees its slot, or it
+	// lets a task marked last start. A settled task frees each task that
+	// comes after it. Step 1 tells the orchestrator to skip next after each
+	// action that it does not name. So the freed work waits for a wake that
+	// might never come.
+	started := []string{"inflight", "approved", "proposed"}
 	states := strings.Split(between(t, closing.help(t, "set"), "STATE is one of ", ". "), ", ")
-	assert.Subset(t, states, locking)
+	assert.Subset(t, states, started)
 
-	freeing := slices.DeleteFunc(states, func(state string) bool { return slices.Contains(locking, state) })
+	freeing := slices.DeleteFunc(states, func(state string) bool { return slices.Contains(started, state) })
 	step := between(t, closing.section(t, "Loop"), "\n1. ", "\n2. ")
 	assert.Subset(t, matches("`set <ref> ([a-z]+)`", step), freeing)
 }
@@ -536,9 +537,9 @@ func TestLandingFileCoversEachResultThatNamesIt(t *testing.T) {
 	t.Parallel()
 
 	// The action of each of these results sends the orchestrator to the
-	// file, because only the failing output shows the cause.
+	// file, because only the failing output or the conflict shows what to do.
 	landing := closing.reference(t, "landing.md")
-	for _, code := range []string{"CHECKFAIL", "CHECKTIMEOUT", "COMMITFAIL", "COMMITTIMEOUT"} {
+	for _, code := range []string{"CHECKFAIL", "CHECKTIMEOUT", "COMMITFAIL", "COMMITTIMEOUT", "CONFLICT"} {
 		assert.Contains(t, landing, "`"+code+"`")
 	}
 }

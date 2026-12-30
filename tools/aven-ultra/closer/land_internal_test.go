@@ -259,10 +259,7 @@ func TestLandingStartsNextTasks(t *testing.T) {
 		model string
 		flags []string
 	}{
-		"a task that waits for the slot": {flags: []string{"--limit", "1"}, other: map[string]any{}},
-		"a task that waits for a file of the landed task": {
-			other: map[string]any{"files": []string{changedFile}},
-		},
+		"a task that waits for the slot":        {flags: []string{"--limit", "1"}, other: map[string]any{}},
 		"a task that waits for the landed task": {other: afterRef()},
 		"a task of a run with a model": {
 			flags: []string{

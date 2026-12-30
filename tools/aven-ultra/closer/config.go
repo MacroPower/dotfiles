@@ -21,8 +21,6 @@ type configOptions struct {
 	set map[string]func(cfg *config)
 
 	percents *floorPercents
-	shared   *[]string
-	unshared *[]string
 	disks    *[]string
 	noDisks  *[]string
 }
@@ -35,7 +33,7 @@ func (r *run) config(options *configOptions, given []string) error {
 		return err
 	}
 
-	var unchecked, unused []string
+	var unchecked []string
 
 	err = r.change(func() error {
 		cfg := &r.st.Config
@@ -50,7 +48,7 @@ func (r *run) config(options *configOptions, given []string) error {
 			return err
 		}
 
-		err = options.changeLists(cfg)
+		err = options.changeDisks(cfg)
 		if err != nil {
 			return err
 		}
@@ -63,11 +61,7 @@ func (r *run) config(options *configOptions, given []string) error {
 			}
 		}
 
-		// The triage command warns about the globs of earlier commands.
-		unused, err = r.st.unmatched()
-		unused = slices.DeleteFunc(unused, func(glob string) bool { return !slices.Contains(*options.shared, glob) })
-
-		return err
+		return nil
 	})
 	if err != nil {
 		return err
@@ -77,30 +71,18 @@ func (r *run) config(options *configOptions, given []string) error {
 		r.out.Errorf("%s", text)
 	}
 
-	r.warnUnmatched(unused)
-
 	return r.printJSON(&r.st.Config)
 }
 
-// changeLists changes the shared globs, the disk paths, and the percent
-// floors.
-func (o *configOptions) changeLists(cfg *config) error {
-	absent := func(named, held []string) string {
-		return strings.Join(slices.DeleteFunc(slices.Clone(named), func(value string) bool {
-			return slices.Contains(held, value)
-		}), " ")
-	}
-
-	if globs := absent(*o.unshared, cfg.Shared); globs != "" {
-		return fmt.Errorf("no shared glob %s. The shared globs are %s", globs, strings.Join(cfg.Shared, " "))
-	}
-
+// changeDisks changes the disk paths and the percent floors.
+func (o *configOptions) changeDisks(cfg *config) error {
 	paths := cfg.diskPaths()
-	if named := absent(*o.noDisks, paths); named != "" {
-		return fmt.Errorf("no disk path %s. The disk paths are %s", named, strings.Join(paths, " "))
+	if absent := without(*o.noDisks, paths); len(absent) > 0 {
+		return fmt.Errorf(
+			"no disk path %s. The disk paths are %s", strings.Join(absent, " "), strings.Join(paths, " "),
+		)
 	}
 
-	cfg.Shared = without(unique(slices.Concat(cfg.Shared, *o.shared)), *o.unshared)
 	cfg.DiskFloorPercent = o.percents.apply(cfg.DiskFloorPercent)
 	cfg.DiskPaths = without(
 		unique(slices.Concat(paths, *o.disks, slices.Sorted(maps.Keys(cfg.DiskFloorPercent)))),

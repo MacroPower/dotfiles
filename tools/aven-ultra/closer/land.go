@@ -193,11 +193,11 @@ func (st *state) refPattern() (*regexp.Regexp, error) {
 // land lands a task on the target of the run.
 //
 // A landing sets its task to approved before it waits for the landing lock.
-// A task that waits for its landing frees its slot and keeps its file
-// locks. A failed landing that leaves no commit on the base branch leaves
-// its task approved. An approved task keeps the run from its end. So the
-// command refuses each task that has no change to land before it sets the
-// state.
+// A task that waits for its landing frees its slot, and the tasks that come
+// after it still wait. A failed landing that leaves no commit on the base
+// branch leaves its task approved. An approved task keeps the run from its
+// end. So the command refuses each task that has no change to land before
+// it sets the state.
 func (r *run) land(ref string, next bool) error {
 	l := &landing{run: r, ref: ref, next: next, times: map[string]float64{}}
 
@@ -380,9 +380,18 @@ func (l *landing) checkWorktrees() error {
 			return err
 		}
 
-		if dirty != "" {
-			return l.fail(codeWorktreeDirty, dirty, l.facts(p))
+		if dirty == "" {
+			continue
 		}
+
+		f := l.facts(p)
+
+		f.merging, err = passes(p.worktree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+		if err != nil {
+			return err
+		}
+
+		return l.fail(codeWorktreeDirty, dirty, f)
 	}
 
 	return nil
@@ -577,16 +586,21 @@ func (l *landing) merge(p *place) error {
 	return nil
 }
 
-// mergeBase merges the base branch into the worktree. The default message
-// of a merge names the task branch, and that name holds the task ref. A
-// landing that proposes a pull request leaves the merge commit for the
-// push.
+// mergeMessage returns the message of a merge of the base branch into a
+// task branch. The default message of git names the task branch, and that
+// name holds the task ref.
+func mergeMessage(base string) string {
+	return "Merge branch '" + base + "'"
+}
+
+// mergeBase merges the base branch into the worktree. A landing that
+// proposes a pull request leaves the merge commit for the push.
 func (l *landing) mergeBase(p *place) error {
 	// Another git process can hold the lock file of the index of the
 	// worktree for a moment. git then changes nothing, and the merge runs
 	// again.
 	step, lock, err := l.unlockedStep(p.stepLog("merge"), p.worktree,
-		"git", "merge", "--no-verify", "--no-edit", "-m", "Merge branch '"+p.base+"'", p.base)
+		"git", "merge", "--no-verify", "--no-edit", "-m", mergeMessage(p.base), p.base)
 	if err != nil {
 		return err
 	}

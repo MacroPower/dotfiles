@@ -17,6 +17,36 @@ Each sync costs an agent run and a review, so sync a task only when the
 change must adapt. Note the task when a second sync fails for the same
 reason.
 
+## Conflicts
+
+`CONFLICT` means that the base branch gained a change that git cannot merge
+with the change of the task. The landing undid the merge, and the `ACTION`
+line gives the commands that repeat it and undo it. Repeat the merge, and
+read both sides of each conflict. This command shows the commits of the base
+branch that changed a file:
+
+```sh
+cd <worktree> && git log -p HEAD..<base> -- <file>
+```
+
+| Conflict | Action |
+| --- | --- |
+| You can keep both sides without a design choice, such as adjacent edits, entries of one list, or imports. | Resolve it yourself. |
+| Both sides change the same behavior, or one side removes or redesigns the code that the other side changes. | Undo the merge, and sync the task. |
+
+Sync the task when one of its conflicts requires a sync. Otherwise finish
+the merge in these steps, before you end the turn:
+
+1. Edit each file so that it holds both changes, without a conflict marker.
+2. Run `git add <file>...` and `git commit --no-verify --no-edit` in the
+   worktree.
+3. Record the task, the files, and how you resolved each conflict in
+   `notes.md`.
+4. Land the task again. The landing runs the check on the merged change, and
+   the resolution does not get another review.
+
+When git repeats the merge without a conflict, land the task again.
+
 ## Failed steps
 
 `CHECKFAIL` and `COMMITFAIL` do not show that the task must change. When

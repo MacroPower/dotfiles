@@ -19,7 +19,8 @@ End with a report that lists:
   wait for a later run.
 - The tasks that `init` moved although the filters leave them out, because
   a moved task waits for each of them.
-- The tasks that landed without a full final review, and each hand fix.
+- The tasks that landed without a full final review, each hand fix, and
+  each conflict that you resolved.
 - Each limit that you lowered to fit the memory, with the reason.
 - The stale artifacts, and each behavior change that the user should know
   about.

@@ -92,7 +92,7 @@ func (f *fixture) newTakeover() *takeover {
 	rows := []map[string]any{}
 	for _, ref := range []string{pendingRef, notedRef, landedRef} {
 		rows = append(rows, map[string]any{
-			"ref": ref, "files": []string{coveredFile}, "after": []string{inflightRef},
+			"ref": ref, "files": []string{changedFile}, "after": []string{inflightRef},
 		})
 	}
 

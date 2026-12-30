@@ -160,22 +160,20 @@ func TestStatusNamesStuckTask(t *testing.T) {
 func TestStatusPrintsConfig(t *testing.T) {
 	t.Parallel()
 
-	shared := "shared: " + strings.Join(defaultShared, " ")
-
 	tests := map[string]struct {
 		flags []string
 		want  []string
 	}{
 		"the defaults": {
-			want: []string{shared, "models: none", "check: none", "health: none", "step timeout: 60m00s"},
+			want: []string{"models: none", "check: none", "health: none", "step timeout: 60m00s"},
 		},
 		"every flag": {
 			flags: []string{
-				"--shared", "*/tools/mcp/*", "--check", "sh check.sh", "--health", "true", "--step-timeout", "90",
+				"--check", "sh check.sh", "--health", "true", "--step-timeout", "90",
 				"--model", "default=opus", "--model", "fixer=opus", "--model", "implementer=fable",
 			},
 			want: []string{
-				shared + " */tools/mcp/*", "check: sh check.sh", "health: true", "step timeout: 1m30s",
+				"check: sh check.sh", "health: true", "step timeout: 1m30s",
 
 				// The line does not follow the order of the flags.
 				"models: implementer=fable fixer=opus default=opus",
