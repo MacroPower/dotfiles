@@ -34,6 +34,14 @@ in
       enable = true;
       package = if pkgs.stdenv.hostPlatform.isDarwin then pkgs.firefox-bin else null;
 
+      # The wrapper of nixpkgs changes the signature of Firefox. macOS 27
+      # and later deny an app without the signature of Mozilla access to
+      # ~/Library/Application Support/Firefox. Firefox then cannot lock its
+      # profile, and it reports that another copy is open. home-manager
+      # passes this directory to the wrapper. It is the default of
+      # home-manager for a stateVersion of 26.11 or later.
+      configPath = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin "Library/Application Support/org.nixos.firefox";
+
       profiles.default = {
         isDefault = true;
 
