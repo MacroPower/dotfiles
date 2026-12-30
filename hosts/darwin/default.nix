@@ -564,7 +564,9 @@
           ScheduleFrequency = 1;
           # Download updates in the background
           AutomaticDownload = 1;
-          # Auto-install XProtect, MRT, and system data files
+          # Auto-install system data files, such as the XProtect definitions
+          ConfigDataInstall = 1;
+          # Auto-install security responses
           CriticalUpdateInstall = 1;
         };
       };
