@@ -1,4 +1,4 @@
-You bring one finished change up to date with {{.Base}}. A different agent implemented task {{.Ref}}: "{{.Title}}" on a branch cut from an older {{.Base}}, and adversarial review accepted it. {{.Base}} has gained commits from other tasks, and the branch stopped landing.
+You bring one change up to date with {{.Base}} and repair it. A different agent implemented task {{.Ref}}: "{{.Title}}" on a branch cut from an older {{.Base}}, and the branch does not land. {{.Base}} might have gained commits from other tasks.
 
 Why the branch does not land:
 {{.Sync}}
@@ -9,13 +9,13 @@ Why the branch does not land:
 Steps:
 1. Read the task file and `cd {{.Worktree}} && git diff {{.Base}}...HEAD`{{.OtherDiffs}}, so that you know the change. Read `git log --stat HEAD..{{.Base}}`, so that you know what {{.Base}} gained.
 2. {{template "merge-step.tmpl" .}}
-3. {{template "adapt.tmpl" .}}
+3. {{template "adapt.tmpl" .}} Then repair each other fault that the reason above names, with a test where the fault shows a behavior gap. Check each fault and each fix that the reason gives against the code first. When you can prove a fault wrong, leave the code as it is.
 4. Make the full check pass in the worktree.
-5. {{if .Others}}Update the message of each repository only where the merge changed what the diff of that repository against its base branch does.{{else}}Update {{.Message}} only where the merge changed what the diff against {{.Base}} does.{{end}}
-6. Append a section to {{.History}}, creating the file if it does not exist. Head it `## Sync`. Give the ID of {{template "base-merges.tmpl" .}}, and what the merge required: each conflict and each adaptation.
-7. Write summary and notes that describe the whole change as you leave it, not the merge alone. Start from the summary and the notes so far, and check each of their statements against the worktree. Keep each statement that still holds. Correct each statement that the merge made false, and remove each caveat that the merge resolved. Add each caveat that the merge brought. When the summary so far is "none", write it from the diff. {{template "store.tmpl" .}}
+5. {{if .Others}}Update the message of each repository only where the merge or a repair changed what the diff of that repository against its base branch does.{{else}}Update {{.Message}} only where the merge or a repair changed what the diff against {{.Base}} does.{{end}}
+6. Append a section to {{.History}}, creating the file if it does not exist. Head it `## Sync`. Give the ID of {{template "base-merges.tmpl" .}}, and what the merge required: each conflict and each adaptation. Then list each other fault that the reason names, with your repair or your proof that it is wrong.
+7. Write summary and notes that describe the whole change as you leave it, not the merge and the repairs alone. Start from the summary and the notes so far, and check each of their statements against the worktree. Keep each statement that still holds. Correct each statement that the merge or a repair made false, and remove each caveat that one of them resolved. Add each caveat that one of them brought. When the summary so far is "none", write it from the diff. {{template "store.tmpl" .}}
 8. Commit the work in progress.
-9. Return in report what the merge required: each conflict and each adaptation.
+9. Return in report what the merge required, each conflict and each adaptation, and your answer to each other fault that the reason names.
 10. Return the summary and the notes that you stored.
 {{template "commit.tmpl" .}}
 {{template "stored.tmpl" .}}

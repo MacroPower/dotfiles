@@ -50,7 +50,7 @@ func (r *run) launchInput(ref string, resumed *resume) (launchInput, error) {
 		Run: r.dir, Repo: r.repo, Base: cfg.Base, PR: cfg.proposes(), Rounds: cfg.Rounds,
 		Task: launchTask{
 			Ref: ref, Title: t.Title, Worktree: own.worktree, Branch: own.branch, Dir: r.taskDir(ref), PR: t.PR,
-			Resume: resumed,
+			Resume: resumed, Repairs: t.Repairs,
 		},
 	}
 
@@ -410,8 +410,9 @@ func setupArgs(flags *flag.FlagSet) func(*run, []string) error {
 		&options.sync,
 		"sync",
 		"",
-		"first start an agent that merges the base branch and adapts the change to"+
-			" `REASON`, such as the failing output of a landing. Its agents read the text, so do not name a review cap there",
+		"first start an agent that merges the base branch and repairs what"+
+			" `REASON` names, such as the failing output of a landing. Its agents read the text, so do not name a cap on"+
+			" the reviews or the relaunches there",
 	)
 
 	return onRun(func(r *run, args []string) error { return r.args(args[0], &options) })
@@ -420,6 +421,9 @@ func setupArgs(flags *flag.FlagSet) func(*run, []string) error {
 // args begins a new launch of a task and prints its first agent. The task
 // resumes at its next review round, or at the implementer when no branch of
 // the task holds a commit of its own.
+//
+// The command counts each relaunch after an unconverged result, so that the
+// actions of the later results can stop at [maxRepairs].
 func (r *run) args(ref string, options *argsOptions) error {
 	var (
 		agent launch.AgentInput
@@ -451,6 +455,10 @@ func (r *run) args(ref string, options *argsOptions) error {
 			return err
 		}
 
+		if r.unconverged(ref) {
+			t.Repairs++
+		}
+
 		if options.sync == "" {
 			own, err := r.commits(t, ref)
 			if err != nil {
@@ -474,6 +482,15 @@ func (r *run) args(ref string, options *argsOptions) error {
 	r.out.Errorf("%s: %s to %s", ref, was, stateInflight)
 
 	return err
+}
+
+// unconverged reports whether the last launch of a task ended unconverged.
+// A launch that this version of the program cannot replay does not count,
+// because args is the repair of such a launch.
+func (r *run) unconverged(ref string) bool {
+	last, err := launch.Open(r.taskDir(ref), closeTask)
+
+	return err == nil && last.Value().Status == statusUnconverged
 }
 
 // resumed returns what a relaunch learns from the earlier launches.

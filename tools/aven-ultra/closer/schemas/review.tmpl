@@ -32,6 +32,10 @@
           "regression": {
             "type": "boolean",
             "description": "{{escape .Regression}}"
+          },
+          "fix_tested": {
+            "type": "boolean",
+            "description": "true only when you applied the exact fix to a copy of the code and a command then showed that the fault was gone"
           }
         },
         "required": ["severity", "location", "problem", "evidence", "fix", "regression"]

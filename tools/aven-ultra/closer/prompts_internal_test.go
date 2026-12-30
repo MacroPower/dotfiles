@@ -404,6 +404,49 @@ func TestReviewersLearnWhatRegressionIs(t *testing.T) {
 	}
 }
 
+func TestReviewersSayWhichFixesTheyTested(t *testing.T) {
+	t.Parallel()
+
+	const rule = "only when you applied the exact fix to a copy of the code and a command then showed that the fault was" +
+		" gone"
+
+	for label, call := range loopEveryAgent(t, nil) {
+		assertPromptHasIf(t, isReviewer(label), call, "Set fix_tested to true "+rule+".")
+
+		if !isReviewer(label) {
+			continue
+		}
+
+		items := loopSchemaOf(t, call).Properties["findings"].Items
+		require.NotNil(t, items, label)
+		assert.Equal(t, "true "+rule, items.Properties["fix_tested"].Description, label)
+
+		// The launch of an earlier version of the program continues, although
+		// its reviews lack the field.
+		assert.NotContains(t, items.Required, "fix_tested", label)
+	}
+}
+
+// A sync also repairs a change whose review left findings open.
+func TestAgentsOfSyncDoNotLearnOfAcceptance(t *testing.T) {
+	t.Parallel()
+
+	_, calls := loopCase{
+		resume: loopResync(), agents: loopAgents("sync", loopSync("synced"), "review r2", loopReview()),
+	}.run(t)
+
+	assertPromptHas(t, calls["sync"], "Then repair each other fault that the reason above names")
+	assertPromptHas(
+		t, calls["review r2"],
+		"The branch of this change did not land: "+loopSyncReason+"\n",
+		"Give the most attention to the repair of each fault that the text above names, and to the merge.",
+	)
+
+	for _, call := range calls {
+		assertPromptLacks(t, call, "accepted it", "passed adversarial review")
+	}
+}
+
 func TestFixersMergeBaseBranchBeforeFullCheck(t *testing.T) {
 	t.Parallel()
 

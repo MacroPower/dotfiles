@@ -1,4 +1,4 @@
-You bring one finished change up to date with main. A different agent implemented task APP-7KQ9: "Fix the "thing" <now>" on a branch cut from an older main, and adversarial review accepted it. main has gained commits from other tasks, and the branch stopped landing.
+You bring one change up to date with main and repair it. A different agent implemented task APP-7KQ9: "Fix the "thing" <now>" on a branch cut from an older main, and the branch does not land. main might have gained commits from other tasks.
 
 Why the branch does not land:
 The merge has a conflict in `a.py`.
@@ -31,13 +31,13 @@ One note.
 Steps:
 1. Read the task file and `cd /work/app/t-APP-7KQ9 && git diff main...HEAD`, so that you know the change. Read `git log --stat HEAD..main`, so that you know what main gained.
 2. Merge main into the branch: `cd /work/app/t-APP-7KQ9 && git merge --no-verify -m "Merge main" main`. Keep the `-m` option, because the default message of a merge names the branch of this task. Resolve each conflict so that both changes keep their intent. Before you resolve a conflicted file, read the commits of main that changed it (`git log -p HEAD..main -- path`). Finish the merge with `git commit --no-verify --no-edit`.
-3. Adapt the code, tests, and docs of this task to the interfaces and the behavior that main has. Never revert or weaken what main gained. Check that the docs of this task are still true beside the new commits.
+3. Adapt the code, tests, and docs of this task to the interfaces and the behavior that main has. Never revert or weaken what main gained. Check that the docs of this task are still true beside the new commits. Then repair each other fault that the reason above names, with a test where the fault shows a behavior gap. Check each fault and each fix that the reason gives against the code first. When you can prove a fault wrong, leave the code as it is.
 4. Make the full check pass in the worktree.
-5. Update /run/tasks/APP-7KQ9/msg.txt only where the merge changed what the diff against main does.
-6. Append a section to /run/tasks/APP-7KQ9/history.md, creating the file if it does not exist. Head it `## Sync`. Give the ID of each merge commit that brought main into the branch, and what the merge required: each conflict and each adaptation.
-7. Write summary and notes that describe the whole change as you leave it, not the merge alone. Start from the summary and the notes so far, and check each of their statements against the worktree. Keep each statement that still holds. Correct each statement that the merge made false, and remove each caveat that the merge resolved. Add each caveat that the merge brought. When the summary so far is "none", write it from the diff. Store the summary in /run/tasks/APP-7KQ9/summary.txt and the notes in /run/tasks/APP-7KQ9/notes.txt.
+5. Update /run/tasks/APP-7KQ9/msg.txt only where the merge or a repair changed what the diff against main does.
+6. Append a section to /run/tasks/APP-7KQ9/history.md, creating the file if it does not exist. Head it `## Sync`. Give the ID of each merge commit that brought main into the branch, and what the merge required: each conflict and each adaptation. Then list each other fault that the reason names, with your repair or your proof that it is wrong.
+7. Write summary and notes that describe the whole change as you leave it, not the merge and the repairs alone. Start from the summary and the notes so far, and check each of their statements against the worktree. Keep each statement that still holds. Correct each statement that the merge or a repair made false, and remove each caveat that one of them resolved. Add each caveat that one of them brought. When the summary so far is "none", write it from the diff. Store the summary in /run/tasks/APP-7KQ9/summary.txt and the notes in /run/tasks/APP-7KQ9/notes.txt.
 8. Commit the work in progress.
-9. Return in report what the merge required: each conflict and each adaptation.
+9. Return in report what the merge required, each conflict and each adaptation, and your answer to each other fault that the reason names.
 10. Return the summary and the notes that you stored.
 
 Commits: before you first commit or write /run/tasks/APP-7KQ9/msg.txt, search the skills that your session lists for each skill that covers committing. Load each skill that you find, and follow it where it applies. Follow a skill that covers committing for each commit on task/APP-7KQ9, and write /run/tasks/APP-7KQ9/msg.txt the way that skill writes the message of one commit that holds the whole change. Where your session lists no such skill for a part of this work, use your own judgment for that part, such as to write a commit message that says what the commit changes. When a step of this prompt gives the command of a commit, such as a merge, run that command for that commit. These rules override each skill that you load:
@@ -69,7 +69,7 @@ How to return your result: the orchestrator reads your result from a file, and i
   },
   "report": {
    "type": "string",
-   "description": "What the merge required: each conflict and each adaptation"
+   "description": "What the merge required, each conflict and each adaptation, and your answer to each other fault that the reason names: the repair, or the proof that the fault is wrong"
   },
   "summary": {
    "type": "string",

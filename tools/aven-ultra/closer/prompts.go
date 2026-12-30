@@ -31,6 +31,15 @@ var (
 	//     the change added. So the change lands, and a follow-up task tracks
 	//     the fault. The rule does not say what a regression decides, so the
 	//     consequence does not sway the reviewer.
+	//   - review.tmpl asks whether the reviewer tested each fix. A task
+	//     that does not converge gets a relaunch only for a tested fix. The
+	//     text does not say so, so the consequence does not sway the
+	//     reviewer.
+	//   - repair.tmpl is the reason of that relaunch. The sync agent and the
+	//     reviewers after it read the reason, so it must not name a cap.
+	//   - sync.tmpl and synced.tmpl serve a branch that failed its landing
+	//     and a change whose review left findings open. So they do not say
+	//     that a review accepted the change.
 	//   - cache.tmpl stops agents that distrust a cached pass and repeat it
 	//     with a flag that skips the cache. Tools ran for two thirds of the
 	//     time of the agents in one large run, so each repeat makes a run
@@ -88,7 +97,7 @@ type promptData struct {
 	*loopState
 
 	// Findings holds the findings that a fixer answers, that a bounded
-	// review checks, or that remain open in a landable change.
+	// review checks, or that remain open at the end of a launch.
 	Findings []finding
 
 	// Number is the number of the round.
@@ -166,7 +175,7 @@ func (d *promptData) Rebutted() []string { return d.rebutted }
 // Merge returns the report of the last fixer on its merge.
 func (d *promptData) Merge() string { return d.merge }
 
-// Sync returns the reason why the branch no longer lands.
+// Sync returns the text that says why the branch does not land.
 func (d *promptData) Sync() string { return d.Task.Resume.Sync }
 
 // Synced reports whether a sync agent merged the base branch in the

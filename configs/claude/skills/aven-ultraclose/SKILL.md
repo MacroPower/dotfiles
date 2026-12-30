@@ -129,9 +129,11 @@ These commands act on one task outside the loop:
 
 - `aven-ultra close args <ref>` relaunches a task, and it prints the object
   of the first agent. It keeps the work in the worktree. `--sync '<reason>'`
-  first merges the base branch and repairs what the reason names. `--final`
-  sends a slow task to its last review cycle. When an agent of the task
-  still runs, stop it with TaskStop before the relaunch.
+  first merges the base branch and repairs what the reason names. The
+  `ACTION` line of an `unconverged` result gives this command, with the
+  reason, when the last reviewer tested a fix. `--final` sends a slow task
+  to its last review cycle. When an agent of the task still runs, stop it
+  with TaskStop before the relaunch.
 - `aven-ultra close set <ref> noted --note '<reason>'` ends the work on a
   task for this run, and it keeps the branch. It prints a `stuck` line for
   each pending task that waits for a noted task. Note those tasks too.
@@ -228,10 +230,14 @@ epic, the link, and the line in `notes.md` yourself.
 
 - **Review cap:** the program caps each task at 2 review rounds and one
   final cycle, and the `--rounds` flag of `init` or `config` changes the
-  cap. Agents must not learn the cap, because an agent that knows it
-  rushes or softens its work near it. Keep the cap out of everything that
-  agents read: `rules.md`, the `--sync` reason, and each note on a task.
-  Describe the open findings there instead of the round count.
+  cap. An `unconverged` task whose last reviewer tested a fix gets at most
+  two relaunches in a run, whether or not another task waits for it. Its
+  `ACTION` line names the relaunch or the note, so do not count the
+  relaunches yourself. Agents must not learn either cap, because an agent
+  that knows a cap rushes or softens its work near it. Keep both caps out of
+  everything that agents read: `rules.md`, the `--sync` reason, and each
+  note on a task. Describe the open findings there instead of the count of
+  rounds or relaunches.
 - **Pushes:** ask the user before the first push. After that, push only
   when a task requires a pushed commit. With a `pr` target, the user asked
   for one pull request per task, so push the branch of each proposed task

@@ -39,8 +39,9 @@ var (
 	// pythonLaunches holds the assignments that the Python program wrote.
 	// launches.json holds the input and the results of each launch, and
 	// assignments holds the assignment of each of its agents in their order.
-	// The directory of the task was "task", and the golden files name the
-	// commands of this program in place of the scripts.
+	// The directory of the task was "task". The golden files name the
+	// commands of this program in place of the scripts, and they follow each
+	// change of a template since the port.
 	//
 	//go:embed testdata/launches.json testdata/assignments
 	pythonLaunches embed.FS
@@ -158,7 +159,7 @@ func TestInitMovesUnfinishedTasksOfPythonRun(t *testing.T) {
 	assert.Equal(t, 1, relaunched.Resume.Round)
 }
 
-func TestAssignmentsEqualThoseOfPythonProgram(t *testing.T) {
+func TestAssignmentsOfPythonLaunches(t *testing.T) {
 	t.Parallel()
 
 	data, err := pythonLaunches.ReadFile("testdata/launches.json")

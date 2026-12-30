@@ -52,7 +52,7 @@ const (
 
 	loopNote = "Note the task: run " + loopNoteCommand + ". The command adds the note to the aven task, with each branch" +
 		" of the task and the work clone that holds it, sets the aven task to todo, and keeps the branch. Describe the" +
-		" findings in the note, and do not count the review rounds there. Do not force the task through."
+		" findings in the note, and do not count the review rounds or the relaunches there. Do not force the task through."
 )
 
 // loopRelaunch returns the action of an error. flags are the flags of the
@@ -191,6 +191,14 @@ func loopReview(findings ...finding) review {
 	}
 
 	return review{Verdict: "changes", ImprovesBase: true, Findings: findings}
+}
+
+// loopTested returns a major finding whose fix the reviewer tested.
+func loopTested() finding {
+	f := loopFinding("major")
+	f.FixTested = true
+
+	return f
 }
 
 func loopRejection(findings ...finding) review {
@@ -673,6 +681,111 @@ func TestFinalReviewWithRegressionDoesNotLand(t *testing.T) {
 		assert.Equal(t, statusUnconverged, got.Status)
 		assert.Equal(t, final.Findings, got.Findings)
 	}
+}
+
+func TestUnconvergedTaskWithTestedFixGetsRelaunch(t *testing.T) {
+	t.Parallel()
+
+	const reason = "A review left these findings open:\n" +
+		"1. [minor] a.py:1\n   Problem: p\n   Evidence: e\n   Fix: f\n" +
+		"2. [major] b's.py:2\n   Problem: p\n   Evidence: e\n   Fix: f\n   The reviewer tested this fix."
+
+	tested := loopTested()
+	tested.Location, tested.Regression = "b's.py:2", true
+
+	open := []finding{loopFinding("minor"), tested}
+	script := func(before review, pairs ...any) loopScript {
+		return loopAgents(
+			"impl", loopImplementation("implemented"), "review r1", before, "fix r1", loopRepair(1),
+		).then(pairs...)
+	}
+	changes := loopReview(loopFinding("major"))
+	improves := loopReview(loopFinding("minor"), loopTested())
+
+	tests := map[string]struct {
+		loopCase
+
+		// want is the reason of the relaunch. It is empty when the action
+		// notes the task.
+		want string
+	}{
+		"a tested fix": {
+			loopCase{agents: script(changes, "review final", loopReview(open...))}, reason,
+		},
+		"a tested fix of a change that is no improvement": {
+			loopCase{agents: script(changes, "review final", review{Verdict: "changes", Findings: open})}, reason,
+		},
+		"a narrowing agent that returns nothing": {
+			loopCase{agents: script(changes, "review final", improves, "narrow", nil, "narrow retry", nil)},
+			strings.Replace(reason, "b's.py:2", "a.py:1", 1),
+		},
+		"the last relaunch": {
+			loopCase{
+				edit:   func(input *launchInput) { input.Task.Repairs = maxRepairs - 1 },
+				agents: script(changes, "review final", loopReview(open...)),
+			},
+			reason,
+		},
+		"a task without a relaunch left": {
+			loopCase{
+				edit:   func(input *launchInput) { input.Task.Repairs = maxRepairs },
+				agents: script(changes, "review final", loopReview(open...)),
+			},
+			"",
+		},
+		"a fix that no reviewer tested": {
+			loopCase{agents: script(changes, "review final", review{
+				Verdict: "changes", Findings: []finding{loopFinding("major")},
+			})},
+			"",
+		},
+		"a rejection": {
+			loopCase{agents: script(changes, "review final", loopRejection(open...))}, "",
+		},
+		// The fixer applied the tested fix, and no review followed.
+		"a final reviewer that returns nothing": {
+			loopCase{agents: script(
+				loopReview(loopTested()), "review final", nil, "review final retry", nil,
+			)},
+			"",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			tc.rounds = 1
+			got, _ := tc.run(t)
+			require.Equal(t, statusUnconverged, got.Status)
+
+			if tc.want == "" {
+				assert.Equal(t, loopNote, got.Action)
+
+				return
+			}
+
+			assert.True(t, strings.HasPrefix(
+				got.Action, "Relaunch the task, because its last reviewer tested a fix: run `",
+			), got.Action)
+			assert.Equal(t, []string{"args", ref, "--sync", tc.want}, relaunchArgs(t, got.Action))
+		})
+	}
+}
+
+// A launch with --final has one round. The relaunch for a tested fix gets a
+// full review of its repairs and a round after it.
+func TestRelaunchForTestedFixDropsFinalFlag(t *testing.T) {
+	t.Parallel()
+
+	last := loopResume()
+	last.LastRound = last.Round
+
+	got, _ := loopCase{resume: last, agents: loopAgents(
+		"review r2", loopReview(loopFinding("major")), "fix r2", loopRepair(2), "review final",
+		review{Verdict: "changes", Findings: []finding{loopTested()}},
+	)}.run(t)
+
+	assert.Equal(t, []string{"args", ref, "--sync"}, relaunchArgs(t, got.Action)[:3])
 }
 
 func TestActionNamesPullRequestsOfTask(t *testing.T) {

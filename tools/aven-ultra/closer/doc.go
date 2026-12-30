@@ -59,7 +59,7 @@
 // agent comes next, and the templates in the prompts directory give the
 // assignments. The agents of a launch run one after another:
 //
-//   - One implementer. A task whose branch no longer lands gets a sync agent
+//   - One implementer. A task whose branch does not land gets a sync agent
 //     instead, which merges the base branch and repairs the change.
 //   - One reviewer per round, which reads the change without an earlier
 //     context.
@@ -70,6 +70,12 @@
 //     follows. When minor findings remain, an agent narrows the claims of
 //     the change to what holds, and each remaining finding becomes a
 //     follow-up task.
+//
+// A task whose findings remain open after the last cycle ends unconverged.
+// When its last reviewer tested the fix of an open finding, the result asks
+// for a relaunch with a sync agent, which gets the open findings. The state
+// counts these relaunches, and their cap ends the work on a task that does
+// not converge.
 //
 // An assignment never states the cap of the rounds, and it never says that a
 // cycle is the last one. Agents that know the cap rush or soften their work

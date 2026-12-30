@@ -337,6 +337,91 @@ func TestStepGivesAgentWithoutValidResultOneRetry(t *testing.T) {
 	}
 }
 
+// The state counts each relaunch after an unconverged result, so the
+// relaunches of a task that does not converge end.
+func TestRelaunchesForTestedFixesEnd(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	started := f.running("--rounds", "1")
+	f.commit(ref)
+
+	open := review{Verdict: "changes", Findings: []finding{loopTested()}}
+
+	// finish ends each agent of a launch, and it returns the action of the
+	// unconverged result.
+	finish := func(agent launch.AgentInput) string {
+		for {
+			var value any
+
+			switch role, _, _ := strings.Cut(agent.Description, " "); role {
+			case "impl":
+				value = stepImplemented()
+			case "sync":
+				value = loopSync(statusSynced)
+			case "fix":
+				value = loopRepair(1)
+			default:
+				value = open
+			}
+
+			out := f.ended(agent, value, "")
+
+			var ended result
+
+			require.NoError(t, json.Unmarshal([]byte(object(out)), &ended))
+
+			if ended.Status != "" {
+				require.Equal(t, statusUnconverged, ended.Status)
+
+				_, action, _ := strings.Cut(out, "\nACTION ")
+
+				return action
+			}
+
+			agent = f.one(out).agent
+		}
+	}
+
+	action := finish(started.agent)
+
+	for n := range maxRepairs {
+		assert.Equal(t, n, f.task(ref).Repairs)
+
+		args := relaunchArgs(t, action)
+		again := f.one(f.cmd(args...))
+		assert.Equal(t, n+1, f.task(ref).Repairs)
+		assert.Equal(t, n+1, again.Task.Repairs)
+		assert.Equal(t, args[3], again.Task.Resume.Sync)
+
+		// Only a relaunch after an unconverged result counts.
+		again = f.one(f.cmd(args...))
+		assert.Equal(t, n+1, again.Task.Repairs)
+
+		action = finish(again.agent)
+	}
+
+	assert.Equal(t, loopNote, strings.TrimSpace(action))
+}
+
+// Args repairs a launch that another version of the program started, so that
+// relaunch does not use up one of the relaunches for tested fixes.
+func TestRelaunchOfUnreadableLaunchDoesNotCount(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.running()
+	f.commit(ref)
+	f.write(
+		`{"number": 1, "input": {}, "results": [{"label": "other", "result": null}]}`,
+		f.taskDir(ref), "launch.json",
+	)
+
+	again := f.one(f.cmd("args", ref))
+	assert.Zero(t, again.Task.Repairs)
+	assert.Zero(t, f.task(ref).Repairs)
+}
+
 func TestStepTakesResultOfAgentThatAnErrorEnded(t *testing.T) {
 	t.Parallel()
 

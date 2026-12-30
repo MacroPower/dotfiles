@@ -1,5 +1,5 @@
 
-This change passed adversarial review on an older {{.Base}}. {{.Base}} then gained commits from other tasks, and the branch stopped landing: {{.Sync}}
-A sync agent merged {{.Base}} into the branch and adapted the change. Its report: {{.Report}}
-Review the whole diff against {{.Base}} again. Give the merge the most attention: {{template "merge-faults.tmpl" .}}.
+The branch of this change did not land: {{.Sync}}
+A sync agent merged {{.Base}} into the branch and repaired the change. Its report: {{.Report}}
+Review the whole diff against {{.Base}} again. Give the most attention to the repair of each fault that the text above names, and to the merge. Check the merge for these faults: {{template "merge-faults.tmpl" .}}.
 

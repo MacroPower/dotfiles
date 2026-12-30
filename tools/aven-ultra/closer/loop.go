@@ -52,6 +52,11 @@ const (
 	actionRebutted    = "rebutted"
 )
 
+// maxRepairs is how many times the action of an unconverged result asks
+// for a relaunch of the task. The cap ends the work on a task that does not
+// converge.
+const maxRepairs = 2
+
 // roles lists the roles of the agents.
 var roles = []string{roleImplementer, roleSync, roleReviewer, roleFixer, roleNarrow}
 
@@ -97,6 +102,10 @@ type launchTask struct {
 	// Repos holds the other repositories that the task changes. It leaves
 	// out each repository whose pull request merged.
 	Repos []launchRepo `json:"repos,omitempty"`
+
+	// Repairs is how many relaunches of the task followed an unconverged
+	// result, with this launch.
+	Repairs int `json:"repairs,omitempty"`
 }
 
 // launchRepo is one other repository of a [launchTask].
@@ -121,7 +130,7 @@ type resume struct {
 	Summary string `json:"summary"`
 	Notes   string `json:"notes"`
 
-	// Sync is the reason why the branch no longer lands. It is empty for a
+	// Sync says why the branch does not land. It is empty for a
 	// launch without a sync agent.
 	Sync string `json:"sync,omitempty"`
 
@@ -175,6 +184,11 @@ type finding struct {
 	Evidence   string `json:"evidence"`
 	Fix        string `json:"fix"`
 	Regression bool   `json:"regression"`
+
+	// FixTested says whether the reviewer ran the fix. A review of an
+	// earlier version of the program lacks the field, so the schema does not
+	// require it.
+	FixTested bool `json:"fix_tested"`
 }
 
 // implementation is the result of an implementer.
@@ -246,8 +260,6 @@ func settles(findings []finding) bool {
 
 // loopState is one replay of [closeTask].
 type loopState struct {
-	launchInput
-
 	ask launch.Ask
 
 	// relaunch is the command that starts the task again after an error.
@@ -268,6 +280,9 @@ type loopState struct {
 	carried *review
 
 	out result
+
+	launchInput
+
 	cap int
 }
 
@@ -277,7 +292,7 @@ type loopState struct {
 // its cap. The agents run one after another:
 //
 //   - One implementer, or one sync agent, which merges the base branch into
-//     a branch that no longer lands.
+//     a branch that does not land and repairs the change.
 //   - A new adversarial reviewer per round.
 //   - A new fixer per round, which answers each finding and merges the base
 //     branch.
@@ -305,6 +320,9 @@ type loopState struct {
 // landable result, the narrowing agent receives the list and adds its
 // defects last. No agent copies the list, so no entry changes on the way
 // to the orchestrator. Every result carries the list, whatever its status.
+//
+// An unconverged result asks for a relaunch when its last reviewer left a
+// tested fix, up to [maxRepairs] times per task.
 func closeTask(input launchInput, ask launch.Ask) (result, error) {
 	l := &loopState{ask: ask, launchInput: input, relaunch: program + " args " + input.Task.Ref}
 	l.out = result{
@@ -397,8 +415,8 @@ func (l *loopState) implement() (bool, error) {
 	return false, nil
 }
 
-// sync runs the agent that merges the base branch. reason says why the
-// branch no longer lands.
+// sync runs the agent that merges the base branch and repairs the change.
+// reason says why the branch does not land.
 func (l *loopState) sync(reason string) (bool, error) {
 	got, err := askAgent[syncReport](l, "sync "+l.Task.Ref, roleSync, "sync.tmpl", &promptData{})
 	if err != nil {
@@ -561,6 +579,8 @@ func (l *loopState) bounded(number int, fixed []finding, capped bool) (bool, err
 	}
 
 	if got == nil && capped {
+		// The fixer applied the fixes of these findings already, so no
+		// reviewer left a fix for a relaunch.
 		l.unconverged("the final reviewer returned nothing, so the findings of the last round stand unverified", fixed)
 
 		return true, nil
@@ -581,7 +601,12 @@ func (l *loopState) bounded(number int, fixed []finding, capped bool) (bool, err
 	if capped {
 		l.unconverged(got.RejectReason, got.Findings)
 
-		return true, nil
+		if !accepted {
+			// The reviewer says that no fix repairs the approach.
+			return true, nil
+		}
+
+		return true, l.offerRepair()
 	}
 
 	// A bounded review that returned nothing leaves carried empty, so the
@@ -601,10 +626,43 @@ func lands(findings []finding, capped bool) bool {
 	return !slices.ContainsFunc(findings, func(f finding) bool { return f.Regression })
 }
 
-// unconverged ends the launch with open findings.
+// unconverged ends the launch with open findings. Its action notes the
+// task.
 func (l *loopState) unconverged(notes string, findings []finding) {
 	l.out.Notes, l.out.Findings = notes, findings
 	l.done(statusUnconverged)
+}
+
+// offerRepair makes the action of an unconverged result relaunch the task
+// when the last reviewer tested the fix of an open finding. After
+// [maxRepairs] such relaunches, the action still notes the task.
+//
+// The program writes the reason of the relaunch, so the reason holds every
+// open finding and does not name a cap.
+func (l *loopState) offerRepair() error {
+	tested := slices.ContainsFunc(l.out.Findings, func(f finding) bool { return f.FixTested })
+	if !tested || l.Task.Repairs >= maxRepairs {
+		return nil
+	}
+
+	reason, err := launch.Render(loadPrompts, "repair.tmpl", &promptData{loopState: l, Findings: l.out.Findings})
+	if err != nil {
+		return err //nolint:wrapcheck // the error names the template
+	}
+
+	reason = proc.Quote(strings.TrimSpace(reason))
+
+	// The command leaves out --final, so the relaunch can review its fixes in
+	// a full round.
+	l.out.Action = fmt.Sprintf(
+		"Relaunch the task, because its last reviewer tested a fix: run `%s args %s --sync %s`, and start the agent that"+
+			" it prints.",
+		program,
+		l.Task.Ref,
+		reason,
+	)
+
+	return nil
 }
 
 // narrow runs the agent that narrows the claims of a landable change.
@@ -617,7 +675,7 @@ func (l *loopState) narrow(findings []finding) error {
 	if got == nil {
 		l.unconverged("the change is a strict improvement, but the narrowing agent returned nothing", findings)
 
-		return nil
+		return l.offerRepair()
 	}
 
 	l.takes(got.Summary, got.Notes, append(l.out.Defects, got.Defects...))
@@ -714,7 +772,7 @@ func (l *loopState) noteAction() string {
 	text := fmt.Sprintf(
 		"Note the task: run `%s`. The command adds the note to the aven task, with each branch of the task and the work"+
 			" clone that holds it, sets the aven task to todo, and keeps the branch. Describe the findings in the note,"+
-			" and do not count the review rounds there. Do not force the task through.",
+			" and do not count the review rounds or the relaunches there. Do not force the task through.",
 		l.noteCommand(),
 	)
 

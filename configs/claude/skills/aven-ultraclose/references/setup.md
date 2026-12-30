@@ -180,7 +180,8 @@ Do not write these rules, because the assignments of the agents hold them:
 - **How to commit:** the assignments send each agent to the skills of its
   session that cover committing. They also forbid commit hooks, pushes,
   pull requests, and task refs in messages.
-- **The review cap:** agents must not learn it.
+- **The review cap and the cap on the relaunches:** agents must not learn
+  either cap.
 - **Cached results:** the assignments tell each agent to trust them. Never
   write a rule that asks for a fresh run, such as with `-count=1`.
 

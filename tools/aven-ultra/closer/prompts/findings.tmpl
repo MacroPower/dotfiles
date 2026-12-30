@@ -2,4 +2,5 @@
 {{end}}{{inc $n}}. [{{.Severity}}] {{.Location}}
    Problem: {{.Problem}}
    Evidence: {{.Evidence}}
-   Fix: {{.Fix}}{{end}}
+   Fix: {{.Fix}}{{if .FixTested}}
+   The reviewer tested this fix.{{end}}{{end}}

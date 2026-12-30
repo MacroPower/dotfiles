@@ -14,7 +14,7 @@ Review steps:
 5. Check docs and conventions: doc comments and docs that the change made false, the rules of rules.md and CLAUDE.md, leftover shims, changes outside the task scope, and task refs in the tree. Search the repository for the old names and the old behavior.
 6. {{if .Others}}Check that the message of each repository describes the diff of that repository and claims nothing more.{{else}}Check that the commit message describes the diff and claims nothing more.{{end}}
 
-Report only findings that require a change, each with a location, the proof, and the exact fix. Leave out praise, restatements, and style preferences that the linters accept. Severity: blocker for wrong behavior or a broken build, major for a missing part of the task, a regression, or a missing test, and minor for a doc or convention fault. Set regression on each finding. {{template "regression.tmpl" .}} Set improves_base for the change as a whole.
+Report only findings that require a change, each with a location, the proof, and the exact fix. Leave out praise, restatements, and style preferences that the linters accept. Severity: blocker for wrong behavior or a broken build, major for a missing part of the task, a regression, or a missing test, and minor for a doc or convention fault. Set regression on each finding. {{template "regression.tmpl" .}} Set fix_tested to true only when you applied the exact fix to a copy of the code and a command then showed that the fault was gone. Set improves_base for the change as a whole.
 
 Verdict:
 - "approve" only when you have zero findings.

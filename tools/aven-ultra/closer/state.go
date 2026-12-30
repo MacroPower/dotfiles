@@ -212,6 +212,10 @@ type task struct {
 	// StartedAt is the time of the last start in seconds since the epoch.
 	StartedAt float64 `json:"startedAt"`
 
+	// Repairs is how many times the args command relaunched the task after
+	// an unconverged result.
+	Repairs int `json:"repairs,omitempty"`
+
 	// Last marks a task that runs alone after every other task.
 	Last bool `json:"last"`
 
