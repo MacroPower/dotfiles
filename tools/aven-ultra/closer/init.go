@@ -359,10 +359,10 @@ func (s *starter) checkTakeover() error {
 		)
 	}
 
-	if why := s.old.st.reposRefusal(s.st.Config.Repos); why != "" {
+	if why, fix := s.old.st.reposRefusal(s.st.Config.Repos); why != "" {
 		return fmt.Errorf(
-			"the run at %s has unfinished tasks that change other repositories, and %s. Pass those flags to move the"+
-				" tasks to the new run, or pass --force to start an empty run without them", s.old.dir, why,
+			"the run at %s has unfinished tasks that change other repositories, and %s. To move the tasks to the new"+
+				" run, %s. To start an empty run without them, pass --force", s.old.dir, why, fix,
 		)
 	}
 

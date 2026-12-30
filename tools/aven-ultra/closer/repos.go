@@ -220,49 +220,75 @@ func (c *config) moveRefusal(target string) string {
 }
 
 // reposRefusal returns why init keeps the unfinished tasks of a run from a
-// run with the given other repositories, or an empty text.
+// run with the given other repositories. The second text says how the caller
+// changes the flags of init to move the tasks. Both texts are empty when
+// the tasks fit the new run.
 //
 // Each task that init moves keeps its worktrees and its branches in the
 // other repositories that it changes, and each of them starts from the base
 // branch of its repository. So the new run must hold each such repository
-// with the same main checkout and the same base branch. A repository that
-// neither run holds does not keep a task from the new run. The config can
-// drop a repository after its pull requests merged, and a landed task that
-// starts again still records that repository.
-func (st *state) reposRefusal(repos map[string]*otherRepo) string {
+// with the same main checkout and the same base branch.
+//
+// The config can drop a repository after its pull requests merged, and a
+// landed task that starts again still records that repository. No record
+// then says from which base branch the task started there. So such a task
+// moves only to a run that does not hold the repository either.
+func (st *state) reposRefusal(repos map[string]*otherRepo) (string, string) {
 	unfinished, noted := st.moving()
-	missing := map[string]string{}
+
+	// lacking maps each repository that the new run lacks to its base
+	// branch. extra maps each repository that only the new run holds to its
+	// entry there.
+	lacking := map[string]string{}
+	extra := map[string]*otherRepo{}
 
 	for _, ref := range append(unfinished, noted...) {
 		for name := range st.Tasks[ref].Repos {
 			was, now := st.Config.Repos[name], repos[name]
-			if was == nil && now == nil {
-				continue
-			}
 
-			if was != nil && now != nil && was.Path == now.Path && was.Base == now.Base {
-				continue
-			}
-
-			// A task of a repository that the run does not hold names no
-			// base branch.
-			missing[name] = "BASE"
-			if was != nil {
-				missing[name] = was.Base
+			switch {
+			case was == nil && now == nil:
+			case was == nil:
+				extra[name] = now
+			case now == nil || was.Path != now.Path || was.Base != now.Base:
+				lacking[name] = was.Base
 			}
 		}
 	}
 
-	if len(missing) == 0 {
-		return ""
+	var why, fix []string
+
+	if len(lacking) > 0 {
+		var flags []string
+
+		for _, name := range slices.Sorted(maps.Keys(lacking)) {
+			flags = append(flags, "--repo "+name+"="+lacking[name])
+		}
+
+		text := strings.Join(flags, " ")
+		why = append(why, "the new run lacks the flags "+text)
+		fix = append(fix, "pass "+text)
 	}
 
-	words := []string{"the new run lacks the flags"}
-	for _, name := range slices.Sorted(maps.Keys(missing)) {
-		words = append(words, "--repo "+name+"="+missing[name])
+	if len(extra) > 0 {
+		names := slices.Sorted(maps.Keys(extra))
+
+		// Init refuses a --repo-check flag without the --repo flag of its
+		// repository, so the caller leaves out both.
+		var flags []string
+
+		for _, name := range names {
+			flags = append(flags, "--repo "+name+"="+extra[name].Base)
+			if extra[name].Check != "" {
+				flags = append(flags, "--repo-check "+name+"=CMD")
+			}
+		}
+
+		why = append(why, "the earlier run does not hold "+strings.Join(names, " "))
+		fix = append(fix, "leave out "+strings.Join(flags, " "))
 	}
 
-	return strings.Join(words, " ")
+	return strings.Join(why, ", and "), strings.Join(fix, " and ")
 }
 
 // findRepo returns the main checkout of the repository that a --repo flag

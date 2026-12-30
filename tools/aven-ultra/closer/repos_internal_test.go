@@ -1528,6 +1528,66 @@ func TestInitMovesTaskOnlyWithItsRepository(t *testing.T) {
 	assert.Equal(t, map[string]string{ref: stateInflight}, second.states())
 }
 
+func TestReposRefusal(t *testing.T) {
+	t.Parallel()
+
+	x := &otherRepo{Path: "/x", Base: "main"}
+	y := &otherRepo{Path: "/y", Base: "dev"}
+
+	tests := map[string]struct {
+		before  map[string]*otherRepo
+		after   map[string]*otherRepo
+		wantWhy string
+		wantFix string
+	}{
+		"both runs hold the repositories": {
+			before: map[string]*otherRepo{"x": x, "y": y},
+			after:  map[string]*otherRepo{"x": x, "y": y},
+		},
+		"neither run holds the repositories": {},
+		"only the earlier run holds the repositories": {
+			before:  map[string]*otherRepo{"x": x, "y": y},
+			wantWhy: "the new run lacks the flags --repo x=main --repo y=dev",
+			wantFix: "pass --repo x=main --repo y=dev",
+		},
+		"another base branch": {
+			before:  map[string]*otherRepo{"x": x},
+			after:   map[string]*otherRepo{"x": {Path: "/x", Base: "dev"}},
+			wantWhy: "the new run lacks the flags --repo x=main",
+			wantFix: "pass --repo x=main",
+		},
+		"only the new run holds the repositories": {
+			after:   map[string]*otherRepo{"x": x, "y": {Path: "/y", Base: "dev", Check: "make"}},
+			wantWhy: "the earlier run does not hold x y",
+			wantFix: "leave out --repo x=main --repo y=dev --repo-check y=CMD",
+		},
+		"each run holds one of the repositories": {
+			before:  map[string]*otherRepo{"x": x},
+			after:   map[string]*otherRepo{"y": y},
+			wantWhy: "the new run lacks the flags --repo x=main, and the earlier run does not hold y",
+			wantFix: "pass --repo x=main and leave out --repo y=dev",
+		},
+		"a repository that no task changes": {
+			after: map[string]*otherRepo{"z": {Path: "/z", Base: "main"}},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			st := &state{
+				Config: config{Repos: tc.before},
+				Tasks:  map[string]*task{ref: {State: stateInflight, Repos: map[string]*taskRepo{"x": {}, "y": {}}}},
+			}
+
+			why, fix := st.reposRefusal(tc.after)
+			assert.Equal(t, tc.wantWhy, why)
+			assert.Equal(t, tc.wantFix, fix)
+		})
+	}
+}
+
 func TestInitMovesTaskWhoseMergedRepositoryBothRunsLack(t *testing.T) {
 	t.Parallel()
 
@@ -1550,8 +1610,11 @@ func TestInitMovesTaskWhoseMergedRepositoryBothRunsLack(t *testing.T) {
 
 	// No record says from which base branch the task started there. So the
 	// task does not move to a run that holds the repository.
-	assert.Contains(t, second.refused("init", "--run", second.run, "--target", "pr", "--repo", otherBase),
-		"lacks the flags --repo "+otherName+"=BASE")
+	message := second.refused("init", "--run", second.run, "--target", "pr", "--repo", otherBase,
+		"--repo-check", otherName+"=make")
+	assert.Contains(t, message, "the earlier run does not hold "+otherName+". To move the tasks to the new run,"+
+		" leave out --repo "+otherBase+" --repo-check "+otherName+"=CMD. To start")
+	assert.NotContains(t, message, "lacks the flags")
 
 	second.init("--target", "pr")
 	assert.Equal(t, map[string]string{ref: stateInflight}, second.states())
