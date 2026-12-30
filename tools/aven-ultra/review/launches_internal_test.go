@@ -373,6 +373,27 @@ func TestNotificationOfEarlierLaunchChangesNothing(t *testing.T) {
 	assert.NotContains(t, f.cmd("status"), "usage limit")
 }
 
+// Claude Code notifies the caller each time that an agent ends a turn, also
+// when a command of the agent still runs.
+func TestStepWaitsForAgentThatDidNotEnd(t *testing.T) {
+	t.Parallel()
+
+	f := started(t, "APP-0001")
+	agent := f.waiting("APP-0001")
+	output := f.transcript(agent.Prompt, "")
+	f.write(f.read(output)+
+		`{"type": "user", "message": {"content": "started"}, "toolUseResult": {"backgroundTaskId": "b1"}}`+"\n"+
+		`{"type": "assistant", "message": {"stop_reason": "end_turn", "content": "waiting"}}`+"\n", output)
+
+	out := f.cmd("step", "APP-0001", output)
+	assert.Contains(t, out, "APP-0001: the agent has not ended, so the command changed nothing\n")
+	assert.Contains(t, f.action(out), "run `aven-ultra review step APP-0001 "+output+" --error TEXT`")
+	assert.Contains(t, f.action(out), "End the turn. 1 agent runs")
+	assert.Equal(t, agent, f.waiting("APP-0001"))
+
+	assert.Contains(t, f.cmd("step", "APP-0001", output, "--error", "was stopped"), "review APP-0001 r1 retry")
+}
+
 func TestStepRefusesMissingFileAndBrokenLaunch(t *testing.T) {
 	t.Parallel()
 

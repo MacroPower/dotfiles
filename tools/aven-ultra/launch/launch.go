@@ -467,6 +467,41 @@ type Outcome struct {
 	// Ignored says why the notification changes nothing, such as the
 	// notification of an agent whose result the launch already holds.
 	Ignored string
+
+	// Agents lists the agents that still run although the agent of the
+	// launch ended. It holds the text that names each agent in the message
+	// about its end, which is its description or its name. The launch still
+	// waits for its own agent, because the retry must not share the worktree
+	// with them.
+	Agents []string
+
+	// Active is set when the agent of the launch did not end, although a
+	// notification names it. Claude Code sends one each time that the agent
+	// ends a turn, also when a command of the agent still runs.
+	Active bool
+}
+
+// Next returns what the caller does about a notification that came before
+// the end of the agent, or an empty text for each other notification.
+// command is the command that took the notification.
+//
+// A transcript can lack its last entries, such as after a full disk. The
+// agent then looks active although it ended, and no other notification
+// comes. So the text also says what to do when the notification itself
+// reports the end.
+func (o Outcome) Next(command string) string {
+	switch {
+	case o.Active:
+		return "The agent notifies you again when it ends. When this notification says that the agent" +
+			" finished, failed, or was stopped, run `" + command + " --error TEXT` instead, with the text of its" +
+			" <summary> tag."
+
+	case len(o.Agents) > 0:
+		return "Claude Code sends the notifications of these agents to you: \"" + strings.Join(o.Agents, "\", \"") +
+			"\". After each one, run `" + command + "` again."
+	}
+
+	return ""
 }
 
 // Take records how the agent of a completion notification ended. output
@@ -474,6 +509,10 @@ type Outcome struct {
 // notification, for a transcript that does not hold it. A nil message
 // says that the caller does not know whether the notification names an
 // error.
+//
+// The launch waits on while the agent did not end, or while an agent that
+// it started still runs. An error ends the agent, so the launch does not
+// wait on then.
 //
 // The error is [ErrNoOutput] when output does not exist, and
 // [ErrNoTranscript] when only a message can say how the agent ended.
@@ -512,6 +551,16 @@ func (l *Launch[I, R]) Take(output string, message *string) (Outcome, error) {
 				" names no error",
 			ErrNoTranscript, output,
 		)
+	}
+
+	if said.failure == "" && (message == nil || *message == "") {
+		if said.background.active {
+			return Outcome{Ignored: "the agent has not ended", Active: true}, nil
+		}
+
+		if agents := said.background.agents; len(agents) > 0 {
+			return Outcome{Ignored: "an agent that the agent started still runs", Agents: agents}, nil
+		}
 	}
 
 	failure := said.failure

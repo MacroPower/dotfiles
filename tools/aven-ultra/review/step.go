@@ -13,6 +13,7 @@ import (
 
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/cli"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/proc"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
@@ -286,7 +287,16 @@ func (r *run) step(named, output string, message *string) error {
 	if took.Ignored != "" {
 		r.printf("%s: %s, so the command changed nothing", ref, took.Ignored)
 
-		return r.printAction(r.action)
+		next := took.Next(program + " step " + ref + " " + proc.Quote(output))
+		if next == "" {
+			return r.printAction(r.action)
+		}
+
+		return r.printAction(func() (string, error) {
+			then, err := r.action()
+
+			return next + " " + then, err
+		})
 	}
 
 	if took.Stop != nil {

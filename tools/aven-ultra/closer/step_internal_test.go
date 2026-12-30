@@ -454,6 +454,46 @@ func TestStepIgnoresNotificationOfAnotherAgent(t *testing.T) {
 	assert.Equal(t, relaunched, f.one(f.cmd("step", ref)).agent)
 }
 
+// Claude Code notifies the caller each time that an agent ends a turn, also
+// when a command of the agent still runs.
+func TestStepWaitsForAgentThatDidNotEnd(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	agent := f.running().agent
+	before := f.launchRecord()
+
+	output := f.transcript(agent, "")
+	text := f.read(output) +
+		`{"type": "user", "message": {"content": "started"}, "toolUseResult": {"backgroundTaskId": "b1"}}` + "\n" +
+		`{"type": "assistant", "message": {"stop_reason": "end_turn", "content": "waiting"}}` + "\n"
+	f.write(text, output)
+
+	step := "`aven-ultra close step " + ref + " " + output
+
+	out := f.cmd("step", ref, output)
+	assert.Contains(t, out, ref+": the agent has not ended, so the command changed nothing\n")
+	assert.Contains(t, f.action(out), "End the turn. The agent notifies you again when it ends.")
+	assert.Contains(t, f.action(out), step+" --error TEXT`")
+	assert.Equal(t, before, f.launchRecord())
+
+	// The agent ended after its command, and the command of its own agent
+	// still runs.
+	inner := f.write(text, f.tmp, "inner.output")
+	f.write(f.read(f.transcript(agent, ""))+
+		`{"type": "user", "message": {"content": "started"}, "toolUseResult": {"status": "async_launched",`+
+		` "agentId": "a1", "description": "build", "outputFile": "`+inner+`"}}`+"\n"+
+		`{"type": "assistant", "message": {"stop_reason": "end_turn", "content": "waiting"}}`+"\n", output)
+
+	out = f.cmd("step", ref, output)
+	assert.Contains(t, f.action(out), `"build". After each one, run `+step+"` again.")
+	assert.Equal(t, before, f.launchRecord())
+
+	// The agent finished.
+	f.encode(stepImplemented(), resultFile(t, agent))
+	assert.Equal(t, reviewCall, f.one(f.cmd("step", ref, output)).agent.Description)
+}
+
 func TestStepContinuesInterruptedLaunch(t *testing.T) {
 	t.Parallel()
 

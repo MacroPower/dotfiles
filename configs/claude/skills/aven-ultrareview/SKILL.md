@@ -116,6 +116,11 @@ Repeat until `aven-ultra review status` prints an `ended` line:
    reads the result of the agent itself, so do not read the output file.
    Then take the action that it prints.
 
+Agents also notify you while they wait for their own background
+commands. `step` then says that the agent has not ended, and it changes
+nothing. When it instead names agents that the agent started, run the
+command of the `ACTION` line after the notification of each of them.
+
 While the review continues, `step` prints the `AGENT` line of the next
 agent. After the last agent, it writes the marker and the notes of the
 task, stores each question for the user, and sets the state of the task.

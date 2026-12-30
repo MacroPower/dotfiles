@@ -52,11 +52,12 @@ func table() []cli.Command[*run] {
 			Help: "continue the launch of a task after its agent ended",
 			Detail: "The command records how the agent ended, and it prints the next agent of the launch. After the" +
 				" last agent, it applies the result of the launch. An agent without a valid result gets one retry." +
+				" While the agent or an agent that it started still runs, the command changes nothing." +
 				" When a usage limit or an expired login stopped the agent, the launch waits for the same agent, and" +
 				" next prints it again.\n\n" +
 				"OUTPUT-FILE is the path that the <output-file> tag of the notification names. Leave it out when no" +
 				" notification comes, such as in a new session. The command then prints the same agent again, unless" +
-				" that agent wrote its result.",
+				" that agent wrote its result. With the flag --error and a text, the agent counts as ended.",
 		},
 		{
 			Name: "asks", Args: "[ID...]", Setup: setupAsks,

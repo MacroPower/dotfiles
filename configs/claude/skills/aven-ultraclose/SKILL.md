@@ -111,6 +111,11 @@ the run. Repeat until the run ends:
    reads the result of the agent itself, so do not read the output file.
    Then take the action that its `ACTION` line gives.
 
+   Agents also notify you while they wait for their own background
+   commands. `step` then says that the agent has not ended, and it changes
+   nothing. When it instead names agents that the agent started, run the
+   command of the `ACTION` line after the notification of each of them.
+
    While the launch continues, `step` prints the object of the next agent.
    After the last agent, it prints the result of the launch. File the
    `defects` of a result in the same turn, as the Defects section says.

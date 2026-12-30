@@ -13,6 +13,7 @@ import (
 
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/cli"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
+	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/proc"
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/runs"
 )
 
@@ -656,7 +657,12 @@ func (r *run) step(ref, output string, message *string) error {
 	case took.Ignored != "":
 		r.printf("%s: %s, so the command changed nothing", ref, took.Ignored)
 
-		return r.printAction("End the turn, because the agent of the task wakes you when it ends.")
+		then := "End the turn, because the agent of the task wakes you when it ends."
+		if next := took.Next(program + " step " + ref + " " + proc.Quote(output)); next != "" {
+			then = "End the turn. " + next
+		}
+
+		return r.printAction(then)
 
 	case stop != "":
 		r.printf("%s remains inflight, and it waits for the agent %s", ref, call.Label)

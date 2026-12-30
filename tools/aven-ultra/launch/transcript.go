@@ -22,6 +22,11 @@ const (
 	// syntheticModel is the model that Claude Code names in a message
 	// that no model wrote, such as an API error.
 	syntheticModel = "<synthetic>"
+
+	// These are the types of the entries of a transcript that launch reads.
+	userEntry       = "user"
+	assistantEntry  = "assistant"
+	attachmentEntry = "attachment"
 )
 
 // Stop says why an agent ended when the cause stops every launch of a
@@ -102,20 +107,34 @@ type transcript struct {
 
 	// model is the last model that wrote a message.
 	model string
+
+	// background says what still runs for the agent.
+	background background
 }
 
 // transcriptEntry is one line of a transcript.
 type transcriptEntry struct {
-	Type              string          `json:"type"`
-	Message           json.RawMessage `json:"message"`
-	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+	Type      string          `json:"type"`
+	Timestamp string          `json:"timestamp"`
+	Message   json.RawMessage `json:"message"`
+
+	// Origin holds an [origin], and Attachment can hold a [queuedCommand].
+	Origin     json.RawMessage `json:"origin"`
+	Attachment json.RawMessage `json:"attachment"`
+
+	// ToolUseResult holds the fields of the result of a tool call, such as
+	// a [toolResult].
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
+
+	IsAPIErrorMessage bool `json:"isApiErrorMessage"`
 }
 
 // transcriptMessage is the message of a [transcriptEntry]. Its content is
 // a string or a list of [transcriptPart].
 type transcriptMessage struct {
-	Model   string          `json:"model"`
-	Content json.RawMessage `json:"content"`
+	Model      string          `json:"model"`
+	StopReason string          `json:"stop_reason"`
+	Content    json.RawMessage `json:"content"`
 }
 
 // transcriptPart is one part of a message, such as a text or a tool call.
@@ -132,9 +151,9 @@ type transcriptPart struct {
 // Claude Code documents neither fact, and this function follows Claude
 // Code 2.1.358.
 func readTranscript(file string) (transcript, error) {
-	data, err := os.ReadFile(file)
+	entries, err := readEntries(file)
 	if err != nil {
-		return transcript{}, fmt.Errorf("reading the transcript: %w", err)
+		return transcript{}, err
 	}
 
 	var (
@@ -142,19 +161,19 @@ func readTranscript(file string) (transcript, error) {
 		first, last *transcriptEntry
 	)
 
-	for line := range strings.Lines(string(data)) {
-		entry := lenient[transcriptEntry]([]byte(line))
-		if entry.Type != "user" && entry.Type != "assistant" {
+	for i := range entries {
+		entry := &entries[i]
+		if !entry.spoken() {
 			continue
 		}
 
 		if first == nil {
-			first = &entry
+			first = entry
 		}
 
-		last = &entry
+		last = entry
 
-		if entry.Type != "assistant" {
+		if entry.Type != assistantEntry {
 			continue
 		}
 
@@ -173,7 +192,34 @@ func readTranscript(file string) (transcript, error) {
 		got.failure = last.said()
 	}
 
+	got.background = findBackground(entries, "", map[string]bool{file: true})
+
 	return got, nil
+}
+
+// readEntries returns the messages and the attachments of a transcript.
+func readEntries(file string) ([]transcriptEntry, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("reading the transcript: %w", err)
+	}
+
+	var entries []transcriptEntry
+
+	for line := range strings.Lines(string(data)) {
+		entry := lenient[transcriptEntry]([]byte(line))
+		if entry.spoken() || entry.Type == attachmentEntry {
+			entries = append(entries, entry)
+		}
+	}
+
+	return entries, nil
+}
+
+// spoken reports whether an entry is a message to the agent or a message of
+// the agent.
+func (e *transcriptEntry) spoken() bool {
+	return e.Type == userEntry || e.Type == assistantEntry
 }
 
 // said returns the text of an entry.

@@ -37,4 +37,12 @@
 // A result counts only when it passes the check. The orchestrator then
 // never holds an assignment or the result of a single agent in its
 // context.
+//
+// # Waits
+//
+// Claude Code notifies the orchestrator each time that an agent ends a
+// turn, also when the agent still waits for its own background command. A
+// retry must not start while the first agent can still change the worktree.
+// So [Launch.Take] reads in the transcripts whether the agent, or an agent
+// that it started, still runs, and the launch then waits on.
 package launch
