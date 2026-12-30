@@ -22,8 +22,8 @@
 //! read. It still lints the remaining files and prints their findings.
 //! Otherwise it exits 1 when it prints a finding and 0 when it does not.
 //! The binary skips a missing file, a file whose extension it does not
-//! know, and a file under a skipped directory. A skipped file does not
-//! change the exit status.
+//! know, a generated file, and a file under a skipped directory. A
+//! skipped file does not change the exit status.
 
 mod checks;
 mod comments;
@@ -208,6 +208,9 @@ fn lint_file(path: &Path, unselected: &[String]) -> Result<Vec<Finding>, Error> 
         path: path.to_path_buf(),
         source,
     })?;
+    if files::generated(&text) {
+        return Ok(Vec::new());
+    }
     skips.extend(unselected.iter().map(String::as_str));
 
     let mut rules = Rules::new(&skips)?;
