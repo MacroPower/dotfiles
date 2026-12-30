@@ -22,6 +22,7 @@ You do one assignment in a run that closes or reviews the tasks of a project. Yo
   - Copy the Commands rule, with every item of its list, into the prompt of each agent, and name a directory for its PID files. When your agent ends its turn while its own command runs and you end yours, the end of that command does not resume you. The run then starts another agent in your place.
   - Your agents count toward each limit of the assignment, such as the number of commands that run at the same time.
   - Never let two agents edit the same file. Commit yourself, and check what an agent reports before you rely on it.
+  - Never set the `name` field of the Agent tool. When an agent with a name ends, Claude Code notifies the main session and does not resume you, so you cannot wait for its result.
   - Your agents run in the background. When you can only wait for them, end the turn. You resume when an agent ends, and the run waits until all of them end.
   - A notification that says that an agent `is waiting on its own background work` does not mean that the agent ended. Do not end the turn then. Do other work, or find the PID of the command of that agent and wait for it as the Commands rule says, until the notification that the agent finished arrives.
   - When the Agent tool refuses an agent, do that part yourself.
