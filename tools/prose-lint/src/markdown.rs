@@ -53,6 +53,11 @@ static OPTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[ \t>]*:[A-Za-z][A-Za-z0-9_-]*:(?:[ \t]|$)").expect("the pattern is valid")
 });
 
+/// The opening tag of a `code`, `kbd`, or `samp` element at the start of
+/// a line of an HTML block.
+static HTML_CODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^<(?i:code|kbd|samp)[>\s]").expect("the pattern is valid"));
+
 /// The options that harper-core passes to pulldown-cmark.
 fn options() -> Options {
     Options::all().difference(Options::ENABLE_SMART_PUNCTUATION)
@@ -89,8 +94,34 @@ pub fn front_matter_only(text: &str, front_matter: bool) -> Cow<'_, str> {
     }
 }
 
+/// Renames each `code`, `kbd`, or `samp` tag that opens a line of an
+/// HTML block, such as `<code>` to `<xode>`. The parser of harper-core
+/// skips the text after such a tag until a block of markdown ends, even
+/// when the line also closes the element. So without the rename, it skips
+/// the block under the HTML block. The rename does not change the
+/// findings of the HTML block, because harper-core does not lint HTML. It
+/// keeps the length of the text, so each character keeps its index.
+fn rename_html_code(text: Cow<'_, str>) -> Cow<'_, str> {
+    let starts: Vec<usize> = Parser::new_ext(&text, options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Html(html) if HTML_CODE.is_match(&html) => Some(range.start),
+            _ => None,
+        })
+        .collect();
+    if starts.is_empty() {
+        return text;
+    }
+    let mut text = text.into_owned();
+    for start in starts {
+        text.replace_range(start + 1..start + 2, "x");
+    }
+    Cow::Owned(text)
+}
+
 /// The markdown parser of harper-core, which reads front matter as
-/// [`front_matter_only`] describes. It also reads the text of the term
+/// [`front_matter_only`] describes and HTML blocks as
+/// [`rename_html_code`] describes. It also reads the text of the term
 /// of a definition list and of a definition in a tight definition
 /// list, which the parser of harper-core skips, as
 /// [`definition_tokens`] describes.
@@ -103,7 +134,7 @@ pub struct HarperMarkdown {
 impl harper_core::parsers::Parser for HarperMarkdown {
     fn parse(&self, source: &[char]) -> Vec<Token> {
         let source: String = source.iter().collect();
-        let text = front_matter_only(&source, self.front_matter);
+        let text = rename_html_code(front_matter_only(&source, self.front_matter));
         let chars: Vec<char> = text.chars().collect();
         let tokens = harper_core::parsers::Markdown::default().parse(&chars);
         let mut extra = definition_tokens(&text, &chars).into_iter().peekable();
@@ -892,6 +923,44 @@ mod tests {
             got,
             [(BlockKind::Paragraph, 0..1), (BlockKind::Paragraph, 2..3)]
         );
+    }
+
+    #[test]
+    fn harper_html_code() {
+        use harper_core::parsers::Parser as _;
+
+        struct Case {
+            name: &'static str,
+            text: &'static str,
+            want: Vec<&'static str>,
+        }
+        let cases = [
+            Case {
+                name: "closed element in a block",
+                text: "<div>\n<code>x</code>\n</div>\n\nThe pod runs.\n",
+                want: vec!["The", "pod", "runs"],
+            },
+            Case {
+                name: "uppercase tag with an attribute",
+                text: "<div>\n<KBD class=\"k\">x</KBD>\n</div>\n\nThe pod runs.\n",
+                want: vec!["The", "pod", "runs"],
+            },
+            Case {
+                name: "inline element",
+                text: "Call <code>x</code> now.\n",
+                want: vec!["Call", "now"],
+            },
+        ];
+        for case in cases {
+            let chars: Vec<char> = case.text.chars().collect();
+            let got: Vec<String> = HarperMarkdown { front_matter: true }
+                .parse(&chars)
+                .into_iter()
+                .filter(|t| matches!(t.kind, TokenKind::Word(_)))
+                .map(|t| chars[t.span.start..t.span.end].iter().collect())
+                .collect();
+            assert_eq!(got, case.want, "{}", case.name);
+        }
     }
 
     #[test]

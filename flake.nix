@@ -37,7 +37,7 @@
     # writes a lock entry for a nested url that Nix rejects as outdated,
     # and the CI container runs Nix.
     gnome-shell = {
-      url = "github:GNOME/gnome-shell/e0fdc4c13250e9a9b8ea9594c83925274f4a5dca";
+      url = "github:GNOME/gnome-shell/c3d48039cc35374cd00f05bdb3b36a17809d59a8";
       flake = false;
     };
     nix-index-database = {

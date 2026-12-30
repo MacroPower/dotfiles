@@ -263,7 +263,7 @@ let
             inherit (old) src;
             name = "${old.pname}-${old.version}";
             inherit patches;
-            hash = "sha256-pIt9QXHWifbSCTTo+0PX/e+K3La5FIB0695nw/QAcNE=";
+            hash = "sha256-gxDAtbFYkRojtox1tmSIy57ev8aG6IMM7txA1hmM1PE=";
           };
           # The embedded build runs the tests.
           doCheck = false;
@@ -350,6 +350,43 @@ let
       };
   };
 
+  # nixpkgs builds with LLVM 23 on macOS, and tests of two packages fail
+  # there. geos expects a floating-point flag that the compiler does not
+  # raise (https://github.com/NixOS/nixpkgs/issues/607735), and two
+  # fastmcp tests get a 404 from their local server. Hydra runs the same
+  # tests, so cache.nixos.org holds neither package for macOS, nor
+  # harlequin and mcp-nixos, which depend on them. Skip the tests, so
+  # that a Mac can build the packages. Drop each override when Hydra
+  # builds its package for aarch64-darwin.
+  darwinTestsOverlay =
+    _final: prev:
+    let
+      inherit (prev.stdenv.hostPlatform) isDarwin;
+    in
+    {
+      geos =
+        if isDarwin then
+          prev.geos.overrideAttrs (old: {
+            nativeCheckInputs = (old.nativeCheckInputs or [ ]) ++ [ prev.ctestCheckHook ];
+            disabledTests = (old.disabledTests or [ ]) ++ [ "unit-geom-Envelope" ];
+          })
+        else
+          prev.geos;
+      pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+        (_pyFinal: pyPrev: {
+          fastmcp =
+            if isDarwin then
+              pyPrev.fastmcp.overridePythonAttrs (old: {
+                disabledTests = (old.disabledTests or [ ]) ++ [
+                  "test_rejects_unlisted_host_or_origin_for_open_session"
+                ];
+              })
+            else
+              pyPrev.fastmcp;
+        })
+      ];
+    };
+
   # An overlay that changes a nixpkgs package gives it a new store path,
   # and so does every package that depends on it. cache.nixos.org does
   # not hold the new paths, so a switch builds all of them locally. A
@@ -364,6 +401,7 @@ let
     localOverlay
     harperOverlay
     marksmanOverlay
+    darwinTestsOverlay
     (nurJacobColvinOverlay system)
     ryceeOverlay
     (workmuxOverlay system)
@@ -386,6 +424,7 @@ let
     spacectlOverlay
     lixOverlay
     harperOverlay
+    darwinTestsOverlay
   ];
 
   # Attribute paths those overlays override, such as "harper" or

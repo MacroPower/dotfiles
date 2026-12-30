@@ -78,9 +78,9 @@ form one comment and how a region drops the comment markers.
 
 - A tree-sitter grammar finds the comments of most languages, the comments that
   follow code included. The grammars are the versions that harper-comments
-  3.3.0 links.
-- Python, HCL, YAML, Weir, and awk have no such grammar, so a scanner finds
-  their full-line `#` comments. It also reads each Python docstring and each
+  3.5.0 links.
+- The crate does not link a grammar for Python, HCL, YAML, Weir, or awk. A
+  scanner finds their full-line `#` comments. It also reads each Python docstring and each
   HCL `description` and `error_message` string.
 
 Each character of a region keeps its source position, so a finding reports the
@@ -202,7 +202,7 @@ crate from `./harper`, which git ignores. To build the crate outside of Nix, run
 these commands in `tools/prose-lint`:
 
 ```sh
-git clone --depth 1 --branch v3.3.0 https://github.com/Automattic/harper.git harper
+git clone --depth 1 --branch v3.5.0 https://github.com/Automattic/harper.git harper
 git -C harper apply ../../../pkgs/harper-precomputed-dict.patch
 cargo build
 ```
@@ -222,3 +222,5 @@ When nixpkgs bumps harper, follow these steps:
 1. Clone the new tag into `./harper` and apply the patch.
 2. Set the new version on the `harper-core` dependency in `Cargo.toml`.
 3. Run `cargo build` to update `Cargo.lock`.
+4. Run `cargo update pulldown-cmark --precise <version>` with the version that
+   `harper/Cargo.lock` holds, so that both parsers read markdown the same way.

@@ -4,12 +4,12 @@
 //! the binary finds its comments. The table is also the list of the
 //! extensions of source files that the binary lints. A tree-sitter
 //! grammar finds the comments of most languages. Each node whose kind
-//! holds `comment` is one comment, as in harper-comments 3.3.0, whose
+//! holds `comment` is one comment, as in harper-comments 3.5.0, whose
 //! grammar versions the crate takes. Each Haskell Haddock comment
 //! (`-- |`, `-- ^`, `{-|`) is one too, and its region drops the `|` or
-//! `^` after the marker. Python, HCL, YAML, Weir, and awk have no such
-//! grammar, so the scanner of `scan.rs` finds their full-line `#`
-//! comments, Python docstrings, and HCL descriptions.
+//! `^` after the marker. The crate does not link a grammar for Python,
+//! HCL, YAML, Weir, or awk. The scanner of `scan.rs` finds their
+//! full-line `#` comments, Python docstrings, and HCL descriptions.
 //!
 //! A run of line comments on adjacent lines that open their lines is
 //! one comment, and so is each block comment. A line comment that
