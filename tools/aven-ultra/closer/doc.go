@@ -45,9 +45,10 @@
 // that pass the queue filters. The filters narrow the queue by status, by
 // priority, by label, and by epic. The triage command loads tasks into the
 // run. The next command starts one task per free slot. A task that depends
-// on another task starts after that task settled, and a task marked last
-// starts after every other task. Two running tasks can edit the same file.
-// The caller resolves an easy conflict between them at the landing.
+// on another task starts after that task settled. A task marked last starts
+// after every other task, and no other task starts before its work ends, not
+// even a task that joins the run later. Two running tasks can edit the same
+// file. The caller resolves an easy conflict between them at the landing.
 //
 // The next command waits only for tasks of the run. So the triage command
 // refuses a task when the filters keep one of its open blockers from the

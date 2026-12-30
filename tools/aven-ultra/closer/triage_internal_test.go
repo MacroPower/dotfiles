@@ -90,6 +90,56 @@ func TestNextWaitsForBlockerOfAven(t *testing.T) {
 	assert.Equal(t, []string{"APP-0001"}, f.next())
 }
 
+func TestNextStartsNoTaskBesideLastTask(t *testing.T) {
+	t.Parallel()
+
+	const lateLast = "APP-0001"
+
+	// The run gains otherRef and lateLast after ref started. ref is marked
+	// last, and want holds what starts while ref has the state.
+	tests := map[string]struct {
+		state string
+		want  []string
+	}{
+		"inflight": {state: stateInflight, want: []string{}},
+		"approved": {state: stateApproved, want: []string{}},
+		"proposed": {state: stateProposed, want: []string{}},
+		"landed":   {state: stateLanded, want: []string{otherRef}},
+		"closed":   {state: stateClosed, want: []string{otherRef}},
+		"noted":    {state: stateNoted, want: []string{otherRef}},
+		"pending":  {state: statePending, want: []string{otherRef}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.init()
+			f.triage(map[string]any{"ref": ref, "last": true})
+			assert.Equal(t, []string{ref}, f.next())
+
+			f.triage(row(otherRef), map[string]any{"ref": lateLast, "last": true})
+			f.edit(func(st *state) { st.Tasks[ref].State = tc.state })
+			assert.Equal(t, tc.want, f.next())
+		})
+	}
+}
+
+func TestNextStartsOneLastTask(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.init()
+	f.triage(map[string]any{"ref": ref, "last": true}, map[string]any{"ref": otherRef, "last": true})
+
+	started := f.next()
+	assert.Len(t, started, 1)
+	assert.Empty(t, f.next())
+
+	f.edit(func(st *state) { st.Tasks[started[0]].State = stateLanded })
+	assert.Len(t, f.next(), 1)
+}
+
 func TestTriageRefusesCycle(t *testing.T) {
 	t.Parallel()
 

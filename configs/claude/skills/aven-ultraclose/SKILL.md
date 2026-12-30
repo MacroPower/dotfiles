@@ -86,7 +86,7 @@ the run. Repeat until the run ends:
 1. Run `aven-ultra close next`. It starts one task per free slot, and it
    prints one object per started task, which describes the first agent of
    the task. Two running tasks can edit the same file, because only the
-   `after` and `last` fields of its triage row make a task wait.
+   `after` and `last` fields of the triage rows make a task wait.
 
    A landing with the result `OK` or `PR` runs `next` itself. In a turn
    that acts on such a landing, run this step only after one of these

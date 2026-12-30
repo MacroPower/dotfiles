@@ -520,7 +520,8 @@ func TestCloseSkillRunsNextAfterEachSetThatFreesWork(t *testing.T) {
 	t.Parallel()
 
 	// A task that leaves the states of a started task frees its slot, or it
-	// lets a task marked last start. A settled task frees each task that
+	// lets a task marked last start. A task marked last that leaves these
+	// states frees every other task. A settled task frees each task that
 	// comes after it. Step 1 tells the orchestrator to skip next after each
 	// action that it does not name. So the freed work waits for a wake that
 	// might never come.

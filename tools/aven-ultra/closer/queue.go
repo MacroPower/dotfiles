@@ -31,10 +31,14 @@ func (st *state) byRank(refs []string) []string {
 // pick returns the pending tasks that can start now, one per free slot.
 //
 // A task waits for each task of its after list. A task marked last waits
-// for every other task and runs alone. The files of a task do not make it
-// wait, because the caller resolves an easy conflict at the landing.
+// for every other task and runs alone, so no task starts while a started
+// task marked last is busy. The files of a task do not make it wait, because
+// the caller resolves an easy conflict at the landing.
 func (st *state) pick() []string {
-	lastBusy := slices.ContainsFunc(st.refs(busyStates...), func(ref string) bool { return st.Tasks[ref].Last })
+	if slices.ContainsFunc(st.refs(busyStates...), func(ref string) bool { return st.Tasks[ref].Last }) {
+		return nil
+	}
+
 	othersOpen := slices.ContainsFunc(
 		st.refs(unfinishedStates...),
 		func(ref string) bool { return !st.Tasks[ref].Last },
@@ -50,13 +54,15 @@ func (st *state) pick() []string {
 			break
 		}
 
-		if len(st.blockers(t)) > 0 || (t.Last && (othersOpen || lastBusy)) {
+		if len(st.blockers(t)) > 0 || (t.Last && othersOpen) {
 			continue
 		}
 
-		lastBusy = lastBusy || t.Last
-
 		chosen = append(chosen, ref)
+
+		if t.Last {
+			break
+		}
 	}
 
 	return chosen
@@ -64,8 +70,9 @@ func (st *state) pick() []string {
 
 // waits returns the unsettled tasks that keep a pending task from its start.
 // For a task marked last, they include each pending task without that mark.
-// The result omits the started tasks for which a task marked last also
-// waits, because a started task waits for none.
+// The result omits each started task that keeps the task from its start only
+// because one of the two is marked last. A started task waits for none, so it
+// is never part of a [state.cycle].
 func (st *state) waits(ref string) []string {
 	t := st.Tasks[ref]
 	if t.State != statePending {

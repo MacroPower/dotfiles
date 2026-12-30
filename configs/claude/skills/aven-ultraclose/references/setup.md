@@ -247,7 +247,9 @@ task:
   pending task change, load the task again.
 - **`last`:** true for a task that changes the commit hooks, the check, or
   the pins between the modules of the repository. Every such task runs
-  alone after the other tasks. A task that comes after such a task must
+  alone after the other tasks. After it starts, no other task starts until
+  it lands or you set it to closed, noted, or pending. A task that you
+  triage in that time waits too. A task that comes after such a task must
   also have `last`, or `triage` refuses the list.
 - **`repos`:** the files of each other repository that the task changes,
   as `repositories.md` says.
