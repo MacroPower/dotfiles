@@ -153,32 +153,51 @@ func TestLandingChecksBaseBranchThatMovedDuringWait(t *testing.T) {
 func TestLandingChecksBaseBranchThatMovedDuringWaitBeforeCommit(t *testing.T) {
 	t.Parallel()
 
-	// Only the first run of the check fills the memory, so the landing does
-	// not wait again after the second run.
-	l := newLanding(t, "exit 0", "--check", `ls >"$SEEN"; test -e "$RAN" || echo "anon $FULL" >"$STAT"; `+recordRun)
-	l.fillMemory(1)
-
-	l.env["SEEN"] = filepath.Join(l.tmp, "seen")
-	l.env["FULL"] = fmt.Sprint(9 * gigabyte)
-
-	landing, file := l.startWaiting()
-	require.NotContains(t, strings.Fields(l.read(l.env["SEEN"])), "moved.txt")
-
-	l.commitFile(l.repo, "moved.txt", "moved\n", "feat: add a file in another session")
-
 	// Another command of the run can sync the work clone during the wait. The
 	// base branch of the clone then does not show that the check missed the
-	// commit.
-	//
-	// Because of this sync, the test does not show that the landing syncs the
-	// clone itself before it repeats the check. The test also does not check
-	// that the recorded times leave out the first run of the check.
-	l.git(l.clone(), baseFetch(l.repo, "main")...)
-	l.setMemory(1)
+	// commit. Without such a command, only the landing syncs the clone.
+	for name, synced := range map[string]bool{
+		"the work clone has the commit":   true,
+		"the work clone lacks the commit": false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	status := landing.wait().status
-	l.assertLanded(l.newLanded(output{stdout: l.read(file), status: status}))
-	assert.Contains(t, strings.Fields(l.read(l.env["SEEN"])), "moved.txt")
+			// Only the first run of the check fills the memory, so the landing
+			// does not wait again after the second run. A third run fails, so
+			// that a landing which never finds the commit ends.
+			l := newLanding(
+				t,
+				"exit 0",
+				"--check",
+				`ls >"$SEEN"; echo >>"$RUNS"; test "$(wc -l <"$RUNS")" -le 2 || exit 1; `+
+					`test -e "$RAN" || { sleep 2; echo "anon $FULL" >"$STAT"; }; `+recordRun,
+			)
+			l.fillMemory(1)
+
+			l.env["SEEN"] = filepath.Join(l.tmp, "seen")
+			l.env["RUNS"] = filepath.Join(l.tmp, "runs-of-check")
+			l.env["FULL"] = fmt.Sprint(9 * gigabyte)
+
+			landing, file := l.startWaiting()
+			require.NotContains(t, strings.Fields(l.read(l.env["SEEN"])), "moved.txt")
+
+			l.commitFile(l.repo, "moved.txt", "moved\n", "feat: add a file in another session")
+
+			if synced {
+				l.git(l.clone(), baseFetch(l.repo, "main")...)
+			}
+
+			l.setMemory(1)
+
+			status := landing.wait().status
+			l.assertLanded(l.newLanded(output{stdout: l.read(file), status: status}))
+			assert.Contains(t, strings.Fields(l.read(l.env["SEEN"])), "moved.txt")
+
+			// The times hold only the second run of the check.
+			assert.Less(t, l.state().Landings[0].Times[stepCheck], 2.0)
+		})
+	}
 }
 
 func TestLandingStopsForTaskNotedDuringWaitBeforeCommit(t *testing.T) {
