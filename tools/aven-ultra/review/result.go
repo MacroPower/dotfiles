@@ -65,6 +65,10 @@ type result struct {
 	Issues    []issue    `json:"issues"`
 	Fixes     []fix      `json:"fixes"`
 
+	// Changes lists each change that the review made to the task, in the
+	// launch and in the earlier launches of the run.
+	Changes []string `json:"changes,omitempty"`
+
 	// Findings holds the open findings of a task that did not converge,
 	// and the minor findings of a final review that settled the task.
 	// history.md holds every other finding.

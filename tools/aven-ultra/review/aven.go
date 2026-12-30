@@ -51,6 +51,7 @@ var (
 	digits        = regexp.MustCompile(`^\d+$`)
 	projectPrefix = regexp.MustCompile(`\bprefix=(\S+)`)
 	createdRef    = regexp.MustCompile(`^created (\S+)`)
+	notedID       = regexp.MustCompile(`\bnote=(\S+)`)
 )
 
 // avenRow is a task as aven list prints it.
@@ -72,7 +73,6 @@ type avenRow struct {
 // when aven does not know the task.
 type avenTask struct {
 	Metadata     map[string]any `json:"metadata"`
-	Description  string         `json:"description"`
 	Dependencies struct {
 		DependsOn []avenRef `json:"depends_on"`
 		Blocks    []avenRef `json:"blocks"`
@@ -150,12 +150,28 @@ func (r *run) aven(args ...string) (string, error) {
 	return r.exec("aven", args...)
 }
 
-// note adds a note to a task. aven reads the text on its standard input,
-// so it does not read a part of the text as an option.
+// note adds a note to a task.
 func (r *run) note(ref, text string) error {
-	_, err := proc.Run(r.repo, text, "aven", "note", ref, "--stdin")
+	_, err := r.addNote(ref, text)
 
-	return err //nolint:wrapcheck // the error names the command
+	return err
+}
+
+// addNote adds a note to a task and returns the ID of the note, or an empty
+// text when aven does not print one. aven reads the text on its standard
+// input, so it does not read a part of the text as an option.
+func (r *run) addNote(ref, text string) (string, error) {
+	out, err := proc.Run(r.repo, text, "aven", "note", ref, "--stdin")
+	if err != nil {
+		return "", err //nolint:wrapcheck // the error names the command
+	}
+
+	found := notedID.FindStringSubmatch(out.Stdout)
+	if found == nil {
+		return "", nil
+	}
+
+	return found[1], nil
 }
 
 // show returns a task as aven shows it.

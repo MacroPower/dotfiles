@@ -20,11 +20,14 @@ Steps:
 5. Append a section to {{.History}}, creating the file if it does not exist. Head it `## Round {{.Number}}`. List each finding by its number, its severity in brackets, and its location, as the list of findings above starts it, such as `1. [minor] Title`. Follow it with the problem and your answer: fixed, rebutted, or asked, and the detail.
 6. Return one response per finding.
 7. Return the summary of the whole task as you leave it, not of this round alone: what the task now says, and what the review verified.
-8. Return in questions every question that is still open for the user. Drop a question that a fix settled.
+8. Return the changelog of the whole review, as the rule for the changelog says.
+9. Return in questions every question that is still open for the user. Drop a question that a fix settled.
 
 {{template "writing.tmpl"}}
 
 {{template "edit.tmpl" .}}
+
+{{template "changelog.tmpl" .}}
 
 {{template "ask.tmpl"}}
 

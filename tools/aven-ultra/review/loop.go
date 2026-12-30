@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"strings"
 
 	"go.jacobcolvin.com/dotfiles/tools/aven-ultra/launch"
 )
@@ -79,6 +80,9 @@ type resume struct {
 	Asked    []string `json:"asked"`
 	Reported []string `json:"reported"`
 
+	// Changes lists the changes that the earlier launches made to the task.
+	Changes []string `json:"changes,omitempty"`
+
 	// Round is the number of the next round, so the rounds of history.md
 	// continue from one launch to the next.
 	Round int `json:"round"`
@@ -134,7 +138,11 @@ type revision struct {
 	Questions []question `json:"questions"`
 	Issues    []issue    `json:"issues"`
 	Fixes     []fix      `json:"fixes"`
-	GaveUp    bool       `json:"gave_up"`
+
+	// Changes lists the changes of the whole review, not of the round alone.
+	Changes []string `json:"changes"`
+
+	GaveUp bool `json:"gave_up"`
 
 	// NeedsReview is the answer of the reviser of a light launch to the
 	// question whether the fixes change the work.
@@ -193,6 +201,7 @@ func reviewTask(input launchInput, ask launch.Ask) (result, error) {
 		Issues:    []issue{},
 		Fixes:     []fix{},
 		Findings:  []finding{},
+		Changes:   l.Changes,
 	}
 
 	if len(l.Answers)+len(l.Orchestrated)+len(l.Fixes) > 0 {
@@ -270,11 +279,21 @@ func (l *loopState) settled(findings []finding) {
 }
 
 // revised takes what a reviser returns. Its questions replace the open
-// questions, because a fix can settle one. AskUserQuestion takes 2 to 4
+// questions, because a fix can settle one. Its changes replace the earlier
+// list, because an edit can undo a change. AskUserQuestion takes 2 to 4
 // options, so revised drops a question with fewer options and the options
 // after the fourth one.
 func (l *loopState) revised(got *revision) {
 	l.out.Summary = got.Summary
+	l.out.Changes = nil
+
+	for _, change := range got.Changes {
+		// Each change is one item of a list in a note.
+		if line := strings.Join(strings.Fields(change), " "); line != "" {
+			l.out.Changes = append(l.out.Changes, line)
+		}
+	}
+
 	l.out.Questions = []question{}
 
 	for _, q := range got.Questions {

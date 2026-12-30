@@ -718,7 +718,7 @@ func (p *reply) answerProposal(a *ask) error {
 	if moves {
 		// The ref changes with the project, so the notes reach the task
 		// before the move.
-		err = p.noteAnswers(a.Ref)
+		err = p.noteRest(a.Ref)
 		if err != nil {
 			return err
 		}
@@ -910,7 +910,7 @@ func (r *run) deferAsks(named []string) error {
 				continue
 			}
 
-			err = r.noteAnswers(ref)
+			err = r.noteRest(ref)
 			if err != nil {
 				return err
 			}

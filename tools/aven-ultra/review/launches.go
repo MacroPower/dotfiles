@@ -85,7 +85,7 @@ func (r *run) launchInput(ref string) launchInput {
 		Task:   launchTask{Ref: ref, Title: t.Title, Dir: r.taskDir(ref), Worktree: r.worktree(ref)},
 	}
 
-	if t.Round <= 1 && len(t.Answers)+len(t.Asked)+len(t.Reported) == 0 {
+	if t.Round <= 1 && len(t.Answers)+len(t.Asked)+len(t.Reported)+len(t.Changes) == 0 {
 		return input
 	}
 
@@ -96,6 +96,7 @@ func (r *run) launchInput(ref string) launchInput {
 		Fixes:        []routedFix{},
 		Asked:        t.Asked,
 		Reported:     t.Reported,
+		Changes:      t.Changes,
 		Light:        t.light(),
 	}
 
@@ -144,7 +145,7 @@ func (r *run) start(ref string) error {
 		)
 	}
 
-	err = r.keepOriginal(ref, full)
+	err = r.keepOriginal(ref)
 	if err != nil {
 		return err
 	}
@@ -190,8 +191,9 @@ func (r *run) start(ref string) error {
 }
 
 // keepOriginal keeps the task as it was before the first launch of the
-// run, because the agents rewrite the description.
-func (r *run) keepOriginal(ref string, full *avenTask) error {
+// run. The revisers compare the task with it to list what the review
+// changed.
+func (r *run) keepOriginal(ref string) error {
 	dir := r.taskDir(ref)
 
 	err := os.MkdirAll(filepath.Join(dir, "scratch"), 0o755)
@@ -209,12 +211,6 @@ func (r *run) keepOriginal(ref string, full *avenTask) error {
 		return err
 	}
 
-	err = writeFile(filepath.Join(dir, "before-description.md"), full.Description)
-	if err != nil {
-		return err
-	}
-
-	// before.md marks a complete copy, so it comes last.
 	return writeFile(before, context+"\n")
 }
 

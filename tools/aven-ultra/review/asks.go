@@ -253,16 +253,64 @@ func decision(format string, args ...any) string {
 	return decisionMark + " " + fmt.Sprintf(format, args...)
 }
 
+// noteRest writes into a task, as notes, what only the run holds: the
+// changes of the review, and each answer that no launch applied. Each
+// command that settles a task without the verdict of a review calls
+// noteRest before it settles the task. A verdict settles a task only when a
+// launch applied each answer, so applying.finished calls only noteChanges.
+func (r *run) noteRest(ref string) error {
+	err := r.noteChanges(ref)
+	if err != nil {
+		return err
+	}
+
+	return r.noteAnswers(ref)
+}
+
+// noteChanges writes the changes of the review into a task as one note.
+//
+// The review of a task can take several launches, and a task that settled
+// can return for another launch. So the changelog waits until the task
+// settles, and a changelog that differs replaces the earlier note. A task
+// then holds one changelog per run.
+func (r *run) noteChanges(ref string) error {
+	t := r.st.Tasks[ref]
+
+	if t.Changelog != nil {
+		if slices.Equal(t.Changelog.Changes, t.Changes) {
+			return nil
+		}
+
+		_, err := r.aven("note-delete", ref, t.Changelog.ID)
+		if err != nil {
+			return err
+		}
+
+		t.Changelog = nil
+	}
+
+	if len(t.Changes) == 0 {
+		return nil
+	}
+
+	id, err := r.addNote(ref, changelogMark+"\n\n- "+strings.Join(t.Changes, "\n- "))
+	if err != nil {
+		return err
+	}
+
+	t.Changelog = &changelog{ID: id, Changes: t.Changes}
+
+	return nil
+}
+
 // noteAnswers writes into a task, as notes, each of its answers that no
 // note records.
 //
-// Each command that settles a task without a launch calls noteAnswers
-// before it settles the task. The answer command writes each answer of the
-// user into a note when the user gives it. The other answers, such as a
-// fix that the review of another task handed to this task, exist only in
-// the run until a launch applies them. So without this note, a task that
-// settles first loses them. Each answer remains in the run, so a later
-// launch of the task still applies it.
+// The answer command writes each answer of the user into a note when the
+// user gives it. The other answers, such as a fix that the review of another
+// task handed to this task, exist only in the run until a launch applies
+// them. So without this note, a task that settles first loses them. Each
+// answer remains in the run, so a later launch of the task still applies it.
 func (r *run) noteAnswers(ref string) error {
 	for _, a := range r.st.Tasks[ref].Answers {
 		if a.Noted {
@@ -480,7 +528,7 @@ func (r *run) close(c decidedClose, keep ...*ask) error {
 
 	t := r.st.Tasks[c.ref]
 	if t != nil {
-		err = r.noteAnswers(c.ref)
+		err = r.noteRest(c.ref)
 		if err != nil {
 			return err
 		}

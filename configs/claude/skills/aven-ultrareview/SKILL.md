@@ -118,9 +118,10 @@ Repeat until `aven-ultra review status` prints an `ended` line:
 
 While the review continues, `step` prints the `AGENT` line of the next
 agent. After the last agent, it writes the marker and the notes of the
-task, stores each question for the user, and sets the state of the task. Do
-not copy a result into a note yourself, and do not act on it in another
-way. A waiting task does not hold a slot, so the run continues with the
+task, stores each question for the user, and sets the state of the task.
+When the review of a task ends, one note lists what the review changed in
+the task. Do not copy a result into a note yourself, and do not act on it
+in another way. A waiting task does not hold a slot, so the run continues with the
 other tasks.
 
 When a usage limit stops an agent, `step` records the limit, and the review

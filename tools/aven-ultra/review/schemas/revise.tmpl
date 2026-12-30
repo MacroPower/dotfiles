@@ -30,6 +30,14 @@
       "type": "string",
       "description": "What the task says as you leave it and what the review verified, in a few sentences"
     },
+    "changes": {
+      "type": "array",
+      "description": "The changelog of the whole review: one short line per change of the task that still stands, with the part, what changed, and why. Empty when the review changed nothing.",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "notes": {
       "type": "string",
       "description": "For gave_up: why, and what a later review must know. Otherwise empty."
@@ -72,5 +80,5 @@
       "description": "true when the listed fixes, with each one that an earlier agent already wrote into the task, make an implementer build or test something else than the approved task said"
     }{{end}}
   },
-  "required": ["responses", "gave_up", "summary", "notes", "questions", "proposal", "issues", "fixes"{{if .Light}}, "needs_review"{{end}}]
+  "required": ["responses", "gave_up", "summary", "changes", "notes", "questions", "proposal", "issues", "fixes"{{if .Light}}, "needs_review"{{end}}]
 }

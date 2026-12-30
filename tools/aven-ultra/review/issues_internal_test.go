@@ -425,7 +425,7 @@ func TestSplitOfTaskThatMovedBecomesNote(t *testing.T) {
 
 			for moved, title := range map[string]string{"OTH-0001": "one", "OTH-0002": "two"} {
 				assert.Equal(t, []string{
-					"Review 1 passed. s",
+					"Review 1 passed.",
 					"The review found a second change in this task: \"" + title + "\".\n\nThe user moved that change to the new" +
 						" task " + ref + ". Remove its content from this task, and link the two tasks.",
 				}, f.notes(moved))

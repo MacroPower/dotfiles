@@ -918,7 +918,7 @@ func TestProposal(t *testing.T) {
 			out := f.cmd("answer", "A1", tc.text)
 			assert.Equal(t, tc.own, strings.Contains(out, "Act on that answer yourself"))
 			assert.Equal(t, tc.status, f.shown("APP-0001").Status)
-			assert.Equal(t, []string{"Review 1 passed. s", tc.note}, f.notes("APP-0001"))
+			assert.Equal(t, []string{"Review 1 passed.", tc.note}, f.notes("APP-0001"))
 			assert.Equal(t, stateReviewed, f.states()["APP-0001"])
 			assert.Contains(t, f.cmd("status"), "\nended:")
 		})

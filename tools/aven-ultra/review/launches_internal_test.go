@@ -1,7 +1,6 @@
 package review
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -67,17 +66,14 @@ func TestFailedCopyOfOriginalRepeats(t *testing.T) {
 	f.task("APP-0001")
 	f.init()
 
-	// A directory in the place of the file makes the first write fail.
-	dir := filepath.Join(f.run, "tasks", "APP-0001")
-	description := filepath.Join(dir, "before-description.md")
-	require.NoError(t, os.MkdirAll(description, 0o755))
-	assert.Contains(t, f.refused("next"), "before-description.md")
-	assert.False(t, has(dir, "before.md"))
+	before := filepath.Join(f.run, "tasks", "APP-0001", "before.md")
 
-	require.NoError(t, os.Remove(description))
+	f.failNext("context")
+	assert.Contains(t, f.refused("next"), "aven context")
+	assert.False(t, has(before))
+
 	f.launchOne()
-	assert.Equal(t, "description of APP-0001", f.read(description))
-	assert.Equal(t, "context APP-0001\ndescription of APP-0001\n", f.read(dir, "before.md"))
+	assert.Equal(t, "context APP-0001\ndescription of APP-0001\n", f.read(before))
 }
 
 func TestEachLaunchCutsWorktreeFromBase(t *testing.T) {
@@ -295,6 +291,7 @@ func repaired(summary string, change ...func(r *revision)) revision {
 		Questions: []question{},
 		Issues:    []issue{},
 		Fixes:     []fix{},
+		Changes:   []string{},
 	}
 	for _, edit := range change {
 		edit(&r)
@@ -316,12 +313,13 @@ func TestStepTakesLaunchToItsResult(t *testing.T) {
 	agent := f.one(out).agent
 	assert.Equal(t, []string{"revise APP-0001 r1", "opus"}, []string{agent.Description, agent.Model})
 
-	agent = f.one(f.ended(agent, repaired("It holds."), "")).agent
+	edited := repaired("It holds.", func(r *revision) { r.Changes = []string{"Title: a"} })
+	agent = f.one(f.ended(agent, edited, "")).agent
 	assert.Equal(t, []string{"review APP-0001 r2", ""}, []string{agent.Description, agent.Model})
 
 	out = f.ended(agent, approval(), "")
 	assert.Equal(t, "RESULT APP-0001 reviewed review=1\nACTION The run has ended. Write the report.\n", out)
-	assert.Equal(t, []string{"Review 1 passed. It holds."}, f.notes("APP-0001"))
+	assert.Equal(t, []string{"Review 1 passed.", "The review changed this task:\n\n- Title: a"}, f.notes("APP-0001"))
 
 	var res result
 
@@ -332,7 +330,7 @@ func TestStepTakesLaunchToItsResult(t *testing.T) {
 	// The task has settled, so another notification changes nothing.
 	err := f.refused("step", "APP-0001", f.transcript(agent.Prompt, ""))
 	assert.Contains(t, err, "takes only an inflight task")
-	assert.Len(t, f.notes("APP-0001"), 1)
+	assert.Len(t, f.notes("APP-0001"), 2)
 }
 
 func TestAgentWithoutValidResultGetsOneRetry(t *testing.T) {
@@ -519,6 +517,31 @@ func TestUserAnswersRestOfBatchDuringUsageLimit(t *testing.T) {
 	assert.Regexp(t, "^Do not start", f.action(f.cmd("answer", "A2", "Skip")))
 }
 
+func TestChangesOfUnfinishedLaunchReachTask(t *testing.T) {
+	t.Parallel()
+
+	for name, start := range map[string]string{"set": "", "relaunch and set": "relaunch"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.task("APP-0001")
+			f.init()
+
+			agent := f.one(f.ended(f.launchOne().agent, reported(majorFinding()), "")).agent
+			f.ended(agent, repaired("s", func(r *revision) { r.Changes = []string{"Title: a"} }), "")
+
+			if start != "" {
+				l := f.one(f.cmd(start, "APP-0001"))
+				assert.Equal(t, []string{"Title: a"}, l.Task.Resume.Changes)
+			}
+
+			f.cmd("set", "APP-0001", "noted", "--note", "dropped")
+			assert.Equal(t, []string{"The review changed this task:\n\n- Title: a", "dropped"}, f.notes("APP-0001"))
+		})
+	}
+}
+
 func TestUsageLimitInFinalReviewKeepsReviewOpen(t *testing.T) {
 	t.Parallel()
 
@@ -661,8 +684,8 @@ func TestFixToApprovedTaskGetsLightLaunch(t *testing.T) {
 	f.result("APP-0001", result{Status: statusApproved, Unreviewed: true, Summary: "Retitled."})
 	assert.Equal(t, "1", f.shown("APP-0001").Metadata["review"])
 	assert.Equal(t, []string{
-		"Review 1 passed. s",
-		"Review 1 still stands after the fixes from the reviews of other tasks. Retitled.",
+		"Review 1 passed.",
+		"Review 1 still stands after the fixes from the reviews of other tasks.",
 	}, f.notes("APP-0001"))
 
 	// A later fix gets a light launch again.
@@ -754,12 +777,14 @@ func TestFixDuringLaunchKeepsApproval(t *testing.T) {
 
 	f := started(t, "APP-0001", "APP-0002")
 	f.result("APP-0002", approvedWith(staleTitle()))
-	assert.Contains(t, f.result("APP-0001", approved()), "RESULT APP-0001 pending, for the new fixes\n")
+	assert.Contains(t, f.result("APP-0001", changed(approved(), "Title: a")),
+		"RESULT APP-0001 pending, for the new fixes\n")
 	assert.Equal(t, "1", f.shown("APP-0001").Metadata["review"])
-	assert.Equal(t, []string{"Review 1 passed. s"}, f.notes("APP-0001"))
+	assert.Equal(t, []string{"Review 1 passed."}, f.notes("APP-0001"), "the light launch can change the list")
 
 	l := f.launchOne()
 	assert.True(t, l.light())
+	assert.Equal(t, []string{"Title: a"}, l.Task.Resume.Changes)
 	assert.Len(t, l.Task.Resume.Fixes, 1)
 }
 

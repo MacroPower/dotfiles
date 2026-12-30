@@ -3,6 +3,8 @@ package review
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,7 +44,7 @@ func TestApprovalSetsMarkerAndNote(t *testing.T) {
 	assert.Equal(t, map[string]string{"review": "2"}, task.Metadata)
 	assert.Equal(t, "todo", task.Status)
 	assert.Equal(t, []string{
-		"Review 2 passed. The fix holds.\n\nThe final review left these minor findings open:\n\n" +
+		"Review 2 passed.\n\nThe final review left these minor findings open:\n\n" +
 			"1. [minor] Proposed solution: p\n   Evidence: e\n   Fix: f",
 	}, task.Notes)
 	assert.False(t, has(f.worktree("APP-0001")))
@@ -59,7 +61,7 @@ func TestSecondApprovalInRunKeepsCount(t *testing.T) {
 	f.launch()
 	assert.Contains(t, f.result("APP-0001", approved()), "RESULT APP-0001 reviewed review=2\n")
 	assert.Equal(t, "2", f.shown("APP-0001").Metadata["review"])
-	assert.Equal(t, "Review 2 passed. s", f.lastNote("APP-0001"))
+	assert.Equal(t, "Review 2 passed.", f.lastNote("APP-0001"))
 }
 
 func TestResultWithoutApprovalRemovesMarker(t *testing.T) {
@@ -183,7 +185,6 @@ func TestErrorStoresWhatFinishedAgentsReturned(t *testing.T) {
 	t.Parallel()
 
 	f := started(t, "APP-0001", "APP-0002")
-	f.change("APP-0001", func(t *stubTask) { t.Description = "rewritten" })
 
 	handed := staleTitle()
 	handed.Ref = "APP-0002"
@@ -195,9 +196,7 @@ func TestErrorStoresWhatFinishedAgentsReturned(t *testing.T) {
 	assert.Contains(t, out, "FIX APP-0002 gets the fix from APP-0001 in its next launch\n")
 	assert.Contains(t, out, "RESULT APP-0001 waiting for the user\n")
 	assert.Equal(t, []string{askQuestion, askProposal, askIssue}, f.kinds())
-	assert.Equal(t, []string{
-		"The review rewrote the description of this task. The description before the review:\n\ndescription of APP-0001",
-	}, f.notes("APP-0001"))
+	assert.Empty(t, f.notes("APP-0001"))
 
 	f.cmd("answer", "A1", "Retry")
 
@@ -317,19 +316,153 @@ func TestErrorAfterChangeRemovesMarker(t *testing.T) {
 	assert.Equal(t, "2", f.shown("APP-0001").Metadata["review"])
 }
 
-func TestRewrittenDescriptionKeepsOriginalInOneNote(t *testing.T) {
+// changed returns a result with the given changes of the review.
+func changed(res result, changes ...string) result {
+	res.Changes = changes
+
+	return res
+}
+
+func TestSeveralLaunchesLeaveOneChangelog(t *testing.T) {
+	t.Parallel()
+
+	f := started(t, "APP-0001", "APP-0002")
+	f.change("APP-0001", func(t *stubTask) { t.Description = "rewritten" })
+	f.result("APP-0001", changed(asking(retryQuestion()), "Title: a"))
+	assert.Empty(t, f.notes("APP-0001"), "the review of the task has not ended")
+
+	f.cmd("answer", "A1", "Retry")
+	assert.Equal(t, []string{"Title: a"}, f.launchOne().Task.Resume.Changes)
+	f.result("APP-0001", changed(approved(), "Title: a", "Links: b"))
+
+	const answer = "Review decision: the review asked: Should the client retry? The user answered: Retry"
+
+	assert.Equal(t, []string{
+		answer, "Review 1 passed.", "The review changed this task:\n\n- Title: a\n- Links: b",
+	}, f.notes("APP-0001"))
+
+	// A light launch after the approval replaces the changelog.
+	f.result("APP-0002", approvedWith(staleTitle()))
+	assert.Equal(t, []string{"Title: a", "Links: b"}, f.launchOne().Task.Resume.Changes)
+
+	last := changed(approved(), "Title: c", "Links: b")
+	last.Unreviewed = true
+	f.result("APP-0001", last)
+	assert.Equal(t, []string{
+		answer, "Review 1 passed.", "Review 1 still stands after the fixes from the reviews of other tasks.",
+		"The review changed this task:\n\n- Title: c\n- Links: b",
+	}, f.notes("APP-0001"))
+
+	// A launch that changes nothing else keeps the note.
+	f.cmd("add", "APP-0001")
+	f.launch()
+	f.result("APP-0001", changed(approved(), "Title: c", "Links: b"))
+	assert.Len(t, f.ran("note-delete"), 1)
+
+	// The changelog does not outlive a launch that undoes each change.
+	f.cmd("add", "APP-0001")
+	f.launch()
+	f.result("APP-0001", approved())
+	assert.NotContains(t, strings.Join(f.notes("APP-0001"), "\n"), "The review changed this task")
+
+	// A launch that makes the same changes again writes the note again.
+	f.cmd("add", "APP-0001")
+	f.launch()
+	f.result("APP-0001", changed(approved(), "Title: c", "Links: b"))
+	assert.Equal(t, "The review changed this task:\n\n- Title: c\n- Links: b", f.lastNote("APP-0001"))
+}
+
+func TestFailedChangelogRepeats(t *testing.T) {
 	t.Parallel()
 
 	f := started(t, "APP-0001")
-	f.change("APP-0001", func(t *stubTask) { t.Description = "rewritten" })
-	f.result("APP-0001", asking(retryQuestion()))
-	assert.Contains(t, f.lastNote("APP-0001"), "\n\ndescription of APP-0001")
 
-	f.cmd("answer", "A1", "Retry")
-	f.launch()
-	f.change("APP-0001", func(t *stubTask) { t.Description = "rewritten again" })
-	f.result("APP-0001", approved())
-	assert.Len(t, f.notes("APP-0001"), 3, "the original, the answer, and the approval")
+	// The note of the verdict passes, and the changelog fails.
+	f.failNext("note 1")
+	f.notApplied("APP-0001", changed(approved(), "Title: a"))
+	assert.Equal(t, []string{"Review 1 passed."}, f.notes("APP-0001"))
+	f.result("APP-0001", changed(approved(), "Title: a"))
+
+	want := []string{"Review 1 passed.", "The review changed this task:\n\n- Title: a"}
+	assert.Equal(t, want, f.notes("APP-0001"))
+}
+
+func TestEachEndOfReviewWritesChangelog(t *testing.T) {
+	t.Parallel()
+
+	question := asking(retryQuestion())
+	set := []string{"set", "APP-0001", "noted", "--note", "dropped"}
+
+	tests := map[string]struct {
+		res result
+		end func(f *fixture)
+	}{
+		"open findings": {
+			res: result{Status: statusUnconverged, Findings: []finding{majorFinding()}},
+		},
+		"two errors": {
+			res: result{Status: statusError},
+			end: func(f *fixture) {
+				f.launch()
+				f.result("APP-0001", changed(result{Status: statusError}, "Title: a"))
+			},
+		},
+		"defer": {res: question, end: func(f *fixture) { f.cmd("defer") }},
+		"set":   {res: question, end: func(f *fixture) { f.cmd(set...) }},
+		"set during a launch": {
+			res: question,
+			end: func(f *fixture) {
+				f.cmd("answer", "A1", "Retry")
+				f.launch()
+				f.cmd(set...)
+			},
+		},
+		"close": {
+			res: closing(kindFixed, "e", ""), end: func(f *fixture) { f.cmd("answer", "A1", "Close") },
+		},
+		"close outside the run": {
+			res: question,
+			end: func(f *fixture) {
+				f.change("APP-0001", func(t *stubTask) { t.Status = "done" })
+				f.cmd("next")
+			},
+		},
+		"move": {
+			res: result{
+				Status: statusNeedsUser, Questions: question.Questions, Proposal: &proposal{Project: "other"},
+			},
+			end: func(f *fixture) { f.cmd("answer", "A2", "Apply") },
+		},
+		"move outside the run": {
+			res: question,
+			end: func(f *fixture) {
+				f.move("APP-0001")
+				f.cmd("next")
+			},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := started(t, "APP-0001")
+			f.result("APP-0001", changed(tc.res, "Title: a"))
+
+			if tc.end != nil {
+				tc.end(f)
+			}
+
+			ref := "APP-0001"
+			if strings.HasPrefix(name, "move") {
+				ref = "OTH-0001"
+			}
+
+			logs := slices.DeleteFunc(f.notes(ref), func(note string) bool {
+				return !strings.HasPrefix(note, "The review changed this task:")
+			})
+			assert.Equal(t, []string{"The review changed this task:\n\n- Title: a"}, logs)
+		})
+	}
 }
 
 func TestResultStoresProposalAndIssues(t *testing.T) {

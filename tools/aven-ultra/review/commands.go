@@ -106,7 +106,7 @@ func (r *run) set(named, note string) error {
 		return fmt.Errorf("%s is already %s", ref, t.State)
 	}
 
-	err = r.noteAnswers(ref)
+	err = r.noteRest(ref)
 	if err != nil {
 		return err
 	}

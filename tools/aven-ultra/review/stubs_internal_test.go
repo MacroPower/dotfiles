@@ -45,9 +45,15 @@ type stubTask struct {
 	Description string            `json:"description"`
 
 	// Epic is the ref of the epic that holds the task.
-	Epic      string   `json:"epic"`
-	Labels    []string `json:"labels"`
-	Notes     []string `json:"notes"`
+	Epic   string   `json:"epic"`
+	Labels []string `json:"labels"`
+	Notes  []string `json:"notes"`
+
+	// NoteIDs holds the ID of each note, and Noted counts the notes that the
+	// task ever got.
+	NoteIDs []string `json:"note_ids"`
+	Noted   int      `json:"noted"`
+
 	Related   []string `json:"related"`
 	DependsOn []string `json:"depends_on"`
 	Deleted   bool     `json:"deleted"`
@@ -233,7 +239,20 @@ func (db *avenDB) run(args []string) error {
 		text, err := io.ReadAll(os.Stdin)
 		must(err)
 
-		db.Tasks[ref].Notes = append(db.Tasks[ref].Notes, string(text))
+		t := db.Tasks[ref]
+		t.Noted++
+		id := fmt.Sprintf("N%d", t.Noted)
+		t.Notes, t.NoteIDs = append(t.Notes, string(text)), append(t.NoteIDs, id)
+
+		fmt.Printf("noted %s note=%s\n", ref, id)
+
+		return nil
+
+	case "note-delete":
+		t := db.Tasks[ref]
+		if n := slices.Index(t.NoteIDs, args[2]); n >= 0 {
+			t.Notes, t.NoteIDs = slices.Delete(t.Notes, n, n+1), slices.Delete(t.NoteIDs, n, n+1)
+		}
 
 		return nil
 

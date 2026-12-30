@@ -72,6 +72,15 @@
 // that it creates at once, with the type and the epic. So a second call
 // after an error finishes that task and does not create another one.
 //
+// # Changelog
+//
+// Each reviser returns the list of what the whole review changed in the
+// task. When the review of the task settles, the program writes the list
+// into the task as one note. No note holds a copy of the description from
+// before the review. A task that settled can return for another launch of
+// the run, such as a light launch. The program then replaces the note with
+// one that lists the changes of every launch.
+//
 // # Fixes
 //
 // The review of a task can find a fault in the text of another task. The

@@ -186,6 +186,14 @@ type task struct {
 	Asked    []string `json:"asked"`
 	Reported []string `json:"reported"`
 
+	// Changes lists each change that the review made to the task since
+	// before.md.
+	Changes []string `json:"changes,omitempty"`
+
+	// Changelog is the note that lists the changes. It is nil until the
+	// review of a task that it changed settles.
+	Changelog *changelog `json:"changelog,omitempty"`
+
 	// Applied names each aven write of the result that the step command
 	// has finished, so a second call does not repeat one.
 	Applied []string `json:"applied"`
@@ -220,13 +228,18 @@ type task struct {
 	// task gets a relaunch and no agent of the launch changed the task.
 	Passed bool `json:"passed"`
 
-	// Snapshot says whether a note holds the description from before the
-	// review.
-	Snapshot bool `json:"snapshot"`
-
 	// Stopped says whether the agent of the task waits for the end of a
 	// usage limit or for a login.
 	Stopped bool `json:"stopped,omitempty"`
+}
+
+// changelog is the note that lists what the review changed in a task.
+type changelog struct {
+	// ID is the ID of the note in aven.
+	ID string `json:"id"`
+
+	// Changes holds the changes that the note lists.
+	Changes []string `json:"changes"`
 }
 
 // newTask returns a task that no launch has reviewed.

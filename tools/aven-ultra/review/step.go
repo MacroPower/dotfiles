@@ -279,6 +279,10 @@ func (r *run) step(named, output string, message *string) error {
 		return r.apply(ref, &value)
 	}
 
+	// A command can settle the task or start another launch before this
+	// launch ends, so the task holds the changes of each finished agent.
+	t.Changes = held.Progress().Changes
+
 	if took.Ignored != "" {
 		r.printf("%s: %s, so the command changed nothing", ref, took.Ignored)
 
@@ -519,10 +523,9 @@ func (r *run) apply(ref string, res *result) error {
 
 	a := &applying{run: r, ref: ref, t: t, res: res, full: full, unsent: t.unsent()}
 
-	err = a.noteOriginal()
-	if err != nil {
-		return err
-	}
+	// A repeated call applies the same result, so the task takes its changes
+	// before the first write.
+	t.Changes = res.Changes
 
 	var outcome string
 
@@ -590,40 +593,6 @@ func (a *applying) unmark() error {
 	})
 }
 
-// noteOriginal keeps the description from before the review in a note,
-// when the review rewrote it.
-func (a *applying) noteOriginal() error {
-	if a.t.Snapshot || !a.full.known() {
-		return nil
-	}
-
-	data, err := os.ReadFile(filepath.Join(a.taskDir(a.ref), "before-description.md"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-
-	if err != nil {
-		return fmt.Errorf("reading the original description: %w", err)
-	}
-
-	original := strings.TrimSpace(string(data))
-	if original == "" || original == strings.TrimSpace(a.full.Description) {
-		return nil
-	}
-
-	err = a.once("snapshot", func() error {
-		return a.note(a.ref, "The review rewrote the description of this task. The description before the review:\n\n"+
-			string(data))
-	})
-	if err != nil {
-		return err
-	}
-
-	a.t.Snapshot = true
-
-	return nil
-}
-
 // handFixes hands each fix of the result to its task.
 func (a *applying) handFixes() error {
 	for _, f := range a.res.Fixes {
@@ -674,7 +643,7 @@ func (a *applying) failure() (string, error) {
 			return "", err
 		}
 
-		err = a.noteAnswers(a.ref)
+		err = a.noteRest(a.ref)
 		if err != nil {
 			return "", err
 		}
@@ -732,10 +701,12 @@ func (a *applying) finished() (string, error) {
 		questions = res.Questions
 	}
 
+	// Whether the review reached a verdict without a question for the user.
+	decided := len(questions) == 0 && (res.Status == statusApproved || res.Status == statusUnconverged)
+
 	// An answer that arrived during the launch needs a launch of its own,
 	// so the task does not settle before it.
-	again := len(a.unsent) > 0 && len(questions) == 0 &&
-		(res.Status == statusApproved || res.Status == statusUnconverged)
+	again := decided && len(a.unsent) > 0
 
 	// Fixes from the reviews of other tasks do not undo an approval. The
 	// task passes now, and a light launch then applies them.
@@ -757,6 +728,13 @@ func (a *applying) finished() (string, error) {
 		verdict := strings.TrimSpace("The review did not converge, so the task has open findings. " + res.Notes)
 
 		err = a.noteResult(strings.TrimSpace(verdict + "\n\n" + listFindings(res.Findings)))
+		if err != nil {
+			return "", err
+		}
+	}
+
+	if decided && !again {
+		err = a.noteChanges(a.ref)
 		if err != nil {
 			return "", err
 		}
@@ -808,7 +786,8 @@ func (a *applying) finished() (string, error) {
 
 // pass sets the marker of a task that passed its review, and it writes the
 // note. A final review can settle the task with minor findings, and no
-// reviser applies them, so the note keeps them.
+// reviser applies them, so the note keeps them. The note leaves out the
+// summary of the result, because the summary restates the description.
 func (a *applying) pass() error {
 	count := a.t.Count + 1
 
@@ -826,7 +805,7 @@ func (a *applying) pass() error {
 		verdict = fmt.Sprintf("Review %d still stands after the fixes from the reviews of other tasks.", count)
 	}
 
-	body := strings.TrimSpace(verdict + " " + a.res.Summary)
+	body := verdict
 	if len(a.res.Findings) > 0 {
 		body += "\n\nThe final review left these minor findings open:\n\n" + listFindings(a.res.Findings)
 	}

@@ -16,6 +16,10 @@ const (
 	// orchestrator. The user did not see the question, so the note must
 	// not read as a decision of the user.
 	orchestratorMark = "Orchestrator answer:"
+
+	// changelogMark opens the note that lists what a review changed in a
+	// task.
+	changelogMark = "The review changed this task:"
 )
 
 var (
@@ -95,6 +99,10 @@ func (d *promptData) Decision() string { return decisionMark }
 // Orchestrator returns the opening of a note that records an answer of
 // the orchestrator.
 func (d *promptData) Orchestrator() string { return orchestratorMark }
+
+// Changelog returns the opening of the note that lists what a review
+// changed in the task.
+func (d *promptData) Changelog() string { return changelogMark }
 
 // Result returns what the earlier agents of the launch returned.
 func (d *promptData) Result() *result { return &d.out }

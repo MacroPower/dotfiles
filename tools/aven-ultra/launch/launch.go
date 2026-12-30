@@ -174,6 +174,7 @@ type Launch[I, R any] struct {
 	call   *Call
 	input  I
 	value  R
+	soFar  R
 	dir    string
 	result string
 	record record
@@ -238,6 +239,13 @@ func (l *Launch[I, R]) Value() R {
 	return l.value
 }
 
+// Progress returns the value that the loop returned at its last call. While
+// the launch waits for an agent, a loop that returns its unfinished result
+// beside [ErrPending] shows here what the finished agents returned.
+func (l *Launch[I, R]) Progress() R {
+	return l.soFar
+}
+
 // ResultFile returns the path of the file that holds the result of the
 // launch after the launch ended.
 func (l *Launch[I, R]) ResultFile() string {
@@ -254,7 +262,7 @@ func (l *Launch[I, R]) replay() error {
 		used    int
 	)
 
-	l.call, l.value = nil, zero
+	l.call, l.value, l.soFar = nil, zero, zero
 
 	value, err := l.loop(l.input, func(call Call) (json.RawMessage, error) {
 		// A loop must return the first error, so a later call cannot take
@@ -289,7 +297,7 @@ func (l *Launch[I, R]) replay() error {
 	case refused != nil:
 		return refused
 	case waiting != nil:
-		l.call = waiting
+		l.call, l.soFar = waiting, value
 
 		return nil
 
@@ -299,7 +307,7 @@ func (l *Launch[I, R]) replay() error {
 		return ErrVersion
 	}
 
-	l.value = value
+	l.value, l.soFar = value, value
 
 	return nil
 }

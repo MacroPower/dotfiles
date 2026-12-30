@@ -50,7 +50,7 @@ func twoSteps(input given, ask launch.Ask) (verdict, error) {
 			Schema: stepSchema,
 		})
 		if err != nil {
-			return verdict{}, fmt.Errorf("asking for the %s: %w", step, err)
+			return out, fmt.Errorf("asking for the %s: %w", step, err)
 		}
 
 		if result == nil {
@@ -143,6 +143,8 @@ func TestLaunch(t *testing.T) {
 
 	l = reopen(t, dir)
 	assert.Equal(t, "review T-1", waiting(l))
+	assert.Empty(t, l.Value())
+	assert.Equal(t, verdict{Status: "error", Notes: []string{"a < b"}}, l.Progress())
 
 	writeFile(t, agentFile(dir, "1-2.json"), reviewNote)
 
@@ -156,6 +158,7 @@ func TestLaunch(t *testing.T) {
 		_, ok := l.Call()
 		assert.False(t, ok, name)
 		assert.Equal(t, want, l.Value(), name)
+		assert.Equal(t, want, l.Progress(), name)
 
 		finished, err = l.Finish()
 		require.NoError(t, err, name)

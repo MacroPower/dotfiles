@@ -22,12 +22,14 @@ Steps:
 3. Check each fix from the review of another task against the code and the task, as you check a finding. Several fixes can name the same fault in other words, so compare them first, and make one change that settles all of them. Apply each fix that holds. Write each decision of the user and each answer of the orchestrator into the task where it applies, such as in the proposed solution and in the acceptance criteria. Credit each answer of the orchestrator to the orchestrator, never to the user. Remove each sentence that says a part depends on an answer that the user or the orchestrator has now given. When an answer names a new task that took over a part of this task, remove that part, and link the two tasks with `aven related add`.
 4. Follow each consequence of the decisions and the fixes through the task: the root cause, the solution, the alternatives, and the links.
 5. Append a section to {{.History}}, creating the file if it does not exist. Head it `## Answers before round {{.Round}}`. List each question with the answer of the user and with what you changed. List each answer of the orchestrator under a `### Answers of the orchestrator` heading, with its reason and with what you changed. List each fix with the ref of the review that found it and with what you changed, or with the proof that rebuts the fix.
-6. Return an empty list of responses. Return the summary of the whole task as you leave it. Return in questions only the questions that the answers left open or raised.{{if .Light}}
+6. Return an empty list of responses. Return the summary of the whole task as you leave it. Return the changelog of the whole review, as the rule for the changelog says. Return in questions only the questions that the answers left open or raised.{{if .Light}}
 7. A review already approved this task, and only the fixes are new. So change only what they require. Then judge the effect of all the listed fixes on the approved task. Include each fix that an earlier agent with your assignment already wrote into the task, because no reviewer has read its change. Set needs_review to true when the fixes make an implementer build or test something else than the approved task said, such as after a change of the root cause, of the proposed solution, or of what an acceptance criterion checks. A reviewer then reviews the task again. Set it to false when the work remains the same, such as after a change of wording, of a reference to another task, or of a detail that the work does not depend on, and when no fix holds.{{end}}
 
 {{template "writing.tmpl"}}
 
 {{template "edit.tmpl" .}}
+
+{{template "changelog.tmpl" .}}
 
 {{template "ask.tmpl"}}
 

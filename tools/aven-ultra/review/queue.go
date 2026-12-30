@@ -219,7 +219,7 @@ func (r *run) closedOutside(ref string, full *avenTask) error {
 	questions := r.st.openOf(ref, askQuestion)
 
 	if full.exists() {
-		err := r.noteAnswers(ref)
+		err := r.noteRest(ref)
 		if err != nil {
 			return err
 		}
@@ -246,7 +246,7 @@ func (r *run) closedOutside(ref string, full *avenTask) error {
 // movedOutside settles a task that someone moved to another project
 // outside the run.
 func (r *run) movedOutside(ref, project string) error {
-	err := r.noteAnswers(ref)
+	err := r.noteRest(ref)
 	if err != nil {
 		return err
 	}

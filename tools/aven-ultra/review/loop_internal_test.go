@@ -598,6 +598,41 @@ func TestPromptOfFirstReviser(t *testing.T) {
 	}
 }
 
+func TestLastReviserSetsChanges(t *testing.T) {
+	t.Parallel()
+
+	listing := func(changes ...string) revision {
+		return repaired("s", func(r *revision) { r.Changes = changes })
+	}
+
+	const (
+		none  = "The changelog so far:\nnone\n"
+		first = "The changelog so far:\n- Title: a\n- Links: b\n"
+		// The program replaces the note, so no reviser corrects it.
+		exempt = `Leave out a note that starts with "The review changed this task:"`
+	)
+
+	got, calls := loopCase{agents: agents(
+		"review r1", reported(majorFinding()), "revise r1", listing("Title:\n a", " ", "Links: b"),
+		"review r2", reported(majorFinding()), "revise r2", listing("Title: c"), "review r3", approval(),
+	)}.run(t)
+	assert.Equal(t, []string{"Title: c"}, got.Changes)
+	assert.Contains(t, calls["revise r1"].Prompt, none)
+	assert.Contains(t, calls["revise r1"].Prompt, "Compare the task with /run/tasks/APP-0001/before.md")
+	assert.Contains(t, calls["revise r2"].Prompt, first)
+	assert.Contains(t, calls["revise r2"].Prompt, exempt)
+
+	// A launch without a reviser keeps the changes of the earlier launches.
+	later := &resume{Round: 2, Changes: []string{"Title: a", "Links: b"}}
+	got, _ = loopCase{resume: later, agents: agents("review r2", approval())}.run(t)
+	assert.Equal(t, later.Changes, got.Changes)
+
+	later.Fixes = []routedFix{{From: "APP-0002", Problem: "The title is stale.", Fix: "Retitle it."}}
+	_, calls = loopCase{resume: later, agents: agents("answers", listing(), "review r2", approval())}.run(t)
+	assert.Contains(t, calls["answers"].Prompt, first)
+	assert.Contains(t, calls["answers"].Prompt, exempt)
+}
+
 func TestQuestionKeeps2To4Options(t *testing.T) {
 	t.Parallel()
 
