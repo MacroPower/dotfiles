@@ -34,7 +34,8 @@ func table() []cli.Command[*run] {
 				" relative to the repository. The after list names the tasks that must land first, and the command adds each" +
 				" open dependency that aven records. A task with last set to true runs alone after the other tasks. The repos" +
 				" field maps the name of each other repository to the files that the task edits there. The command refuses the" +
-				" whole list when the queue filters keep one of its tasks, or an open aven blocker of a task, from the run.",
+				" whole list when the queue filters keep one of its tasks, or an open aven blocker of a task, from the run. It" +
+				" also refuses the list when one of its tasks and other pending tasks wait for each other.",
 		},
 		{
 			// Each argument belongs to aven list, and the flag package refuses

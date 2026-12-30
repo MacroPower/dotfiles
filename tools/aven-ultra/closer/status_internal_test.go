@@ -157,6 +157,60 @@ func TestStatusNamesStuckTask(t *testing.T) {
 	assert.Contains(t, f.action(out), "Note each task of a stuck line")
 }
 
+func TestStatusNamesCycle(t *testing.T) {
+	t.Parallel()
+
+	const waiting = "APP-0001"
+
+	f := newFixture(t)
+	f.init()
+	f.setTasks(map[string]string{ref: statePending, otherRef: statePending, waiting: statePending})
+	f.edit(func(st *state) {
+		st.Tasks[ref].After = []string{otherRef}
+		st.Tasks[otherRef].After = []string{ref}
+		st.Tasks[waiting].After = []string{ref}
+	})
+
+	out := f.cmd("status")
+	assert.Contains(t, out, "\nstuck "+ref+" waits for "+otherRef+", which waits for "+ref+" | t\n")
+	assert.Contains(t, out, "\nstuck "+otherRef+" waits for "+ref+", which waits for "+otherRef+" | t\n")
+	assert.NotContains(t, out, "stuck "+waiting)
+
+	action := f.action(out)
+	assert.Contains(t, action, "a stuck line of aven-ultra close status")
+	assert.Contains(t, action, "Load the row of one of them again with aven-ultra close triage")
+	assert.NotContains(t, action, "noted")
+}
+
+func TestStatusNamesCycleOfLastTask(t *testing.T) {
+	t.Parallel()
+
+	const unrelated = "APP-0001"
+
+	f := newFixture(t)
+	f.init()
+	f.setTasks(map[string]string{ref: statePending, otherRef: statePending, unrelated: stateInflight})
+	f.edit(func(st *state) {
+		st.Tasks[ref].Last = true
+		st.Tasks[otherRef].After = []string{ref}
+	})
+
+	// The cycle does not include the started task, although the task marked
+	// last also waits for it.
+	out := f.cmd("status")
+	assert.Contains(t, out, "\nstuck "+ref+" waits for "+otherRef+", which waits for "+ref+" | t\n")
+	assert.Contains(t, out, "\nstuck "+otherRef+" waits for "+ref+", which waits for "+otherRef+" | t\n")
+
+	f.edit(func(st *state) { st.Tasks[unrelated].State = stateLanded })
+	assert.Empty(t, f.next())
+	assert.Contains(t, f.action(f.cmd("status")), "load its row with last set to false")
+
+	// The remedy of the action repairs the cycle.
+	f.triage(map[string]any{"ref": otherRef, "after": []string{ref}, "last": true})
+	assert.NotContains(t, f.cmd("status"), "stuck")
+	assert.Equal(t, []string{ref}, f.next())
+}
+
 func TestStatusPrintsConfig(t *testing.T) {
 	t.Parallel()
 

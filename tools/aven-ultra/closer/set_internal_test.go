@@ -313,3 +313,22 @@ func TestSetNotedPrintsTaskThatWaitsForIt(t *testing.T) {
 	assert.Contains(t, strings.Split(f.cmd("status"), "\n"), stuck)
 	assert.Equal(t, otherRef+" noted\n", f.set(otherRef, stateNoted))
 }
+
+func TestSetNotedOmitsCycle(t *testing.T) {
+	t.Parallel()
+
+	const unrelated = "APP-0001"
+
+	f := newFixture(t)
+	f.init()
+	f.triage(row(ref), row(otherRef), row(unrelated))
+	f.edit(func(st *state) {
+		st.Tasks[ref].After = []string{otherRef}
+		st.Tasks[otherRef].After = []string{ref}
+	})
+
+	// The caller notes each task that the command names, and it can repair
+	// the cycle instead.
+	assert.Equal(t, unrelated+" noted\n", f.set(unrelated, stateNoted))
+	assert.Contains(t, f.cmd("status"), "\nstuck "+ref+" waits for "+otherRef+", which waits for "+ref+" | t\n")
+}

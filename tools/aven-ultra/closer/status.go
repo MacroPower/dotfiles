@@ -310,7 +310,7 @@ func (r *run) printTasks() error {
 			}
 
 		default:
-			if line := r.st.stuck(ref); line != "" {
+			if line := cmp.Or(r.st.deadlock(ref), r.st.stuck(ref)); line != "" {
 				r.printf("%s", line)
 			}
 		}
@@ -492,6 +492,16 @@ func (r *run) steps() ([]string, error) {
 				" steps of %s.",
 			program,
 			pulls,
+		))
+
+	case slices.ContainsFunc(st.refs(statePending), func(ref string) bool { return st.cycle(ref) != nil }):
+		steps = append(steps, fmt.Sprintf(
+			"No pending task can start. The tasks of a stuck line of %s status that ends with its first task wait for each"+
+				" other. Load the row of one of them again with %s triage, without its after entry for the next task of the"+
+				" line. Choose an entry that aven does not record, because triage adds each open dependency of aven. %s",
+			program,
+			program,
+			lastRemedy,
 		))
 
 	default:

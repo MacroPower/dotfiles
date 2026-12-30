@@ -62,6 +62,90 @@ func (st *state) pick() []string {
 	return chosen
 }
 
+// waits returns the unsettled tasks that keep a pending task from its start.
+// For a task marked last, they include each pending task without that mark.
+// The result omits the started tasks for which a task marked last also
+// waits, because a started task waits for none.
+func (st *state) waits(ref string) []string {
+	t := st.Tasks[ref]
+	if t.State != statePending {
+		return nil
+	}
+
+	found := st.blockers(t)
+	if !t.Last {
+		return found
+	}
+
+	for _, other := range st.refs(statePending) {
+		if !st.Tasks[other].Last {
+			found = append(found, other)
+		}
+	}
+
+	return found
+}
+
+// cycle returns the refs of the shortest chain of [state.waits] from a
+// pending task back to the same task, or none when no chain leads back to
+// it. Each task of the chain waits for the next one, so none of them ever
+// starts.
+func (st *state) cycle(ref string) []string {
+	// waiting maps each task of the search to the task that waits for it.
+	waiting := map[string]string{}
+
+	for queue := []string{ref}; len(queue) > 0; queue = queue[1:] {
+		from := queue[0]
+
+		for _, blocker := range st.waits(from) {
+			if blocker == ref {
+				refs := []string{ref}
+				for at := from; at != ref; at = waiting[at] {
+					refs = append(refs, at)
+				}
+
+				refs = append(refs, ref)
+				slices.Reverse(refs)
+
+				return refs
+			}
+
+			if _, ok := waiting[blocker]; !ok {
+				waiting[blocker] = from
+				queue = append(queue, blocker)
+			}
+		}
+	}
+
+	return nil
+}
+
+// lastRemedy tells the caller how to break a cycle that holds a task marked
+// last. The mark can repeat an after entry of the task, and then only the
+// removal of the entry of another task breaks the cycle. A change of the mark
+// is the only remedy when aven records each after entry of the cycle.
+const lastRemedy = "A task with last set to true also waits for each pending task without it, so the line remains when" +
+	" you remove only its after entry for such a task. Remove the entry of another task of the line instead. When" +
+	" neither the row of the task marked last nor aven names the next task of the line as its blocker, you can also" +
+	" load its row with last set to false, or load the row of every other task of the line with last set to true."
+
+// cycleText returns the text that names the tasks of a cycle in their
+// order.
+func cycleText(refs []string) string {
+	return refs[0] + " waits for " + strings.Join(refs[1:], ", which waits for ")
+}
+
+// deadlock returns the line that names a pending task of a [state.cycle], or
+// an empty text.
+func (st *state) deadlock(ref string) string {
+	refs := st.cycle(ref)
+	if refs == nil {
+		return ""
+	}
+
+	return fmt.Sprintf("stuck %s | %s", cycleText(refs), st.Tasks[ref].Title)
+}
+
 // stuck returns the line that names a pending task that waits for a noted
 // task, or an empty text. A noted task does not settle, so a pending task
 // that comes after it never starts.

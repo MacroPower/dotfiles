@@ -1140,6 +1140,20 @@ func TestInitMovesPendingTaskThatEarlierRunStarted(t *testing.T) {
 	assert.Equal(t, "work\n", second.read(second.worktree(ref), "work.txt"))
 }
 
+func TestStatusNamesCycleThatInitCloses(t *testing.T) {
+	t.Parallel()
+
+	// aven records the dependency after the triage of the earlier run.
+	waits := map[string]any{"ref": queued1, "after": []string{queued2}}
+	first, second := newQueue(t).earlierSkillRun(nil, waits, row(queued2))
+	first.aven(queued1, &stubTask{})
+	first.aven(queued2, &stubTask{DependsOn: []string{queued1}})
+	second.inPlaceOf(first, "--status", "todo")
+
+	assert.Empty(t, second.next())
+	assert.Contains(t, second.cmd("status"), "\nstuck APP-0001 waits for APP-0002, which waits for APP-0001 | t\n")
+}
+
 func TestInitWithoutFiltersAsksAvenForNoTask(t *testing.T) {
 	t.Parallel()
 

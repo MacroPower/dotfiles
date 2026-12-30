@@ -90,6 +90,159 @@ func TestNextWaitsForBlockerOfAven(t *testing.T) {
 	assert.Equal(t, []string{"APP-0001"}, f.next())
 }
 
+func TestTriageRefusesCycle(t *testing.T) {
+	t.Parallel()
+
+	const (
+		a = "APP-0001"
+		b = "APP-0002"
+		c = "APP-0003"
+	)
+
+	after := func(ref string, blockers ...string) map[string]any {
+		return map[string]any{"ref": ref, "after": blockers}
+	}
+
+	last := func(ref string, blockers ...string) map[string]any {
+		return map[string]any{"ref": ref, "after": blockers, "last": true}
+	}
+
+	tests := map[string]struct {
+		// depends maps a task to the blockers that aven records.
+		depends map[string][]string
+
+		// states holds the state of each held task that is not pending.
+		states map[string]string
+
+		held []map[string]any
+		rows []map[string]any
+
+		// want holds the lines that name a cycle. The triage loads the rows
+		// when it is empty.
+		want []string
+	}{
+		"two rows that name each other": {
+			rows: []map[string]any{after(a, b), after(b, a)},
+			want: []string{"APP-0001 waits for APP-0002, which waits for APP-0001"},
+		},
+		"three rows": {
+			rows: []map[string]any{after(a, b), after(b, c), after(c, a)},
+			want: []string{"APP-0001 waits for APP-0002, which waits for APP-0003, which waits for APP-0001"},
+		},
+		"a row that names its own task": {
+			rows: []map[string]any{after(a, a), row(b)}, want: []string{"APP-0001 waits for APP-0001"},
+		},
+		"two cycles": {
+			rows: []map[string]any{after(a, b), after(b, a), after(c, c)},
+			want: []string{
+				"APP-0001 waits for APP-0002, which waits for APP-0001", "APP-0003 waits for APP-0003",
+			},
+		},
+		"a row and a task of the run": {
+			held: []map[string]any{after(a, b)},
+			rows: []map[string]any{after(b, a)},
+			want: []string{"APP-0002 waits for APP-0001, which waits for APP-0002"},
+		},
+		"a row and a dependency of aven": {
+			depends: map[string][]string{b: {a}},
+			rows:    []map[string]any{after(a, b), row(b)},
+			want:    []string{"APP-0001 waits for APP-0002, which waits for APP-0001"},
+		},
+		"a task that comes after a last task": {
+			rows: []map[string]any{last(a), after(b, a)},
+			want: []string{"APP-0001 waits for APP-0002, which waits for APP-0001"},
+		},
+		"a row after a last task of the run": {
+			held: []map[string]any{last(a), row(c)},
+			rows: []map[string]any{after(b, a)},
+			want: []string{"APP-0002 waits for APP-0001, which waits for APP-0002"},
+		},
+		"a dependency of aven on a last task": {
+			depends: map[string][]string{b: {a}},
+			rows:    []map[string]any{last(a), row(b)},
+			want:    []string{"APP-0001 waits for APP-0002, which waits for APP-0001"},
+		},
+		"a last task and a chain that leads to it": {
+			rows: []map[string]any{after(c, b), after(b, a), last(a)},
+			want: []string{
+				"APP-0003 waits for APP-0002, which waits for APP-0001, which waits for APP-0003",
+			},
+		},
+		"a last task and another task that name each other": {
+			rows: []map[string]any{last(a, b), after(b, a)},
+			want: []string{"APP-0001 waits for APP-0002, which waits for APP-0001"},
+		},
+		"a last task that comes after a last task": {
+			rows: []map[string]any{last(a), last(b, a), row(c)},
+		},
+		"a last task that comes after another task": {
+			rows: []map[string]any{last(a, b), row(b)},
+		},
+		"a chain without a cycle": {rows: []map[string]any{after(a, b, c), after(b, c), row(c)}},
+		"a task of the run that started": {
+			held:   []map[string]any{after(a, b)},
+			states: map[string]string{a: stateInflight},
+			rows:   []map[string]any{after(b, a)},
+		},
+		"a task of the run that landed": {
+			held:   []map[string]any{after(a, b)},
+			states: map[string]string{a: stateLanded},
+			rows:   []map[string]any{after(b, a)},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.init()
+
+			for ref, blockers := range tc.depends {
+				f.aven(ref, &stubTask{DependsOn: blockers})
+			}
+
+			f.triage(tc.held...)
+			f.edit(func(st *state) {
+				for ref, held := range tc.states {
+					st.Tasks[ref].State = held
+				}
+			})
+
+			if tc.want == nil {
+				f.triage(tc.rows...)
+
+				return
+			}
+
+			before := f.read(f.run, stateFile)
+			message := f.refused("triage", f.rows(tc.rows...))
+			assert.Contains(
+				t, message, "the triage loads no task:\n"+strings.Join(tc.want, "\n")+"\nThe tasks of each line wait",
+			)
+			assert.Equal(t, before, f.read(f.run, stateFile))
+		})
+	}
+}
+
+func TestTriageRepairsHeldCycle(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.init()
+	f.triage(row(ref), row(otherRef))
+	f.edit(func(st *state) {
+		st.Tasks[ref].After = []string{otherRef}
+		st.Tasks[otherRef].After = []string{ref}
+	})
+
+	// These rows do not close the cycle, although one of them waits for it.
+	f.triage(row("APP-0001"), map[string]any{"ref": "APP-0003", "after": []string{ref}})
+	assert.Equal(t, []string{"APP-0001"}, f.next())
+
+	f.triage(row(ref))
+	assert.Equal(t, []string{ref}, f.next())
+}
+
 func TestTriageLoadsNoRowWhenAvenFails(t *testing.T) {
 	t.Parallel()
 

@@ -51,7 +51,10 @@
 //
 // The next command waits only for tasks of the run. So the triage command
 // refuses a task when the filters keep one of its open blockers from the
-// run.
+// run. It also refuses tasks that wait for each other, because none of them
+// can start. Such a cycle can still form without a triage, such as when init
+// adds the dependencies that aven recorded after the triage. The status
+// command then names the tasks of the cycle.
 //
 // # Launches
 //

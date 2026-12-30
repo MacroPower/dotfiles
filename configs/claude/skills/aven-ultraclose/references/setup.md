@@ -239,15 +239,16 @@ task:
 - **`after`:** the tasks that must land first. Name another task only when
   this task builds on its result, or when both tasks redesign the same
   code. In the second case, choose which task lands first, and name it
-  only in the row of the other task, because two tasks that name each
-  other never start. Two tasks that edit different parts of one file run
+  only in the row of the other task, because `triage` refuses tasks that
+  wait for each other. Two tasks that edit different parts of one file run
   at the same time, because you resolve an easy conflict at the landing.
   `triage` adds each open dependency that aven records, so write only the
   order that aven does not record. After the aven dependencies of a
   pending task change, load the task again.
 - **`last`:** true for a task that changes the commit hooks, the check, or
   the pins between the modules of the repository. Every such task runs
-  alone after the other tasks.
+  alone after the other tasks. A task that comes after such a task must
+  also have `last`, or `triage` refuses the list.
 - **`repos`:** the files of each other repository that the task changes,
   as `repositories.md` says.
 

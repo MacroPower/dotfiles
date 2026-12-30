@@ -264,7 +264,7 @@ func (r *run) triage(args []string) error {
 			}
 		}
 
-		return nil
+		return r.st.checkCycles(rows)
 	})
 	if err != nil {
 		return err
@@ -310,6 +310,35 @@ func (st *state) load(row *triageRow, deps []string) bool {
 	}
 
 	return !held
+}
+
+// checkCycles refuses the loaded rows when one of their tasks is part of a
+// [state.cycle]. It accepts rows outside a cycle that the run already
+// holds, because they do not close it.
+func (st *state) checkCycles(rows []*triageRow) error {
+	var found, named []string
+
+	for _, row := range rows {
+		if slices.Contains(named, row.Ref) {
+			continue
+		}
+
+		if refs := st.cycle(row.Ref); refs != nil {
+			named = append(named, refs...)
+			found = append(found, cycleText(refs))
+		}
+	}
+
+	if len(found) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"%w\nThe tasks of each line wait for each other, so none of them can start. Remove one after entry per line that"+
+			" aven does not record as a dependency. When the list has no row for the task of that entry, add one. %s",
+		refuseRows(found),
+		lastRemedy,
+	)
 }
 
 // relative returns the sorted paths of files relative to a repository.
