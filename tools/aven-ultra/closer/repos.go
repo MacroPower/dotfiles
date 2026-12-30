@@ -220,9 +220,10 @@ func (c *config) moveRefusal(target string) string {
 }
 
 // reposRefusal returns why init keeps the unfinished tasks of a run from a
-// run with the given other repositories. The second text says how the caller
-// changes the flags of init to move the tasks. Both texts are empty when
-// the tasks fit the new run.
+// run with the given other repositories. The second text says what the
+// caller does to move the tasks: change the flags of init, or restore the
+// path of a main checkout. Both texts are empty when the tasks fit the new
+// run.
 //
 // Each task that init moves keeps its worktrees and its branches in the
 // other repositories that it changes, and each of them starts from the base
@@ -236,11 +237,14 @@ func (c *config) moveRefusal(target string) string {
 func (st *state) reposRefusal(repos map[string]*otherRepo) (string, string) {
 	unfinished, noted := st.moving()
 
-	// lacking maps each repository that the new run lacks to its base
-	// branch. extra maps each repository that only the new run holds to its
-	// entry there.
+	// lacking maps each repository that the new run lacks, or holds with
+	// another base branch, to its base branch in the earlier run. extra maps
+	// each repository that only the new run holds to its entry there. moved
+	// maps each repository whose main checkout has another path in the new
+	// run to its entry in the earlier run.
 	lacking := map[string]string{}
 	extra := map[string]*otherRepo{}
+	moved := map[string]*otherRepo{}
 
 	for _, ref := range append(unfinished, noted...) {
 		for name := range st.Tasks[ref].Repos {
@@ -250,8 +254,16 @@ func (st *state) reposRefusal(repos map[string]*otherRepo) (string, string) {
 			case was == nil && now == nil:
 			case was == nil:
 				extra[name] = now
-			case now == nil || was.Path != now.Path || was.Base != now.Base:
+			case now == nil:
 				lacking[name] = was.Base
+			default:
+				if was.Base != now.Base {
+					lacking[name] = was.Base
+				}
+
+				if was.Path != now.Path {
+					moved[name] = was
+				}
 			}
 		}
 	}
@@ -286,6 +298,24 @@ func (st *state) reposRefusal(repos map[string]*otherRepo) (string, string) {
 
 		why = append(why, "the earlier run does not hold "+strings.Join(names, " "))
 		fix = append(fix, "leave out "+strings.Join(flags, " "))
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(moved)) {
+		was := moved[name].Path
+		why = append(why, fmt.Sprintf(
+			"the earlier run holds the repository %s at %s, but the new run holds it at %s",
+			name, was, repos[name].Path,
+		))
+		fix = append(fix, fmt.Sprintf("restore the main checkout of %s at %s", name, was))
+	}
+
+	if len(moved) > 0 {
+		// Git resolves the links of a path, so a link at the earlier path
+		// gives the new path again.
+		fix[len(fix)-1] += fmt.Sprintf(
+			". To restore a main checkout, move it back, or set %s to the directory that holds it at that path. A"+
+				" symlink at that path does not restore it", reposDir,
+		)
 	}
 
 	return strings.Join(why, ", and "), strings.Join(fix, " and ")

@@ -1528,11 +1528,72 @@ func TestInitMovesTaskOnlyWithItsRepository(t *testing.T) {
 	assert.Equal(t, map[string]string{ref: stateInflight}, second.states())
 }
 
+func TestInitNamesBothPathsOfMovedRepository(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		// move gives the repository its new path, and restore gives it the
+		// earlier path again. Both take the earlier path and the new path.
+		move    func(f *fixture, before, after string)
+		restore func(f *fixture, before, after string)
+	}{
+		"a symlink at the earlier path": {
+			move: func(f *fixture, before, after string) {
+				require.NoError(f.t, os.MkdirAll(filepath.Dir(after), 0o755))
+				require.NoError(f.t, os.Rename(before, after))
+				require.NoError(f.t, os.Symlink(after, before))
+			},
+			restore: func(f *fixture, before, after string) {
+				require.NoError(f.t, os.Remove(before))
+				require.NoError(f.t, os.Rename(after, before))
+			},
+		},
+		"another repos directory": {
+			move: func(f *fixture, before, after string) {
+				f.git(f.tmp, "clone", "-q", before, after)
+
+				f.env[reposDir] = filepath.Dir(after)
+			},
+			restore: func(f *fixture, before, _ string) { f.env[reposDir] = filepath.Dir(before) },
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			first := newGitFixture(t).in("first")
+			before := first.initOther()
+			first.triage(inOther())
+			first.next()
+			first.changeSkill("SKILL.md")
+
+			second := first.in("second")
+			second.run = filepath.Join(first.tmp, "second")
+			after := filepath.Join(first.tmp, "moved", otherName)
+			tc.move(second, before, after)
+
+			message := second.refused("init", "--run", second.run, "--target", "pr", "--repo", otherBase)
+			assert.Contains(t, message, "the earlier run holds the repository "+otherName+" at "+before+
+				", but the new run holds it at "+after+". To move the tasks to the new run, restore the main checkout of "+
+				otherName+" at "+before+". ")
+			assert.NotContains(t, message, "lacks the flags")
+
+			tc.restore(second, before, after)
+			second.init("--target", "pr", "--repo", otherBase)
+			assert.Equal(t, map[string]string{ref: stateInflight}, second.states())
+		})
+	}
+}
+
 func TestReposRefusal(t *testing.T) {
 	t.Parallel()
 
 	x := &otherRepo{Path: "/x", Base: "main"}
 	y := &otherRepo{Path: "/y", Base: "dev"}
+
+	const restore = ". To restore a main checkout, move it back, or set " + reposDir + " to the directory that holds it" +
+		" at that path. A symlink at that path does not restore it"
 
 	tests := map[string]struct {
 		before  map[string]*otherRepo
@@ -1555,6 +1616,26 @@ func TestReposRefusal(t *testing.T) {
 			after:   map[string]*otherRepo{"x": {Path: "/x", Base: "dev"}},
 			wantWhy: "the new run lacks the flags --repo x=main",
 			wantFix: "pass --repo x=main",
+		},
+		"another path": {
+			before:  map[string]*otherRepo{"x": x},
+			after:   map[string]*otherRepo{"x": {Path: "/new/x", Base: "main"}},
+			wantWhy: "the earlier run holds the repository x at /x, but the new run holds it at /new/x",
+			wantFix: "restore the main checkout of x at /x" + restore,
+		},
+		"other paths of both repositories": {
+			before: map[string]*otherRepo{"x": x, "y": y},
+			after:  map[string]*otherRepo{"x": {Path: "/new/x", Base: "main"}, "y": {Path: "/new/y", Base: "dev"}},
+			wantWhy: "the earlier run holds the repository x at /x, but the new run holds it at /new/x, and" +
+				" the earlier run holds the repository y at /y, but the new run holds it at /new/y",
+			wantFix: "restore the main checkout of x at /x and restore the main checkout of y at /y" + restore,
+		},
+		"another path and another base branch": {
+			before: map[string]*otherRepo{"x": x},
+			after:  map[string]*otherRepo{"x": {Path: "/new/x", Base: "dev"}},
+			wantWhy: "the new run lacks the flags --repo x=main, and the earlier run holds the repository x at /x," +
+				" but the new run holds it at /new/x",
+			wantFix: "pass --repo x=main and restore the main checkout of x at /x" + restore,
 		},
 		"only the new run holds the repositories": {
 			after:   map[string]*otherRepo{"x": x, "y": {Path: "/y", Base: "dev", Check: "make"}},

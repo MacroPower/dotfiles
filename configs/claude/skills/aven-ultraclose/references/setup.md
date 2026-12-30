@@ -122,6 +122,9 @@ of the user:
 - **The unfinished tasks of the earlier run have another target:** ask the
   user whether the new run keeps that target, or starts without those tasks
   with `--force`.
+- **The earlier run holds another repository at another path:** ask the user
+  whether to restore that path, or to start without those tasks with
+  `--force`.
 
 When the base branch does not follow a remote branch, `init` prints that it did
 not compare the two. Then confirm that the remote holds each commit of the
