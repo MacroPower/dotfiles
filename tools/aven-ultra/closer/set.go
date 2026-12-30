@@ -42,7 +42,8 @@ func setupSet(fs *flag.FlagSet) func(*run, []string) error {
 	})
 }
 
-// set sets the state of a task and the status of its aven task.
+// set sets the state of a task and the status of its aven task. It refuses a
+// task whose landing commits or proposes it, as [landing.claimed] says.
 func (r *run) set(ref, state, remark string, given *string) error {
 	noting := slices.Contains(notingStates, state)
 	note := ""
@@ -72,6 +73,13 @@ func (r *run) set(ref, state, remark string, given *string) error {
 		if err != nil {
 			return err
 		}
+
+		unlock, err := r.refuseCommitting(ref, "set "+ref+" "+state)
+		if err != nil {
+			return err
+		}
+
+		defer unlock()
 
 		places, err = r.places(t, ref)
 		if err != nil {

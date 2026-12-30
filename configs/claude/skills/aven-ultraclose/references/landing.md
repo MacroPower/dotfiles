@@ -118,3 +118,10 @@ task in another state, it prints an error without a `RESULT` line and
 changes nothing. Do not act on that error for a landed, closed, or proposed
 task, because another landing already took the task. A noted task needs a
 relaunch with `aven-ultra close args <ref>` first.
+
+A relaunch during a landing stops that landing before it commits or
+proposes the task. The landing then also prints an error without a `RESULT`
+line. Do not act on that error, because the new launch covers the task. Land
+the task after that launch ends `approved` or `landable`. After the landing
+starts its commit or its proposal, `args` and `set` refuse the task until
+the landing ends.

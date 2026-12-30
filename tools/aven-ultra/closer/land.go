@@ -59,6 +59,11 @@ const (
 	// landLock is the lock file of the landings of a run.
 	landLock = "land.lock"
 
+	// commitLock ends the name of the lock file that a landing holds from
+	// its last check of the task on, as [landing.claimed] says. The name
+	// starts with the ref of the task.
+	commitLock = ".commit.lock"
+
 	// failedStatus is the exit status of a failed landing.
 	failedStatus = 2
 )
@@ -130,6 +135,10 @@ type landing struct {
 	// command can change the config while the landing waits for its lock,
 	// and a change applies only to the commands that start after it.
 	cfg config
+
+	// startedAt is the time of the launch whose change lands. A relaunch of
+	// the task changes the time in the state.
+	startedAt float64
 
 	// next says whether the landing runs next after it passed.
 	next bool
@@ -209,6 +218,7 @@ func (r *run) land(ref string, next bool) error {
 		}
 
 		t.State = stateApproved
+		l.startedAt = t.StartedAt
 		l.cfg = r.st.Config
 		l.refs, err = r.st.refPattern()
 
@@ -270,14 +280,110 @@ func (l *landing) locked() (bool, error) {
 	return l.attempt()
 }
 
-// stillLandable checks that the task still has a change to land. Another
-// command can change the state of the task while the landing waits.
+// stillLandable checks that the task still has the change that the landing
+// took. Another command can change the state of the task while the landing
+// waits or runs the check.
 func (l *landing) stillLandable() error {
 	return l.change(func() error {
-		_, err := l.st.landable(l.ref)
+		_, err := l.taken()
 
 		return err
 	})
+}
+
+// taken returns the task while it still has the change that the landing
+// took. The caller holds the state of the run.
+func (l *landing) taken() (*task, error) {
+	t, err := l.st.landable(l.ref)
+	if err != nil {
+		return nil, err
+	}
+
+	return t, l.relaunched(t)
+}
+
+// relaunched returns an error when another command started the task again
+// after the landing began.
+//
+// The agents of the new launch work in the worktree of the task, and no
+// reviewer has approved their commits. A second land command can set the
+// task to approved again after that launch, so the function also compares
+// the start of the launch.
+func (l *landing) relaunched(t *task) error {
+	if t.State != stateInflight && t.StartedAt == l.startedAt {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"another command, such as args, started %s again during this landing. So the landing stopped, and it did not commit"+
+			" or propose the task. Land the task after its new launch ends approved or landable",
+		l.ref,
+	)
+}
+
+// claimed runs end, which commits or proposes the task, when the task still
+// has the change that the landing took.
+//
+// The commit hooks can run for minutes, and end then removes the worktree.
+// So the landing holds the commit lock of the task until end returns, and
+// the args and set commands refuse a task while a landing holds that lock.
+// Each command takes it while it holds the state of the run. So a relaunch
+// either stops the landing or changes nothing.
+func (l *landing) claimed(end func() (bool, error)) (bool, error) {
+	var unlock func()
+
+	err := l.change(func() error {
+		_, err := l.taken()
+		if err != nil {
+			return err
+		}
+
+		unlock, err = runs.Lock(l.commitLock(l.ref))
+		if err != nil {
+			return fmt.Errorf("locking the commit of %s: %w", l.ref, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		// The error ends the program, which releases a lock that it took.
+		return false, err
+	}
+
+	defer unlock()
+
+	return end()
+}
+
+// commitLock returns the path of the commit lock of a task.
+func (r *run) commitLock(ref string) string {
+	return filepath.Join(r.dir, ref+commitLock)
+}
+
+// refuseCommitting takes the commit lock of a task for a command that
+// changes the task, and it returns the function that gives the lock back. It
+// returns an error when a landing holds the lock, as [landing.claimed] says.
+// command is the command that the error tells the caller to run again. The
+// caller holds the state of the run.
+func (r *run) refuseCommitting(ref, command string) (func(), error) {
+	unlock, free, err := runs.TryLock(r.commitLock(ref))
+	if err != nil {
+		return nil, fmt.Errorf("locking the commit of %s: %w", ref, err)
+	}
+
+	if !free {
+		unlock()
+
+		return nil, fmt.Errorf(
+			"a landing commits or proposes %s now, and it then removes the worktree of the task. The command changed"+
+				" nothing. Wait until that landing ends, and take the action that it prints. When the task still needs this"+
+				" command then, run %s again",
+			ref,
+			command,
+		)
+	}
+
+	return unlock, nil
 }
 
 // attempt syncs the base branch, checks the task on it, and ends the
@@ -335,13 +441,13 @@ func (l *landing) attempt() (bool, error) {
 	}
 
 	if pr {
-		return l.propose(live)
+		return l.claimed(func() (bool, error) { return l.propose(live) })
 	}
 
 	// Another session can fill the memory during the check. The user can drop
-	// the task during the wait, so the landing checks its state again. The
-	// main checkout can change too, and a failed commit resets that checkout.
-	// So the landing also checks the main checkout again.
+	// or relaunch the task during the wait, so the landing checks its state
+	// again. The main checkout can change too, and a failed commit resets that
+	// checkout. So the landing also checks the main checkout again.
 	err = l.awaitMemory()
 	if err != nil {
 		return false, err
@@ -374,7 +480,7 @@ func (l *landing) attempt() (bool, error) {
 		return l.attempt()
 	}
 
-	return l.commit()
+	return l.claimed(l.commit)
 }
 
 // baseMoved reports whether the task branch lacks the last commit of the
@@ -405,7 +511,7 @@ func (l *landing) baseMoved() (bool, error) {
 // the state of the task and reads its repositories after these waits.
 func (l *landing) load() error {
 	return l.change(func() error {
-		t, err := l.st.landable(l.ref)
+		t, err := l.taken()
 		if err != nil {
 			return err
 		}
@@ -1100,7 +1206,21 @@ func (l *landing) record(code, reason string) int {
 //
 // The run counts the failed landings of the task by the reason of the
 // facts, which defaults to the result.
+//
+// A relaunched task gets the error of [landing.relaunched] instead. The
+// agents of the new launch can cause the failure, such as with a file that
+// they have not committed. The ACTION line of the result then sends the
+// caller into their worktree. The function ignores a state file that it
+// cannot read, because the caller still needs the result.
 func (l *landing) fail(code, detail string, f *facts) error {
+	st, err := loadState(l.dir)
+	if err == nil && st.Tasks[l.ref] != nil {
+		err = l.relaunched(st.Tasks[l.ref])
+		if err != nil {
+			return err
+		}
+	}
+
 	if detail != "" {
 		l.printf("%s", detail)
 	}
@@ -1114,7 +1234,7 @@ func (l *landing) fail(code, detail string, f *facts) error {
 
 	f.n = l.record(code, reason)
 
-	err := l.printAction(f.action())
+	err = l.printAction(f.action())
 	if err != nil {
 		return err
 	}

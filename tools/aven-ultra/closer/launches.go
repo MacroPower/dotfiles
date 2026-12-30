@@ -419,6 +419,10 @@ func setupArgs(flags *flag.FlagSet) func(*run, []string) error {
 //
 // The command counts each relaunch after an unconverged result, so that the
 // actions of the later results can stop at [maxRepairs].
+//
+// A relaunch stops a landing of the task that has not begun its commit. The
+// command refuses a task whose landing commits or proposes it, as
+// [landing.claimed] says.
 func (r *run) args(ref string, options *argsOptions) error {
 	var (
 		agent launch.AgentInput
@@ -430,6 +434,13 @@ func (r *run) args(ref string, options *argsOptions) error {
 		if err != nil {
 			return err
 		}
+
+		unlock, err := r.refuseCommitting(ref, "args "+ref)
+		if err != nil {
+			return err
+		}
+
+		defer unlock()
 
 		if stop := r.stopAction(); stop != "" {
 			return fmt.Errorf(

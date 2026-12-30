@@ -135,6 +135,10 @@ These commands act on one task outside the loop:
   reason, when the last reviewer tested a fix. `--final` sends a slow task
   to its last review cycle. When an agent of the task still runs, stop it
   with TaskStop before the relaunch.
+
+  A relaunch also stops a landing of the task that has not started its
+  commit or its proposal. After that point, `args` refuses the task until
+  the landing ends, as the Refused landings section of `landing.md` says.
 - `aven-ultra close set <ref> noted --note '<reason>'` ends the work on a
   task for this run, and it keeps the branch. It prints a `stuck` line for
   each pending task that waits for a noted task. Note those tasks too.

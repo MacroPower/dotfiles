@@ -128,6 +128,12 @@
 // found it. The result POSTDIRTY is the exception, because the base branch
 // holds the commit by then.
 //
+// The args command can relaunch a task during its landing. The landing then
+// stops with an error before it commits or proposes the task, because no
+// review covers the commits of the new launch. After the landing starts to
+// commit or propose the task, the args and set commands refuse the task until
+// the landing ends.
+//
 // The commands of other sessions can fill the memory that every command on
 // the host shares. So a landing waits before the merge, and again before the
 // commit, until the slice of the commands has enough free memory. It prints
