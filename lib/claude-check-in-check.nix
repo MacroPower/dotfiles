@@ -24,10 +24,8 @@
 #   for the watch command of the aven-ultraclose skill, or in an
 #   unattended session.
 # - The hook keeps waiting after a later run of either hook, or after its
-#   parent process ended.
-#
-# The check does not test a later run that starts while the hook reads
-# the transcripts, so it also passes when the hook wakes Claude then.
+#   parent process ended. The hook wakes Claude although a later run
+#   started while the hook read the transcripts.
 {
   pkgs,
   lib,
@@ -187,6 +185,20 @@ pkgs.runCommand "claude-check-in" { nativeBuildInputs = [ pkgs.jq ]; } ''
     ends 0 0 5
   }
 
+  # A turn starts while the hook reads the transcript. The transcript is
+  # a FIFO, so the read lasts until this case opens and closes it.
+  late() {
+    begin late
+    age b1 1200
+    mkfifo "$TMPDIR/late.jsonl"
+    start "$(jq -c --arg path "$TMPDIR/late.jsonl" '.transcript_path = $path' <<<"$one")"
+    sleep 1
+    "$hook" <<<'{"hook_event_name":"UserPromptSubmit","prompt":"hello"}'
+    timeout 5 bash -c ': >"$1"' bash "$TMPDIR/late.jsonl" ||
+      fail "the hook does not read the transcript"
+    ends 0 0 10
+  }
+
   # The check-in of b1 is due at once, and the check-in of b2 after 10
   # seconds.
   partly() {
@@ -243,7 +255,7 @@ pkgs.runCommand "claude-check-in" { nativeBuildInputs = [ pkgs.jq ]; } ''
 
   # The cases wait on the hook, so they run at the same time.
   pids=()
-  for case in first second hourly passed ended substop partly silent orphan; do
+  for case in first second hourly passed ended substop late partly silent orphan; do
     "$case" &
     pids+=("$!")
   done

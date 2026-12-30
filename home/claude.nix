@@ -670,8 +670,7 @@ let
   # must set `args`, which makes Claude Code the parent of the script.
   #
   # The flake check claude-check-in of lib/claude-check-in-check.nix
-  # tests the script, except for a turn that starts while the script
-  # reads the transcripts.
+  # tests the script.
   claudeCheckIn = pkgs.writeShellApplication {
     name = "claude-check-in";
     runtimeInputs = [
