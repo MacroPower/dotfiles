@@ -435,6 +435,19 @@ task update
 sudo task switch
 ```
 
+### macOS updates
+
+macOS checks for updates every day and downloads them in the background. It installs security responses and system data files, and you install every other update. `task switch` prints the updates that the last check found.
+
+To install an update, print the labels, then pass the label of the update that you want:
+
+```sh
+task macos:updates
+task macos:install -- "macOS Tahoe 26.7.5-25G450"
+```
+
+The Mac restarts when the update requires a restart. The list can hold a minor update and a major upgrade of macOS at the same time, so check the version in the label. An upgrade of macOS can revoke the Full Disk Access of the terminal, which `task switch` needs. When it does, `task switch` prints how to grant the access again.
+
 ### Task links
 
 Claude writes each aven task ref in its messages as an `aven://<ref>` link. To open the task, hold Cmd and Shift, click the ref, and choose Open Link in the dialog of Ghostty. Ghostty 1.4.0 and later show that dialog for every link with a custom scheme. In tmux, the task opens in a popup of the window that you clicked in. Outside tmux, it opens in a new Ghostty window.

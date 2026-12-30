@@ -9,6 +9,7 @@ vars:
     scripts/test_claude_command_scope.py
     scripts/test_dagger_engine_ready.py
     scripts/test_lima_resize.py
+    scripts/test_macos_updates.py
     scripts/test_staged_tree.py
     taskfiles/go/test_format.py
     taskfiles/lima/test_image.py

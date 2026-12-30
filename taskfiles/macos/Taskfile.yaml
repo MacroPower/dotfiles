@@ -1,0 +1,29 @@
+version: "3"
+
+tasks:
+  updates:
+    desc: Ask Apple which macOS updates are available
+    platforms: [darwin]
+    cmds:
+      - softwareupdate --list
+
+  install:
+    desc: Install the macOS updates with the given labels, and restart if one requires it
+    summary: |
+      Install the macOS updates with the given labels, and restart if one requires it
+
+      `task macos:updates` prints the label of each update. Quote a label
+      that holds spaces:
+
+        task macos:install -- "macOS Tahoe 26.7.5-25G450"
+
+      The --recommended and --all flags of softwareupdate also select a
+      major upgrade of macOS, so name each update by its label instead.
+    platforms: [darwin]
+    # sudo and softwareupdate each prompt for a password.
+    interactive: true
+    preconditions:
+      - sh: "[ {{len .CLI_ARGS_LIST}} -gt 0 ]"
+        msg: 'Name the label of an update: task macos:install -- "<label>". `task macos:updates` prints the labels.'
+    cmds:
+      - sudo softwareupdate --install --restart {{.CLI_ARGS}}

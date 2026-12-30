@@ -37,6 +37,9 @@ includes:
   lima:
     taskfile: ./taskfiles/lima
     dir: .
+  macos:
+    taskfile: ./taskfiles/macos
+    dir: .
   atuin:
     taskfile: ./taskfiles/atuin
     dir: .
@@ -64,6 +67,7 @@ tasks:
         if: "! command -v nh &>/dev/null"
       - task: _remove-store-links
       - task: _reload-tmux
+      - task: _macos-updates
       - task: _resize-lima
 
   # Does the work of the reload binding (prefix + r) in home/tmux.nix for the
@@ -84,6 +88,16 @@ tasks:
           {{.TMUX_CMD}} list-clients -F '#{client_name}' | while read -r client; do
             {{.TMUX_CMD}} refresh-client -S -t "$client" </dev/null
           done
+        ignore_error: true
+
+  # Prints the macOS updates that the last background check found. A failed
+  # check does not fail the switch.
+  _macos-updates:
+    internal: true
+    silent: true
+    platforms: [darwin]
+    cmds:
+      - cmd: scripts/macos-updates.sh
         ignore_error: true
 
   # Writes the VM size that the switch put in the workmux config to the Lima
