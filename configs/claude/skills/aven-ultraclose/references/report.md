@@ -1,6 +1,7 @@
 # Report
 
-End with a report that lists:
+End with a report. Write each ref in it as a link, such as
+`[APP-7KQ9](aven://APP-7KQ9)`. The report lists:
 
 - The landed tasks, each with its commit. For a run with a `pr` target,
   list each landed task with each pull request that `state.json` records

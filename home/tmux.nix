@@ -7,6 +7,7 @@
 
 let
   inherit (config.lib.stylix) colors;
+  inherit (pkgs.stdenv.hostPlatform) isDarwin;
 
   inherit (import ../lib/nerdfonts.nix) icons;
   inherit (icons) pl plr;
@@ -349,8 +350,10 @@ let
     }
   '';
 
-  # Generic synchronous popup wrapper. Always passes -E itself; callers must
-  # NOT pass -E. Forward -T, -w, -h, -d, and the trailing command verbatim.
+  # Generic synchronous popup wrapper. Always passes -E itself, so the popup
+  # closes when its command exits. A caller that passes a second -E keeps
+  # the popup open when the command fails. Forward -T, -w, -h, -d, and the
+  # trailing command verbatim.
   tmuxPopupRun = pkgs.writeShellApplication {
     name = "tmux-popup-run";
     excludeShellChecks = [ "SC1091" ];
@@ -387,6 +390,16 @@ let
     '';
   };
 
+  # The title and the size of every popup that shows the aven TUI.
+  avenPopupArgs = [
+    "-T"
+    " aven "
+    "-w"
+    "80%"
+    "-h"
+    "80%"
+  ];
+
   # aven infers its project from the working directory, so these open in the
   # active pane's directory instead of a persistent floax session.
   tmuxAvenPopup = pkgs.writeShellApplication {
@@ -397,7 +410,7 @@ let
     ];
     text = ''
       cwd=$(tmux display-message -p '#{pane_current_path}')
-      tmux-popup-run -T " aven " -w 80% -h 80% -d "$cwd" aven tui -p
+      tmux-popup-run ${lib.escapeShellArgs avenPopupArgs} -d "$cwd" aven tui -p
     '';
   };
 
@@ -411,6 +424,22 @@ let
       cwd=$(tmux display-message -p '#{pane_current_path}')
       tmux-popup-run -T " add task " -w 120 -h 30 -d "$cwd" aven tui --add-task-only
     '';
+  };
+
+  # Opens `aven://<ref>` links, which Claude writes for each task ref.
+  #
+  # Outside tmux, the app starts a second instance of Ghostty. That
+  # instance reads the same config, so it also takes the global keys, such
+  # as the key of the quick terminal. The unbind of each global key leaves
+  # the key to the instance that the user already runs.
+  avenLink = pkgs.callPackage ../pkgs/aven-link.nix {
+    inherit tmuxPopupRun;
+    tmux = config.programs.tmux.package;
+    fish = config.programs.fish.package;
+    popupArgs = avenPopupArgs;
+    ghosttyArgs = map (
+      bind: "--keybind=${lib.head (lib.splitString "=" (lib.removePrefix "global:" bind))}=unbind"
+    ) (lib.filter (lib.hasPrefix "global:") (config.programs.ghostty.settings.keybind or [ ]));
   };
 
   tmux-floax = pkgs.tmuxPlugins.mkTmuxPlugin {
@@ -1477,6 +1506,17 @@ in
     ''
   );
 
+  # macOS learns the aven:// scheme from the copy of the app that copyApps
+  # writes. Register the copy, so that a link works right after the first
+  # switch.
+  home.activation.registerAvenLink = lib.mkIf isDarwin (
+    lib.hm.dag.entryAfter [ "copyApps" ] ''
+      run /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+        -f "$HOME/${config.targets.darwin.copyApps.directory}/Aven Link.app" \
+        || echo "cannot register Aven Link.app for aven:// links" >&2
+    ''
+  );
+
   # Ensure tmux-which-key's init.tmux is writable so the plugin can rebuild it
   home.activation.tmuxWhichKeyPermissions = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     f="$HOME/.local/share/tmux/plugins/tmux-which-key/init.tmux"
@@ -1500,5 +1540,6 @@ in
     tmuxAvenAddPopup
     tmuxFloaxRun
     pkgs.sesh
-  ];
+  ]
+  ++ lib.optional isDarwin avenLink;
 }

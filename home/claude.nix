@@ -5977,8 +5977,11 @@ in
         # `aven daemon install` writes on Linux out of the real config
         # directory. It sets XDG_DATA_HOME because aven passes that
         # variable and XDG_CONFIG_HOME on to its macOS app.
+        #
+        # The app of pkgs/aven-link.nix opens the aven:// links on a Mac.
         instructions.items = [
           "Refs like `APP-7KQ9` name aven tasks. Load the `aven` skill before running `aven` commands."
+          "In each message to the user, write a ref as the markdown link `[APP-7KQ9](aven://APP-7KQ9)`. Claude Code shows only the ref, and the user clicks it to open the task. Write the plain ref in the questions, labels, and descriptions of `AskUserQuestion`, because its dialog shows a markdown link as raw text. Commands, files, and the text of aven tasks also take the plain ref."
           "To try out aven commands without touching the real workspace, point HOME, XDG_STATE_HOME, XDG_DATA_HOME, and XDG_CONFIG_HOME at one new directory: `d=$(mktemp -d); HOME=$d XDG_STATE_HOME=$d/state XDG_DATA_HOME=$d/data XDG_CONFIG_HOME=$d/config aven ...`. A probe that sets only HOME still opens the real database, because every session exports XDG_STATE_HOME. A probe that passes only `--db` still writes project paths to the real `~/.config/aven/config.yaml` and its log to the real `~/.local/state/aven/aven.log`. Never run `aven daemon install`, `uninstall`, `restart`, or `repair` in a probe. The variables do not isolate these commands, which can act on the real daemon service through `systemctl --user` on Linux and `launchctl` on macOS."
         ];
       };

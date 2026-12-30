@@ -208,6 +208,11 @@ These commands act on one task outside the loop:
 
 ## User messages
 
+In each message to the user, write a ref as a link, such as
+`[APP-7KQ9](aven://APP-7KQ9)`, so that the user can click it. Write the
+plain ref in commands, in `notes.md`, in notes on a task, and in
+`AskUserQuestion`.
+
 Handle each message that the user sends during the run yourself. The agents
 do not see it. When the user asks to drop a task, stop its agent with
 TaskStop, and then note the task. When the message is about other work,
@@ -230,7 +235,8 @@ your context. Record:
 
 ## Report
 
-End with a report that lists:
+End with a report. Write each ref in it as a link, as the User messages
+section says. The report lists:
 
 - The reviewed tasks, each with its review count.
 - The closed tasks, each with the kind of the close.

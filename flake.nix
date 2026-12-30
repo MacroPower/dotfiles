@@ -239,6 +239,15 @@
                     inherit lib home;
                   };
 
+                  aven-link = import ./lib/aven-link-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib;
+                    macs = lib.mapAttrs (
+                      _: darwin: darwin.config.home-manager.users.${darwin.config.system.primaryUser}
+                    ) self.darwinConfigurations;
+                    guest = home;
+                  };
+
                   aven-prime = import ./lib/aven-prime-check.nix {
                     inherit (host) pkgs;
                     inherit lib home;

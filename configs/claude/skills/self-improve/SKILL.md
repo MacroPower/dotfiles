@@ -104,6 +104,7 @@ several reads of one file, because the lists show only single calls.
 ## Report
 
 End by telling the user which tasks you filed or added notes to, grouped by
-project, with each ref and title. Also describe each problem that you did not
+project, with each ref and title. Write each ref as a link, such as
+`[APP-7KQ9](aven://APP-7KQ9)`. Also describe each problem that you did not
 file because aven does not track its project. If you did not find systemic
 friction, say that you filed nothing.

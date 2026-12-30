@@ -207,7 +207,8 @@ question so that the user can decide from the dialog alone, because the
 dialog can hide your earlier output:
 
 - Name the task by its ref and its title, and give the evidence of the
-  ask. Add what your session knows about the point, such as an earlier
+  ask. Write the plain ref, because the dialog shows a markdown link as
+  raw text. Add what your session knows about the point, such as an earlier
   answer of the user, a fact that you checked, or a related task.
 - When the evidence, the code, or your session supports one option,
   put that option first, add ` (Recommended)` after its label, and say

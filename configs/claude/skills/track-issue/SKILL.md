@@ -185,4 +185,5 @@ After you file the task, add it to the epic with
 ## Report
 
 Give each ref and title on one line in your final message, with the ref
-of its epic. In a fork, that line is the whole final report.
+of its epic. Write each ref as a link, such as
+`[APP-7KQ9](aven://APP-7KQ9)`. In a fork, that line is the whole final report.

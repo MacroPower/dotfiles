@@ -621,7 +621,8 @@ checks.
 
 ## Step 9: Report
 
-Summarize the upgrade for the user:
+Summarize the upgrade for the user. Write each task ref as a link, such as
+`[APP-7KQ9](aven://APP-7KQ9)`:
 
 - **Each input**: what changed upstream and what you migrated, with file
   references.

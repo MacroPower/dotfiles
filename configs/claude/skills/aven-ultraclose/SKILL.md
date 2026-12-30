@@ -266,6 +266,10 @@ epic, the link, and the line in `notes.md` yourself.
 
 ## User messages
 
+In each message to the user, write a ref as a link, such as
+`[APP-7KQ9](aven://APP-7KQ9)`, so that the user can click it. Write the
+plain ref in commands, in `notes.md`, and in notes on a task.
+
 Handle each message that the user sends during the run yourself. The agents
 do not see it. When the user asks to stop or to change a task, stop its
 agent with TaskStop, and then note or relaunch the task. When the message is

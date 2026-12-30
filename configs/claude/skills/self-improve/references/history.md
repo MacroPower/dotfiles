@@ -143,7 +143,7 @@ Handle each remaining problem on its own:
    matches, add the evidence of this period as a note instead of filing.
 2. File the problem through the `track-issue` skill when no open or
    canceled task matches. When a canceled task matches, do not file the
-   problem again, and name the ref of that task in the report.
+   problem again, and name the ref of that task as a link in the report.
 
 Give the evidence in the task: the normalized message, the rule, the count
 of sessions and calls, the projects, the period, and one or two tool use
