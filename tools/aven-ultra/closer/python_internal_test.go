@@ -96,6 +96,10 @@ func TestStateKeepsEachFieldOfPythonRun(t *testing.T) {
 
 	f.edit(func(*state) {})
 
+	// The Python program did not have a memory floor, so the edit adds the
+	// default.
+	f.dropKeys("config.memoryFloorPercent")
+
 	got := map[string]any{}
 	f.decode(&got, f.run, stateFile)
 	assert.Equal(t, want, got)

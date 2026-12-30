@@ -130,7 +130,8 @@ func table() []cli.Command[*run] {
 			Setup: setupLand,
 			Help:  "land a task on the target of the run, one landing at a time",
 			Detail: "The command takes an inflight or an approved task. Landings wait for one lock, so start the command in the" +
-				" background. The output ends with the TIMES, SLOW, REPO, ACTION, and RESULT lines.",
+				" background. A WAIT line says that the landing waits for memory. The output ends with" +
+				" the TIMES, SLOW, REPO, ACTION, and RESULT lines.",
 		},
 		{
 			Name:  "opened",

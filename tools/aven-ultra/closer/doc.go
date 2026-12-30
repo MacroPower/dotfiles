@@ -124,6 +124,15 @@
 // found it. The result POSTDIRTY is the exception, because the base branch
 // holds the commit by then.
 //
+// The commands of other sessions can fill the memory that every command on
+// the host shares. So a landing waits before the merge, and again before the
+// commit, until the slice of the commands has enough free memory. It prints
+// a WAIT line first. When the memory remains short, the result is LOWMEMORY.
+//
+// The base branch can gain commits during the check or a wait. When it did, a
+// landing that squashes the task merges the base branch and runs the check
+// again before the commit.
+//
 // A landing waits a moment for the lock file of git that another process
 // holds. It stops a step that runs longer than the step timeout, and with it
 // every process of the process group of that step. It does the same when a

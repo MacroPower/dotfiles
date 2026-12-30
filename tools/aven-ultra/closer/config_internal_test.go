@@ -76,6 +76,9 @@ func TestConfigChangesNamedValues(t *testing.T) {
 		"--disk-floor-gb": {
 			flags: []string{"--disk-floor-gb", "12.5"}, want: func(cfg *config) { cfg.DiskFloorGB = 12.5 },
 		},
+		"--memory-floor-percent": {
+			flags: []string{"--memory-floor-percent", "0"}, want: func(cfg *config) { cfg.MemoryFloorPercent = 0 },
+		},
 		"--model adds a role": {
 			flags: []string{"--model", "implementer=fable"},
 			want:  func(cfg *config) { cfg.Models["implementer"] = "fable" },
@@ -146,6 +149,8 @@ func TestInitAndConfigRefuseBadFlags(t *testing.T) {
 		"a floor with an empty path":     {flag: "--disk-floor-percent==25", want: floor},
 		"more than 100 percent":          {flag: "--disk-floor-percent=.=100.5", want: percent},
 		"less than 0 percent":            {flag: "--disk-floor-percent=.=-1", want: percent},
+		"a memory floor of 101 percent":  {flag: "--memory-floor-percent=101", want: percent},
+		"a memory floor without a value": {flag: "--memory-floor-percent=nan", want: percent},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

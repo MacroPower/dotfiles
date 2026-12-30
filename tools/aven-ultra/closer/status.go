@@ -281,6 +281,7 @@ func (r *run) printConfig() {
 	r.printf("check: %s", cmp.Or(cfg.Check, noneSet))
 	r.printf("health: %s", cmp.Or(cfg.Health, noneSet))
 	r.printf("step timeout: %s", span(cfg.stepTimeout()))
+	r.printf("memory floor: %.6g%%", cfg.MemoryFloorPercent)
 }
 
 // printTasks prints each task that waits for something, and then each

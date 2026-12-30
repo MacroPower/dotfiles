@@ -207,6 +207,8 @@ func (f *facts) result() string {
 		return f.unhealthy()
 	case codeLocked:
 		return f.locked()
+	case codeLowMemory:
+		return f.lowMemory()
 	case codeNoWorktree:
 		return f.noWorktree()
 	case codeEmpty:
@@ -671,6 +673,24 @@ func (f *facts) locked() string {
 	}
 
 	return text + " Then land again."
+}
+
+// lowMemory returns the action for a landing that found no memory for its
+// next step.
+func (f *facts) lowMemory() string {
+	text := fmt.Sprintf(
+		"The memory that the commands of every session share remained short for %s, so the landing stopped before its next"+
+			" step. The shortage does not show that the task must change. Act on it as %s says for %s, and land again.%s",
+		span(memoryWait.Seconds()),
+		f.reference("landing.md"),
+		f.code,
+		dontSync,
+	)
+	if f.n > 1 {
+		text += f.counted()
+	}
+
+	return text
 }
 
 // unhealthy returns the action for a failed health command.

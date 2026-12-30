@@ -22,6 +22,8 @@ const (
 
 	stepTimeoutHelp = "a landing stops its check, and each attempt of its commit, when the step runs longer than" +
 		" `SECONDS`. Give more than the time that the slowest step of a healthy landing takes"
+	memoryHelp = "a landing starts its check and its commit only when `N` percent of the memory that the commands of every" +
+		" session share is free. It waits for that memory, and 0 turns the wait off"
 	floorHelp = "a watched file system is low when fewer than `N` GB of it are free"
 
 	percentHelp = "the file system that holds PATH in `PATH=N` is low when less than N percent of it is free, and the" +
@@ -85,6 +87,31 @@ func secondsFlag(fs *flag.FlagSet, name string, fallback float64, help string) *
 		value = seconds
 
 		return nil
+	})
+
+	return &value
+}
+
+// parsePercent returns the percent that a flag gives.
+func parsePercent(text string) (float64, error) {
+	percent, err := strconv.ParseFloat(text, 64)
+	if err != nil || !(percent >= 0 && percent <= 100) {
+		return 0, errPercent
+	}
+
+	return percent, nil
+}
+
+// percentFlag adds a flag that takes a percent.
+func percentFlag(fs *flag.FlagSet, name string, fallback float64, help string) *float64 {
+	value := fallback
+
+	fs.Func(name, help, func(text string) error {
+		var err error
+
+		value, err = parsePercent(text)
+
+		return err
 	})
 
 	return &value
@@ -161,9 +188,9 @@ func (p *floorPercents) Set(text string) error {
 		return err
 	}
 
-	percent, err := strconv.ParseFloat(text[n+1:], 64)
-	if err != nil || !(percent >= 0 && percent <= 100) {
-		return errPercent
+	percent, err := parsePercent(text[n+1:])
+	if err != nil {
+		return err
 	}
 
 	*p = append(*p, pathPercent{path: path, percent: percent})
@@ -358,6 +385,8 @@ func setupInit(fs *flag.FlagSet) func(*run, []string) error {
 
 	timeout := secondsFlag(fs, "step-timeout", defaultStepTimeout, fmt.Sprintf(
 		"%s. The default is %d", stepTimeoutHelp, defaultStepTimeout))
+	memoryFloor := percentFlag(fs, "memory-floor-percent", defaultMemoryFloor, fmt.Sprintf(
+		"%s. The default is %d", memoryHelp, defaultMemoryFloor))
 	fs.Float64Var(&cfg.DiskFloorGB, "disk-floor-gb", defaultDiskFloor, fmt.Sprintf(
 		"%s. The default is %d", floorHelp, defaultDiskFloor))
 	fs.Var(&percents, "disk-floor-percent", percentHelp)
@@ -368,7 +397,7 @@ func setupInit(fs *flag.FlagSet) func(*run, []string) error {
 		" run and no state.json")
 
 	return func(r *run, _ []string) error {
-		cfg.StepTimeout = *timeout
+		cfg.StepTimeout, cfg.MemoryFloorPercent = *timeout, *memoryFloor
 		cfg.DiskFloorPercent = percents.apply(nil)
 		cfg.DiskPaths = unique(slices.Concat(
 			defaultDiskPaths(r.repo), *paths, slices.Sorted(maps.Keys(cfg.DiskFloorPercent)),
@@ -389,6 +418,7 @@ func setupConfig(fs *flag.FlagSet) func(*run, []string) error {
 			" empty command removes the health command",
 	)
 	timeout := secondsFlag(fs, "step-timeout", 0, stepTimeoutHelp)
+	memoryFloor := percentFlag(fs, "memory-floor-percent", 0, memoryHelp)
 	floor := fs.Float64("disk-floor-gb", 0, floorHelp)
 
 	options := &configOptions{
@@ -404,6 +434,8 @@ func setupConfig(fs *flag.FlagSet) func(*run, []string) error {
 			"health":        func(cfg *config) { cfg.Health = *health },
 			"step-timeout":  func(cfg *config) { cfg.StepTimeout = *timeout },
 			"disk-floor-gb": func(cfg *config) { cfg.DiskFloorGB = *floor },
+
+			"memory-floor-percent": func(cfg *config) { cfg.MemoryFloorPercent = *memoryFloor },
 		},
 	}
 

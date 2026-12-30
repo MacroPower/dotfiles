@@ -507,7 +507,13 @@ func (f *fixture) command(args ...string) *exec.Cmd {
 		skill.ConfigDir: f.config,
 		reposDir:        filepath.Join(f.tmp, "repos"),
 		"HOME":          f.home,
-		"PATH":          filepath.Join(f.tmp, "bin") + string(os.PathListSeparator) + systemPath,
+
+		// The directory holds no file until [landingFixture.useMemory] fills
+		// it, so the memory of the host does not make a landing wait.
+		memoryRootEnv: filepath.Join(f.tmp, "root"),
+		memoryPollEnv: "20ms",
+
+		"PATH": filepath.Join(f.tmp, "bin") + string(os.PathListSeparator) + systemPath,
 
 		// A step of a landing can run the test binary.
 		"TEST_BINARY": testBinary,

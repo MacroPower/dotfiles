@@ -124,7 +124,7 @@ func TestEachFailedLandingHasAction(t *testing.T) {
 
 	for _, code := range []string{
 		codeCheckFail, codeCheckTimeout, codeCommitFail, codeCommitTimeout, codeConflict, codeDirty, codeEmpty,
-		codeHealthFail, codeLocked, codeLogHasRef, codeMsgHasRef, codeNoMessage, codeNoWorktree, codeNotBase,
+		codeHealthFail, codeLocked, codeLogHasRef, codeLowMemory, codeMsgHasRef, codeNoMessage, codeNoWorktree, codeNotBase,
 		codePostDirty, codeRefInDiff, codeTreeMismatch, codeWorktreeDirty,
 	} {
 		action := landingFacts(code).action()
@@ -135,11 +135,10 @@ func TestEachFailedLandingHasAction(t *testing.T) {
 		}
 	}
 
-	// Only the failing output or the conflict shows what to do after these
-	// results. The tests of package skill check that landing.md covers each
-	// of them.
+	// The facts of a landing do not show what to do after these results. The
+	// tests of package skill check that landing.md covers each of them.
 	assert.Equal(t, []string{
-		codeCheckFail, codeCheckTimeout, codeCommitFail, codeCommitTimeout, codeConflict,
+		codeCheckFail, codeCheckTimeout, codeCommitFail, codeCommitTimeout, codeConflict, codeLowMemory,
 	}, named)
 }
 

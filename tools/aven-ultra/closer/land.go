@@ -38,6 +38,7 @@ const (
 	codeHealthFail    = "HEALTHFAIL"
 	codeLocked        = "LOCKED"
 	codeLogHasRef     = "LOGHASREF"
+	codeLowMemory     = "LOWMEMORY"
 	codeMsgHasRef     = "MSGHASREF"
 	codeNoMessage     = "NOMSG"
 	codeNotBase       = "NOTBASE"
@@ -251,7 +252,40 @@ func (l *landing) locked() (bool, error) {
 
 	defer unlock()
 
-	err = l.load()
+	// Another landing of the task can finish while this landing waits for
+	// the lock. A finished task does not wait for memory.
+	err = l.stillLandable()
+	if err != nil {
+		return false, err
+	}
+
+	// The wait can last long, and the base branch and the task can change
+	// during it. So the landing syncs the base branch, reads the task, and
+	// checks the checkouts after the wait.
+	err = l.awaitMemory()
+	if err != nil {
+		return false, err
+	}
+
+	return l.attempt()
+}
+
+// stillLandable checks that the task still has a change to land. Another
+// command can change the state of the task while the landing waits.
+func (l *landing) stillLandable() error {
+	return l.change(func() error {
+		_, err := l.st.landable(l.ref)
+
+		return err
+	})
+}
+
+// attempt syncs the base branch, checks the task on it, and ends the
+// landing. It starts again when the base branch of the main checkout moved
+// before the commit, because the check did not run on the new commits. It
+// reports whether each command that ends the landing passed.
+func (l *landing) attempt() (bool, error) {
+	err := l.load()
 	if err != nil {
 		return false, err
 	}
@@ -304,16 +338,71 @@ func (l *landing) locked() (bool, error) {
 		return l.propose(live)
 	}
 
+	// Another session can fill the memory during the check. The user can drop
+	// the task during the wait, so the landing checks its state again. The
+	// main checkout can change too, and a failed commit resets that checkout.
+	// So the landing also checks the main checkout again.
+	err = l.awaitMemory()
+	if err != nil {
+		return false, err
+	}
+
+	err = l.stillLandable()
+	if err != nil {
+		return false, err
+	}
+
+	err = l.checkMain()
+	if err != nil {
+		return false, err
+	}
+
+	moved, err := l.baseMoved()
+	if err != nil {
+		return false, err
+	}
+
+	if moved {
+		// The next attempt syncs the clone and reads the merged repositories
+		// again. The times hold one run of each step, because the run
+		// compares them with the medians of its landings.
+		clear(l.synced)
+		clear(l.times)
+
+		l.merged = nil
+
+		return l.attempt()
+	}
+
 	return l.commit()
 }
 
-// load reads the task after the landing took the lock.
+// baseMoved reports whether the task branch lacks the last commit of the
+// base branch of the main checkout. The check then did not run on that
+// commit. The base branch of the work clone does not show this, because
+// another command can sync the clone during the check or the wait.
+func (l *landing) baseMoved() (bool, error) {
+	p := l.places[0]
+
+	head, err := git(l.repo, "rev-parse", headRefs+p.base)
+	if err != nil {
+		return false, err
+	}
+
+	// git also fails here when the clone lacks the commit.
+	held, err := passes(p.clone, "merge-base", "--is-ancestor", head, p.branch)
+
+	return !held, err
+}
+
+// load reads the task and syncs its work clones. It runs after the landing
+// took the lock and waited for memory, and again in each new attempt.
 //
 // Another landing of the task can hold the lock while this landing waits
 // for it. That landing sets the task to landed or proposed. The merged
 // command can also record the merge of another repository of the approved
-// task before this landing takes the lock. So the landing checks the state
-// of the task and reads its repositories after the wait.
+// task while this landing waits for the lock or for memory. So load checks
+// the state of the task and reads its repositories after these waits.
 func (l *landing) load() error {
 	return l.change(func() error {
 		t, err := l.st.landable(l.ref)

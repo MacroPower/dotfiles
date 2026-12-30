@@ -71,7 +71,25 @@ the cause before you start another landing:
 | --- | --- |
 | The step waited for a service that did not answer, such as a Dagger call whose engine another client removed. | Confirm that the service answers, and repair it when it does not. Then land again. Do not sync the task. |
 | The step still did its work, such as a build that fills an empty cache. | Find why the step was slow. When a healthy step takes that long, raise the step timeout with `aven-ultra close config --step-timeout <seconds>`. Then land again. Do not sync the task. |
+| The memory ran short after the step started, because of the commands of another session. The log stops early without an error, such as after the banner of a hook. The `avg300` value of the `some` line in `/proc/pressure/memory` remains high for a few minutes after the stop. | Land again. The landing waits for memory first. Do not sync the task. |
 | The step ran a build or a test of the changed code that does not end. | Sync the task. |
+
+## Low memory
+
+On a host that limits the memory of all Claude Code commands together, the
+commands of other sessions can stall a landing. So a landing waits for free
+memory before the merge and again before the commit. It prints a `WAIT`
+line with the amounts, so do not stop a landing that waits.
+
+`LOWMEMORY` means that the memory remained short for 30 minutes. The
+landing changed nothing in the main checkout. Find the processes that hold
+the most memory with `ps -eo pid,rss,args --sort=-rss | head -20`:
+
+| Cause | Action |
+| --- | --- |
+| The commands of another session hold the memory. | Land again, because the next landing waits again. After a second `LOWMEMORY` of the task, tell the user which commands hold the memory. Do not stop them. |
+| The agents of this run hold the memory. | Lower the limit as the Memory section of `setup.md` says, and land again. |
+| The landing requires less memory than the `WAIT` line names. | Lower the floor with `aven-ultra close config --memory-floor-percent <N>`, record it in `notes.md`, and land again. |
 
 ## Slow steps
 

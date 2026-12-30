@@ -86,6 +86,8 @@ what step 2 found:
   the check or a hook is down, such as `docker version`.
 - **`--step-timeout <seconds>`:** at least twice the longest time that a
   healthy check or commit takes. The default is 3600 seconds.
+- **`--memory-floor-percent <N>`:** the share of the memory that a landing
+  waits for, as the Memory section says. The default is 40.
 - **`--disk-path <path>`:** each build cache on another file system than
   the repository and your home directory, such as the data directory of
   Docker.
@@ -198,6 +200,14 @@ in each agent. When the memory cannot hold a landing and one copy for each
 task that the limit allows, lower the limit with
 `aven-ultra close config --limit <N>`, even when the arguments set it. Tell
 the user the limit and the reason, and record both in `notes.md`.
+
+The commands of other sessions can share that memory too. On a Linux host
+that puts all Claude Code commands into one systemd slice with a memory
+limit, a landing waits until 40% of the limit is free. `landing.md` says
+what to do when the memory remains short. Compare that share with the
+memory that the check and the hooks of a landing hold. When they hold more,
+set a higher share with `--memory-floor-percent <N>`. When a landing
+requires less memory, a lower share makes it wait less often.
 
 ## Triage
 

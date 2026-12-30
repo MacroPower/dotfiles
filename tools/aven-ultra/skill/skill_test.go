@@ -537,9 +537,11 @@ func TestLandingFileCoversEachResultThatNamesIt(t *testing.T) {
 	t.Parallel()
 
 	// The action of each of these results sends the orchestrator to the
-	// file, because only the failing output or the conflict shows what to do.
+	// file, because the program cannot tell what to do.
 	landing := closing.reference(t, "landing.md")
-	for _, code := range []string{"CHECKFAIL", "CHECKTIMEOUT", "COMMITFAIL", "COMMITTIMEOUT", "CONFLICT"} {
+	for _, code := range []string{
+		"CHECKFAIL", "CHECKTIMEOUT", "COMMITFAIL", "COMMITTIMEOUT", "CONFLICT", "LOWMEMORY",
+	} {
 		assert.Contains(t, landing, "`"+code+"`")
 	}
 }

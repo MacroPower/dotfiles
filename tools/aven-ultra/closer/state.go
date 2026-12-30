@@ -143,6 +143,11 @@ type config struct {
 	// record it.
 	StepTimeout float64 `json:"stepTimeout"`
 	DiskFloorGB float64 `json:"diskFloorGb"`
+
+	// MemoryFloorPercent is the percent of the memory of the shared slice
+	// that a landing requires for its next step. A landing does not wait
+	// for memory when it is 0.
+	MemoryFloorPercent float64 `json:"memoryFloorPercent"`
 }
 
 // otherRepo is another repository of a run.
@@ -344,7 +349,9 @@ func loadState(dir string) (*state, error) {
 		return nil, fmt.Errorf("reading the state of the run: %w", err)
 	}
 
-	var st state
+	// The state of a run that did not record a memory floor takes the
+	// default, because 0 turns the wait off.
+	st := state{Config: config{MemoryFloorPercent: defaultMemoryFloor}}
 
 	err = json.Unmarshal(data, &st)
 	if err == nil && (st.Tasks == nil || st.Config.Repo == "") {

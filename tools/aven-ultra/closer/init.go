@@ -28,6 +28,11 @@ const (
 	// defaultDiskFloor is the disk floor in GB.
 	defaultDiskFloor = 30
 
+	// defaultMemoryFloor is the memory floor in percent. A check that
+	// evaluates the hosts of this repository requires 11 GB, which is 40% of
+	// the 28 GB that the terrarium VM gives the commands.
+	defaultMemoryFloor = 40
+
 	// defaultInterval is the time in seconds between two measurements of
 	// the watch command.
 	defaultInterval = 60

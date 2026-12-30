@@ -24,6 +24,12 @@ const (
 	lockWaitEnv = "AVEN_ULTRA_TEST_LOCK_WAIT"
 	graceEnv    = "AVEN_ULTRA_TEST_GRACE"
 
+	// memoryRootEnv, memoryWaitEnv, and memoryPollEnv set where a landing
+	// reads the memory and how it waits for memory.
+	memoryRootEnv = "AVEN_ULTRA_TEST_MEMORY_ROOT"
+	memoryWaitEnv = "AVEN_ULTRA_TEST_MEMORY_WAIT"
+	memoryPollEnv = "AVEN_ULTRA_TEST_MEMORY_POLL"
+
 	// stepEnv makes the test binary run as a step of a landing that hangs.
 	// The step writes its process ID, or that of its child, to the file that
 	// PROCESS names.
@@ -108,7 +114,11 @@ func runTests(m *testing.M) int {
 
 // runCommand runs a command of the program as main does.
 func runCommand(args []string) int {
-	for name, wait := range map[string]*time.Duration{lockWaitEnv: &lockWait, graceEnv: &grace} {
+	memoryRoot = os.Getenv(memoryRootEnv)
+
+	for name, wait := range map[string]*time.Duration{
+		lockWaitEnv: &lockWait, graceEnv: &grace, memoryWaitEnv: &memoryWait, memoryPollEnv: &memoryPoll,
+	} {
 		if value := os.Getenv(name); value != "" {
 			parsed, err := time.ParseDuration(value)
 			must(err)
