@@ -273,8 +273,11 @@ func TestCheckReason(t *testing.T) {
 		require.True(t, deny)
 
 		assert.Contains(t, reason, "Follow pipe denied: `tail -f log | grep -m1 done` ")
-		assert.Contains(t, reason, "subagent or a Workflow agent: do not end your turn to wait")
+		assert.Contains(t, reason, "- You are a Workflow agent, ")
 		assert.Contains(t, reason, "timeout of up to 600000 ms")
+		assert.Contains(t, reason, "- You are any other subagent: "+
+			"Claude Code moves a foreground call to the background after 180 seconds")
+		assert.Contains(t, reason, "end your turn, because the notification resumes you")
 		assert.Contains(t, reason, "`tail --pid=<pid> -f /dev/null`")
 		assert.Equal(t, -1, strings.IndexFunc(reason, func(r rune) bool { return r > unicode.MaxASCII }),
 			"deny reason must be pure ASCII")

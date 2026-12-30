@@ -378,16 +378,21 @@ func followReason(src string) string {
 	) + "\n\n" + guidance()
 }
 
-// guidance is the shared deny-message body: it names the waiting
-// primitives that replace a foreground sleep, says how the main
-// conversation and a subagent wait for a background task, and bounds
-// the one legitimate use of a short foreground sleep. A subagent must
-// not end its turn to wait, because Claude Code stops its background
-// commands when it gives its final response.
+// guidance is the shared deny-message body. It names the waiting
+// primitives that replace a foreground sleep and says how each kind of
+// agent waits for a background task. It also bounds the one legitimate
+// use of a short foreground sleep. A Workflow agent must not end its turn to
+// wait, because Claude Code stops its background commands when it gives
+// its final response. A background subagent of the Agent tool can end
+// its turn, because the completion notification resumes it. As of Claude
+// Code 2.1.358, a foreground call of such a subagent moves to the
+// background after 180 seconds, whatever its timeout is.
 func guidance() string {
 	return "Do not wait by sleeping, and do not bide time with no-op filler (`true`, `jobs`, bare `echo`) between tool calls. If you are waiting on a background task or notification in the main conversation, end your turn: the notification arrives without you idling, and idle turns only delay it. Otherwise pick the shape that matches what you need:\n" +
 		"\n" +
-		"- You are a subagent or a Workflow agent: do not end your turn to wait, because your final response stops your background commands. Run the command in the foreground with a timeout of up to 600000 ms, or do other work until its notification arrives. To wait for a process, run `tail --pid=<pid> -f /dev/null` with such a timeout. It ends when the process ends.\n" +
+		"- You are a Workflow agent, or a subagent whose Bash results say that a command is terminated when you give your final response: do not end your turn to wait, because your final response stops your background commands. Run the command in the foreground with a timeout of up to 600000 ms, or do other work until its notification arrives.\n" +
+		"- You are any other subagent: Claude Code moves a foreground call to the background after 180 seconds, even when its timeout is longer, and the command keeps running. Do not wait for it with another foreground call, because Claude Code moves that call as well. Do other work until the notification arrives. When you have no other work, end your turn, because the notification resumes you. When your instructions forbid you to end your turn, wait the way that they say.\n" +
+		"- Wait for a process: run `tail --pid=<pid> -f /dev/null`, which ends when the process ends. Set run_in_background: true on that call, except where your final response stops your background commands.\n" +
 		"- Run the long thing in the background: set run_in_background: true on the Bash call. You get one notification when it exits, and the Read tool fetches its captured output.\n" +
 		"- Wait on a condition: put the poll loop inside a background Bash call, e.g. run_in_background: true with `until <check>; do sleep 1; done`. sleep is always allowed in a background call.\n" +
 		"- Get one notification per event (log lines, file changes, CI steps): use the Monitor tool. It is deferred, so load it first with ToolSearch(\"select:Monitor\").\n" +

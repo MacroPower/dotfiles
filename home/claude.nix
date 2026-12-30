@@ -6910,13 +6910,24 @@ in
         - A hook denies foreground waiting: a filler command that only passes time (`sleep 6`, `sleep 1; echo waiting`) at any duration, a `sleep` over ${toString cfg.sleepGuard.maxSeconds}s even inside real work, and a `sleep` whose duration it cannot read (`sleep $VAR`). Short sleeps belong only in a settle step inside a command doing real work (`kill "$pid"; sleep 1; ps -p "$pid"`).
         - Do not bide time with no-op filler (`true`, `jobs`, bare `echo`) while a background task runs. In the main conversation, end the turn instead, because the completion notification arrives on its own and idle turns only delay it.
       ''
-      # Claude Code 2.1.358 tells a subagent that a background command
-      # "is terminated when you give your final response". Subagents
-      # that this file told to end the turn invented waits instead,
-      # such as `tail -f` piped to `grep -m`, which blocked until its
-      # timeout.
+      # As of Claude Code 2.1.358, an agent waits in one of two ways:
+      #
+      # - The result of a background command tells a Workflow agent that
+      #   the command "is terminated when you give your final response".
+      #   A foreground call of that agent runs until its timeout.
+      # - A foreground call of a background subagent of the Agent tool
+      #   moves to the background after 180 seconds, whatever its
+      #   timeout is. The subagent can end its turn, because the
+      #   completion notification resumes it. The only setting that
+      #   turns off the move is CLAUDE_CODE_DISABLE_BACKGROUND_TASKS,
+      #   which also turns off `run_in_background`.
+      #
+      # Without a wait that works, agents invent one, such as `tail -f`
+      # piped to `grep -m`, which blocks until its timeout.
       + ''
-        - When you run as a subagent or a Workflow agent, do not end the turn to wait, because your final response stops your background commands. Run the command in the foreground with a `timeout` of up to 600000 ms, or do other work until its notification arrives. To wait for a process, run `tail --pid=<pid> -f /dev/null` with such a `timeout`. It ends when the process ends. Do not pipe `tail -f` to `grep -m` or `grep -q`, because `grep` in the Bash tool keeps reading after its last match, so the call blocks until its timeout.
+        - When you run as a Workflow agent, do not end the turn to wait, because your final response stops your background commands. Run the command in the foreground with a `timeout` of up to 600000 ms, or do other work until its notification arrives. Do the same as a subagent when the result of a Bash call says that the command is terminated when you give your final response.
+        - When you run as any other subagent, Claude Code moves a foreground Bash call to the background after 180 seconds, even when its `timeout` is longer. The command keeps running, and a notification arrives when it ends. Do not wait for it with another foreground call, because Claude Code moves that call after 180 seconds as well. Do other work until the notification arrives. When you have no other work, end the turn, because the notification resumes you. When your instructions forbid you to end the turn, wait the way that they say.
+        - To wait for a process, run `tail --pid=<pid> -f /dev/null`, which ends when the process ends. Set `run_in_background: true` on that call, except where your final response stops your background commands. Do not pipe `tail -f` to `grep -m` or `grep -q`, because `grep` in the Bash tool keeps reading after its last match, so the call blocks until its timeout.
         - Long-running work belongs in a Bash call with `run_in_background: true`. The session remains free, you get a notification when the command exits, and `Read` fetches its captured output. `sleep` inside a background call or a Monitor script is fine, so an `until <check>; do sleep 1; done` poll loop there is the right way to wait on a condition.
         - For one notification per event rather than one on completion, use the `Monitor` tool. It is deferred, so load it with `ToolSearch("select:Monitor")` before calling it.
         - Monitor watches end after 30 minutes at most and send a notification asking to be re-armed. Re-arm the watch when its condition is still pending.

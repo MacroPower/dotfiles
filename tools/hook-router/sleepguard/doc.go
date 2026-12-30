@@ -2,8 +2,9 @@
 // pipelines that would block the session. It steers the agent toward
 // the harness's real waiting primitives: background Bash calls with
 // completion notifications, poll loops inside those background calls,
-// and the Monitor tool. A subagent must not end its turn to wait, so
-// the deny reason also names the foreground waits that it can use.
+// and the Monitor tool. The final response of a Workflow agent stops its
+// background commands, and a long foreground call of a subagent moves to
+// the background. So the deny reason also says how each of them waits.
 //
 // The guard never checks a background call. The caller marks a Bash
 // call with run_in_background set as background. It marks a Monitor
