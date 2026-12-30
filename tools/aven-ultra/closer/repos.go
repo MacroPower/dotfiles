@@ -30,6 +30,12 @@ const (
 
 	// maxListed is the most lines of a list that an error prints.
 	maxListed = 20
+
+	// restoreHelp says how the caller gives a main checkout its earlier path
+	// again. Git resolves the links of a path, so a link at the earlier path
+	// gives the new path again.
+	restoreHelp = "To restore a main checkout, move it back, or set " + reposDir + " to the directory that holds it at" +
+		" that path. A symlink at that path does not restore it"
 )
 
 // baseOf returns the base branch of a target, and it reports whether the
@@ -310,12 +316,7 @@ func (st *state) reposRefusal(repos map[string]*otherRepo) (string, string) {
 	}
 
 	if len(moved) > 0 {
-		// Git resolves the links of a path, so a link at the earlier path
-		// gives the new path again.
-		fix[len(fix)-1] += fmt.Sprintf(
-			". To restore a main checkout, move it back, or set %s to the directory that holds it at that path. A"+
-				" symlink at that path does not restore it", reposDir,
-		)
+		fix[len(fix)-1] += ". " + restoreHelp
 	}
 
 	return strings.Join(why, ", and "), strings.Join(fix, " and ")
@@ -378,9 +379,10 @@ type repoChange struct {
 // noted task names. Each --repo NAME=BASE flag adds the repository NAME of
 // the repos directory with the base branch BASE. The flag changes a
 // repository that the run holds only while no unfinished or noted task
-// names it, because each task of such a repository starts from its base
-// branch. Each --repo-check NAME=CMD flag sets the check of a repository,
-// and an empty CMD removes it.
+// names it. Each such task starts from the base branch of the repository,
+// and its branch lies in the work clone of the main checkout. Each
+// --repo-check NAME=CMD flag sets the check of a repository, and an empty
+// CMD removes it.
 //
 // Only a run whose landings propose pull requests takes another
 // repository. A landing that commits cannot commit a task in two
@@ -443,12 +445,9 @@ func (c *repoChange) apply(r *run, st *state) ([]string, error) {
 		}
 
 		was := cfg.Repos[name]
-		if was != nil && (was.Path != path || was.Base != base) {
-			if held := users(name); held != "" {
-				return nil, fmt.Errorf(
-					"the tasks %s start from the base branch %s of %s, so the run keeps that base branch",
-					held, was.Base, name,
-				)
+		if was != nil {
+			if why := was.changeRefusal(name, path, base, users(name)); why != "" {
+				return nil, errors.New(why)
 			}
 		}
 
@@ -482,6 +481,40 @@ func (c *repoChange) apply(r *run, st *state) ([]string, error) {
 	}
 
 	return unchecked, nil
+}
+
+// changeRefusal returns why the given tasks keep the entry of the
+// repository name from another main checkout or another base branch. The
+// text is empty when the entry already holds both values, or when no task
+// changes the repository.
+func (o *otherRepo) changeRefusal(name, path, base, tasks string) string {
+	if tasks == "" {
+		return ""
+	}
+
+	var why []string
+
+	if o.Base != base {
+		why = append(why, fmt.Sprintf(
+			"the tasks %s start from the base branch %s of %s, so the run keeps that base branch", tasks, o.Base, name,
+		))
+	}
+
+	if o.Path != path {
+		why = append(why, fmt.Sprintf(
+			"the run holds the repository %s of the tasks %s at %s, but the --repo flag finds it at %s. Restore the main"+
+				" checkout of %s at %s. %s",
+			name,
+			tasks,
+			o.Path,
+			path,
+			name,
+			o.Path,
+			restoreHelp,
+		))
+	}
+
+	return strings.Join(why, ", and ")
 }
 
 // checkBase checks the base branch of another repository. A task of the

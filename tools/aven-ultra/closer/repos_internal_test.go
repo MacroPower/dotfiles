@@ -385,6 +385,67 @@ func TestConfigKeepsRepositoryOfUnfinishedTask(t *testing.T) {
 		"the run holds no repository "+otherName+". It holds none")
 }
 
+func TestConfigNamesBothPathsOfMovedRepository(t *testing.T) {
+	t.Parallel()
+
+	f := newGitFixture(t)
+	before := f.initOther()
+	f.triage(inOther())
+	f.next()
+
+	after := filepath.Join(f.tmp, "moved", otherName)
+	require.NoError(t, os.MkdirAll(filepath.Dir(after), 0o755))
+	require.NoError(t, os.Rename(before, after))
+	require.NoError(t, os.Symlink(after, before))
+
+	state := f.state()
+	message := f.refused("config", "--repo", otherBase)
+	assert.Contains(t, message, "the run holds the repository "+otherName+" of the tasks "+ref+" at "+before+
+		", but the --repo flag finds it at "+after+". Restore the main checkout of "+otherName+" at "+before+". ")
+	assert.NotContains(t, message, "base branch")
+	assert.Equal(t, state, f.state())
+
+	f.set(ref, stateClosed)
+	f.cmd("config", "--repo", otherBase)
+	assert.Equal(t, after, f.state().Config.Repos[otherName].Path)
+}
+
+func TestOtherRepoChangeRefusal(t *testing.T) {
+	t.Parallel()
+
+	const (
+		wantBase = "the tasks " + ref + " start from the base branch main of x, so the run keeps that base branch"
+		wantPath = "the run holds the repository x of the tasks " + ref + " at /x, but the --repo flag finds it at" +
+			" /new/x. Restore the main checkout of x at /x. " + restoreHelp
+	)
+
+	tests := map[string]struct {
+		path  string
+		base  string
+		tasks string
+		want  string
+	}{
+		"the same values":     {path: "/x", base: "main", tasks: ref},
+		"another base branch": {path: "/x", base: "dev", tasks: ref, want: wantBase},
+		"another path":        {path: "/new/x", base: "main", tasks: ref, want: wantPath},
+		"another path and another base branch": {
+			path:  "/new/x",
+			base:  "dev",
+			tasks: ref,
+			want:  wantBase + ", and " + wantPath,
+		},
+		"other values without a task": {path: "/new/x", base: "dev"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			held := &otherRepo{Path: "/x", Base: "main"}
+			assert.Equal(t, tc.want, held.changeRefusal("x", tc.path, tc.base, tc.tasks))
+		})
+	}
+}
+
 func TestRepoFlagComparesBaseBranchWithItsUpstreamBranch(t *testing.T) {
 	t.Parallel()
 
@@ -1592,8 +1653,7 @@ func TestReposRefusal(t *testing.T) {
 	x := &otherRepo{Path: "/x", Base: "main"}
 	y := &otherRepo{Path: "/y", Base: "dev"}
 
-	const restore = ". To restore a main checkout, move it back, or set " + reposDir + " to the directory that holds it" +
-		" at that path. A symlink at that path does not restore it"
+	const restore = ". " + restoreHelp
 
 	tests := map[string]struct {
 		before  map[string]*otherRepo
