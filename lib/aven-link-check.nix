@@ -27,6 +27,10 @@
 #   in a popup, which tmux always marks as focused.
 # - The script opens a popup or a window for a link that is not `aven://`
 #   and exactly one ref.
+# - A click on an aven link in tmux does not open the popup, or the app in
+#   the pane also gets the click.
+# - A click on another link opens the popup, or an app that reads the mouse
+#   does not get the click.
 {
   pkgs,
   lib,

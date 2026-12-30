@@ -1,10 +1,11 @@
-"""Open aven:// links with the script that the macOS app calls.
+"""Open aven:// links with the script that the macOS app and tmux call.
 
 The flake check `aven-link` runs this probe. The probe starts a tmux
 server with the tmux.conf of terrarium and attaches clients in
 pseudo-terminals. It writes focus events to those terminals, runs the
-script, and reads what tmux draws. It exits 1 on the first case that
-fails.
+script, and reads what tmux draws. For the bindings of tmux.conf, it
+writes mouse events to the terminal instead of running the script. It
+exits 1 on the first case that fails.
 
 Environment:
     TMUX_BIN, AVEN_BIN: the tmux and aven binaries.
@@ -355,6 +356,83 @@ def check_bad_links(ref):
         server.close()
 
 
+# Draws one link per row, then logs its input to the file that its first
+# argument names. With "mouse" as its second argument, it reads the mouse.
+LINK_APP = """
+import os, sys, tty
+tty.setraw(0)
+out = "\\x1b[2J\\x1b[H"
+for link in sys.argv[3:]:
+    out += f"\\x1b]8;;{link}\\x1b\\\\click-here\\x1b]8;;\\x1b\\\\\\r\\n"
+if sys.argv[2] == "mouse":
+    out += "\\x1b[?1002h\\x1b[?1006h"
+os.write(1, (out + "links-drawn").encode())
+with open(sys.argv[1], "wb", buffering=0) as log:
+    while data := os.read(0, 1024):
+        log.write(data)
+"""
+
+
+def popup_open(ref):
+    return popup_dir(ref) is not None
+
+
+def check_click(ref, mode):
+    """Click links in a pane whose app reads the mouse when mode is "mouse"."""
+    injected = os.path.join(TMPDIR, "clicked")
+    links = [f"aven://{ref}", "https://example.com/", f"aven://{ref};touch${{IFS}}{injected}"]
+    log = os.path.join(TMPDIR, f"click-{mode}.log")
+    server = Server(f"click-{mode}", "only")
+    try:
+        client = server.clients["only"]
+        client.write(FOCUS_IN)
+        client.forget()
+        server.tmux("respawn-pane", "-k", "-t", "only:", sys.executable, "-c", LINK_APP, log, mode, *links)
+        wait_until(lambda: client.shows("links-drawn"), "the app to draw the links")
+        server.tmux("set-option", "-g", "status", "off")
+
+        def read_log():
+            with open(log, "rb") as f:
+                return f.read()
+
+        def cell(row):
+            top, left = server.tmux("display-message", "-p", "-t", "only:", "#{pane_top} #{pane_left}").split()
+            return f"{int(left) + 3};{int(top) + row + 1}".encode()
+
+        def click(row):
+            at = cell(row)
+            client.write(b"\x1b[<0;" + at + b"M")
+            client.write(b"\x1b[<0;" + at + b"m")
+
+        for row in (1, 2):
+            click(row)
+            # The script waits up to one second for the focus.
+            time.sleep(1.5)
+            if popup_open(ref):
+                fail(f"a click on the link {links[row]!r} opened the popup in a pane in mode {mode}")
+            if os.path.exists(injected):
+                fail("a click made a shell run a part of a link")
+        presses = read_log().count(b"\x1b[<0;")
+        if presses != (4 if mode == "mouse" else 0):
+            fail(f"clicks on other links wrote {read_log()!r} to the app in mode {mode}")
+
+        before = read_log()
+        click(0)
+        wait_until(lambda: client.shows(TITLE), f"the popup after a click on an aven link in a pane in mode {mode}")
+        if read_log() != before:
+            fail(f"a click on an aven link also reached the app: {read_log()[len(before):]!r}")
+        for _ in range(10):
+            client.write(b"q")
+            if not popup_open(ref):
+                break
+        else:
+            fail("aven did not quit after a click opened it")
+        if server.tmux("display-message", "-p", "-t", "only:", "#{pane_in_mode}").strip() != "0":
+            fail("the pane shows the output of the script after the popup closed")
+    finally:
+        server.close()
+
+
 def add_task():
     subprocess.run([AVEN_BIN, "project", "create", "alpha"], check=True)
     added = subprocess.run([AVEN_BIN, "add", TITLE, "--project", "alpha"], check=True, capture_output=True, text=True)
@@ -369,4 +447,6 @@ check_unknown_task()
 check_window(task)
 check_window_error()
 check_bad_links(task)
+check_click(task, "mouse")
+check_click(task, "plain")
 print("aven-link: all cases pass")

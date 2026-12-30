@@ -450,9 +450,9 @@ The Mac restarts when the update requires a restart. The list can hold a minor u
 
 ### Task links
 
-Claude writes each aven task ref in its messages as an `aven://<ref>` link. To open the task, hold Cmd and Shift, click the ref, and choose Open Link in the dialog of Ghostty. Ghostty 1.4.0 and later show that dialog for every link with a custom scheme. In tmux, the task opens in a popup of the window that you clicked in. Outside tmux, it opens in a new Ghostty window.
+Claude writes each aven task ref in its messages as an `aven://<ref>` link. In tmux, click the ref without Shift, and the task opens in a popup of the window that you clicked in. Outside tmux, hold Cmd, click the ref, and choose Open Link in the dialog of Ghostty. The task then opens in a new Ghostty window. Ghostty 1.4.0 and later show that dialog for every link with a custom scheme, and no setting turns it off. A click with Cmd and Shift in tmux also shows the dialog, because Ghostty then handles the click itself.
 
-The `Aven Link` app handles the links, and `home/tmux.nix` installs it. The app reads the aven database of the Mac. A task from the sandbox VM opens only after it syncs, and until then the popup or the window shows the error `unknown-ref`. The app cannot open a popup on top of another popup of tmux.
+The `Aven Link` app handles the links that Ghostty opens, and `home/tmux.nix` installs it. The app and the click in tmux run the same script, which reads the aven database of the Mac. A task from the sandbox VM opens only after it syncs, and until then the popup or the window shows the error `unknown-ref`. The script cannot open a popup on top of another popup of tmux.
 
 ### Clones
 

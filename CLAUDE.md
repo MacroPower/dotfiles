@@ -74,7 +74,7 @@ After a bump that can break several checks, such as one of nixpkgs, run `task ni
 
 The header comment of `lib/<name>-check.nix` says what the check tests and lists each case in which it fails. Read it when a check fails. When you add a check, write its failure cases in that header. Then add one line with its name and its triggers to this list, which is in alphabetical order:
 
-- **`aven-link`**: `pkgs/aven-link.nix`, `scripts/aven-link.sh`, `tmux-popup-run` or `avenLink` in `home/tmux.nix`, tmux, or aven.
+- **`aven-link`**: `pkgs/aven-link.nix`, `scripts/aven-link.sh`, `tmux-popup-run`, `avenLink`, or the mouse bindings of `home/tmux.nix`, tmux, or aven.
 - **`aven-prime`**: The `claude-aven-prime` hook of `home/claude.nix`, or aven.
 - **`btrix`**: `home/btrix.nix`.
 - **`ca-bundle`**: The link of `/etc/ssl/cert.pem` in `hosts/nixos/default.nix`.

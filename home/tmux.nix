@@ -442,6 +442,9 @@ let
     ) (lib.filter (lib.hasPrefix "global:") (config.programs.ghostty.settings.keybind or [ ]));
   };
 
+  # The tmux format that is true when the mouse is on an aven link.
+  onAvenLink = "#{m/r:^aven://[A-Z0-9]+-[A-Z0-9]+$,#{mouse_hyperlink}}";
+
   tmux-floax = pkgs.tmuxPlugins.mkTmuxPlugin {
     pluginName = "tmux-floax";
     rtpFilePath = "floax.tmux";
@@ -1459,6 +1462,21 @@ in
       # default binding. The match also covers `.k9s-wrapped`, the name
       # that macOS reports for the nix wrapper of k9s.
       bind -n MouseDrag1Pane if -F '#{||:#{pane_in_mode},#{&&:#{mouse_any_flag},#{!:#{m/r:^\.?k9s(-wrapped)?$,#{pane_current_command}}}}}' { send-keys -M } { if -F '#{mouse_any_flag}' { run -C "send-keys -l '\e[<0;#{e|+:#{mouse_x},1};#{e|+:#{mouse_y},1}m'" } ; copy-mode -M }
+
+      # A click on an aven link opens its task. Ghostty 1.4.0 and later ask
+      # for a confirmation before they open a link with a custom scheme, and
+      # no setting turns that dialog off. Ghostty sends each click without
+      # Shift to tmux, so tmux opens the link itself. The match accepts only
+      # letters and digits in the ref, because any program can print a link.
+      #
+      # The app in the pane gets neither the press nor the release, because
+      # an app that reads the mouse, such as Claude Code, can open the link
+      # a second time. The script runs on the release, so a drag that starts
+      # on a link in a pane without mouse reporting still selects text.
+      # run-shell shows the output or the failure of a command over the
+      # pane, so the binding drops both.
+      bind -n MouseDown1Pane if -F '${onAvenLink}' { select-pane -t= } { select-pane -t= ; send-keys -M }
+      bind -n MouseUp1Pane if -F '${onAvenLink}' { run -b '${lib.getExe avenLink.handler} #{q:mouse_hyperlink} >/dev/null 2>&1 || true' } { send-keys -M }
 
       # Incremental search in copy mode
       bind -T copy-mode-vi / command-prompt -i -I "#{pane_search_string}" -p "(search down)" "send -X search-forward-incremental \"%%%\""
