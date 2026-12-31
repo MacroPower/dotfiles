@@ -80,8 +80,9 @@ another host, start a run as `setup.md` says.
 ## Loop
 
 The queue is every open task that is not an epic and that passes the
-filters of the run. It includes each such task that anyone files during
-the run. Repeat until the run ends:
+filters of the run. By default, they leave out the backlog. The run files
+its defects and follow-ups as `backlog`, and never works on them. Other
+tasks that someone files join the queue. Repeat until the run ends:
 
 1. Run `aven-ultra close next`. It starts one task per free slot, and it
    prints one object per started task, which describes the first agent of
@@ -220,23 +221,23 @@ background while you file:
 
    The command files only in the project of `<ref>`. When the filing skill
    sends an entry to another project, file it with `aven add` as that skill
-   says. Then link it with `aven related add <new-ref> <ref>`, and write
-   its line in `notes.md`.
+   says, but with `--status backlog`. Then link it with
+   `aven related add <new-ref> <ref>`, and write its line in `notes.md`.
 4. When the command fails, repair the cause that its error names, and run
    it again. It finishes the task that it created before the error, and it
    does not file an entry twice.
 
 Do not wait for the user to ask for these tasks, and do not reproduce a
 defect before you file it. The implementer of the new task confirms the
-fault.
+fault in a later run.
 
 The action of a `landable` result gives the `file` command of its
 follow-ups. Choose the project and the labels of each follow-up in the same
 way.
 
 `file` reads only `defects` and `followups`. When only the `notes` of a
-result report a defect, file it with `aven add`, and give it the labels, the
-epic, the link, and the line in `notes.md` yourself.
+result report a defect, file it with `aven add --status backlog`, and give
+it the labels, the epic, the link, and the line in `notes.md` yourself.
 
 ## Rules
 
@@ -296,8 +297,7 @@ your context. Record:
 - Each hand fix, each conflict that you resolved, and each landing without
   a full final review.
 - Each task that you file without `aven-ultra close file`, with the task
-  that reported it. Say whether the filters of the run leave it out. `file`
-  writes the line of each task that it files.
+  that reported it. `file` writes the line of each task that it files.
 - Each task that the filters keep from the run, with the reason that
   `init` or `triage` printed. Also record each task that `init` moved only
   because a moved task waits for it.

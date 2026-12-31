@@ -61,7 +61,8 @@ what step 2 found:
   | Arguments | Flags |
   | --- | --- |
   | `only todo and inbox` | `--status todo --status inbox` |
-  | `not the backlog` | `--skip-status backlog` |
+  | No status | Leave the status flags out, and `init` skips the backlog |
+  | `also the backlog` | `--status inbox --status backlog --status todo --status active` |
   | `medium priority and up` | `--min-priority medium` |
   | `the bug and docs tasks` | `--label bug --label docs` |
   | `everything except self-improve` | `--skip-label self-improve` |
@@ -70,7 +71,15 @@ what step 2 found:
 
   When the arguments describe an epic without its ref, find the ref with
   `aven list --epics --open --project <key>`. A run with `--epic` also takes
-  each task that someone adds to the epic during the run.
+  each task that someone else adds to the epic during the run.
+
+  Each status flag replaces the default, so pass `--skip-status backlog`
+  beside every other `--skip-status`.
+
+  The run files its own tasks as `backlog`. So when the arguments ask for
+  the backlog, run `aven-ultra close config --skip-status backlog` after the
+  first triage. The run keeps each task that it holds, and it does not take
+  the tasks that it files.
 
 - **Models:** pass `--model <role>=<model>` for each role that the
   arguments name. The model is `fable`, `haiku`, `opus`, or `sonnet`,
@@ -275,8 +284,8 @@ after the command. The target is fixed, because each task starts from its
 base branch.
 
 The filter flags of one dimension replace every filter of that dimension.
-The filters also apply to each task that the run files, and the run keeps
-each task that it holds.
+The run keeps each task that it holds. Do not let the backlog in after the
+first triage, because the run then takes the tasks that it filed.
 
 When you pass a `default` model to a run that names models, also pass
 `--model <role>=` for each role that must run on the new default.
@@ -295,8 +304,7 @@ holds, and each task that someone adds later waits in aven for a later run:
 2. Run `aven-ultra close config --status active`. New tasks start as
    `inbox`, `backlog`, or `todo`, so the filter leaves them out. Record the
    request of the user in `notes.md`.
-3. Continue to file each defect and each follow-up. For each new task,
-   `file` prints that the filters leave it out.
+3. Continue to file each defect and each follow-up.
 
 After step 2, triage only the tasks that the user names, even when an
 `ACTION` line tells you to triage each task that `untriaged` lists. Another

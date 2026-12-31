@@ -22,6 +22,10 @@ const (
 	// filed1 and filed2 are the refs of the tasks that the command creates.
 	filed1 = "APP-N001"
 	filed2 = "APP-N002"
+
+	// leftOutText ends each line about a task that the default filters keep
+	// out of the run.
+	leftOutText = " The queue filters of the run leave it out: the run skips the status backlog."
 )
 
 // fixEntry returns an entry whose title starts as a flag does and whose
@@ -82,7 +86,7 @@ func (f *fixture) filings() []string {
 // filingOf returns the aven commands that file an entry as a task.
 func filingOf(made string, entry newTask, epic string) []string {
 	return []string{
-		"add --project app --label " + entry.Type + " --description-stdin -- " + entry.Title,
+		"add --project app --status backlog --label " + entry.Type + " --description-stdin -- " + entry.Title,
 		"epic add " + made + " " + epic,
 		"related add " + made + " " + ref,
 	}
@@ -103,8 +107,8 @@ func TestFileCreatesTaskOfEachEntry(t *testing.T) {
 	t.Parallel()
 
 	f, file := newReport(t)
-	assert.Equal(t, "FILED APP-N001 for D1 type=fix epic=APP-0100 \"--force deletes a file\".\n"+
-		"FILED APP-N002 for D2 type=feat epic=APP-0100 \"Add a flag\".\n", f.cmd("file", ref, file, "D1", "d2"))
+	assert.Equal(t, "FILED APP-N001 for D1 type=fix epic=APP-0100 \"--force deletes a file\"."+leftOutText+"\n"+
+		"FILED APP-N002 for D2 type=feat epic=APP-0100 \"Add a flag\"."+leftOutText+"\n", f.cmd("file", ref, file, "D1", "d2"))
 	assert.Equal(
 		t,
 		slices.Concat(filingOf(filed1, fixEntry(), miscRef), filingOf(filed2, featEntry(), miscRef)),
@@ -112,8 +116,8 @@ func TestFileCreatesTaskOfEachEntry(t *testing.T) {
 	)
 	assert.Equal(t, fixEntry().Description, f.db().Tasks[filed1].Description)
 	assert.Equal(t, []string{
-		`- Filed APP-N001 (fix, epic APP-0100), "--force deletes a file", for a defect that ` + ref + ` reported.`,
-		`- Filed APP-N002 (feat, epic APP-0100), "Add a flag", for a defect that ` + ref + ` reported.`,
+		`- Filed APP-N001 (fix, epic APP-0100), "--force deletes a file", for a defect that ` + ref + ` reported.` + leftOutText,
+		`- Filed APP-N002 (feat, epic APP-0100), "Add a flag", for a defect that ` + ref + ` reported.` + leftOutText,
 	}, f.runNoteLines())
 }
 
@@ -124,17 +128,21 @@ func TestFileKeepsCharactersOfTitle(t *testing.T) {
 
 	f, _ := newReport(t)
 	file := f.reportEntries([]newTask{{Title: title, Type: "fix", Description: "d"}}, nil)
-	assert.Equal(t, `FILED APP-N001 for D1 type=fix epic=APP-0100 "`+title+`".`+"\n", f.cmd("file", ref, file, "D1"))
+	assert.Equal(
+		t,
+		`FILED APP-N001 for D1 type=fix epic=APP-0100 "`+title+`".`+leftOutText+"\n",
+		f.cmd("file", ref, file, "D1"),
+	)
 	assert.Equal(t, title, f.db().Tasks[filed1].Title)
 	assert.Equal(t, []string{
-		`- Filed APP-N001 (fix, epic APP-0100), "` + title + `", for a defect that ` + ref + ` reported.`,
+		`- Filed APP-N001 (fix, epic APP-0100), "` + title + `", for a defect that ` + ref + ` reported.` + leftOutText,
 	}, f.runNoteLines())
 }
 
 func TestFileGivesTasksTheirLabels(t *testing.T) {
 	t.Parallel()
 
-	const add = "add --project app"
+	const add = "add --project app --status backlog"
 
 	tests := map[string]struct {
 		known []string
@@ -245,19 +253,19 @@ func TestFileNamesFiltersThatLeaveOutTask(t *testing.T) {
 		want []string
 	}{
 		"the type of an entry": {
-			filters: []string{"--skip-label", "fix"},
+			filters: []string{"--any-status", "--skip-label", "fix"},
 			want:    []string{"the run skips the label fix", ""},
 		},
 		"the status of a new task and a label of the flags": {
 			filters: []string{"--status", "todo", "--skip-label", skipLabel},
 			flags:   []string{"--label", skipLabel},
 			want: slices.Repeat(
-				[]string{"its status inbox is not todo, and the run skips the label self-improve"}, 2,
+				[]string{"its status backlog is not todo, and the run skips the label self-improve"}, 2,
 			),
 		},
 		// The command adds the epic after aven shows the task.
 		"the epic of the flag": {
-			filters: []string{"--skip-epic", flagEpic},
+			filters: []string{"--any-status", "--skip-epic", flagEpic},
 			flags:   []string{"--epic", flagEpic},
 			want:    slices.Repeat([]string{"the run skips the epic APP-0300"}, 2),
 		},
@@ -291,6 +299,19 @@ func TestFileNamesFiltersThatLeaveOutTask(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunTakesNoTaskThatItFiled(t *testing.T) {
+	t.Parallel()
+
+	f, file := newReport(t)
+	f.cmd("file", ref, file, "D1")
+
+	// Someone else can file a task during the run, and the run takes it.
+	f.aven(queued1, &stubTask{Status: "inbox"})
+	assert.Equal(t, []string{queued1}, f.untriagedRefs())
+	assert.Contains(t, f.refused("triage", f.refRows([]string{filed1})), filed1+": the run skips the status backlog")
+	f.triageRefs(queued1)
 }
 
 func TestSecondFileCallFinishesTaskOfFailedCall(t *testing.T) {

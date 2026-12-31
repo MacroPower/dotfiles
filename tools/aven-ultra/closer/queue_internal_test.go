@@ -46,6 +46,17 @@ func newQueue(t *testing.T) *fixture {
 	return f
 }
 
+// initFilters starts a run with the filters of the flags and without the
+// default status filter.
+func (f *fixture) initFilters(flags ...string) {
+	f.t.Helper()
+	f.init(flags...)
+
+	if !slices.Contains(flags, "--status") && !slices.Contains(flags, "--skip-status") {
+		f.cmd("config", "--any-status")
+	}
+}
+
 // shownRefs returns the ref of each task that aven showed.
 func (f *fixture) shownRefs() []string {
 	f.t.Helper()
@@ -109,6 +120,9 @@ func (f *fixture) assertTriageRefuses(refs []string, filters string, want []stri
 func TestInitRecordsFilters(t *testing.T) {
 	t.Parallel()
 
+	// skipBacklog is the default of the status dimension.
+	const skipBacklog = "--skip-status backlog"
+
 	tests := map[string]struct {
 		// flags holds one flag and its value per entry.
 		flags [][2]string
@@ -116,7 +130,7 @@ func TestInitRecordsFilters(t *testing.T) {
 		// want is what the status command prints.
 		want string
 	}{
-		"no filter": {want: "none"},
+		"no filter": {want: skipBacklog},
 		"several statuses": {
 			flags: [][2]string{{"--status", "todo"}, {"--status", "inbox"}},
 			want:  "--status todo --status inbox",
@@ -127,32 +141,32 @@ func TestInitRecordsFilters(t *testing.T) {
 		},
 		"several priorities and a skipped priority": {
 			flags: [][2]string{{"--priority", "high"}, {"--priority", "urgent"}, {"--skip-priority", "high"}},
-			want:  "--priority high --priority urgent --skip-priority high",
+			want:  skipBacklog + " --priority high --priority urgent --skip-priority high",
 		},
 		"the last lowest priority applies": {
 			flags: [][2]string{{"--min-priority", "low"}, {"--min-priority", "high"}},
-			want:  "--min-priority high",
+			want:  skipBacklog + " --min-priority high",
 		},
 		// A task that carries docs and not bug passes.
 		"a label that another label flag skips": {
 			flags: [][2]string{{"--label", "bug"}, {"--label", "docs"}, {"--skip-label", "bug"}},
-			want:  "--label bug --label docs --skip-label bug",
+			want:  skipBacklog + " --label bug --label docs --skip-label bug",
 		},
 		"a repeated value": {
 			flags: [][2]string{{"--label", "bug"}, {"--label", "bug"}},
-			want:  "--label bug",
+			want:  skipBacklog + " --label bug",
 		},
 		"a label with a space": {
 			flags: [][2]string{{"--label", "good first"}},
-			want:  "--label 'good first'",
+			want:  skipBacklog + " --label 'good first'",
 		},
 		"several epics": {
 			flags: [][2]string{{"--epic", epic1}, {"--epic", epic2}},
-			want:  "--epic APP-0101 --epic APP-0102",
+			want:  skipBacklog + " --epic APP-0101 --epic APP-0102",
 		},
 		"a skipped epic": {
 			flags: [][2]string{{"--skip-epic", epic1}},
-			want:  "--skip-epic APP-0101",
+			want:  skipBacklog + " --skip-epic APP-0101",
 		},
 		"every dimension in the order of the status command": {
 			flags: [][2]string{
@@ -381,7 +395,7 @@ func TestEpicFlagsRecordTheRefThatAvenPrints(t *testing.T) {
 	t.Parallel()
 
 	f := newQueue(t)
-	f.init()
+	f.initFilters()
 
 	// aven takes a ref without its prefix, and it prints the full ref. The
 	// stub prints the ref that it gets, so this script takes its place.
@@ -458,7 +472,7 @@ func TestUntriagedAppliesFilters(t *testing.T) {
 			t.Parallel()
 
 			f := newQueue(t)
-			f.init(tc.flags...)
+			f.initFilters(tc.flags...)
 
 			for ref, one := range listed {
 				f.aven(ref, one)
@@ -699,7 +713,7 @@ func TestTriageAppliesFilters(t *testing.T) {
 			t.Parallel()
 
 			f := newQueue(t)
-			f.init(strings.Fields(tc.filters)...)
+			f.initFilters(strings.Fields(tc.filters)...)
 
 			if tc.held != nil {
 				f.triageRefs(tc.held...)
@@ -859,7 +873,7 @@ func TestRunWithoutFilters(t *testing.T) {
 			t.Parallel()
 
 			f := newQueue(t)
-			f.init()
+			f.initFilters()
 
 			if lacks {
 				f.dropKeys("config.filters")
@@ -887,7 +901,7 @@ func (f *fixture) earlierSkillRun(started []string, rows ...map[string]any) (*fi
 	first, second := f.in("first"), f.in("second")
 	second.run = filepath.Join(f.tmp, "second")
 
-	first.init()
+	first.initFilters()
 
 	if len(started) > 0 {
 		first.triageRefs(started...)
@@ -1152,19 +1166,6 @@ func TestStatusNamesCycleThatInitCloses(t *testing.T) {
 
 	assert.Empty(t, second.next())
 	assert.Contains(t, second.cmd("status"), "\nstuck APP-0001 waits for APP-0002, which waits for APP-0001 | t\n")
-}
-
-func TestInitWithoutFiltersAsksAvenForNoTask(t *testing.T) {
-	t.Parallel()
-
-	first, second := newQueue(t).earlierSkillRun(nil, row(queued1))
-	first.aven(queued1, &stubTask{DependsOn: []string{"APP-0009"}})
-
-	assert.Equal(t, []string{
-		"moved 1 unfinished task of that run to the new run:", "APP-0001 (pending)",
-	}, second.inPlaceOf(first))
-	assert.Empty(t, second.shownRefs())
-	assert.Empty(t, second.task(queued1).After)
 }
 
 // The earlier session can change a task while init asks aven about it. A

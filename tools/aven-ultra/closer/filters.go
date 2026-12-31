@@ -22,14 +22,15 @@ const (
 	// noneSet stands for an empty setting in an output.
 	noneSet = "none"
 
-	statusActive = "active"
-	statusTodo   = "todo"
-	statusDone   = "done"
+	statusBacklog = "backlog"
+	statusActive  = "active"
+	statusTodo    = "todo"
+	statusDone    = "done"
 )
 
 var (
 	// openStatuses lists the statuses of an open aven task.
-	openStatuses = []string{"inbox", "backlog", statusTodo, statusActive}
+	openStatuses = []string{"inbox", statusBacklog, statusTodo, statusActive}
 
 	// priorities lists the priorities of aven, from low to high.
 	priorities = []string{noneSet, "low", "medium", "high", "urgent"}

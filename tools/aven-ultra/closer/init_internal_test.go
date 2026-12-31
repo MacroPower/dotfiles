@@ -69,7 +69,7 @@ func (f *fixture) assertUnconfigured() {
 	assert.Empty(f.t, cfg.Check)
 	assert.Empty(f.t, cfg.Health)
 	assert.InDelta(f.t, defaultStepTimeout, cfg.StepTimeout, 0)
-	assert.Empty(f.t, cfg.Filters)
+	assert.Equal(f.t, map[string]*filter{dimStatus: {Skip: []string{statusBacklog}}}, cfg.Filters)
 
 	for _, name := range callerFiles {
 		assert.False(f.t, has(f.run, name), name)

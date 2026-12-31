@@ -296,6 +296,8 @@ func (db *avenDB) add(args []string) error {
 		switch arg {
 		case "--project":
 			t.Project = args[n+1]
+		case "--status":
+			t.Status = args[n+1]
 		case "--label":
 			t.Labels = append(t.Labels, args[n+1])
 		}

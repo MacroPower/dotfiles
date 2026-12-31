@@ -50,6 +50,10 @@
 // even a task that joins the run later. Two running tasks can edit the same
 // file. The caller resolves an easy conflict between them at the landing.
 //
+// Without a status flag, init leaves out the backlog. The file command creates
+// each task as backlog, so a run does not take the tasks that it files. The
+// user moves such a task to inbox or todo for a later run.
+//
 // The next command waits only for tasks of the run. So the triage command
 // refuses a task when the filters keep one of its open blockers from the
 // run. It also refuses tasks that wait for each other, because none of them

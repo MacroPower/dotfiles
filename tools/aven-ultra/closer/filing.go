@@ -497,6 +497,9 @@ func (f *filer) fileEntry(one *filing) error {
 
 // create creates the aven task of an entry, unless an earlier call created
 // it. The task gets the type of the entry and the labels of the command.
+//
+// The task also gets the status backlog, which the default queue filters
+// leave out, so the run does not take the tasks that it files.
 func (f *filer) create(one *filing) (*filedTask, error) {
 	t := f.st.Tasks[f.ref]
 
@@ -509,7 +512,7 @@ func (f *filer) create(one *filing) (*filedTask, error) {
 		return made, nil
 	}
 
-	args := []string{addArg, "--project", f.project}
+	args := []string{addArg, "--project", f.project, "--status", statusBacklog}
 	for _, label := range unique(append([]string{one.entry.Type}, f.labels...)) {
 		args = append(args, "--label", label)
 	}

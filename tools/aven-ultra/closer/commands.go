@@ -95,8 +95,9 @@ func table() []cli.Command[*run] {
 			Detail: "REF is the task that reported the entries, and RESULT-FILE is the path that step printed in the file field" +
 				" of the result. ENTRY is D1 for the first entry of defects, or F1 for the first entry of followups. The command" +
 				" creates each task in the project of REF with the type of the entry as a label, adds it to an epic, links it to" +
-				" REF, and writes a line to notes.md. It does not look for duplicates. A second call after an error finishes the" +
-				" task that the first call created, and it files no entry twice.",
+				" REF, and writes a line to notes.md. Each task starts as backlog, which the default filters of a run leave" +
+				" out. The command does not look for duplicates. A second call after an error finishes the task that the first" +
+				" call created, and it files no entry twice.",
 		},
 		{
 			Name:  "set",

@@ -14,8 +14,8 @@ End with a report. Write each ref in it as a link, such as
   and the path to a note on the aven task, which `aven context <ref>`
   prints.
 - The tasks that the run filed for follow-ups and for defects, each with
-  the task that reported it. Mark each task that the filters of the run
-  left out, because it waits for a later run.
+  the task that reported it. They wait in the backlog. A later run takes
+  each of them that the user moves to `inbox` or `todo`.
 - The tasks that the filters kept from the run, each with its reason. They
   wait for a later run.
 - The tasks that `init` moved although the filters leave them out, because

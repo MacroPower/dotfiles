@@ -175,7 +175,9 @@ func (s *starter) checkOptions() error {
 	cfg.Models = map[string]string{}
 	s.models.Apply(cfg.Models)
 
-	cfg.Filters, err = s.filters.apply(map[string]*filter{})
+	// The file command creates each task as backlog, so this default keeps the
+	// tasks that the run files out of the run.
+	cfg.Filters, err = s.filters.apply(map[string]*filter{dimStatus: {Skip: []string{statusBacklog}}})
 	if err != nil {
 		return err
 	}
@@ -364,10 +366,6 @@ func (s *starter) checkTakeover() error {
 			"the run at %s has unfinished tasks that change other repositories, and %s. To move the tasks to the new"+
 				" run, %s. To start an empty run without them, pass --force", s.old.dir, why, fix,
 		)
-	}
-
-	if len(s.st.Config.Filters) == 0 {
-		return nil
 	}
 
 	return s.judge()

@@ -400,7 +400,12 @@ func TestUntriagedPrintsOpenTasksOutsideRun(t *testing.T) {
 
 	for n, status := range openStatuses {
 		row := untriagedRow{Ref: fmt.Sprintf("APP-002%d", n), Title: "The task " + status, Priority: "high"}
-		want = append(want, row)
+
+		// The default filter leaves out the backlog.
+		if status != statusBacklog {
+			want = append(want, row)
+		}
+
 		f.aven(row.Ref, &stubTask{Title: row.Title, Priority: row.Priority, Status: status})
 	}
 

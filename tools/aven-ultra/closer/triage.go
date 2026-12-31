@@ -506,7 +506,7 @@ func (r *run) droppedBranches(row *triageRow) ([]string, error) {
 // of their tasks from the run.
 //
 // The filters apply to each task that joins the run, such as a task that
-// the run filed during the run. The function also refuses a task that joins
+// someone filed during the run. The function also refuses a task that joins
 // when one of its blockers sits outside the run and the filters keep that
 // blocker from the run, as [screen] says. It refuses a pending task that
 // the run holds for such a blocker too, because next starts that task.
