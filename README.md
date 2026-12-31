@@ -421,6 +421,7 @@ sudo task switch
 ### System Settings
 
 - General -> Default Web Browser -> Firefox
+- Lock Screen -> Require password after screen saver begins or display is turned off -> Immediately
 
 ### Display Configuration
 

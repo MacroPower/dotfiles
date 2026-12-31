@@ -249,12 +249,6 @@
         save-selections = true;
       };
 
-      # Require password immediately after screensaver activates
-      screensaver = {
-        askForPassword = true;
-        askForPasswordDelay = 0;
-      };
-
       # Login window hardening
       loginwindow = {
         GuestEnabled = false;
