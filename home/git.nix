@@ -75,6 +75,12 @@ in
       line-numbers = true;
       line-numbers-left-style = "line";
       line-numbers-right-style = "line";
+      # Commit hashes and `#123` references link to GitHub.
+      hyperlinks = true;
+      # With the default format, every file name and line number of a diff
+      # is a file:// link. less underlines each of these links, and they
+      # open the file without the line. The empty format leaves them out.
+      hyperlinks-file-link-format = "";
     };
   };
 }

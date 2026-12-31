@@ -1,0 +1,10 @@
+--- a/src/command/dashboard/diff.rs
++++ b/src/command/dashboard/diff.rs
+@@ -387,6 +387,7 @@ fn delta_args(width: Option<u16>) -> Vec<String> {
+ /// Run delta on `content`, rendering for a panel `width` columns wide.
+ fn run_delta(content: Vec<u8>, width: Option<u16>) -> std::io::Result<String> {
+     let mut delta = std::process::Command::new("delta")
++        .arg("--hyperlinks=false")
+         .args(delta_args(width))
+         .stdin(std::process::Stdio::piped())
+         .stdout(std::process::Stdio::piped())

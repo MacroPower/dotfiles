@@ -234,6 +234,11 @@
                     inherit lib home;
                   };
 
+                  delta-hyperlinks = import ./lib/delta-hyperlinks-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib home;
+                  };
+
                   workmux-status = import ./lib/workmux-status-check.nix {
                     inherit (host) pkgs;
                     inherit lib home;

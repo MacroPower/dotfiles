@@ -218,6 +218,13 @@ let
         # workmux-env-file-for-secrets.patch adds, so it must follow that
         # patch.
         ../pkgs/workmux-guest-shim-path.patch
+        # The diff view of `workmux dashboard` runs delta. It discards the
+        # rest of a line after the escape sequence of a link, so the links
+        # that home/git.nix turns on empty the diff. Turn off the links in
+        # the delta command of that view. A delta wrapper on the PATH of
+        # workmux also turns off the links in the panes that workmux
+        # creates, because tmux copies that PATH into them.
+        ../pkgs/workmux-delta-no-hyperlinks.patch
       ];
     });
   };
