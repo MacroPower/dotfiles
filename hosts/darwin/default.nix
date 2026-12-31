@@ -77,8 +77,6 @@
         show-process-indicators = true;
         # Group windows by application in Mission Control
         expose-group-apps = true;
-        # Instant Mission Control animations (default: ~0.7s)
-        expose-animation-duration = 0.001;
         # Minimize windows into their application icon instead of the Dock
         minimize-to-application = true;
 
@@ -170,7 +168,7 @@
         TrackpadRightClick = true;
         # Three-finger drag (accessibility feature, avoids click-and-hold)
         TrackpadThreeFingerDrag = false;
-        # Launchpad gesture with four-finger pinch
+        # Open the Apps view with a pinch of the thumb and three fingers
         TrackpadFourFingerPinchGesture = 2;
       };
 
@@ -317,8 +315,6 @@
         NSGlobalDomain = {
           AppleAccentColor = 5;
           AppleHighlightColor = "0.968627 0.831373 1.000000 Purple";
-          # Don't minimize on title bar double-click
-          AppleMiniaturizeOnDoubleClick = false;
           # Web Inspector available in right-click context menus
           WebKitDeveloperExtras = true;
           # Disable web view auto-correct
@@ -343,19 +339,8 @@
         };
         # Disable proofreading popup in Dictionary
         "com.apple.Dictionary".ProofreadingEnabled = false;
-        # Eliminate Launchpad/springboard animations
-        "com.apple.dock" = {
-          springboard-hide-duration = 0;
-          springboard-page-duration = 0;
-          springboard-show-duration = 0;
-        };
         # Show location icon in menu bar
         "com.apple.locationmenu".StatusBarIconEnabled = true;
-        # Notification banners visible for 5 seconds
-        "com.apple.notificationcenterui".bannerTime = 5;
-        # Prevent sleep at the OS level when disableSleep is set
-        "com.apple.PowerManagement".SleepDisabled =
-          if config.dotfiles.system.power.disableSleep then 1 else 0;
         # Show all preference panes in System Settings
         "com.apple.systempreferences".ShowAllMode = true;
         # TextEdit opens in plain text mode by default
@@ -490,11 +475,7 @@
         # Prevent Photos from auto-launching when a camera, phone, or SD card is connected
         "com.apple.ImageCapture".disableHotPlug = true;
         # Suppress the "use this disk for backups?" prompt when new drives are mounted
-        # and exclude system files from backups for faster/smaller snapshots
-        "com.apple.TimeMachine" = {
-          DoNotOfferNewDisksForBackup = true;
-          SkipSystemFiles = true;
-        };
+        "com.apple.TimeMachine".DoNotOfferNewDisksForBackup = true;
         # Disable Sparkle auto-updates for Homebrew casks (managed by nix-darwin)
         "dev.kdrag0n.MacVirt".SUAutomaticallyUpdate = false;
         # Activity Monitor opens its main window on launch, shows
@@ -508,10 +489,8 @@
           SortDirection = 0;
         };
 
-        # Disk Utility: show all devices, partitions, debug menu, and advanced image options
+        # Disk Utility: show all devices and advanced image options
         "com.apple.DiskUtility" = {
-          DUDebugMenuEnabled = true;
-          DUShowEveryPartition = true;
           SidebarShowAllDevices = true;
           advanced-image-options = true;
         };

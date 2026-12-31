@@ -15,7 +15,6 @@
     };
     restartAfterFreeze = true;
     restartAfterPowerFailure = null;
-    disableSleep = false;
   };
 
   homebrew = {

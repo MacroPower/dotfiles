@@ -41,11 +41,6 @@
         default = true;
         description = "Automatically restart after a power failure. Null disables the setting entirely (for hardware that lacks the capability).";
       };
-      disableSleep = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Globally disable sleep via com.apple.PowerManagement.SleepDisabled.";
-      };
     };
 
     caCertificateFiles = lib.mkOption {
