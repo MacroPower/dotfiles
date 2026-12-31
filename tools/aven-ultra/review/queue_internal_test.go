@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNextTakesQueue(t *testing.T) {
@@ -174,6 +175,71 @@ func TestTaskThatLeavesQueueOutsideRun(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCommandsPrintTitleOfAven(t *testing.T) {
+	t.Parallel()
+
+	const title = "a title that fits the problem"
+
+	retitled := func(ref string) func(f *fixture) {
+		return func(f *fixture) {
+			f.change(ref, func(t *stubTask) { t.Title = title })
+		}
+	}
+
+	tests := map[string]struct {
+		change func(f *fixture)
+		want   string
+	}{
+		"retitled": {change: retitled("APP-0001"), want: title},
+		"moved and retitled": {
+			change: func(f *fixture) {
+				f.move("APP-0001")
+				retitled("OTH-0001")(f)
+			},
+			want: title,
+		},
+		"deleted and retitled": {
+			change: func(f *fixture) {
+				f.change("APP-0001", func(t *stubTask) { t.Title, t.Deleted = title, true })
+			},
+			want: title,
+		},
+		"unknown to aven": {
+			change: func(f *fixture) { f.forget("APP-0001") },
+			want:   "title of APP-0001",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// The task has settled, so no later launch reads its title.
+			f := started(t, "APP-0001")
+			f.result("APP-0001", approved(docsIssue("")))
+			tc.change(f)
+
+			assert.Contains(t, f.cmd("status"), "\nreviewed APP-0001 \""+tc.want+"\"\n")
+
+			f.edit(func(st *state) { st.Tasks["APP-0001"].Title = "title of APP-0001" })
+
+			got, _ := f.batch()
+			require.Len(t, got.Asks, 1)
+			assert.Equal(t, tc.want, got.Asks[0]["title"])
+
+			f.edit(func(st *state) { st.Tasks["APP-0001"].Title = "title of APP-0001" })
+			assert.Contains(t, f.cmd("asks", "--short"), "A1 issue APP-0001 \""+tc.want+"\": ")
+		})
+	}
+}
+
+func TestStatusPrintsTitleOfInflightTask(t *testing.T) {
+	t.Parallel()
+
+	f := started(t, "APP-0001")
+	f.change("APP-0001", func(t *stubTask) { t.Title = "a title that fits the problem" })
+	assert.Contains(t, f.cmd("status"), "\ninflight APP-0001 0m \"a title that fits the problem\"\n")
 }
 
 func TestDependentStartsAfterDependencySettles(t *testing.T) {

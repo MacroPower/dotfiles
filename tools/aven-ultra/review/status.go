@@ -309,9 +309,14 @@ func span(seconds float64) string {
 
 // printStatus prints the run and its action.
 func (r *run) printStatus() error {
+	err := r.retitle()
+	if err != nil {
+		return err
+	}
+
 	r.printConfig()
 
-	err := r.printTasks()
+	err = r.printTasks()
 	if err != nil {
 		return err
 	}

@@ -214,6 +214,49 @@ func (r *run) sync() error {
 	return nil
 }
 
+// retitle gives each task of the run the title that it has in aven.
+//
+// An agent or a user can change the title at any time, so each command that
+// prints titles calls retitle first. One aven list gives the titles of most
+// tasks. The list leaves out a deleted task, a task that is not available
+// yet, and a task that moved to another project, so retitle reads each such
+// task with aven show. A task that aven does not know keeps its last title.
+func (r *run) retitle() error {
+	if len(r.st.Tasks) == 0 {
+		return nil
+	}
+
+	rows, err := r.list(r.st.Config.Project)
+	if err != nil {
+		return err
+	}
+
+	titles := make(map[string]string, len(rows))
+	for _, row := range rows {
+		titles[row.Ref] = row.Title
+	}
+
+	for ref, t := range r.st.Tasks {
+		title, ok := titles[ref]
+		if !ok {
+			full, err := r.show(ref)
+			if err != nil {
+				return err
+			}
+
+			if !full.known() {
+				continue
+			}
+
+			title = full.Task.Title
+		}
+
+		t.Title = title
+	}
+
+	return nil
+}
+
 // closedOutside settles a task that someone closed outside the run.
 func (r *run) closedOutside(ref string, full *avenTask) error {
 	questions := r.st.openOf(ref, askQuestion)

@@ -172,6 +172,8 @@ func (f *filters) String() string {
 
 // task is one task of a run.
 type task struct {
+	// Title is the title that aven last showed. [run.retitle] reads it again
+	// before a command prints it.
 	Title    string `json:"title"`
 	Priority string `json:"priority"`
 	State    string `json:"state"`

@@ -73,6 +73,11 @@ func (r *run) asks(named []string, short bool) error {
 		picked = batch
 	}
 
+	err = r.retitle()
+	if err != nil {
+		return err
+	}
+
 	r.st.Batch = ids(batch)
 	steps := "Follow " + r.skill.Reference("questions.md") + ". "
 
