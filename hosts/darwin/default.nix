@@ -272,6 +272,8 @@
       };
 
       controlcenter = {
+        AirDrop = true;
+        FocusModes = true;
         Sound = true;
         BatteryShowPercentage = true;
         Bluetooth = true;
@@ -340,15 +342,10 @@
         };
         # Show AirPlay in menu bar even when not in use
         "com.apple.airplay".showInMenuBarIfPresent = true;
-        # Fine-grained menu bar item visibility
-        "com.apple.controlcenter" = {
-          "NSStatusItem Visible AirDrop" = true;
-          "NSStatusItem Visible Battery" = true;
-          "NSStatusItem Visible Bluetooth" = true;
-          "NSStatusItem Visible Clock" = true;
-          "NSStatusItem Visible FocusModes" = true;
-          "NSStatusItem Visible Sound" = true;
-          "NSStatusItem Visible WiFi" = true;
+        # Show Wi-Fi and Battery, which system.defaults.controlcenter lacks
+        "/Users/${config.dotfiles.system.username}/Library/Preferences/ByHost/com.apple.controlcenter" = {
+          Battery = 2;
+          WiFi = 18;
         };
         # Disable proofreading popup in Dictionary
         "com.apple.Dictionary".ProofreadingEnabled = false;
