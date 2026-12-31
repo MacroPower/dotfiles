@@ -773,9 +773,10 @@ in
           # home/claude.nix renders this text as the Host Environment
           # section of ~/.claude/CLAUDE.md. Only this host has the access
           # log, the daemon that redirects TCP connections and UDP
-          # datagrams, and the memory limit on login sessions. So the
-          # guidance lives here and not in the instructions that every
-          # host gets.
+          # datagrams, and the memory limit on login sessions. Only its
+          # agents get the variables that make workmux act on the Mac. So
+          # the guidance lives here and not in the instructions that
+          # every host gets.
           hostContext = ''
             This host is the terrarium VM. The terrarium daemon routes each outbound connection of the VM and of its containers through Envoy.
 
@@ -844,6 +845,24 @@ in
             ```
 
             Hooks that also need the internet fail in the namespace. The Claude Code hook that lints commit messages finds a message only when the shell runs `git` itself. In this command, `git` is an argument of `unshare`, so that hook does not lint the message. Before you commit, run `prose-lint --commit < msg.txt` to lint the message yourself.
+
+            workmux starts each agent of this VM with the variables `WM_SANDBOX_GUEST`, `WM_RPC_HOST`, `WM_RPC_PORT`, and `WM_RPC_TOKEN`. With these variables set, `workmux add`, `workmux merge`, and `workmux close` run on the Mac, in the worktree of your session. A private tmux server, another config directory, or another working directory does not change where they run. `workmux add` creates a worktree and a branch in the real repository and starts a Claude agent there. The Mac refuses `workmux remove` from the VM. So when you create a worktree by mistake, stop its agent with `workmux close <name>`, and ask the user to run `workmux remove <name>` in the repository on the Mac. Run these commands directly only when your task needs their effect on the Mac.
+
+            To try out a workmux command, run it without these variables, in a new home directory with its own repository and its own tmux server:
+
+            ```sh
+            d=$(mktemp -d)
+            git init -q -b main "$d/repo"
+            git -C "$d/repo" commit -q --allow-empty -m init
+            env -i PATH="$PATH" LANG=C.UTF-8 TERM=xterm-256color HOME="$d" TMUX_TMPDIR="$d" bash -c '
+              cd "$HOME/repo" || exit
+              tmux -f /dev/null new-session -d
+              workmux add --no-pane-cmds feat-x
+              tmux kill-server
+            '
+            ```
+
+            `env -i` also drops the `XDG_*` variables, so workmux keeps its config and its state under the new home directory. Keep `LANG=C.UTF-8`, because without a UTF-8 locale workmux cannot read the output of tmux, and commands such as `workmux close` and `workmux remove` fail. `--no-pane-cmds` keeps `workmux add` from starting an agent in the VM. Never run the probe in a repository under `${config.dotfiles.reposDir}`, because the VM mounts that directory from the Mac.
 
             systemd runs each Bash command in a scope of its own. The processes and threads of one command number at most ${toString commandTasksMax}, and they hold at most ${commandMemoryMax} of the VM's memory. The commands of every Claude Code session together hold at most ${commandSliceMemoryMax} of the VM's memory. When a command reaches its task limit, each new fork in the command fails with `Resource temporarily unavailable`.
 
