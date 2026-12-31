@@ -495,8 +495,6 @@
           DoNotOfferNewDisksForBackup = true;
           SkipSystemFiles = true;
         };
-        # Disable App Store auto updates
-        "com.apple.commerce".AutoUpdate = false;
         # Disable Sparkle auto-updates for Homebrew casks (managed by nix-darwin)
         "dev.kdrag0n.MacVirt".SUAutomaticallyUpdate = false;
         # Activity Monitor opens its main window on launch, shows
@@ -545,21 +543,20 @@
         };
       };
 
-      # System-wide preferences (written to /Library/Preferences/, requires root)
+      # System-wide preferences. Name each domain by its full path: the
+      # activation runs as root, so a bare name selects the preferences of root.
       CustomSystemPreferences = {
-        # Check for macOS/security updates daily instead of weekly,
-        # download in background, and auto-install critical patches
-        "com.apple.SoftwareUpdate" = {
-          AutomaticCheckEnabled = true;
-          # 1 = daily (default is 7)
-          ScheduleFrequency = 1;
+        "/Library/Preferences/com.apple.SoftwareUpdate" = {
           # Download updates in the background
-          AutomaticDownload = 1;
+          AutomaticDownload = true;
           # Auto-install system data files, such as the XProtect definitions
-          ConfigDataInstall = 1;
-          # Auto-install security responses
-          CriticalUpdateInstall = 1;
+          ConfigDataInstall = true;
+          CriticalUpdateInstall = true;
+          # Auto-install Background Security Improvements (macOS 26.1 and later)
+          SplatEnabled = true;
         };
+        # Disable App Store auto updates
+        "/Library/Preferences/com.apple.commerce".AutoUpdate = false;
       };
     };
 

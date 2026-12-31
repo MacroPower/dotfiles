@@ -438,7 +438,7 @@ sudo task switch
 
 ### macOS updates
 
-macOS checks for updates every day and downloads them in the background. It installs security responses and system data files, and you install every other update. `task switch` prints the updates that the last check found.
+macOS checks for updates and downloads them in the background. It installs Background Security Improvements and system data files, and you install every other update. `task switch` prints the updates that the last check found.
 
 To install an update, print the labels, then pass the label of the update that you want:
 
