@@ -13,46 +13,39 @@ in
     type = lib.types.bool;
     default = false;
     description = ''
-      Filter Spotlight categories (disabling web suggestions, music,
-      photos, documents, etc.) and disable Spotlight indexing on
+      Hide web suggestions, files, folders, mail, messages, music, photos,
+      and Safari results from Spotlight, and disable Spotlight indexing on
       external and network volumes via a launchd daemon that watches
       /Volumes.
     '';
   };
 
   config = lib.mkIf cfg.enable {
-    # Spotlight: disable web suggestions and all other noisy/expensive categories
-    system.defaults.CustomUserPreferences."com.apple.spotlight".orderedItems =
-      let
-        spotlightCategories = {
-          APPLICATIONS = true; # .app bundles
-          BOOKMARKS = false; # Safari and browser bookmarks
-          CONTACT = true; # Contacts / address book entries
-          DIRECTORIES = false; # Folder names
-          DOCUMENTS = false; # Pages, Word, plain text, etc.
-          EVENT_TODO = true; # Calendar events and Reminders
-          FONTS = false; # Installed font families
-          IMAGES = false; # Photos, screenshots, graphics
-          MENU_CONVERSION = true; # Unit and currency conversions
-          MENU_DEFINITION = true; # Dictionary definitions
-          MENU_EXPRESSION = true; # Calculator / math expressions
-          MENU_OTHER = false; # Miscellaneous results
-          MENU_SPOTLIGHT_SUGGESTIONS = false; # Siri / Apple suggestions
-          MENU_WEBSEARCH = false; # Web search suggestions
-          MESSAGES = false; # iMessage / SMS history
-          MOVIES = false; # Video files
-          MUSIC = false; # Audio files and Apple Music
-          PDF = false; # PDF documents
-          PRESENTATIONS = false; # Keynote, PowerPoint slides
-          SOURCE = false; # Source code files
-          SPREADSHEETS = false; # Numbers, Excel sheets
-          SYSTEM_PREFS = true; # System Settings panes
-        };
-      in
-      map (name: {
-        inherit name;
-        enabled = spotlightCategories.${name};
-      }) (builtins.attrNames spotlightCategories);
+    # The switches of System Settings > Spotlight that are off. Despite its
+    # name, the key lists the sources that Spotlight hides. The domain needs
+    # the capital S, because cfprefsd compares domain names by case. Spotlight
+    # reads the list when it starts, so a change shows after the next login.
+    system.defaults.CustomUserPreferences."com.apple.Spotlight".EnabledPreferenceRules = [
+      "Custom.relatedContents" # Show Related Content: web and Siri suggestions
+      "System.files" # Files, which does not hide every file by itself
+      "System.folders"
+      "com.apple.mail"
+      "com.apple.MobileSMS" # Messages
+      "com.apple.Music"
+      "com.apple.Photos"
+      "com.apple.Safari" # Safari bookmarks and history
+
+      # The file types in the sheet behind the info button of Files
+      "System.documents"
+      "Domain.IMAGES"
+      "Domain.MENU_OTHER" # Others
+      "Domain.MOVIES"
+      "Domain.MUSIC" # Audio files
+      "Domain.PDF"
+      "Domain.PRESENTATIONS"
+      "Domain.SOURCE" # Developer: source code files
+      "Domain.SPREADSHEETS"
+    ];
 
     # Disable Spotlight indexing on network and external volumes.
     # Watches /Volumes for mount events; also runs at boot (RunAtLoad).
