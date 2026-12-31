@@ -280,3 +280,38 @@ each task that it holds.
 
 When you pass a `default` model to a run that names models, also pass
 `--model <role>=` for each role that must run on the new default.
+
+## Closed queue
+
+When the user asks for no new tasks in the run, such as "complete only what
+is open now", close the queue. The run then finishes the tasks that it
+holds, and each task that someone adds later waits in aven for a later run:
+
+1. Triage each task that `untriaged` lists, except the tasks that the user
+   leaves out. Also leave out each task that waits for a task that you
+   leave out, and tell the user. `triage` can accept such a task, and
+   `next` then starts it before its blocker lands. The run keeps each task
+   that it holds, so the filter of step 2 does not remove them.
+2. Run `aven-ultra close config --status active`. New tasks start as
+   `inbox`, `backlog`, or `todo`, so the filter leaves them out. Record the
+   request of the user in `notes.md`.
+3. Continue to file each defect and each follow-up. For each new task,
+   `file` prints that the filters leave it out.
+
+After step 2, triage only the tasks that the user names, even when an
+`ACTION` line tells you to triage each task that `untriaged` lists. Another
+session set each other listed task to active, and that session works on it.
+
+To add a task that the user names later, set it to active with
+`aven edit <ref> --status active`, and triage it. The status filter lets that
+task in, and the queue remains closed. Do not change the status filter. When
+`triage` refuses the task because of another filter, remove that filter, such
+as with `aven-ultra close config --any-label` or `--any-epic`. The status
+filter still leaves out each new task.
+
+Before you set the task to active, find its open blockers with
+`aven context <ref>`, which marks them with `unresolved=yes` under
+`depends_on`. When the run does not hold one of them, ask the user whether to
+add that blocker in the same way. When the user declines, do not triage the
+task until the blocker closes. `triage` accepts the task when the blocker is
+active, and `next` then starts the task before the blocker lands.

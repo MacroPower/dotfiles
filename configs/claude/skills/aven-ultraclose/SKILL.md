@@ -284,6 +284,9 @@ do not see it. When the user asks to stop or to change a task, stop its
 agent with TaskStop, and then note or relaunch the task. When the message is
 about other work, continue the run beside that work.
 
+When the user asks for no new tasks in the run, close the queue as the
+Closed queue section of `setup.md` says, and continue to file defects.
+
 ## Notes
 
 Append to `notes.md` in the run directory when something happens that the
