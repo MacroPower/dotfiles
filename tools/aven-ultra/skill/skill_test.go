@@ -625,6 +625,16 @@ func TestReferences(t *testing.T) {
 			file:  "resume.md",
 			want:  []string{"run `aven-ultra review step <ref>` for each inflight task"},
 		},
+		// A run can wait for days between two sessions, and setup.md covers only
+		// a new run. The agents of step and of next read both sources.
+		"the rules and the past calls of a continued run": {
+			group: reviewing, file: "resume.md", want: []string{
+				"Then take the steps of the Rules and past calls section, even when no task is inflight.",
+				"before the first `aven-ultra review step` or `aven-ultra review next` of the new session: 1. Read `rules.md`",
+				"Rewrite each rule that is false",
+				"Run `claude-audit` in a Bash call with `run_in_background: true`, and wait for its completion notification.",
+			},
+		},
 		// Tasks filed before plain titles keep their Conventional Commits
 		// titles and do not carry a type label. rules.md must exempt them, or
 		// every review reports their titles, and the reviser retitles and

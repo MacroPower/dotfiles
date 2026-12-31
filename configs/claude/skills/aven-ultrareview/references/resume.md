@@ -2,10 +2,14 @@
 
 ## Interrupted run
 
-In a new session, run `aven-ultra review status`. When it prints an
-`expired login` line, first take the steps of the Expired login section.
-When it prints a `usage limit` line, check the limit first, as the Usage
-limits section says.
+In a new session, run `aven-ultra review status`. Then take the steps of the
+Rules and past calls section, even when no task is inflight. They do not
+start an agent, so take them during a usage limit and with an expired login
+as well.
+
+When `status` printed an `expired login` line, next take the steps of the
+Expired login section. When it printed a `usage limit` line, check the limit
+next, as the Usage limits section says.
 
 The agents of an earlier session do not run any more. So run
 `aven-ultra review step <ref>` for each inflight task, without an output file.
@@ -24,6 +28,22 @@ When the run is paused, continue the inflight tasks as well, because their
 reviews started before the pause. When the user already asked to continue
 the run, run `aven-ultra review resume` after these steps, and take its
 action.
+
+## Rules and past calls
+
+Tasks can land between two sessions of a run, so the `rules.md` of the run
+can name commands and files that the repository no longer holds. The database
+of past tool calls does not hold the calls after its last load. Every agent
+reads `rules.md` and can query the database. So take these steps before the
+first `aven-ultra review step` or `aven-ultra review next` of the new
+session:
+
+1. Read `rules.md` in the run directory, and compare it with the sources
+   that steps 1 and 3 of `setup.md` name. Rewrite each rule that is false,
+   such as a test command that names a deleted file. Add each rule that step
+   3 asks for and that the file does not hold.
+2. Run `claude-audit` in a Bash call with `run_in_background: true`, and
+   wait for its completion notification.
 
 ## Usage limits
 
