@@ -3,6 +3,7 @@ Number returns the number, and nothing else.
 Reset clears the counter, which is exactly what you would expect.
 Reset clears the counter, which is exactly what you'd expect.
 Len returns the number of entries. No magic.
+Does it use no magic?
 Len returns the number of entries. No surprises.
 As the name suggests, Flush writes the buffer.
 As the name implies, Flush writes the buffer.

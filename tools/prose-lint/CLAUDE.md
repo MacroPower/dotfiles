@@ -252,13 +252,14 @@ this table. Put the rule's own words in place of `need` and `seam`, and
 fit `the filter`, `the guard`, and `the branch` to the rule, such as
 `each guard` or ``the `which` branches``.
 
-| Behavior               | Sentence                                                                                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| No lookbehind          | Weir has no lookbehind, so the filter consumes the word before `need` and narrows the finding back to `need`.     |
-| Whitespace tokens      | A space in a pattern is a whitespace token, so the guard sits glued to `seam` and reads the token right after it. |
-| Longest match          | A list picks its longest match and never backtracks, so each gap length is its own alternative.                   |
-| Negation after a space | A negated word after a space needs a word to consume, so the branch has a twin for the end of a clause.           |
-| Sentence scope         | By default, a Weir match stops at a comma, so `let scope "Sentence"` lets the branch cross one.                   |
+| Behavior               | Sentence                                                                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| No lookbehind          | Weir has no lookbehind, so the filter consumes the word before `need` and narrows the finding back to `need`.         |
+| Whitespace tokens      | A space in a pattern is a whitespace token, so the guard sits glued to `seam` and reads the token right after it.     |
+| Longest match          | A list picks its longest match and never backtracks, so each gap length is its own alternative.                       |
+| Negation after a space | A negated word after a space needs a word to consume, so `need` at the end of a clause passes.                        |
+| Lookahead              | The `~` guard checks the words after `need` without consuming them, so the branch also counts at the end of a clause. |
+| Sentence scope         | By default, a Weir match stops at a comma, so `let scope "Sentence"` lets the branch cross one.                       |
 
 Harper's part-of-speech tagger marks each word with a tag for its word
 class, and a pattern names a tag in capitals. Write `Harper's

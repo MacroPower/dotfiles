@@ -20,11 +20,11 @@
 # command, such as `run` in `run make`. The guard after `just` skips
 # those verbs, and it also skips `as`, `like`, and `in case`.
 #
-# A negated word after a space needs a word to consume, so the first
-# branch has a twin. The twin catches `just` before punctuation, where
-# no space follows the word. By default, a Weir match stops at a comma,
-# so `let scope "Sentence"` lets the filter read a comma before `just`
-# (`skips aliases, just before the write`).
+# The `~` guard checks the words after `just` without consuming them, so
+# the branch also counts at the end of a clause. A clause is a subject
+# and its verb, such as `the tests pass`. By default, a Weir match stops
+# at a comma, so `let scope "Sentence"` lets the filter read a comma
+# before `just` (`skips aliases, just before the write`).
 #
 # False Positives
 #
@@ -53,7 +53,7 @@
 # clearly or better.
 expr neg [not, never, isn't, aren't, wasn't, weren't, can't, cannot, couldn't, won't, wouldn't, doesn't, don't, didn't, shouldn't, mustn't, hasn't, haven't, hadn't, needn't, than]
 expr verbs [run, use, add, call, set, pass, type, install, copy, edit, change, create, delete, remove, update, point, drop, put, write, open, click]
-expr main [<(!@neg just ![@verbs, as, like, (in case)]), just>, <(!@neg just!( )), just>]
+expr main <(!@neg just~( [@verbs, as, like, (in case)])), just>
 let message "`just`. Write `only` where it limits, `immediately` where it times, or delete it."
 let description "Flags `just`, which reads as `only`, `simply`, `exactly`, or `a moment ago`."
 let becomes ""

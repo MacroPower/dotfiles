@@ -12,18 +12,19 @@
 # Expression
 #
 # `sense` lists the nouns that the adjectives `former` and `latter`
-# take, and the filter skips `the former` and `the latter` before one of
+# take, and the guard skips `the former` and `the latter` before one of
 # them. Harper's part-of-speech tagger marks a verb after `the former`
 # as a noun (`The former drops writes`), so a part-of-speech guard
-# cannot replace the list. A negated word after a space needs a word to
-# consume, so the branch has a twin for the end of a clause. The twin
-# takes `the latter.` and `the former,`.
+# cannot replace the list. The `~` guard checks the word after `latter`
+# without consuming it, so the branch also counts at the end of a clause
+# (`Read the latter?`).
 #
 # False Positives
 #
 # `former` and `latter` are also plain adjectives (`the former
 # maintainer`, `the latter half`), so the phrase passes before a noun in
-# `sense`.
+# `sense`. It also passes before a hyphen, because `latter` is part of
+# an adjective there (`the latter-day release`).
 #
 # Measurement
 #
@@ -54,12 +55,12 @@ expr sense [
     days,
     decades
 ]
-expr main [respectively, <(the [former, latter] !@sense), (the [former, latter])>, (the [former, latter][., ;, :, (,)])]
+expr main [respectively, (the [former, latter]~[-, ( @sense)])]
 let message "`former`, `latter`, or `respectively`. Repeat the noun, or pair each item with its value."
 let description "Flags `respectively`, `the former`, and `the latter`, which make the reader map items back to an earlier list."
 let becomes ""
 let kind "Style"
-let scope "Sentence"
 allows "The former maintainer wrote the parser."
 allows "The latter half of the file is empty."
+allows "The latter-day release ships the parser."
 allows "The host flag sets the host, and the port flag sets the port."

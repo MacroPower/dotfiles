@@ -46,11 +46,12 @@
 # the word after `will` is not a verb there.
 #
 # `will want` and `will need` count unless `to` follows (`you will need
-# Docker`). A negated word after a space needs a word to consume, so the
-# branch has a twin for the end of a clause (`install the tools you will
-# need`). A clause is a subject and its verb, such as `the tests pass`.
-# `will need to know` and `will be added to` each have a branch of their
-# own, because the rule that reports the shorter phrase skips them.
+# Docker`). The `~` guard checks the word after `need` without consuming
+# it, so the branch also counts at the end of a clause (`install the
+# tools you will need`). A clause is a subject and its verb, such as
+# `the tests pass`. `will need to know` and `will be added to` each have
+# a branch of their own, because the rule that reports the shorter
+# phrase skips them.
 #
 # False Positives
 #
@@ -96,7 +97,7 @@
 expr signpost [explore, cover, discuss, examine, (walk through), (look at)]
 expr skip [(we will @signpost), (time will tell)]
 expr roadmap [added, supported, removed, deprecated]
-expr main <(!@skip will [<VERB, ![want, need]>, ([want, need] !to), ([want, need]!( )), (need to know), (be ![@roadmap, able]), (be added to)]), will>
+expr main <(!@skip will [<VERB, ![want, need]>, ([want, need]~( to)), (need to know), (be ![@roadmap, able]), (be added to)]), will>
 let message "Future tense. Write the present tense for what the system does, such as `the kubelet uses the default handler`."
 let description "Flags `will` before a verb, where the present tense usually describes what the system does."
 let becomes ""

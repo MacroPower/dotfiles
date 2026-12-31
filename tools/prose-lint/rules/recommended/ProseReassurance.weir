@@ -9,26 +9,26 @@
 # Expression
 #
 # The pattern pins each phrase to its reassuring sense. `no magic` skips
-# a following noun in `magic` (`no magic number`, `no magic bytes`). `no
-# surprises` counts only at the end of a clause. A clause is a subject
-# and its verb, such as `the tests pass`. `the whole point` and `the
-# entire point` need `of`, `is`, `was`, or `that` after them, or `is` or
-# `was` before them. `no more and no less` skips a following `than`, and
-# so does its comma form (`no more, no less`).
+# a following noun in `magic` (`no magic number`, `no magic bytes`) and
+# a following hyphen (`no magic-number check`). `no surprises` counts
+# only at the end of a clause. A clause is a subject and its verb, such
+# as `the tests pass`. `the whole point` and `the entire point` need
+# `of`, `is`, `was`, or `that` after them, or `is` or `was` before them.
+# `no more and no less` skips a following `than`, and so does its comma
+# form (`no more, no less`). Each `~` guard checks the word after `less`
+# or `magic` without consuming it, so the branch also counts at the end
+# of a clause.
 #
 # `nothing more, nothing less` never takes `than`, so it counts as
 # written. By default, a Weir match stops at a comma, so `let scope
 # "Sentence"` lets the comma forms cross one.
 #
-# A negated word after a space needs a word to consume (`less !than`),
-# so each branch with `!than` or `!@magic` has a twin for the end of a
-# clause. `no surprises` and each of those twins carry a list of clause
-# punctuation. A space in a pattern is a whitespace token, so each list
-# sits glued to its word (`surprises[., ;, :, (,)]`) and reads the token
-# right after it. Each branch spells the list out, because
-# `surprises@end` tokenizes as one word. A comma separates list items,
-# so a bare comma cannot sit in a list. The pattern wraps it as a
-# one-token sequence.
+# `no surprises` carries a list of clause punctuation. A space in a
+# pattern is a whitespace token, so the list sits glued to `surprises`
+# (`surprises[., ;, :, (,)]`) and reads the token right after it. The
+# branch spells the list out, because `surprises@end` tokenizes as one
+# word. A comma separates list items, so a bare comma cannot sit in a
+# list. The pattern wraps it as a one-token sequence.
 #
 # `and nothing else` counts only at the end of a clause. Its guard
 # `else!( )` takes any token but whitespace right after the phrase, so
@@ -74,18 +74,15 @@
 expr tagged [ADJ, ADP, ADV, AUX, CCONJ, DET, INTJ, NOUN, NUM, PART, PRON, PROPN, SCONJ, SYM, VERB, X]
 expr magic [number, numbers, byte, bytes, prefix, string, strings, value, values, constant, constants]
 expr main [
-    (no more and no less !than),
-    (no more and no less[., ;, :, (,)]),
-    (no more, no less !than),
-    (no more, no less[., ;, :, (,)]),
+    (no more and no less~( than)),
+    (no more, no less~( than)),
     (nothing more, nothing less),
     (nothing more and nothing less),
     (and nothing else!( )),
     (and nothing else !@tagged!( )),
     (exactly what you would expect),
     (exactly what you'd expect),
-    (no magic !@magic),
-    (no magic[., ;, :, (,)]),
+    (no magic~[-, ( @magic)]),
     (no surprises[., ;, :, (,)]),
     (as the name [suggests, implies]),
     (the [whole, entire] point [of, is, was, that]),
