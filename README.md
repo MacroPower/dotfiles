@@ -601,6 +601,8 @@ Each agent in the VM gets the `home.sessionVariables` entries and the `home.sess
 
 A bash login shell and fish get the same `PATH`. The `home.sessionPath` directories come first, then `/run/wrappers/bin`, then the Nix profiles, and `/run/current-system/sw/bin` comes last. Workmux and devbox then put their own directories ahead of these in the `PATH` of an agent.
 
+The devbox of the VM puts the git of `home/git.nix` ahead of the packages of each project. The checkouts lie on a mount where opening the git index can fail for a moment, and only that git retries. So the `git` that a `devbox.json` pins does not apply in the VM. A shell or an agent that started before a switch that changes this git keeps the old one until it restarts.
+
 Run `task switch` in the VM after you change these entries. The switch applies the change to each agent that workmux starts after it. Agents keep the environment that they started with, so restart each agent that started before the switch. To check a session, run this command in it, which prints `1` when the session has the home-manager variables:
 
 ```sh

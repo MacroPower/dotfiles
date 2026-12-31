@@ -82,9 +82,16 @@ let
   # patch is jetify-com/devbox#2997 rebased onto 0.22.0. It makes the
   # generated flake use builtins.appendContext and deletes the Lix check.
   # Drop it once a devbox release includes that change.
+  #
+  # The second patch makes devbox read DEVBOX_PATH_PREFIX, which lists
+  # directories that come ahead of the packages of every project on PATH.
+  # home/tools.nix sets it on the terrarium VM.
   devboxOverlay = _final: prev: {
     devbox = prev.devbox.overrideAttrs (old: {
-      patches = (old.patches or [ ]) ++ [ ../pkgs/devbox-lix-append-context.patch ];
+      patches = (old.patches or [ ]) ++ [
+        ../pkgs/devbox-lix-append-context.patch
+        ../pkgs/devbox-path-prefix.patch
+      ];
     });
   };
 

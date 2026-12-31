@@ -13,7 +13,8 @@ let
   # that way. The patch retries the open while lstat() still finds the
   # file. It changes only this package, so nothing else in the closure
   # rebuilds. The install check runs the whole git test suite, so the
-  # override skips it.
+  # override skips it. home/tools.nix puts this git ahead of the git of
+  # each Devbox project.
   gitRetryIndexOpen = (pkgs.git.override { doInstallCheck = false; }).overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [ ../pkgs/git-retry-index-open.patch ];
   });

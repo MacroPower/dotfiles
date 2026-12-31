@@ -1,0 +1,16 @@
+--- a/internal/devbox/devbox.go
++++ b/internal/devbox/devbox.go
+@@ -866,6 +866,13 @@
+ 	}
+ 	devboxEnvPath = envpath.JoinPathLists(devboxEnvPath, runXPaths)
+ 
++	// DEVBOX_PATH_PREFIX lists directories that come ahead of the packages
++	// of every project. The prefix is part of the path that the stack
++	// records for the project, so a nested devbox command keeps it.
++	if prefix := os.Getenv("DEVBOX_PATH_PREFIX"); prefix != "" {
++		devboxEnvPath = envpath.JoinPathLists(prefix, devboxEnvPath)
++	}
++
+ 	pathStack := envpath.Stack(env, originalEnv)
+ 	pathStack.Push(env, d.ProjectDirHash(), devboxEnvPath, envOpts.PreservePathStack)
+ 	env["PATH"] = pathStack.Path(env)

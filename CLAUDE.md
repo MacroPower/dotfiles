@@ -86,6 +86,7 @@ The header comment of `lib/<name>-check.nix` says what the check tests and lists
 - **`claude-sandbox-pin`**: The `claude` wrapper of `home/claude.nix`.
 - **`claude-tmux-images`**: The `tmux` shim of `home/claude.nix`, `allow-passthrough` in `home/tmux.nix`, Claude Code, or tmux.
 - **`delta-hyperlinks`**: `programs.delta` in `home/git.nix`, `pkgs/workmux-delta-no-hyperlinks.patch`, the `PATH` of the workmux wrapper in `home/claude.nix`, delta, or workmux.
+- **`devbox-git`**: The `devbox` wrapper of `home/tools.nix`, `pkgs/devbox-path-prefix.patch`, `programs.git.package` in `home/git.nix`, or devbox.
 - **`lix-eval-cache`**: `NIX_CONFIG` in `home/claude.nix`, or Lix.
 - **`mcp-host-proxy`**: A `hostProxy` entry or its proxy in `home/claude.nix`, or the port rules of the Lima defaults in `home/virtualization.nix`.
 - **`neovim-headless`**: The Neovim config in `home/neovim.nix` or `configs/nvim/init.lua`. The file of the check is `lib/neovim-check.nix`.

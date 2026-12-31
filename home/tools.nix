@@ -75,6 +75,26 @@ let
     '';
   };
 
+  # Devbox puts the packages of a project ahead of the Nix profiles on
+  # PATH, and a devbox.json can list git. On the terrarium VM, only the
+  # git of home/git.nix retries a failed open of the index. So the devbox
+  # of that VM puts the directory of that git ahead of the packages of
+  # every project, in `devbox run`, in `devbox shell`, and through
+  # direnv. The directory holds only the programs of git, so the other
+  # tools still come from the project.
+  # lib/devbox-git-check.nix tests which git a project gets.
+  devboxWrapped = pkgs.symlinkJoin {
+    name = "devbox-wrapped";
+    pname = "devbox";
+    inherit (pkgs.devbox) version meta;
+    paths = [ pkgs.devbox ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/devbox \
+        --set DEVBOX_PATH_PREFIX "${config.programs.git.package}/bin"
+    '';
+  };
+
   # copilot-api-proxy reads its log destination from COPILOT_PROXY_LOG_FILE.
   # Its `run` mode (the `ccp` alias) remains silent on stderr so it never
   # corrupts claude's TUI, and emits nothing at all unless this is set, so
@@ -472,7 +492,7 @@ in
       lefthook
       tfswitchWrapped
       tflintWrapped
-      devbox
+      (if config.dotfiles.hostname == "terrarium" then devboxWrapped else devbox)
       angle-grinder
       zstd
       pv

@@ -342,6 +342,11 @@
                     inherit lib home;
                   };
 
+                  devbox-git = import ./lib/devbox-git-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib home;
+                  };
+
                   terrarium-loopback = import ./lib/terrarium-loopback-check.nix {
                     inherit (host) pkgs;
                     inherit lib;
