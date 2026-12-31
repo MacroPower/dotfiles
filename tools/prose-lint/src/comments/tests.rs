@@ -618,6 +618,11 @@ fn comment_code() {
             want: describe_want.clone(),
         },
         Case {
+            name: "describe.tofu",
+            text: describe.clone(),
+            want: describe_want.clone(),
+        },
+        Case {
             name: "crlf.tf",
             text: crlf(&describe),
             want: describe_want,

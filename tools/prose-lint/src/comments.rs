@@ -174,7 +174,7 @@ pub const SYNTAXES: &[Syntax] = &[
     Syntax::grammar(&["rb"], "hash", || tree_sitter_ruby::LANGUAGE.into()),
     Syntax::grammar(&["toml"], "hash", || tree_sitter_toml_ng::LANGUAGE.into()),
     Syntax::scan(&["awk", "weir"], "hash", scan::Dialect::Hash),
-    Syntax::scan(&["hcl", "tf", "tfvars"], "hcl", scan::Dialect::Hcl),
+    Syntax::scan(&["hcl", "tf", "tfvars", "tofu"], "hcl", scan::Dialect::Hcl),
     Syntax::scan(&["py", "pyi"], "py", scan::Dialect::Python),
     Syntax::scan(&["yaml", "yml"], "yaml", scan::Dialect::Yaml),
     Syntax::grammar(&["go"], "go", || tree_sitter_go::LANGUAGE.into()),

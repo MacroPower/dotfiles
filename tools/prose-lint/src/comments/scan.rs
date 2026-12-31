@@ -45,7 +45,7 @@ pub enum Dialect {
     Hash,
     /// Python.
     Python,
-    /// HCL, such as Terraform.
+    /// HCL, such as OpenTofu and Terraform.
     Hcl,
     /// YAML.
     Yaml,
