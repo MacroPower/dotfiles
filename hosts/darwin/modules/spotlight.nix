@@ -48,13 +48,17 @@ in
     ];
 
     # Disable Spotlight indexing on network and external volumes.
-    # Watches /Volumes for mount events; also runs at boot (RunAtLoad).
+    # Watches /Volumes for mount events, and also runs at boot (RunAtLoad).
+    # The plist holds the text of the script, because launchd can start
+    # the daemon before macOS mounts /nix.
     launchd.daemons.spotlight-volume-blocker = {
       serviceConfig = {
         ProgramArguments = [
           "/bin/sh"
           "-c"
-          ''for vol in /Volumes/*/; do [ -d "$vol" ] && /usr/bin/mdutil -i off "$vol" 2>/dev/null; done''
+          (builtins.readFile ../../../scripts/spotlight-volume-blocker.sh)
+          "spotlight-volume-blocker"
+          "/Volumes"
         ];
         WatchPaths = [ "/Volumes" ];
         RunAtLoad = true;
