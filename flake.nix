@@ -332,6 +332,11 @@
                       k9sSettings = mac.config.home-manager.users.${mac.config.system.primaryUser}.programs.k9s.settings;
                     };
 
+                  tmux-obsidian-task = import ./lib/tmux-obsidian-task-check.nix {
+                    inherit (host) pkgs;
+                    inherit lib home;
+                  };
+
                   terrarium-loopback = import ./lib/terrarium-loopback-check.nix {
                     inherit (host) pkgs;
                     inherit lib;

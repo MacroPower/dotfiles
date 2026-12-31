@@ -87,6 +87,9 @@ let
       bases = true;
       webviewer = false;
     };
+    # tmuxObsidianTask in home/tmux.nix writes to the daily note itself. When
+    # you change the format, or add a folder or a template, change the script
+    # too.
     "daily-notes.json" = mkConfig "daily-notes.json" {
       format = "YYYY/MM/DD";
     };

@@ -94,6 +94,7 @@ The header comment of `lib/<name>-check.nix` says what the check tests and lists
 - **`sops-format`**: `.sops.yaml` or `taskfiles/secrets/Taskfile.yaml`. `task nix:lint` builds the check, and the check exists on every system.
 - **`terrarium-loopback`**: The nftables tables of `hosts/nixos/terrarium.nix`.
 - **`tmux-k9s-copy`**: The mouse bindings of `home/tmux.nix`, or the mouse setting of `home/k9s.nix`.
+- **`tmux-obsidian-task`**: `tmuxObsidianTask` in `home/tmux.nix`, or fd.
 - **`workmux-status`**: The `workmux-status` hooks or the `workmux-status` script of `home/claude.nix`, or workmux.
 - **`yt-dlp`**: `home/yt-dlp.nix`, `configs/yt-dlp/config`, the audio commands of `configs/claude/skills/web-archive/references/yt-dlp.md`, the imports or the web-archive skill of `home/claude.nix`, or yt-dlp.
 

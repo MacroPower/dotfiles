@@ -131,7 +131,13 @@ let
       task=$(gum input --placeholder "Task..." --header "Add task to daily note ($vault)")
       [ -z "$task" ] && exit 0
 
-      obsidian daily:append content="- [ ] $task" vault="$vault" silent
+      # Append to the daily note itself, so that the popup also works while
+      # Obsidian is closed. The path follows the format of daily-notes.json
+      # in home/obsidian.nix.
+      note="$vaults_dir/$vault/$(date +%Y/%m/%d).md"
+      mkdir -p "$(dirname "$note")"
+      if [ -s "$note" ]; then echo >>"$note"; fi
+      printf '%s' "- [ ] $task" >>"$note"
       echo "Added to $vault: $task"
       sleep 0.5
     '';
